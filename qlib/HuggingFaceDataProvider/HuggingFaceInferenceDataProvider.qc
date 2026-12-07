@@ -101,9 +101,9 @@ public class HuggingFaceInferenceDataProvider inherits HuggingFaceDataProviderCo
         # the client uses the Hub client's TLS options: the server's TLS certificate and host name are verified with
         # the Hub client's trust (or the system's CA certificates without it), unless the Hub client's options opt out;
         # the inference server is another server than the Hub's: a certificate that the Hub client pins is not given
-        # to it, nor the opt-outs of a pinned Hub client, which rely on the pin (qore#8723)
-        opts += RestClient::rest_tls_options_for_url(rest.getConstructorOptions(), rest.getUrl().toString(),
-            InferenceUrl);
+        # to it, nor the opt-outs of a pinned Hub client (also one whose shared connection manager pins the
+        # certificate), which rely on the pin (qore#8723)
+        opts += rest.getTlsOptionsForUrl(InferenceUrl);
         inference_rest = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
     }
 }

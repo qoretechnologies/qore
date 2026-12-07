@@ -1779,6 +1779,44 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             return rv;
         }
 
+        #! Returns the TLS options of this client for a client that is created for the given URL
+        /** A client that is created for another URL (ex: the client of a token endpoint, or of another service of
+            the same provider) takes its TLS options with this method; they are those of
+            @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" for the TLS options of this
+            client, with the certificate that its requests are checked with: its own \c ssl_pinned_cert or, with a
+            shared connection manager, the certificate that the manager pins (see
+            @ref HttpClientIo::HttpClientConnectionManager::getSslPinnedCertificate()
+            "HttpClientConnectionManager::getSslPinnedCertificate()").  A URL of this client's origin gets the pin,
+            and a URL of another origin gets neither the pin nor the verification opt-outs, which rely on it.
+
+            @param url the URL of the new client
+
+            @return the TLS options for the new client; other options are not returned
+
+            @since %RestClientIo 1.0 (qore#8723)
+        */
+        hash<auto> getTlsOptionsForUrl(string url) {
+            SandboxManager::checkSecretAccess(owner_pgm_id, "options");
+            return RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), self.url, url);
+        }
+
+        #! Returns the TLS options of this client with the certificate that its requests are checked with
+        /** The pin of the connection manager, which checks the servers of the requests: the client's own pin, or, with
+            a shared manager, the manager's, which a client without a pin of its own may share (qore#8723)
+        */
+        private:internal hash<auto> getEffectiveTlsOptions() {
+            hash<auto!> rv = {};
+            foreach string opt in (RestClient::ServiceTlsOptions) {
+                if (exists saved_opts{opt}) {
+                    rv{opt} = saved_opts{opt};
+                }
+            }
+            if (*SSLCertificate pin = mgr.getSslPinnedCertificate()) {
+                rv.ssl_pinned_cert = pin;
+            }
+            return rv;
+        }
+
         #! Returns the sealed OAuth2 credentials of the client, if any
         /** The object gives out no secret; see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials"
 
@@ -3989,11 +4027,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # the process-wide TLS verification mode applies (qore#8721); a shared manager has its own settings
             hash<auto!> token_opts = {"url": base_url_str};
             if (!token_mgr) {
-                # the pinned certificate is that of the client's server: it applies to a token endpoint on the same
-                # origin (scheme, host and port), given by its path or by an absolute URL, and not to one on another
-                # origin, which gets neither the pin nor the client's verification opt-outs, which rely on it, only
-                # the settings that turn verification on and the trust options (qore#8723)
-                token_opts += RestClient::rest_tls_options_for_url(saved_opts, url, base_url_str);
+                # the pinned certificate is that of the client's server, the client's own or that of a shared
+                # manager: it applies to a token endpoint on the same origin (scheme, host and port), given by its
+                # path or by an absolute URL, and not to one on another origin, which gets neither the pin nor the
+                # client's verification opt-outs, which rely on it, only the settings that turn verification on and
+                # the trust options (qore#8723)
+                token_opts += RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), url, base_url_str);
             }
             RestClientIo token_client(token_opts, token_mgr);
             if (token_mgr) {

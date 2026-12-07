@@ -5,6 +5,7 @@
 %requires QUnit
 %requires AssemblyAiRestClient
 %requires json
+%requires ../../TestCertificates.qm
 %exec-class AssemblyAiStreamingTest
 
 #! One-request fixture with a gate proving incremental transfer
@@ -106,6 +107,16 @@ class AssemblyAiArmedClient inherits AssemblyAiRestClientIo {
     }
 }
 
+#! Gives the tests the options of the WebSocket of a service
+class AssemblyAiWsOptionsClient inherits AssemblyAiRestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : AssemblyAiRestClientIo(opts, mgr) {
+    }
+
+    hash<auto> wsOptions(string service) {
+        return getWebSocketOptions(getServiceClient(service));
+    }
+}
+
 class AssemblyAiStreamingTest inherits QUnit::Test {
     constructor() : Test("AssemblyAI native streaming", "1.0") {
         addTestCase("audio is delivered before upload completion", \uploadTest());
@@ -114,6 +125,8 @@ class AssemblyAiStreamingTest inherits QUnit::Test {
         addTestCase("SSE data arrives before response completion", \sseTest());
         addTestCase("WebSocket endpoint and bare-key authentication", \webSocketTest());
         addTestCase("invalid native configuration fails before transport", \configTest());
+        addTestCase("the WebSocket of another server gets no pin and no opt-out that relies on it",
+            \webSocketTlsTest());
         addTestCase("opening an upload masks the URL path of the client", \uploadMaskTest());
         set_return_value(main());
     }
@@ -223,5 +236,39 @@ class AssemblyAiStreamingTest inherits QUnit::Test {
         assertTrue(request.path.find("/v3/ws?") == 0);
         assertTrue(request.path.find("%26") >= 0);
         server.gate.push(True);
+    }
+
+    #! the WebSocket of a service is another server than the client's: a pinned client (its own pin, or that of its
+    #! shared connection manager) gives it neither the pin nor the opt-outs that rely on it (qore#8723)
+    private webSocketTlsTest() {
+        hash<auto> base = {"apikey": "fixture", "timeout": 20s, "connect_timeout": 10s};
+        foreach hash<auto> out in ({"ssl_verify_cert": False}, {"ssl_verify_mode": SSL_VERIFY_NONE}, {}) {
+            AssemblyAiWsOptionsClient client(base + out + {"ssl_pinned_cert": TestCertificates::CertPem});
+            hash<auto> opts = client.wsOptions("streaming");
+            string label = sprintf("pinned client with %y", out);
+            assertEq(NOTHING, opts.ssl_pinned_cert, label + ": no pin");
+            assertEq(NOTHING, opts.ssl_verify_cert, label + ": no opt-out");
+            assertEq(NOTHING, opts.ssl_verify_mode, label + ": no opt-out");
+            assertEq(20000, opts.timeout.durationMilliseconds(), label + ": the other options");
+        }
+        # a setting that turns verification on is kept
+        AssemblyAiWsOptionsClient client(base + {"ssl_pinned_cert": TestCertificates::CertPem,
+            "ssl_verify_mode": SSL_VERIFY_PEER});
+        assertEq(SSL_VERIFY_PEER, client.wsOptions("streaming").ssl_verify_mode, "ssl_verify_mode SSL_VERIFY_PEER");
+        client = new AssemblyAiWsOptionsClient(base + {"ssl_pinned_cert": TestCertificates::CertPem,
+            "ssl_verify_cert": True});
+        assertTrue(client.wsOptions("agents").ssl_verify_cert, "ssl_verify_cert True");
+        # a client without a pin of its own whose shared manager pins a certificate
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_pinned_cert": TestCertificates::CertPem,
+        });
+        on_exit mgr.closeAll();
+        client = new AssemblyAiWsOptionsClient(base + {"ssl_verify_cert": False}, mgr);
+        hash<auto> opts = client.wsOptions("streaming");
+        assertEq(NOTHING, opts.ssl_pinned_cert, "shared pinned manager: no pin");
+        assertEq(NOTHING, opts.ssl_verify_cert, "shared pinned manager: no opt-out");
+        # an unpinned client's opt-out is its choice, and is given as before
+        client = new AssemblyAiWsOptionsClient(base + {"ssl_verify_cert": False});
+        assertEq(False, client.wsOptions("streaming").ssl_verify_cert, "unpinned client: the opt-out");
     }
 }

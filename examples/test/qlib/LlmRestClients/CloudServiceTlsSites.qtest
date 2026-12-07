@@ -419,6 +419,31 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
             "ssl_verify_mode": SSL_VERIFY_PEER}});
         assertEq(SSL_VERIFY_PEER, hf.inference().getConstructorOptions().ssl_verify_mode,
             "pinned Hub client, ssl_verify_mode SSL_VERIFY_PEER");
+        # a Hub client without a pin of its own whose shared connection manager pins a certificate: its requests are
+        # checked with that pin, so its opt-outs are not given to the inference client either; its trust options are
+        {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_pinned_cert": pki.other_cert,
+            });
+            on_exit mgr.closeAll();
+            foreach hash<auto> i in ({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                    {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+                HuggingFaceRestClient::HuggingFaceRestClientIo hub({"apikey": "k", "ssl_ca_file": "/test/ca.pem"} + i,
+                    mgr);
+                hf = new HfInferenceProbe({"restclient": hub});
+                hash<auto> hf_opts = hf.inference().getConstructorOptions();
+                string label = sprintf("Hub client with %y and a pinned shared manager", i);
+                assertEq(NOTHING, hf_opts.ssl_pinned_cert, label + ": no pin");
+                assertEq(NOTHING, hf_opts.ssl_verify_cert, label + ": no opt-out");
+                assertEq(NOTHING, hf_opts.accept_all_certs, label + ": no opt-out");
+                assertEq(NOTHING, hf_opts.ssl_verify_mode, label + ": no opt-out");
+                assertEq("/test/ca.pem", hf_opts.ssl_ca_file, label + ": the trust options");
+                # for the Hub's own origin, the options have the manager's pin
+                assertEq(new SSLCertificate(pki.other_cert).getDER(),
+                    hub.getTlsOptionsForUrl(hub.getUrl() + "/x").ssl_pinned_cert.getDER(),
+                    label + ": the Hub's origin has the manager's pin");
+            }
+        }
         # an unpinned Hub client's opt-out is its choice, and is given as before
         hf = new HfInferenceProbe({"apikey": "k", "restclient_options": {"ssl_verify_cert": False}});
         assertEq(False, hf.inference().getConstructorOptions().ssl_verify_cert, "unpinned Hub client, opt-out");
