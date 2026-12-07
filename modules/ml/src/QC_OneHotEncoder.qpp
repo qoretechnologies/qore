@@ -34,7 +34,7 @@
 
     @since ml 1.0
 */
-qclass OneHotEncoder [arg=QoreOneHotEncoder* enc; ns=Qore::ML; vparent=AbstractMLTransformer];
+qclass OneHotEncoder [arg=QoreOneHotEncoder* enc; ns=Qore::ML; vparent=AbstractMLTransformer; flags=noQoreValues];
 
 //! Creates a OneHotEncoder
 /** @param options optional hash with:

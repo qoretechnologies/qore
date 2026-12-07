@@ -580,8 +580,11 @@ public hash<HttpServer::HttpHandlerResponseInfo> sub sseObservableResponse(
         "code": opts.code ?? 200,
         "hdr": hdr,
         "sse_source": bridge,
-        "send_callback": *string sub () {
-            return bridge.nextChunk();
+        # an event stream is always UTF-8: the chunks are sent as their UTF-8 bytes, whatever the encoding of the
+        # socket (qore#8793)
+        "send_callback": *binary sub () {
+            *string chunk = bridge.nextChunk();
+            return exists chunk ? SseEventFormat::toUtf8(chunk) : NOTHING;
         },
     });
 }

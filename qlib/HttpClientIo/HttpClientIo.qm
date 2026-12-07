@@ -705,7 +705,11 @@ public namespace HttpClientIo {
         int max_request_retries = DefaultMaxRequestRetries;
 
         #! SSL/TLS verification mode
-        /** @see Qore::SSL_VERIFY_NONE, Qore::SSL_VERIFY_PEER, etc.
+        /** If not set, the connections follow the process-wide TLS verification mode (see
+            set_global_tls_verify_mode()), which verifies the certificate chain and the host name of the server by
+            default; an explicit mode, also @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE", takes precedence
+
+            @see Qore::SSL_VERIFY_NONE, Qore::SSL_VERIFY_PEER, etc.
         */
         *int ssl_verify_mode;
 
@@ -1107,7 +1111,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
                 continue;
             }
             # the host itself, or a host in the domain
-            if (host == entry || (host.size() > entry.size() && host.substr(-(entry.size() + 1)) == "." + entry)) {
+            if (host == entry || (host.length() > entry.length() && host.substr(-(entry.length() + 1)) == "." + entry)) {
                 return True;
             }
         }

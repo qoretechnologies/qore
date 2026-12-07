@@ -172,9 +172,15 @@ QoreValue SideEffect_fieldCalls(const QoreMethod& method, const void* ptr, const
     return field_calls.load();
 }
 
+//! returns the full path of the class of the module with the given name, which the QoreClass constructor takes: a
+//! compiled module that inherits the class refers to it by this path (qore#8643)
+std::string probe_class_path(const char* name) {
+    return std::string("::Qore::UncontrolledProbe::") + name;
+}
+
 //! creates a field probe class of the functional domain \a domain
 QoreClass* make_field_probe_class(const char* name, int64 domain, StaticFieldProbeVar* sfield) {
-    QoreClass* cls = new QoreClass(name, "Qore::UncontrolledProbe", domain);
+    QoreClass* cls = new QoreClass(name, probe_class_path(name).c_str(), domain);
     cls->addConstructor(nullptr, FieldProbe_constructor, Public, QCF_NO_FLAGS, domain);
     cls->setDestructor(nullptr, FieldProbe_destructor);
     cls->addBuiltinMemberWithAccessors("field", Public, bigIntTypeInfo, field_probe_get, field_probe_set);
@@ -274,7 +280,8 @@ QoreClass* probe_class_handler(QoreNamespace* ns, const char* cname) {
         return nullptr;
     }
     ++handler_creations;
-    std::string path = ns->getPath();
+    // the full path of the class, which the QoreClass constructor takes
+    std::string path = ns->getPath(true) + "::" + cname;
     // deleted if the method cannot be added; the namespace takes it over unconditionally
     QoreClassHolder qc(new QoreClass(cname, path.c_str(), QDOM_UNCONTROLLED_API));
     static_cast<QoreClass*>(qc)->addStaticMethod(nullptr, "f", Handled_f, Public, QCF_NO_FLAGS,
@@ -379,7 +386,7 @@ void uncontrolledprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
     // the module's classes are created once; each Program gets a copy of the namespace
     QoreNamespace* ns = &ProbeNs;
 
-    QoreClass* side_effect = new QoreClass("SideEffect", "Qore::UncontrolledProbe");
+    QoreClass* side_effect = new QoreClass("SideEffect", probe_class_path("SideEffect").c_str());
     CID_SIDEEFFECT = side_effect->getID();
     side_effect->addConstructor(nullptr, SideEffect_constructor);
     side_effect->addStaticMethod(nullptr, "count", SideEffect_count, Public, QCF_NO_FLAGS, QDOM_DEFAULT,
@@ -399,7 +406,7 @@ void uncontrolledprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
     QoreClass* field_probe = make_field_probe_class("FieldProbe", QDOM_UNCONTROLLED_API, uncontrolled_sfield);
     ns->addSystemClass(field_probe);
     // a builtin subclass that inherits the member, the write gate and the domain of FieldProbe
-    QoreClass* field_probe_child = new QoreClass("FieldProbeChild", "Qore::UncontrolledProbe");
+    QoreClass* field_probe_child = new QoreClass("FieldProbeChild", probe_class_path("FieldProbeChild").c_str());
     field_probe_child->addBuiltinBaseClass(field_probe);
     ns->addSystemClass(field_probe_child);
     QoreClass* fs_field_probe = make_field_probe_class("FsFieldProbe", QDOM_FILESYSTEM, fs_sfield);
@@ -410,7 +417,7 @@ void uncontrolledprobe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xs
     const type_vec_t side_effect_param = {side_effect->getTypeInfo()};
     const name_vec_t side_effect_name = {"s"};
 
-    QoreClass* probe = new QoreClass("Probe", "Qore::UncontrolledProbe", QDOM_UNCONTROLLED_API);
+    QoreClass* probe = new QoreClass("Probe", probe_class_path("Probe").c_str(), QDOM_UNCONTROLLED_API);
     CID_PROBE = probe->getID();
     probe->addConstructor(nullptr, Probe_constructor, Public, QCF_NO_FLAGS, QDOM_UNCONTROLLED_API);
     probe->setDestructor(nullptr, Probe_destructor);

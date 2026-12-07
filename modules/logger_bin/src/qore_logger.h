@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -35,8 +35,169 @@
 
 #include "qore/Qore.h"
 
+#include <atomic>
+#include <type_traits>
+#include <utility>
+
 #ifndef HOSTNAMEBUFSIZE
 #define HOSTNAMEBUFSIZE 512
+#endif
+
+//! A field that the visitor of a logger class reads with the lock of its fields (values_m) held (qore#8061)
+/** The field cannot be assigned: it is changed only by exchange() and update(), which take the lock that they are
+    given, so that no setter can change it without that lock.  It is read without that lock by the code that the lock
+    of the setters serializes, and by the visitor with values_m held.  Nothing that runs under the lock may throw, take
+    another lock, call Qore code or release a value: the old value that exchange() returns is released by the caller
+    after the lock.
+*/
+template <typename T>
+class QoreLoggerVisitedField {
+public:
+    DLLLOCAL QoreLoggerVisitedField() = default;
+
+    //! Creates the field with its value before the object is published (no lock is needed then)
+    DLLLOCAL explicit QoreLoggerVisitedField(T v) : v(std::move(v)) {
+    }
+
+    QoreLoggerVisitedField(const QoreLoggerVisitedField&) = delete;
+    QoreLoggerVisitedField& operator=(const QoreLoggerVisitedField&) = delete;
+
+    //! Returns the value
+    DLLLOCAL operator const T&() const {
+        return v;
+    }
+
+    //! Returns the value
+    DLLLOCAL const T& get() const {
+        return v;
+    }
+
+    //! Accesses the value: the pointer for a pointer field, the value otherwise
+    DLLLOCAL auto operator->() const {
+        if constexpr (std::is_pointer_v<T>) {
+            return v;
+        } else {
+            return &v;
+        }
+    }
+
+    //! Returns an iterator to the first element of a container field
+    DLLLOCAL auto begin() const {
+        return v.begin();
+    }
+
+    //! Returns an iterator past the last element of a container field
+    DLLLOCAL auto end() const {
+        return v.end();
+    }
+
+    //! Returns the number of elements of a container field
+    DLLLOCAL auto size() const {
+        return v.size();
+    }
+
+    //! Sets the value with \a m held and returns the old value, which the caller releases after the lock
+    DLLLOCAL T exchange(QoreThreadLock& m, T nv) {
+        AutoLocker al(m);
+        std::swap(v, nv);
+        return nv;
+    }
+
+    //! Changes the value in place with \a m held; \a f must not throw, take a lock, call Qore code or release a value
+    template <typename F>
+    DLLLOCAL void update(QoreThreadLock& m, F&& f) {
+        static_assert(std::is_nothrow_invocable_v<F&, T&>, "the change made with the lock held must not throw");
+        AutoLocker al(m);
+        f(v);
+    }
+
+private:
+    T v{};
+};
+
+//! Marks the values that a setter of a logger class stores in a member of \a self (or keeps) before the setter takes
+//! its own lock, as qore_registered_object_mark_store() requires (qore#7882)
+/** The member write that the setter makes with its lock held then finds only objects that are marked and read
+    already: no walk waits for a lock, runs a destructor or calls Qore code with the lock of the logger class held,
+    which that code can need (a destructor that logs, for one).  The setter calls mark() before it takes its lock and
+    registeredMeanwhile() with the lock held: if a registration accepted \a self in between, it releases the lock and
+    calls mark() again.  Each value is marked on its own, so that for code that a sandbox governs, which the call checks
+    instead, an object value whose contents are still to be read is read first.
+*/
+class QoreLoggerStoreMark {
+public:
+    DLLLOCAL QoreLoggerStoreMark(const QoreObject* self) : self(self) {
+    }
+
+    //! marks \a v; returns -1 with an exception raised if it cannot be marked (the setter does not store it)
+    DLLLOCAL int mark(const QoreValue v, ExceptionSink* xsink) {
+        if (!started) {
+            was_registered = qore_object_is_registered(self);
+            started = true;
+        }
+        return qore_registered_object_mark_store(self, v, xsink);
+    }
+
+    //! marks the elements of \a l (the objects that a list member of \a self holds now, which the setter stores
+    //! again); returns -1 with an exception raised if they cannot be marked
+    DLLLOCAL int markElements(const QoreListNode* l, ExceptionSink* xsink) {
+        if (!started) {
+            was_registered = qore_object_is_registered(self);
+            started = true;
+        }
+        if (l) {
+            ConstListIterator i(l);
+            while (i.next()) {
+                if (qore_registered_object_mark_store(self, i.getValue(), xsink)) {
+                    return -1;
+                }
+            }
+        }
+        return 0;
+    }
+
+    //! returns true if a registration accepted \a self since the first mark: the setter releases its lock and starts
+    //! again; called with the lock held
+    DLLLOCAL bool registeredMeanwhile() {
+        bool rv = !was_registered && qore_object_is_registered(self);
+        started = false;
+        return rv;
+    }
+
+private:
+    const QoreObject* self;
+    bool was_registered = false;
+    bool started = false;
+};
+
+#ifdef DEBUG
+//! Makes the visitor of the private data of a logger class say that its values cannot be read now while code runs
+//! (dbg_logger_values_busy(), tests of the registration walks, qore#8061)
+/** The visitors of the logger classes wait for the lock of the fields that they read, which no thread holds for long,
+    and so never say that themselves: this gives the tests a visitor that does, as qore_private_data_values_busy()
+    describes
+*/
+class QoreLoggerDbgValuesBusy {
+public:
+    //! runs \a code; while it runs, busy() returns true
+    DLLLOCAL void run(const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
+        ++count;
+        ON_BLOCK_EXIT([this] () { --count; });
+        code->execValue(nullptr, xsink).discard(xsink);
+    }
+
+    //! returns true while run() runs code; the visitor then returns nullptr
+    DLLLOCAL bool busy() {
+        if (count.load()) {
+            qore_private_data_values_busy();
+            return true;
+        }
+        return false;
+    }
+
+private:
+    std::atomic<int> count{0};
+};
 #endif
 
 #endif

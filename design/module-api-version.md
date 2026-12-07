@@ -93,12 +93,25 @@ linked statically, qcc -S), and pushes with the generic in-place helper if it is
 `_QORE_HAS_STARTUP_ENVIRONMENT` (qore/SystemEnvironment.h), add exported functions under API 2.4 (#8215); no
 existing declaration or layout changes.
 
+`TypedHashDecl::createRuntime(label)`, `addRuntimeMember(name, type, xsink)`, `sealRuntime(xsink)`, `isRuntime()` and
+`getRuntimeCount()`, with their feature macro `_QORE_HAS_RUNTIME_HASHDECL` (qore/TypedHashDecl.h), add exported
+methods under API 2.4 (#2152); the layout of `TypedHashDecl` does not change (the state is in its private part).
+The identity of a runtime hashdecl is allocated by the library, not by the caller, and the seal is enforced in every
+build: the header record (`cmake/module-api-headers.txt`) is updated for these additive methods, which nothing built
+against an earlier 2.4 header can call or depend on.
+
 `QoreClass::setVariantCallableCheck()`, its callback type `q_external_variant_callable_t` and the code flag
 `QCF_CONDITIONAL_ACCESS` (feature macro `_QORE_HAS_QCF_CONDITIONAL_ACCESS`) are added under API 2.4 (#8285); the
 class layout is unchanged, and a module built with the previous headers does not use them.  Since #8463 the callback
 type has no exception specification (it was `noexcept` in the first #8285 headers, which did not compile before C++17
 and mangled the setter differently); the change was recorded without an API increment because no released module
 uses the interface, and a module built against those interim headers must be rebuilt.
+
+`QoreExternalProgramContextHelper` records an entry into a Program that code restricted from external information
+makes as a lent Program call (#8670) in the library, so that every binary module that enters another Program with it
+makes the record, also one built before #8670 (a record made by the module would fail open with such a module); its
+private data pointer names a class of the library's own (`QoreExternalProgramContextPriv`), with no
+change of the class's layout or of a mangled name, so the API stays 2.4.
 
 `DateTime::formatErrorInput()` adds an exported function under API 2.4 (#8427); no existing declaration or layout
 changes, and a module built with the previous headers does not use it.
@@ -125,6 +138,27 @@ their owner; its deleted `operator new` (it is stack-only) adds no symbol.
 function under API 2.4 (#8669): a DBI driver checks a reconnect that it makes on its own with it; no existing
 declaration or layout changes, and a driver built with the previous headers does not use it (it reconnects to the
 checked addresses without checking them again).
+
+`enumTlsVerifyMode` (qore/QoreEnumDecl.h), `QoreFtpClient::setSslVerifyMode()` and
+`QoreFtpClient::getSslVerifyMode()` add exported symbols, and `QORE_SSL_VERIFY_MODE_UNSET` (qore/common.h) a macro,
+under API 2.4 (#8721); the default of `HttpClientConnectionManagerBase::Options::ssl_verify_mode` changes from
+`SSL_VERIFY_NONE` to `QORE_SSL_VERIFY_MODE_UNSET` (the connections follow the process-wide TLS verification mode), with
+no layout change: a module built with the previous headers sets an explicit `SSL_VERIFY_NONE`, which turns
+verification off as before.
+
+`qore_pin_path()`, the `qore_pinned_path_*()` functions, the opaque type `QorePinnedPath`, the flag
+`QORE_PIN_RESOLVE_LEAF_LINK` and the inline holder `QorePinnedPathHolder` (feature macro `_QORE_HAS_PINNED_PATH`,
+qore/QoreSandboxManager.h) are added under API 2.4 (#8548): exported functions and a type that a module built with the
+previous headers does not use; the holder's inline code only calls the new functions, and no existing declaration or
+layout changes.
+
+`QoreURL::hasPort()` adds a nonvirtual exported member function under API 2.4 (#8710): whether a URL gives a port,
+also port 0, which `getPort()` returns as for no port; the layout of the class is unchanged, and a module built with the
+previous headers does not use it.
+
+`QoreFdStreambuf`, `QoreFdIStream`, and `QoreFdOStream` (`qore/QoreFdStreambuf.h`, feature macro
+`_QORE_HAS_FD_STREAMBUF`) add exported descriptor-backed C++ stream classes under API 2.4 (#8639) with out-of-line
+implementations in `libqore`; no existing declaration or layout changes.
 
 `QoreQuiescentWaitHelper` (with the feature macro `_QORE_HAS_QUIESCENT_WAIT_HELPER`, qore/qore_thread.h) adds an
 exported class under API 2.4 (#8758): a binary module makes its blocking waits quiescent points of the retirement of

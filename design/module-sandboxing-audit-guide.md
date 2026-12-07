@@ -636,9 +636,8 @@ the objects and callbacks of library code that it registers in `SandboxManager::
 call references created while it runs do not record the managers that governed the caller when it was entered
 (`QoreSandboxDetachHelper`, applied in `qore_capture_sandbox_provenance()` only for a creation that found a manager);
 restricted provenance is never left out, and `callDetached()` is refused under a manager with an isolation domain.
-The check runs when the value is registered: a later change through a reference that the caller kept (adding a filter
-of its own to the appender of a registered logger, for example) is not checked, so a registry copies, freezes or owns
-what it registers (qore#7882).  The owner of an object created there at tenant isolation (qore#6842) is the context
+The check runs when the value is registered; a later change through a reference that the caller kept is checked by
+the registered-object rule below (qore#7882).  The owner of an object created there at tenant isolation (qore#6842) is the context
 that the creation would have recorded without the call: `qore_object_private::setCreatorOwnership()` is the one place where the owner and the
 provenance differ, also for an object that takes the owner of the object in whose method it is created.
 
@@ -649,15 +648,26 @@ reference (`RunTimeObjectMethodReferenceNode`, `RunTimeResolvedMethodReferenceNo
 value of a pseudo-method reference (`RunTimePseudoMethodReferenceNode`) and the private data of builtin classes.  It cannot see into private data, so the private data of a builtin class is
 judged by the rule that the class declares, and refused without one (fails closed, also for a class added later):
 
-- a builtin class whose private data holds no Qore value, object or code (only data such as strings, numbers, C++
-  state) declares it with the qpp class flag `noQoreValues` (`qore_class_set_private_data_value_free()`); declare it
-  only after reading the private data: a class that wraps another object (a stream over a stream, a `File` or a
-  `Socket`) holds one
+- a builtin class whose private data holds no Qore objects, closures or call references (scalar values only: plain
+  strings, binary data and numbers, and C++ state) declares it with the qpp class flag `noQoreValues`
+  (`qore_class_set_private_data_value_free()`); declare it only after reading the private data type, not its API: a
+  class that holds such a value only in an option or a cache holds one, and a class that keeps a reference to
+  another object (a stream over a stream, a transform's callback, a `File` or a `Socket` with its event queue) holds
+  one
 - a builtin class whose private data holds Qore values may register a visitor with the qpp class property
   `values_visitor=<function>` (`qore_class_set_private_data_visitor()`): it gives the values under the class's own
   lock, and nullptr if they cannot be read safely now, and each value is checked
-- the private data of any other class makes its object refused to code that a sandbox governs;
+- the private data of any other class makes its object refused to code that a sandbox governs, with an exception
+  that names the class and says that its private data cannot be walked;
   `examples/test/runner/test_private_data_rules.py` lists those classes
+
+The gap (qore#7882): a class whose private data holds Qore values and has no visitor (among them `Socket`,
+`Datasource`, `DatasourcePool`, `HTTPClient`, `ThreadPool`, `Channel`, `Future`/`Promise`, the iterators, `Program`
+and the reflection classes) cannot be registered by code that a sandbox governs.  A registration of code that no
+sandbox governs accepts such an object as before: it marks the object, and does not reach what its private data
+holds, so a change of that data by governed code that kept a reference to it is not checked.  Adding visitors to these
+classes closes the gap for both: governed registrations can then accept them, and host registrations mark what they
+hold.
 
 The reflection classes Type, Class and PseudoClass are value-free: their private data holds a type or a class and its
 Program.  A Class object is judged by the class that it describes (the class descriptor); a Type object can name a
@@ -696,6 +706,460 @@ The caches that a module fills on the caller's thread keep `checkSharedRegistrat
 manager), with a comment at each, and so cache nothing for code that any sandbox governs (its value is returned to it
 uncached): the `SqlUtil` table cache, the schema files that `Hl7v2SchemaRegistry::loadFile()` caches and the schemes
 that a caller's loader gives `ConnectionSchemeCache::getSchemeImpl()`.
+
+A registry that publishes a model of objects to every Program (types, fields, schemas) calls
+`SandboxManager::freezePublishedObjects(value, class_paths)` (C++ `qore_freeze_published_objects()`) after it has
+validated the value, outside of its lock and before it stores it, instead of `checkProcessWideRegistrationOf()`: it
+registers the value with the same admission, without waiting for any lock (`SANDBOX-REGISTRATION-BUSY` is
+retryable), and sets the shared mark on every object of the selected classes that the value reaches; a child that it
+attaches later to a published object is published first (see `design/sandbox-published-objects.md`).
+
+`examples/test/runner/process-wide-registries.txt` classifies the definitions of the library, its binary modules and the
+standard modules that change or hand out a process-wide registry, with their kind (`entry`, `unchecked`, `getter`,
+`reader`, `helper`, `gate`) and the class of the registry: `data-only`, `never-handed-out`, `frozen-on-publish`,
+`copied-on-hand-out`, or `handed-out-live:<g>` for a registry of the group `<g>` (`a` to `f`, defined in the
+docstring of the test) that is not yet in one of the others, with `+code` when it stores code.  An `unchecked` line is
+an entry that calls no check, with a comment at the end of the line that gives the reason or the issue (`# <reason>`);
+a definition that calls a check or a listed helper itself is an `entry`, and the test fails for an `unchecked` line
+whose definition does (one that the scan finds only through a followed gate may stay `unchecked`); a `reader` is a
+public method of a registry's class that hands out nothing that the registry stores (plain data, a copy or a new
+object); a line may name its registry when a class or file has more than one.  The lines of one registry agree: its
+`entry`, `unchecked` and `getter` lines have one class, it has an `entry` or `unchecked` line, and a registry that is
+handed out (not `data-only` or `never-handed-out`) has a `getter`.  An `entry` that the scan does not find may stay
+listed only if it is the initializer of a static member (`Class::member`, which runs once, in the module's
+initialization).
+
+A getter that the list has by hand (one that makes no check, so that the scan cannot find it) carries the marker comment
+`# process-wide registry getter (qore#8245)` (`//` instead of `#` in C++ and `.qpp` files) on the line directly above
+the header of its definition or, for a documented definition, directly above its doc comment (`#!` or `//!` lines and
+`/** ... */` blocks): a comment between a doc comment and its definition would detach the doc comment from the
+definition (qpp reads a definition with its doc comment, and astparser ends a doc comment at another comment); the test
+fails for a marked definition that the list does not have as a getter, for a listed getter without the marker, and for a
+marker that is neither directly above a definition nor directly above its doc comment.  **A new getter of a registry
+gets both the marker and a `getter` line**: dropping either one fails the test.
+`test_process_wide_registry_inventory.py` scans `include`, `lib` and `modules/*/src` (`.cpp`, `.h`, `.hpp`, `.c`, `.mm`,
+`.qpp`) and `qlib` (`.qm`, `.qc`) for every definition that calls a registration check, another check that refuses
+sandboxed, restricted or untrusted callers or callers restricted from process control (the C++ caller checks such as
+`qore_caller_is_restricted()`, `qore_caller_is_restricted_or_untrusted()` and `qore_check_process_control()`;
+`SandboxManager::isSandboxed()`, `isRestricted()`, `isGoverned()` and `isUncontrolledApiAllowed()`; and the checks of
+the functional domains in their first argument (`SandboxManager::isCallerRestricted()`, `isLentToRestricted()`, `Util`'s
+`check_caller_domain_access()` and `check_creator_domain_access()`, `AbstractConnection::checkCallerClientDomains()`,
+C++ `qore_caller_restricts_domain()` and `qore_caller_lent_to_restricts_domain()`) when that argument names
+`DOM_PROCESS_CONTROL` (`QDOM_PROCESS`, `QDOM_ALL`) or no domain constant at all, such as a variable), a helper that the
+list declares, or a gate of a standard module that
+calls a registration check (whose callers are scanned like a helper's: such a gate hides none of its callers; a gate
+that calls only another check, and a C++ gate, are not followed and hide theirs), or that calls
+`qore_registered_object_hand_out()`; it fails for one that the list does not have and for such a call that it cannot
+attribute to a definition (the scanner must then learn the construct).  It also lists the public methods of the Qore
+class of a registry that is handed out which read a static that an entry changes and return a value that can hold an
+object or code, which must be listed as getters or readers.
+
+The scan has limits, which a reviewer of a change to a registry keeps in mind:
+- it finds a registry only through its checks: a setter that makes no check is listed by hand as `unchecked`, and the
+  getters of a registry that is not `data-only` are listed by hand (the test checks that they are still defined in
+  their files); a C++ getter, or a getter in another class than its registry, is found by no scan;
+- it recognizes only the checks that it names: not the checks of a functional domain other than process control
+  (they guard what code may do with its own resources; a domain check whose domain is not a constant counts, and its
+  definition is listed as a `gate`), the ownership and sharing checks of one object, the provenance checks of a value
+  (`SandboxManager::isFromSandboxedProgram()`, ...) or the functions that return information about the caller; a domain
+  check whose first argument names another domain does not count even if it also has a variable, as in
+  `DOM_NETWORK | dom`, which may name process control;
+- native code is trusted: a definition that only the C++ API reaches (the host or a binary module, such as
+  `QoreModuleManager::addStandardModulePaths()`) makes no check and is not listed;
+- it follows the callers of helpers and of the standard modules' gates that call a registration check, directly or
+  through listed helpers, not those of other gates; a gate that a registry's code calls instead of a check must
+  therefore be a helper;
+- the list has definitions only: a registry that any code reads through a public static member of an exported class
+  (no getter; the deprecated `AbstractConnection::post_processing` and
+  `AbstractDataProvider::ExtraExpressionImplementations` are such members) cannot be listed, and is found only by a
+  review;
+- it matches calls by name (a C++ helper only in C++ code, a Qore one only in Qore code) and does not read the parser
+  and scanner sources (`lib/parser.ypp`, `lib/scanner.lpp`, whose module path directives ask
+  `QoreModuleManager::mayChangeModulePath()`), the files of the main directory or headers without a suffix;
+- it reads code with a light parser, not a compiler: a call in a brace initializer of a C++ constructor's initializer
+  list, in a C++20 `requires` clause or in an Objective-C method of a `.mm` file is reported as unattributable or
+  given to the definition around it, and the reader scan sees only the static members whose type has no parentheses.
+
+#### Objects that a registration accepted
+
+A value-aware registration check (`qore_check_process_wide_registration_of()`, and so
+`SandboxManager::checkProcessWideRegistrationOf()` and the `DataProvider` catalog's `checkRegistrationOf()`) marks
+every object that its walk visited as **registered**, for code that a trusted (governed) sandbox governs once its
+check has passed, and for code that no sandbox governs with no check
+(`WG_REGISTERED`, a bit of `qore_object_private::write_gate` next to the shared mark `WG_SHARED` and the watched
+bit `WG_WATCHED` of a data breakpoint; set with release ordering before the registry publishes the value, never
+cleared; the member-write paths, also the scalar member store of compiled code, test `WG_MEMBER_WRITE` once, so a
+shared, registered or watched object goes to the checked paths).
+It is not the shared mark: library code takes the shared mark as the state of an object that trusted code froze for
+every Program (`AbstractDataField::freeze()` returns at once for a shared field), and a graph that the host registers
+can hold an object that governed code created.  The mark is collected by the
+same walker as the check (`QoreDetachedValueCheck` in its collecting mode), so the check and the mark cannot diverge;
+the contents of a `Queue` are channel data, not part of the graph: they are checked, never marked.  A node that the
+walk reaches first in a `Queue`'s contents is visited again, and its objects marked, when the walk reaches it outside
+them (an object member, a hash, a list, a closure or call reference), so the order of the edges does not decide
+what is marked; each node is walked at most twice, and every value that the walk reaches, a node reached again
+included, counts toward the value limit of the check (`MaxValues`).  A registration of code that no sandbox governs
+marks its graph with `QoreRegisteredGraphMarker`, which does not walk a `Queue`'s contents at all (it checks them with
+the non-collecting walk), so the order does not arise there.  A mark set by a
+check whose registration then fails for another reason stays set (fails closed).
+
+The rule (qore#7882), decided with the registration classification (`qore_registered_caller_decision()`), not the
+restricted one of shared objects (qore#7879):
+
+- code that no sandbox governs: unchanged; what it adds to a registered object (a member value, an appender, filter,
+  layout, parent or queue) is marked, with the graph that the walk reaches from it
+  (`qore_sandbox_collect_registered_graph()`), once the change has stored it
+- code that a sandbox without an isolation domain governs, trusted (governed) or restricted: a **data** change passes only plain data
+  (scalars, lists and hashes of them) and objects that are registered too, or constants of the whole process; an
+  **attach** change (adding or replacing an object, code or a callback that the object uses) passes only an object
+  that is registered too; a **removal** passes only if it drops no object, code or reference that the member held
+  (plain data: scalars, NOTHING, NULL, and lists and hashes of only these): a removal inside a member's value (a key,
+  an element, `pop`, `shift`, `extract`, `-=`, a slice) is a registered write of a copy of the member like a change,
+  which `qore_registered_changes_check()` checks against the old value before it is committed; a removal of whole
+  members has no copy to commit: it checks the values that it removes with the same function, with the object's
+  lock held, before it removes them.  A slice of the members of an object of a class without a member write gate or
+  accessors (`takeMembers()`) checks all the values first, and removes nothing if one is refused; a slice of an object
+  of a class with a member write gate or accessors (`takeExternalMembers()`) is removed member by member, each one
+  checked as it is taken (`takeMember()`), so the plain-data members removed before a refused one stay removed
+  after the refusal; an object or code is never dropped.  A removal of a member held by accessors, a removal through a
+  weak list or hash
+  reference (`refuseRegisteredWeakWrite()`) or a reference, and the deletion of the object stay refused.  A weak
+  reference is not a reference held to its target: dropping one prunes nothing that the drop rule sees, and its
+  target stays as it is.  Such code registers a new value instead, which the registration checks in full
+- code under an isolation domain: every change is refused; restricted code is refused every change of an object that
+  is also shared, by the shared-object rule (`SHARED-OBJECT-ERROR`); consuming the values of a registered queue
+  (`get()`, `pop()`) is its use and stays allowed
+- a refusal raises `SANDBOX-REGISTRATION-ERROR` and changes nothing (fails closed); its message names the isolation
+  domain only for code under one (decision -1); for trusted (governed) code it says that such code cannot remove or
+  drop an object or code that a registered object holds (`raiseRegisteredChangeError()`); a change that the object's own
+  class code makes in an update scope for it (`SandboxManager::updateSharedObject()`) is allowed, as for a shared
+  object
+
+The object that a registered callback is bound to (qore#7882): the marking walk of code that no sandbox governs (a
+host registration, `qore_registered_mark_before_store()`, and the propagation of a host store into a registered
+object, `LValueHelper::markRegisteredWrite()`) does not follow the edge from a call reference to the object that it is
+bound to (the object of a method reference, the object of a closure created in a method) when
+`QoreRegisteredGraphMarker::skipsBoundObject()` holds: the reference records no provenance, no origin restrictions,
+and its code is not a sandboxed Program's (the test of `QoreDetachedValueCheck::checkCallReference()`); the object
+passes the registration check's tests of the object itself (`qore_registered_object_is_detached()`), has no sandbox
+owner, and was not created in a detached call (`qore_object_private::created_detached`, set from the `undetached`
+context of its creation, and kept by a copy).  The other captured values and the callback of a bound callback are
+still followed, each reference judged on its own.  A governed walk or a checked walk always follows the edge: a
+registration of governed code accepts only references with no provenance, created in a detached call, and marks their
+objects.  The object of a host callback, and what it holds, are the host's (a server's application object bound to its
+signal handler); a host that hands it to governed code is responsible for it, as for references (qore#8185).  A call
+reference created in a detached call is marked in the provenance side table (`qore_call_reference_created_detached()`,
+a set next to the provenance contexts, erased with them), so the object that it is bound to is followed whatever its
+own marks (the object of the host that the host gave the tenant).  A copy takes the provenance and owner of its source
+(`setCopyProvenance()`); a copy that code that a sandbox governs makes, whose own creation recorded a context or an
+owner, is marked `created_detached` too, so that a copy of an object of the host is not the host's own.  Condition (b)
+decides on its own for an object that host or trusted code creates while it serves the tenant (it records the tenant's
+provenance, has no owner and was not created in a detached call); a test shows it with a debug hook
+(`dbg_registration_ignore_object_test()`).  It also refuses the skip for an object that records the restrictions of
+its creator for its builtin methods (`builtin_origin`), which no test isolates.  Condition (c) does not decide on its
+own: an owner is set only for a creation that recorded provenance or was detached (`setCreatorOwnership()`), and
+`SandboxManager::transferObjectToCaller()` transfers only an object created while the sandboxed caller was served,
+which records its provenance; the test stays, as it is cheap and fails safe.  A governed walk still follows bound
+objects, also the hand-out walk (`qore_registered_object_hand_out()`, governed for code that a sandbox governs):
+governed code that reads a registered value that holds a host callback marks that callback's object then (it fails
+safe; a server whose host callback is reachable from a registered value it hands out to tenants gets its object
+marked).  `QORE_REGISTERED_MARK_TRACE` (`1` or `stderr`, or a file name) logs each object that a marking walk marks,
+with its class, the registration or change and the member path, for the audit of the roots of a process; it is read
+once at startup, the walk tests one static pointer when it is off, and it records strings only.  A file is opened with
+`O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK` and mode 0600, then `fdopen()`; a symbolic link
+(also `/dev/stderr` and `/dev/fd/N`: only `1` and `stderr` log to the standard error output) and anything but a
+regular file (a FIFO, a device) are refused, and `O_NONBLOCK` is cleared for the appends to a regular file, so that a
+FIFO cannot block the initialization of the library.  An existing file keeps its owner and mode and must be protected
+by the host, as the log names the classes and members of the host: a warning is printed for a file that another user
+owns, one for read access and one for write access of its group or others.  No Qore API reads the log.  Child
+processes inherit the environment variable, and log to the same file.  The release of a call reference makes two
+relaxed loads to find whether it has an entry in the provenance registry (the counts of the provenance contexts and of
+the detached set).
+
+Where it is enforced:
+
+- **Qore classes** (qlib registry entries, `DataProvider` types and fields, the objects of an `AbstractTable` or a
+  REST client once they are marked): the generic member-write paths of `qore_object_private`.  An lvalue that writes a
+  member of a registered object for trusted (governed) code works on a copy of the member value
+  (`LValueHelper::RegisteredMemberWrite`), which `~LValueHelper()` commits with the object's lock still held only if
+  the new value passes; merges are checked with the merged hash; member removal, deletion (also with
+  Reflection's `DestructorMethod::call()`) are refused; the C++ member-write API (`QoreObject::setValue()`,
+  `setInternalMemberValue()`, `setMemberValue()`) applies the same rule.  A `checkChange()` of a class
+  (`AbstractDataProviderType`, `AbstractDataField`) stays for clarity, but the core rule is the enforcement: a
+  subclass cannot bypass it
+- **builtin classes**: each mutator calls `qore_check_registered_object_change(self, QRCK_DATA | QRCK_ATTACH, values,
+  count, what, xsink)` (`QORE_HAVE_REGISTERED_OBJECT_CHECK`) first, before it changes any C++ state; a mutator that
+  also writes a member writes it before it changes its C++ state, so that a refused write leaves nothing behind (no
+  C++ pointer to an object that no member keeps).  A getter of a registered object that hands out a child that the
+  walk did not reach marks it (`qore_registered_object_hand_out()`); prefer extending the class's private-data
+  visitor so that the walk reaches it.  A module-lifetime singleton object that code uses as data (the predefined
+  logger levels) is marked with `qore_mark_process_constant_object()`
+
+The builtin classes whose objects can be registered and their mutators:
+
+| Class | Data changes | Attach changes and removals |
+|---|---|---|
+| `Logger` | `setLevel()`, `incLevel()`, `decLevel()`, `setAdditivity()` | `setParent()`, `addAppender()`, `removeAppender()`, `removeAllAppenders()` |
+| `LoggerAppender` | `open()`, `close()` | `setQueue()`, `addFilter()`, `removeFilter()`, `removeAllFilters()` |
+| `LoggerAppenderWithLayout` | - | `setLayout()` |
+| `LoggerAppenderFile` | `setFileName()`, `openFile()`, `closeFile()`, `closeFileStatic()`, `reopen()`, `setLifecycleMarkers()`, `writeLifecycleMarker()` | - |
+| `LoggerAppenderQueue` | the event data of `push()` | the appender of `push()` |
+| `LoggerPattern`, `LoggerLayoutPattern` | `setPattern()` | - |
+| `Queue` | `push()`, `insert()`, `clear()`, `setError()`, `clearError()` | - |
+| `File`, `ReadOnlyFile` | `close()`, `setEncoding()`, `setEncodingErrors()`, `setPos()`, `setCharset()`, `setTerminalAttributes()` (`check_system_object_change()`), the argument of `setEventQueue()` | `open()`, `open2()` (`check_system_object_attach()`), `setEventQueue()`, `redirect()` |
+| `LazySharedValue`, `LazySharedMap` | - | - (no mutators; a value built later is marked when `get()` hands it out) |
+
+Use is not a change: the methods that write to or read from a registered object, or consume what it holds, check
+nothing, as for any object: `File::write*()`, `printf()`, `vprintf()`, `sync()` and the read methods,
+`StringOutputStream`/`BinaryOutputStream` `write()`/`close()`, `Digest` `update()`/`reset()`, `Queue` `get()`/`pop()`,
+logging through a `Logger`.  `File::chown()`, `lock()` and `lockBlocking()` are left to the filesystem sandbox,
+which decides them for every file (`check_system_object_only()`).
+
+The order of a change: the check first (`qore_check_registered_object_change()`), then the member write that holds
+the reference to what is attached, then the C++ state that uses it, so that a refused write leaves nothing behind;
+what host code attaches is marked by that member write, and the appender of a `LoggerAppenderQueue` event, which is
+not graph state, is never marked.  The setters of the logger classes make that member write with their own
+lock held, which no walk may run with (a destructor that a walk runs can log to the same logger): they mark what
+they store with `qore_registered_object_mark_store()` before they take the lock (the new value, and for the appender
+and filter lists the objects that the list holds already), test `qore_object_is_registered()` again with the lock
+held and start again if the object was registered meanwhile, so that the walk of the member write finds only objects
+that are marked and read already.  A residual window remains: a registration of the logger or appender by host
+code that lands after that test, while the setter holds its lock, fails (its visitor finds the lock held) and leaves
+the object pending; for host code, the member write then walks with the setter's lock held (its marking walk), while
+governed code is refused with the error of a pending object (the C++ member-write API reads no pending object); a
+destructor that such a walk runs, if it releases a last reference that another
+thread replaced meanwhile, runs with that lock held.  It needs host code that registers a logger while it changes the
+logger's appenders, filters or layout concurrently.  They decide the refusals that they can (`Appender already exists`, `Appender is
+opened`) before the mark, so that a refused change marks nothing; only a change that another thread makes between
+the mark and the lock (adding the same appender, opening the appender) leaves the value marked (over-marking, which
+fails closed).  A method that keeps an attached object only in its private data
+(`ReadOnlyFile::setEventQueue()`, for the event queue and its argument) marks it with
+`qore_registered_object_mark_store()` before it stores it, and again if the object was registered meanwhile.  The
+builtin classes whose methods store values given by their caller in private data with no member write: `File` and
+`ReadOnlyFile` (the event queue and argument, as above), `Queue` (its contents, which are channel data, not part of
+the graph) and `LazySharedValue`/`LazySharedMap` (the values built, which a getter marks when it hands them out); the
+`setEventQueue()` methods of `Socket`, `FtpClient`, `Datasource` and `DatasourcePool` store their arguments in private
+data with no visitor, which the governed registration check refuses (see the gap of the visitors above).
+
+Further rules of the generic path:
+
+- a change that drops an object or code that the member held (overwriting it with plain data or NOTHING, `-=`,
+  `extract`, `splice`, a container element) is an attach-class change: refused to governed code unless the new value
+  is itself a registered object; plain data to plain data is a data change.  The values of one change (all the
+  members of a merge, all the values of a builtin mutator) are checked as data in one check that visits each list
+  and hash once, is bounded as the value of a registration is (one bound for all the new values), and stops at the
+  caller's limits
+  and at a cancellation of the thread, which then raise their own error; a merge is checked once, with the object's
+  write lock under which it is made, reading each member's old value from the storage that the merge writes it to
+  (the internal data of a class for its private:internal member).  The drop rule compares each member's old value
+  with its own new value (a merge writes its members one at a time and keeps those that it wrote when a later one
+  fails, so moving an object from one member to another is refused as a drop); a member whose new value is its old
+  value is unchanged; the old values and the new values are each bounded as the value of a registration is (a list
+  that the old values of several changed members share is counted for each of them, which fails closed beyond the
+  bound); only strong references count as holding an object: a change that replaces a strong reference with a weak
+  one drops it.  A governed write whose path goes from a member of a registered object through a weak list or hash
+  reference (which would change the target container in place, before the check) is refused before anything is
+  written, as a write through a reference is
+- a registered object is accepted as a value only if it also passes the registration check's tests of the object
+  itself (no sandbox provenance, no code of a sandboxed Program): the graph of a host registration can hold an object
+  that governed code created
+- every registration marks its graph, also a registration of code that no sandbox governs (with no check); for
+  governed code the walked objects are marked first and the value is checked again, so that a change made between
+  the walk and the mark is seen (a registration refused then leaves its objects marked); a registration of code that
+  no sandbox governs marks its graph with the marking walk (`QoreRegisteredGraphMarker`, below), each object as it is
+  found, and is refused if the graph cannot be marked in full (fails closed: what an object holds cannot be read
+  now); an object whose builtin private data has no rule is marked, and what the private data holds is not reached
+- the shared and registered state is decided again once the object's lock is held, as the registration's second
+  walk takes it too.  What host code adds to a registered object (a member write, the C++ member-write API, a merge)
+  is marked in full **before it is stored**, by the marking walk (`QoreRegisteredGraphMarker`, through
+  `QoreRegisteredMarkWalk`), which a hand-out (`qore_registered_object_hand_out()`), a store into private data
+  (`qore_registered_object_mark_store()`) and a registration of host code use too.  The walk has an explicit work list
+  and no limit of depth or size: each object that it finds is marked (`WG_REGISTERED` with
+  `WG_REGISTERED_PENDING`) before what it holds is read (mark-first), so that a change that governed code makes to
+  it from then on is checked, and the pending bits of the objects that it read are cleared only once it has marked
+  the whole graph: an object counts as registered and done only when everything below it is done too, and another
+  walk that reaches a pending object reads it again rather than taking it as done.  A governed registration marks
+  the objects of its first walk pending and checks the value again; an object that the second walk finds that the
+  first did not (attached meanwhile) is marked pending too and the value checked again, until a walk finds only
+  objects that were marked before it read them (refused after 8 more walks); only then are the objects done, and a
+  refused registration leaves them pending.  The change is made only if the
+  walk finishes; otherwise it is refused with `SANDBOX-REGISTRATION-ERROR` ("was not made"), which names the class
+  and the reason:
+  - the thread holds the lock of an object of the value itself, or of a variable that a closure of it captured
+  - the private data of an object cannot be read now: its visitor does not wait for a lock that another thread holds
+    and calls `qore_private_data_values_busy()` ("busy": the store was not made and can be made again).  No visitor of
+    this repository does so now; a new visitor that try-locks must be listed here.  A host should not store an object
+    that a tenant can keep locked into a registered graph.  Refused for good, not busy: the private data of an
+    `AbstractPollableIoObjectBase` that is not a `File`, and a `Logger` with an appender or parent that was deleted.
+    The visitors that wait for their lock: `Queue`, `LazySharedValue`, `LazySharedMap` and the event argument of `File`
+    (all held only briefly, with no Qore code run), and those of logger_bin (qore#8061): `Logger`, `LoggerAppender` and
+    its subclasses, `LoggerEvent` and `LoggerPattern`/`LoggerLayoutPattern` each read their fields with a small lock of
+    their own (`values_m`; the pattern's `m`), not with the lock that their setters hold while Qore code runs: a setter
+    writes the internal member that holds a new value first (which marks the value if the object is registered), then
+    changes the field with that lock held, calling no Qore code and releasing nothing with it held (displaced values
+    are released after it; the fields are `QoreLoggerVisitedField`s, which have no assignment and change only through
+    `exchange()` and `update()`, which take the lock, so that a write without it does not compile; the fields that no
+    setter changes are `const`); a pattern has no internal member, as it holds plain data only (strings, numbers and
+    hashes of them), which needs no mark; in debug builds `Qore::Logger::dbg_logger_values_busy()` makes one refuse as
+    busy, for the tests of the walks.
+    `File` does not refuse: its visitor reads the event argument with a small lock of its
+    own (`qore_qf_private::event_m`), taken only briefly and never across I/O, not with the lock that a read holds
+    while it blocks; it also gives the values that its event queue holds, which only the file reaches (qore#7848),
+    with the queue's lock, which a queue holds only briefly (it releases values with it released)
+  - an allocation failure
+  - a cancellation or an interrupt of the thread
+  - the two refusals of the lvalue write below: "changed meanwhile" and "busy".
+  The objects that a failed walk marked stay marked, with the pending bit (over-marking), and the next walk that
+  reaches them reads them; an object that holds nothing that the walk reads (no members, and private data whose
+  contents the walk does not read, such as a `Queue`'s) is marked done at once, with its read lock held
+  (`qore_object_private::markRegisteredIfNothingToRead()`), so that it never stays pending.  Code that a sandbox
+  governs cannot use such an object as a registered object (attach it
+  to a registered object, store it in one: the registered-value check refuses an object whose contents are still to
+  be read as one that is not registered).  A governed change of such an object first reads it on demand, with a walk
+  that the governed caller's sandbox limits stop (`qore_object_private::completePendingForGoverned()`) and that
+  applies the tests of a governed registration to every object that it marks or reads (no sandbox provenance, no code
+  of a sandboxed Program, no reference, private data that can be walked, and the contents of a queue in full;
+  `QRMR_NOT_DETACHED` or `QRMR_NO_RULE` otherwise), bounded as a registration is (one bound of values for the whole
+  read, queue contents included) and stopped by the caller's limits (like every walk that keeps the addresses of
+  what it visited, it keeps a reference to each value that it read until it ends, so that no address is reused for a
+  value that another thread stores meanwhile), so that governed code never registers an object or code that governed code created,
+  whichever walk left the object pending (a failed host store, or a governed registration that was refused): such an
+  object stays pending until a store of host code that reaches it marks it.  That is the host's remedy: any store of
+  host code whose walk reaches the object completes it, such as assigning the same value to the member that holds it
+  again (`r.v = r.v`), or registering it again.  An object whose graph holds an object that is refused for good (the
+  private data of an `AbstractPollableIoObjectBase` that is not a `File`, a `Logger` with a deleted appender or
+  parent) cannot be completed by any walk, so the governed changes of it stay refused.  The change is refused if that walk
+  cannot finish: the builtin mutators (`qore_check_registered_object_change()`, called
+  first with no lock held; also for the object values of the change), a member write of an lvalue (read with the
+  object's lock released, once the lvalue ends, as for the waits of the walk of host code), and the merges whose
+  lvalue holds no lock.  The C++ member-write API does not read it (a builtin class can call it with a lock of its
+  own held, under which no walk may run): it refuses the change, naming the remedy (a builtin method of the object,
+  or a store of host code that reaches it, reads it); it is reached so only if a walk marked the object after the
+  method's own check.  This applies to over-marked objects of the tenant too.  A host walk that reaches over-marked
+  objects reads them again in
+  full, so a tenant that makes walks fail can make later walks that reach the same graph re-read it; that cost is
+  bounded by the graph that the tenant allocated, and paid per walk.  Everything that can refuse the change
+  is decided before the walk (the shared and registered rules, the type of the member, the routing to a setter);
+  what can still over-mark is a change that fails after the walk (an exception of the store itself, as tested with
+  the debug hook `dbg_registration_store_fails()`, or a deletion of the object meanwhile) and a merge of host code
+  that the merge refuses after the walk, which marks the values merged first, before the object's lock is taken:
+  a member's type that rejects a merged value, an access check of a member, or a cancellation of the thread while
+  the merge runs (each refuses the merge with the members merged before it changed, as for any merge; the objects of
+  the values that it did not store stay marked).  The walk runs under a
+  barrier of the sandbox limits for code that no sandbox governs: it is library work, not the caller's, so the
+  sandbox call budget and memory limit of the governed code that called the host code do not stop it
+  (`qore_check_cancel_no_limits()`); a cancellation or an interrupt of the thread still stops it, and its memory is
+  bounded by what it marks: about 100 bytes for each object and 70 for each list or hash, plus 16 bytes for each
+  value read while the thread holds a lock.  For code that a sandbox governs (a hand-out to it, a store into private
+  data that it makes), the walk stops at the limits of its sandbox, so that governed code never gets an unbounded
+  walk at the expense of the host.  Where the walk runs:
+  - the C++ member-write API (`setValue()` and its relatives) and the merges: before the object's lock is taken,
+    with the ordinary blocking locks; a change of an object that a registration accepted after the test before the
+    lock releases the lock, walks, and decides again.  A merge whose lvalue holds a lock walks without waiting for a
+    lock that another thread holds, and fails ("busy") for one; no AST, IR or JIT path that holds the lvalue's lock
+    for a merge into a registered object was found (the IR releases it), so this is a fail-closed guard
+  - a member write of an lvalue: the lvalue works on a copy of the member (`LValueHelper::RegisteredMemberWrite`),
+    and the walk runs before the copy is committed, with the object's lock held: it takes no lock of an object or of
+    a variable that a closure captured that another thread holds; for one that it would wait for, the object's lock
+    is released while the thread waits for it, and taken again.  A plain assignment of the member (`o.m = v`), whose
+    new value does not depend on the member's value, is then made whatever the member holds by then (a member that
+    another thread removed meanwhile is created again).  Any other write is computed from the member's value (`+=`,
+    `-=`, `push`, `splice`, `extract`, a write of an element or a key of the member's value, ...): if the member does
+    not hold the value that the copy was made from any more, the write is refused ("changed meanwhile"), as it is not
+    computed again (the operands are evaluated, but the path and the operation are not kept to be made again).  If the
+    lvalue holds another lock than the object's, the walk cannot release it, and the write is refused ("busy"); no
+    path that does so was found (the lvalue paths hand the lock of the object that they leave over, see
+    `qore_object_lock_handoff_helper`).  Both refusals are races between writers of the same member, which the caller
+    must serialize anyway; they leave the member as it was (the objects that the walk marked stay marked).  The
+    values that this walk read are released once the lvalue's locks are, as their release can run a destructor.  The
+    locks that it does wait for with the object's lock held: those of the private-data visitors that block, which are
+    held only briefly with no Qore code run and no lock of an object waited for while they are held (the lock of a
+    `LazySharedValue` or `LazySharedMap`, whose builder runs with it released, and which releases a value that it does
+    not publish with it released; the lock of the storage of `MemberWriteProbe`)
+  - a registration of host code and a hand-out: with no lock of an object held.
+  A binary module that calls the C++ member-write API of a registered object must not hold a lock that a thread
+  holding an object's lock, a private-data visitor or a destructor can wait for, nor the lock of an object of the
+  value.  A reference, or a weak reference to a list or a hash, that host code stores in a registered graph (a
+  registration, an attach, a member of an object of the value), also one that a closure captured, is not followed by
+  any walk: the storage that it designates is not part of the graph, and whoever else holds that storage can change
+  it.  Governed code cannot store one (the registration check and the change check refuse "a reference"); host code
+  must not give a registered graph a reference to storage that governed code can reach.  This includes a hash or a
+  list that governed code supplied and host code keeps in a context of its own (a member of a host object, a global
+  variable): if the governed code still holds a reference to it, or to an lvalue that holds it, storing a reference to
+  that context in a registered graph exposes what the reference designates to changes that no registration check
+  sees.  The same holds for weak list or hash references: a weak reference that host code stores anywhere in
+  registered data, or that it hands out (stores outside the registered object, where governed code can reach it),
+  gives governed code that reads it a path to write the target container in place, which no change check of the
+  registered object sees, as a copy of the list or hash that holds it, and an iteration over that list or hash, keep
+  the weak reference (only a write whose path goes from the registered object's own member through the weak
+  reference is refused); as with a reference, storing or handing one out is the host's responsibility (qore#8185
+  tracks closing these paths).  The refusal fails closed asymmetrically: a governed write through a member's weak
+  reference into a registered object that the target holds (`o.w[0].data = ...`) is refused when the weak reference
+  is locked, while the same write through the strong path (`o.v[0].data = ...`) follows that object's own rule.  A
+  merge marks only what it stores: the values merged, before the lock is taken (the values for members held
+  in external storage are marked by their setters); a merge in an update scope marks nothing, as the other changes
+  made there.  The contents of a `Queue` are not read by these walks
+- a member write gate or member accessor of a builtin class keeps its value outside the object's members: the core
+  checks the value that it gets for trusted (governed) code, as a member write, and marks nothing for code that no
+  sandbox governs; a gate or an accessor that stores the value in its private data calls
+  `qore_registered_object_mark_store()` once it has decided to store it, before it takes the lock of its storage, and
+  stores it only if that returns 0; as a registration can accept the object between the call and the store (and its
+  visitor read the storage before the value is in it), the class reads `qore_object_is_registered()` before the call
+  and again with the lock of its storage held, and if the object was registered meanwhile, releases the lock and
+  calls it again (see the contract in `qore/QoreSharedObject.h`: for trusted (governed) code, the call checks the
+  value with the rule for the data of a registered object instead of marking it, so a value stored in an object
+  registered meanwhile is checked as any governed change of a registered object; with no lock shared with a foreign
+  runtime, a second mark that
+  fails makes the class remove the value again, or every getter hand values out through
+  `qore_registered_object_hand_out()`); one that hands a stored value out marks it with
+  `qore_registered_object_hand_out()`, with no lock of its storage held, and does not hand it out if that returns
+  non-zero.  The contract covers only what the module stores or hands out itself: a change that a foreign runtime
+  makes on its own (Java code that sets a field) is out of its scope; a class with no visitor needs no check under a
+  lock if every getter that hands a stored value out marks it first, and with no lock shared with the foreign side,
+  the class tests `qore_object_is_registered()` again after its store and calls `mark_store()` again on the stored
+  value if the object was registered meanwhile; a static store (a static accessor gets a class and no object) has no
+  registered owner and marks nothing, so its value is outside the registered graphs, as the public static members of
+  classes are (qore#7938), until a registered object hands it out.  `ReadOnlyFile::setEventQueue()` follows the same
+  contract for the event queue and its argument.  So a
+  value that the gate rejects or does not store is not marked, and no walk runs with the storage locked.  No gate or
+  accessor of this repository's builtin classes stores values (the gates and accessors are those of binary modules
+  such as `jni`; the test module `cppapiuser`'s `MemberWriteProbe` shows the pattern).  A merge of governed code into
+  a member held in external storage or stored by a gate is refused, as the core does not know the value that it
+  replaces
+- the known gap of module `jni` (qore#8022): its field setters store a Qore object or closure in a Java field as a
+  Java wrapper, which no walk reaches; until the module follows the contract of
+  `qore_registered_object_mark_store()` at its store (and calls `qore_registered_object_hand_out()` when a getter
+  hands a stored value out), a Qore object or closure stored into a Java field of a registered graph is not marked
+- the barrier of the walk for host code (`qore_check_cancel_no_limits()`) applies only when code that no sandbox
+  governs runs under the sandbox budget of governed code; host code that governed code calls is judged as governed
+  code (also inside `SandboxManager::callWithSystemPolicy()`), so that case is not reached by any test.  The test
+  `qore/security/sandbox-registered-before-store.qtest` (`hostFromTenantTest`) checks that classification, so that a
+  change that makes the barrier reachable fails a test and gets one of its own
+- an update scope exempts a change only if no code that any sandbox governs, also trusted (governed) code, was
+  entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, true)`); a registered object can open
+  one as a shared object can.  Library code that fills a cache of its own object, or freezes it, for its caller (who
+  can be restricted) does so in an update scope when the object is shared or registered, as every host registration
+  marks its graph: `AbstractDataProviderType::freeze()`, `AbstractDataField::freeze()`, the caches of
+  `DataProviderSandboxCheck`, `HashDataType`, `OpenApi3`, `Swagger` and `RestSchemaValidator`; a cache write outside a
+  scope is refused to restricted code once a registration has marked the object
+- a path that follows a reference that a member of a registered object holds is refused to governed code, and leaves
+  the registered write for host code
+
+The global `AsyncIoController` setters (`setLogger()`, `setTimerCallback()`) are registrations themselves, which mark
+what they register.  A builtin class whose private data holds objects or code and has no visitor (`ThreadPool`,
+`StreamWriter`, the connection state of `HTTPClient` and so of a `RestClient`) is refused by the registration check
+(fails closed), so it is never in a registered graph; a class that gets a visitor must add its mutators to this table.
+
+What the mark cannot reach, and why:
+
+- the variables that a registered closure captured (qore#7937): a closure has no object to mark, and a sibling closure
+  that the registering code kept can rebind a captured variable after the registration; the captured objects are
+  marked, the variables are not
+- the public static members of qlib classes that act as process-wide registries (qore#7938), such as
+  `AbstractConnection::post_processing`: a static member is no object, and what is stored there is not registered, so
+  it is checked by no registration
+- a registry with a weaker caller check than the value-aware one (qore#7939) registers values without the walk, so they
+  are not marked
 
 #### Secrets of lent objects
 

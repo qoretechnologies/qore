@@ -218,6 +218,7 @@ l50Xb2GWQesIt9k5jF5IOw==
     private HttpClientIo::HttpClientConnectionManager newManager(*timeout req_timeout) {
         return new HttpClientIo::HttpClientConnectionManager(
             <HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_verify_mode": SSL_VERIFY_NONE,
                 "protocol": "h3",
                 "logger": mLogger,
                 "request_timeout": req_timeout ?? 30s,

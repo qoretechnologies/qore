@@ -57,16 +57,33 @@ void QoreLoggerAppenderWithLayout::setLayout(ExceptionSink* xsink, const QoreObj
     // the layout that the member held, released after the lock, so that the write releases nothing that runs code
     // (the destructor of the layout): the write then fails only if it is refused (qore#7950)
     ReferenceHolder<QoreObject> displaced(xsink);
-    QoreAutoRWWriteLocker awl(lock);
+    // the layout is marked before the lock is taken (qore#7882)
+    QoreLoggerStoreMark sm(self);
+    while (true) {
+        if (sm.mark(QoreValue(const_cast<QoreObject*>(layout)), xsink)) {
+            return;
+        }
+        QoreAutoRWWriteLocker awl(lock);
+        if (sm.registeredMeanwhile()) {
+            continue;
+        }
+        setLayoutLocked(xsink, layout, new_llp, displaced);
+        return;
+    }
+}
+
+void QoreLoggerAppenderWithLayout::setLayoutLocked(ExceptionSink* xsink, const QoreObject* layout,
+        ReferenceHolder<QoreLoggerLayoutPattern>& new_llp, ReferenceHolder<QoreObject>& displaced) {
     assert(!owns_refs);
     displaced = this->layout ? this->layout->objectRefSelf() : nullptr;
-    // the reference to the layout is held by the layout internal member, where the garbage collector can follow it;
-    // the member is written first: a write that is refused (a shared appender changed by restricted code) leaves the
-    // appender as it was (qore#7950)
+    // the reference to the layout is held by the layout internal member, where the garbage collector can follow it:
+    // the member is written first, so that a write that is refused (the object is shared or registered, or was
+    // deleted) leaves the layout as it was, with no layout that no reference keeps (qore#7882, qore#7950)
     if (self->setMemberValue("layout", QC_LOGGERAPPENDERWITHLAYOUT, layout->objectRefSelf(), xsink)) {
         return;
     }
-    this->layout = const_cast<QoreObject*>(layout);
+    // the field that the visitor of the registration walks reads (qore#8061)
+    this->layout.exchange(values_m, const_cast<QoreObject*>(layout));
     if (llp) {
         llp->deref(xsink);
     }
@@ -85,17 +102,23 @@ QoreObject* QoreLoggerAppenderWithLayout::getLayout() {
 QoreValue QoreLoggerAppenderWithLayout::serializeImpl(ExceptionSink* xsink, const QoreObject* event,
         QoreLoggerEvent* e) {
     ReferenceHolder<QoreObject> layout(xsink);
+    // the private data of a pattern layout, read with the layout: setLayout() can change both meanwhile
+    ReferenceHolder<QoreLoggerLayoutPattern> lp(xsink);
     {
         QoreAutoRWReadLocker awl(lock);
         assert(this->layout);
         layout = this->layout->objectRefSelf();
+        if (e && llp) {
+            llp->ref();
+            lp = llp;
+        }
     }
     // the layout formats the event for the appender: an appender of the host keeps its fields whatever code logs
     // through it, and an appender whose layout code restricted from external information set gets none of them
     // (qore#7586)
     QoreLoggerAppenderFormatHelper appender_format_helper(host_info);
-    if (e && llp) {
-        return llp->format(xsink, event, event, e);
+    if (lp) {
+        return lp->format(xsink, event, event, e);
     }
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
     args->push(event->objectRefSelf(), xsink);

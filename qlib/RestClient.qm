@@ -156,9 +156,12 @@ printf("%Y\n", ans.body);
 
     The clients of the cloud and AI service modules (ex: OpenAI, Anthropic, AWS, Google Cloud, Azure, the vector
     databases, and the embedding, reranking and OCR gateways) verify the TLS certificate chain and the host name of
-    their server by default, while the generic @ref RestClient::RestClient "RestClient",
-    @ref restclientiointro "RestClientIo" and @ref RestClient::RestConnection "RestConnection" keep their own
-    defaults.  The policy is applied by @ref RestClient::rest_service_tls_options() "rest_service_tls_options()":
+    their server by default, as do the generic @ref RestClient::RestClient "RestClient",
+    @ref restclientiointro "RestClientIo" and @ref RestClient::RestConnection "RestConnection": a client that does
+    not set verification itself follows the process-wide TLS verification mode (see set_global_tls_verify_mode()),
+    which is @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" by default; with
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant", such a client does not verify its server, as before
+    %Qore 3.0.  The policy is applied by @ref RestClient::rest_service_tls_options() "rest_service_tls_options()":
     - the server's certificate is verified with the trust options of the client: \c ssl_trust_store (an in-memory
       @ref Qore::SSLTrustStore "SSLTrustStore"), else \c ssl_ca_file and \c ssl_ca_path (CA certificates in PEM
       format), else the system's default CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR
@@ -169,9 +172,9 @@ printf("%Y\n", ans.body);
     - an explicit opt-out in the client's own options turns verification off: \c ssl_verify_cert
       @ref False "False", \c accept_all_certs @ref True "True", or \c ssl_verify_mode \c SSL_VERIFY_NONE; it is
       never taken from another source, such as the options of the client that a token exchange is made for
-    - the connection schemes of these modules have the \c ssl_verify_cert option with the default
-      @ref True "True" (@ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); a connection
-      that sets it to @ref False "False" opts out
+    - the connection schemes of these modules have the \c ssl_verify_cert option without a default value
+      (@ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"): a connection that does not set
+      it follows the process-wide mode, and a connection that sets it to @ref False "False" opts out
     - the connection schemes have no trust options: a connection verifies its server with the system's default CA
       certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment variables; a server with a
       certificate of a private CA is reached with a client created with the trust options
@@ -216,10 +219,17 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
     @section restclientv2_7 RestClient v2.7
     - added @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and its option constants,
-      the TLS verification policy of the cloud and AI service clients, which verify their TLS peers by default (see
+      the TLS verification policy of the cloud and AI service clients, which verify their TLS peers by default and
+      follow the process-wide TLS verification mode when they do not set verification themselves (see
       @ref restclient_service_tls)
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
+    - added @ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()": its owner can give a client
+      a callback that masks secret URL path segments in everything that the client logs and in every exception of its
+      requests and poll operations, with the methods that apply it (\c maskDiagnosticText(), \c maskDiagnosticPath(),
+      \c maskDiagnosticUrl(), \c maskDiagnosticRequestUri(), \c maskDiagnosticException(), \c maskDiagnosticValue())
+      and the @ref RestClient::RestDiagnostics "RestDiagnostics" functions that implement it
+      (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
     - @ref RestClient::RestClient::getLogger() "RestClient::getLogger()" returns @ref nothing "NOTHING" to code that is
       sandboxed or acts for sandboxed code whose sandbox did not create the client, under tenant isolation; the
       client's own logging is unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
@@ -583,15 +593,12 @@ public namespace RestClient {
 public class RestDiagnostics {
     public {
         #! Header names that are always sensitive, in lower case
-        const SensitiveHeaders = {"authorization": True, "proxy-authorization": True, "cookie": True,
-            "set-cookie": True, "x-api-key": True, "api-key": True, "apikey": True, "x-auth-token": True,
-            "x-amz-security-token": True, "unstructured-api-key": True, "ocp-apim-subscription-key": True,
-            "x-key": True};
+        const SensitiveHeaders = ConnectionProvider::AbstractConnection::SensitiveHeaders;
 
         #! Header names matching this pattern, without regard to case, are sensitive
         /** @since RestClient 2.7
         */
-        const SensitiveHeaderPattern = "token|secret|api-?key|password|auth";
+        const SensitiveHeaderPattern = ConnectionProvider::AbstractConnection::SensitiveHeaderPattern;
 
         #! Keys whose values are message bodies, whose keys are not header names
         /** In a body, only the keys named in @ref SensitiveHeaders or declared by the client are redacted: a body key
@@ -622,6 +629,7 @@ public class RestDiagnostics {
     */
     static bool isSensitiveHeader(string name, *hash<string, bool> extra) {
         string lname = name.lwr();
+        # Keep this parse-time regex literal in sync with SensitiveHeaderPattern for performance
         return SensitiveHeaders{lname} || extra{lname} || (lname =~ /token|secret|api-?key|password|auth/);
     }
 
@@ -718,6 +726,154 @@ public class RestDiagnostics {
             }
         }
         return value;
+    }
+
+    #! Masks secret URL path segments in a path with a URL path mask callback
+    /** @param mask the URL path mask callback (see @ref RestClient::setUrlPathMask())
+        @param path the URL path
+
+        @return the masked path, or \c "/<masked>" if the callback raises an exception
+
+        @since %RestClient 2.7
+    */
+    static string maskUrlPath(code<string(string)> mask, string path) {
+        if (!path.val()) {
+            return path;
+        }
+        try {
+            return mask(path);
+        } catch () {
+            return "/<masked>";
+        }
+    }
+
+    #! Masks the password and secret URL path segments in a URL with a URL path mask callback
+    /** @param mask the URL path mask callback (see @ref RestClient::setUrlPathMask()), if any; without one, only the
+        password is masked
+        @param url_str the URL
+
+        @return the masked URL
+
+        @since %RestClient 2.7
+    */
+    static string maskUrl(*code<string(string)> mask, string url_str) {
+        string masked = get_masked_url(url_str);
+        if (!mask || !masked.val()) {
+            return masked;
+        }
+        int scheme_end = masked.find("://");
+        int auth_start = scheme_end >= 0 ? scheme_end + 3 : 0;
+        int path_start = -1;
+        foreach int p in ((masked.find("/", auth_start), masked.find("?", auth_start), masked.find("#", auth_start))) {
+            if (p >= 0 && (path_start < 0 || p < path_start)) {
+                path_start = p;
+            }
+        }
+        if (path_start < 0) {
+            return masked;
+        }
+        return masked.substr(0, path_start) + RestDiagnostics::maskUrlPath(mask, masked.substr(path_start));
+    }
+
+    #! Masks secret URL path segments in a diagnostic or exception text with a URL path mask callback
+    /** Applies @a mask to @a text, then masks the HTTP(S) URLs and the slash-prefixed paths in the result (for a
+        callback that expects a path, and for a path that follows other text, such as \c "host:port/path").
+
+        @param mask the URL path mask callback (see @ref RestClient::setUrlPathMask())
+        @param text the text
+
+        @return the masked text, or \c "<masked>" if the callback raises an exception
+
+        @since %RestClient 2.7
+    */
+    static string maskUrlPathText(code<string(string)> mask, string text) {
+        if (!text.val()) {
+            return text;
+        }
+        try {
+            # the URLs and paths in the text are masked even if the callback changed it (a path-anchored callback
+            # masks only a path at the start of the text); the callback is idempotent
+            string out = mask(text);
+            foreach *string u in (regex_extract(out, "(https?://[^\\s\"'<>),;\\]]+)", RE_Global)) {
+                if (u.val()) {
+                    string mu = RestDiagnostics::maskUrl(mask, u);
+                    if (mu != u) {
+                        out = replace(out, u, mu);
+                    }
+                }
+            }
+            foreach *string p in (regex_extract(out, "(/[^\\s\"'<>),;\\]]+)", RE_Global)) {
+                if (p.val()) {
+                    string mp = RestDiagnostics::maskUrlPath(mask, p);
+                    if (mp != p) {
+                        out = replace(out, p, mp);
+                    }
+                }
+            }
+            return out;
+        } catch () {
+            return "<masked>";
+        }
+    }
+
+    #! Masks secret URL path segments in an HTTP request line (such as \c "GET /path HTTP/1.1")
+    /** @param mask the URL path mask callback (see @ref RestClient::setUrlPathMask())
+        @param req_uri the request line, as in \c info."request-uri"
+
+        @return the request line with its request target masked
+
+        @since %RestClient 2.7
+    */
+    static string maskRequestUri(code<string(string)> mask, string req_uri) {
+        if (!req_uri.val()) {
+            return req_uri;
+        }
+        *list<string> m = (req_uri =~ x/^([A-Z]+ )(\S+)( .*)$/);
+        if (m) {
+            string target = m[1] =~ /:\/\// ? RestDiagnostics::maskUrl(mask, m[1])
+                : RestDiagnostics::maskUrlPath(mask, m[1]);
+            return m[0] + target + m[2];
+        }
+        return RestDiagnostics::maskUrlPath(mask, req_uri);
+    }
+
+    #! Returns a text mask for a @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" from a URL path mask callback
+    /** @param mask the URL path mask callback (see @ref RestClient::setUrlPathMask())
+
+        @return a callback that masks a text as @ref maskUrlPathText() does
+
+        @since %RestClient 2.7
+    */
+    static code<string(string)> getUrlPathTextMask(code<string(string)> mask) {
+        return string sub (string text) {
+            return RestDiagnostics::maskUrlPathText(mask, text);
+        };
+    }
+
+    #! Masks secret URL path segments in the description and argument of an exception
+    /** @param mask the URL path mask callback (see @ref RestClient::setUrlPathMask())
+        @param ex the exception
+
+        @return the exception with the strings in its description, argument (at any depth) and chained exceptions
+        masked as @ref maskUrlPathText() does
+
+        @since %RestClient 2.7
+    */
+    static hash<ExceptionInfo> maskUrlPathException(code<string(string)> mask, hash<ExceptionInfo> ex) {
+        return MaskingLoggerWrapper::maskException(ex, (RestDiagnostics::getUrlPathTextMask(mask),));
+    }
+
+    #! Masks secret URL path segments in every string of a value
+    /** @param mask the URL path mask callback (see @ref RestClient::setUrlPathMask())
+        @param value the value; the strings in it, at any depth of lists and hashes, are masked as
+        @ref maskUrlPathText() does
+
+        @return the masked value, with the types of its lists and hashes
+
+        @since %RestClient 2.7
+    */
+    static auto maskUrlPathValue(code<string(string)> mask, auto value) {
+        return MaskingLoggerWrapper::maskValue(value, (RestDiagnostics::getUrlPathTextMask(mask),));
     }
 }
 
@@ -834,10 +990,11 @@ public const ServiceTlsVerifyOptions = ("ssl_verify_cert", "ssl_verify_mode", "a
 public const ServiceTlsOptions = ServiceTlsTrustOptions + ServiceTlsVerifyOptions;
 
 #! The connection options of a cloud or AI service connection scheme for the verification of its TLS peer
-/** The \c ssl_verify_cert option of @ref RestClient::RestConnection "RestConnection" with the default value
-    @ref True "True"; a cloud or AI service connection scheme adds it to its options, so that a connection that does
-    not give the option verifies the server's certificate and host name, while an explicit
-    <tt>ssl_verify_cert=false</tt> in the connection's URL or options remains the documented opt-out
+/** The \c ssl_verify_cert option of @ref RestClient::RestConnection "RestConnection" without a default value; a
+    cloud or AI service connection scheme adds it to its options, so that a connection that does not give the option
+    follows the process-wide TLS verification mode (see set_global_tls_verify_mode()), which verifies the server's
+    certificate and host name by default, while an explicit <tt>ssl_verify_cert=false</tt> in the connection's URL or
+    options remains the documented opt-out
 
     @par Example:
     @code{.py}
@@ -849,9 +1006,7 @@ public const ServiceTlsOptions = ServiceTlsTrustOptions + ServiceTlsVerifyOption
     @since RestClient 2.7
 */
 public const ServiceTlsConnectionOptions = {
-    "ssl_verify_cert": connection_option_override(RestConnection::ConnectionScheme.options.ssl_verify_cert, {
-        "default_value": True,
-    }),
+    "ssl_verify_cert": RestConnection::ConnectionScheme.options.ssl_verify_cert,
 };
 
 #! Returns whether a trust option has a value: an empty string (ex: an empty form field) is no value
@@ -864,9 +1019,11 @@ bool sub rest_service_tls_trust_value(auto v) {
 }
 
 #! Returns the options of a cloud or AI service client with the verification of its TLS peer
-/** Cloud and AI service clients verify the certificate chain and the host name of the TLS server they connect to by
-    default; this function applies that policy to the options of such a client, for both
-    @ref RestClient::RestClient "RestClient" and @ref restclientiointro "RestClientIo":
+/** Cloud and AI service clients verify the certificate chain and the host name of the TLS server they connect to
+    unless they opt out, or the process-wide TLS verification mode is
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" (see set_global_tls_verify_mode()); this function applies that
+    policy to the options of such a client, for both @ref RestClient::RestClient "RestClient" and
+    @ref restclientiointro "RestClientIo":
     - a trust option (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions": \c ssl_trust_store,
       \c ssl_ca_file and \c ssl_ca_path) counts only with a value: one without a value or with an empty string
       (ex: an empty form field) is removed from \a opts and is not taken from \a trust_src, while any other value,
@@ -875,12 +1032,16 @@ bool sub rest_service_tls_trust_value(auto v) {
       that a service client creates for another request (a token endpoint, for example) trusts the same private CA;
       if \a opts gives any of them, none is taken from \a trust_src, so that the caller's trust is never combined
       with another source's (a trust store takes precedence over CA files)
-    - if \a opts gives none of \c ssl_verify_cert, \c ssl_verify_mode and a true \c accept_all_certs,
-      \c ssl_verify_cert is set to @ref True "True": the server's certificate is verified with the trust options,
-      or with the system's default CA certificates when no trust option is given (OpenSSL's default verify paths,
-      which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment variables), and its host name is checked
+    - if \a opts gives none of \c ssl_verify_cert, \c ssl_verify_mode and a true \c accept_all_certs, no
+      verification option is added, so that the client follows the process-wide TLS verification mode (see
+      set_global_tls_verify_mode()): with the default @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", the
+      server's certificate is verified with the trust options, or with the system's default CA certificates when no
+      trust option is given (OpenSSL's default verify paths, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR
+      environment variables), and its host name is checked
     - if \a opts gives \c ssl_verify_mode but not \c ssl_verify_cert, \c ssl_verify_cert is set to whether the mode
-      is not \c SSL_VERIFY_NONE, so that the synchronous client, which does not take \c ssl_verify_mode, follows it
+      is not \c SSL_VERIFY_NONE, so that the synchronous client, which does not take \c ssl_verify_mode, follows it;
+      if it gives neither but a true \c accept_all_certs, \c ssl_verify_cert is set to @ref False "False", the
+      opt-out of the synchronous client, which does not take \c accept_all_certs
     - an explicit opt-out in \a opts is kept: \c ssl_verify_cert @ref False "False", \c ssl_verify_mode
       \c SSL_VERIFY_NONE, or \c accept_all_certs @ref True "True"; it is never taken from \a trust_src
     - with \a force, verification is required: \c ssl_verify_cert is set to @ref True "True", \c accept_all_certs to
@@ -900,7 +1061,7 @@ bool sub rest_service_tls_trust_value(auto v) {
     @code{.py}
 # the client verifies the server with the private CA of the caller's options
 hash<auto> opts = rest_service_tls_options({"url": "https://llm.example.com"}, {"ssl_ca_file": "/etc/pki/ca.pem"});
-# opts == {"url": "https://llm.example.com", "ssl_ca_file": "/etc/pki/ca.pem", "ssl_verify_cert": True}
+# opts == {"url": "https://llm.example.com", "ssl_ca_file": "/etc/pki/ca.pem"}
 
 # an explicit opt-out is kept
 opts = rest_service_tls_options({"url": "https://localhost:8443", "ssl_verify_cert": False});
@@ -935,10 +1096,13 @@ public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trus
     } else if (!exists rv.ssl_verify_cert) {
         if (exists rv.ssl_verify_mode) {
             rv.ssl_verify_cert = rv.ssl_verify_mode.toInt() != SSL_VERIFY_NONE;
-        } else if (!rv.accept_all_certs) {
-            rv.ssl_verify_cert = True;
+        } else if (rv.accept_all_certs) {
+            # the opt-out of the synchronous client, which does not take accept_all_certs
+            rv.ssl_verify_cert = False;
         }
     }
+    # without an explicit setting, the client follows the process-wide TLS verification mode, which verifies the
+    # server by default (qore#8721)
     return rv;
 }
 
@@ -2001,6 +2165,19 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         transient *int owner_pgm_id;
     }
 
+    private:internal {
+        #! Optional callback to mask secret URL path segments in error messages and diagnostic logs
+        /** @since %RestClient 2.7
+        */
+        transient *code<string(string)> url_path_mask;
+
+        #! The masking logger used with a URL path mask (see @ref setUrlPathMask()); its logger is the client's logger
+        transient *MaskingLoggerWrapper log_masker;
+
+        #! Serializes changes of the logger and of the URL path mask
+        transient Mutex log_mask_lock();
+    }
+
     private {
         #! Explicit path override for the additive target API, including an explicitly cleared root
         transient Mutex target_path_lock();
@@ -2470,8 +2647,15 @@ RestClient rest({"url": "http://localhost:8001/rest"});
 
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
+        AutoLock al(log_mask_lock);
         LoggerWrapper::setLogger(logger);
-        validator.setLogger(logger);
+        # the masking logger, if any, is replaced by one that logs into the new logger; a new object, so that this
+        # does not depend on the owner of the old one (its owner is the owner of the client, whose logger only its
+        # owner changes: checked above)
+        if (log_masker) {
+            log_masker = new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
+        }
+        validator.setLogger(log_masker ?? logger);
     }
 
     #! Returns True if the object needs to have deserialized bodies check for authentication errors
@@ -2767,6 +2951,122 @@ rest.addSensitiveHeaders("Qorus-Token");
     */
     list<string> getSensitiveHeaders() {
         return keys sensitive_headers;
+    }
+
+    #! Sets an optional callback that masks secret URL path segments in exceptions and diagnostic logs
+    /** With a callback, the client masks:
+        - every message that it logs, through its logger (including the logger it gives its schema validator), with
+          a @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" that applies
+          @ref RestDiagnostics::maskUrlPathText() "RestDiagnostics::maskUrlPathText()" to the formatted message and to
+          the description and argument of a logged exception;
+        - the description and argument of every exception raised by its request methods (@ref doRequest() and the
+          methods that call it, @ref restDoRawRequest(), @ref restDoRequestTarget(), @ref doRequestWithResponseLimit(),
+          @ref doSignedRequest(), @ref getNewToken() and @ref copyWithUrl()) and by its poll operations (@ref startPollDoRequest() and the
+          \c startPoll* methods that call it, @ref startPollRequestTarget(), and the ping operation of
+          @ref AbstractRestConnection "AbstractRestConnection"), and the goal descriptions of its poll operations.
+
+        The strings in an exception argument are masked at any depth, as is the text in its binary values (such as
+        a raw response body).
+
+        Copies made with @ref copyWithUrl() have the callback of the client.  The methods inherited from
+        @ref Qore::HTTPClient "HTTPClient", which send requests without the REST layer, do not mask, nor do the
+        native token poll operations (@ref startOAuth2PollSendRecv(), @ref startPollCustomGetToken()).  An exception
+        chained to a masked exception (raised while the request ended, for example by an \c on_exit block) is not
+        masked (qoretechnologies/qore#8755).
+
+        @param mask callback receiving a URL path or a diagnostic text and returning it with its secret segments
+        masked, or @ref nothing "NOTHING" to clear it; the callback must be idempotent, as a text can be masked more
+        than once; a callback that raises an exception fails closed (\c "<masked>")
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the mask of
+        a client that its sandbox did not create
+
+        @since %RestClient 2.7
+    */
+    setUrlPathMask(*code<string(string)> mask) {
+        # the callback sees every diagnostic text of the client: only the owner sets it
+        SandboxManager::checkObjectOwnedByCaller(self, "change the URL path mask of");
+        setUrlPathMaskIntern(mask);
+    }
+
+    #! Sets the URL path mask and the masking logger, without the caller check (also for copies)
+    private:internal setUrlPathMaskIntern(*code<string(string)> mask) {
+        AutoLock al(log_mask_lock);
+        log_masker = mask
+            ? new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(mask),))
+            : NOTHING;
+        url_path_mask = mask;
+        # a validator logs into the client's logger only if the client has one (a validator of the options keeps its
+        # own logger otherwise)
+        if (validator && logger) {
+            validator.setLogger(log_masker ?? logger);
+        }
+    }
+
+    #! Returns the masked form of an exception, if a URL path mask is set (see @ref setUrlPathMask())
+    /** @param ex the exception
+
+        @return the exception with secret URL path segments masked in its description and argument (at any depth)
+        as @ref maskDiagnosticText() does, or @ref nothing "NOTHING" if no URL path mask is set
+
+        @since %RestClient 2.7
+    */
+    *hash<ExceptionInfo> maskDiagnosticException(hash<ExceptionInfo> ex) {
+        *code<string(string)> mask = url_path_mask;
+        return mask ? RestDiagnostics::maskUrlPathException(mask, ex) : NOTHING;
+    }
+
+    #! Masks secret URL path segments in every string of a value, if a URL path mask is set
+    /** @param value the value; the strings in it, at any depth of lists and hashes, are masked as
+        @ref maskDiagnosticText() does
+
+        @return the masked value, with the types of its lists and hashes, or @a value if no URL path mask is set
+
+        @since %RestClient 2.7
+    */
+    auto maskDiagnosticValue(auto value) {
+        *code<string(string)> mask = url_path_mask;
+        return mask ? RestDiagnostics::maskUrlPathValue(mask, value) : value;
+    }
+
+    #! Masks secret URL path segments in a diagnostic or exception text string
+    /** Applies @ref RestDiagnostics::maskUrlPathText() "RestDiagnostics::maskUrlPathText()" with the
+        @ref setUrlPathMask() callback, if any.
+
+        @since %RestClient 2.7
+    */
+    string maskDiagnosticText(string text) {
+        *code<string(string)> mask = url_path_mask;
+        return mask ? RestDiagnostics::maskUrlPathText(mask, text) : text;
+    }
+
+    #! Masks secret segments in a diagnostic URL path using the configured @ref setUrlPathMask() callback
+    /** Fails closed to \c "/<masked>" if the callback raises an exception.
+
+        @since %RestClient 2.7
+    */
+    string maskDiagnosticPath(string path) {
+        *code<string(string)> mask = url_path_mask;
+        return mask ? RestDiagnostics::maskUrlPath(mask, path) : path;
+    }
+
+    #! Masks password and any secret URL path segments in a diagnostic URL string
+    /** @since %RestClient 2.7
+    */
+    string maskDiagnosticUrl(string url_str) {
+        return RestDiagnostics::maskUrl(url_path_mask, url_str);
+    }
+
+    #! Masks sensitive URL path segments in an HTTP request-line string (such as \c "GET /path HTTP/1.1")
+    /** @param req_uri the HTTP request-line string from \c info."request-uri"
+
+        @return the request-line string with its request target masked if a URL path mask is configured
+
+        @since %RestClient 2.7
+    */
+    string maskDiagnosticRequestUri(string req_uri) {
+        *code<string(string)> mask = url_path_mask;
+        return mask ? RestDiagnostics::maskRequestUri(mask, req_uri) : req_uri;
     }
 
     #! Returns headers with the values of sensitive headers replaced by \c "<redacted>", for diagnostics
@@ -3206,6 +3506,13 @@ hash<auto> ans = rest.del("/orders/1");
     /** @copydoc AbstractRestClient::restDoRequestTarget() */
     hash<RestResponseInfo> restDoRequestTarget(string method, hash<RestRequestTarget> target,
             auto body, *hash<auto> hdr) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         hash<auto> info;
         checkLogin(\info);
         string path = getRequestTargetPath(target);
@@ -3217,6 +3524,13 @@ hash<auto> ans = rest.del("/orders/1");
     /** @copydoc AbstractRestClient::restDoRawRequestTarget() */
     hash<RestResponseInfo> restDoRawRequestTarget(string method, hash<RestRequestTarget> target,
             *data body, *hash<auto> hdr) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         return restDoRawRequest(method, getRequestTargetPath(target), body, hdr);
     }
 
@@ -3258,6 +3572,13 @@ hash<auto> ans = rest.del("/orders/1");
     */
     RestRequestPollOperation startPollRequestTarget(string method, hash<RestRequestTarget> target,
             auto body, *hash<auto> hdr, bool raw = False) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         hash<auto> info = {};
         checkLogin(\info);
         string path = getRequestTargetPath(target);
@@ -3354,6 +3675,13 @@ hash<auto> ans = rest.del("/orders/1");
             client via the \c token / \c token_type options so the child does not re-login.
     */
     AbstractRestClient copyWithUrl(string new_url) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         # values of any type are added below, so the hash is not narrowed to the type of the saved options
         hash<auto!> opts = saved_opts + {"url": new_url};
         # the copy uses the same sealed credentials (qoretechnologies/qore#7248)
@@ -3414,11 +3742,16 @@ hash<auto> ans = rest.del("/orders/1");
 
     #! Gives a copy of this client the owner of this client (qore#7864)
     /** The copy was constructed by the caller of copyWithUrl(), which would own it with the options and tokens of this
-        client otherwise
+        client otherwise; the copy also gets the URL path mask of this client (see setUrlPathMask())
     */
     private AbstractRestClient keepOwner(AbstractRestClient copy) {
         if (copy instanceof RestClient) {
             cast<RestClient>(copy).owner_pgm_id = owner_pgm_id;
+            # the copy masks as this client does (see setUrlPathMask())
+            *code<string(string)> mask = url_path_mask;
+            if (mask) {
+                cast<RestClient>(copy).setUrlPathMaskIntern(mask);
+            }
         }
         return copy;
     }
@@ -3695,6 +4028,13 @@ hash<auto> ans = rest.doRequest("DELETE", "/orders/1");
     */
     hash<auto> doRequest(string m, string path, auto body, *reference<hash<auto>> info, softbool decode_errors = True,
             *hash<auto> hdr) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         checkLogin(\info);
         return doRequestIntern(m, path, body, \info, decode_errors, hdr);
     }
@@ -3735,6 +4075,13 @@ hash<auto> response = rest.doRequestWithResponseLimit("POST", "/v1/traces", trac
     */
     hash<auto> doRequestWithResponseLimit(string m, string path, auto body, int max_response_bytes,
             *reference<hash<auto>> info, softbool decode_errors = True, *hash<auto> hdr) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         if (max_response_bytes <= 0) {
             throw "RESTCLIENT-ERROR", sprintf("max_response_bytes must be greater than zero; got %d",
                 max_response_bytes);
@@ -3802,6 +4149,13 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     hash<auto> doSignedRequest(string shdr, code signer, string m, string path, auto body,
             *reference<hash<auto>> info, softbool decode_errors = True, *hash<auto> hdr) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         checkLogin(\info);
         return doRequestIntern(m, path, body, \info, decode_errors, hdr, NOTHING, shdr, signer);
     }
@@ -3863,6 +4217,13 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since RestClient 2.2
     */
     hash<auto> getNewToken() {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         SandboxManager::checkSecretAccess(owner_pgm_id, "tokens");
         if (!oauth2_grant_type && !custom_token_auth) {
             throw "AUTH-CONFIG-ERROR", "Not all of 'oauth2_grant_type', 'oauth2_token_url', 'oauth2_client_id' are "
@@ -4011,7 +4372,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 || url_info.protocol != "https")) {
                 url += sprintf(":%d", url_info.port);
             }
-            url += path;
+            url += maskDiagnosticPath(path);
             rethrow $1.err, sprintf("%s (REST URL %y)", $1.desc, url);
         }
 
@@ -4055,6 +4416,13 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     hash<auto> doValidatedRequest(string m, string path, auto body, *reference<hash<auto>> info,
             softbool decode_errors = True, *hash<auto> hdr) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         # use {} + ... here to ensure that hdr stays "hash<auto>"
         hdr = {} + headers + hdr;
 
@@ -4160,7 +4528,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
     #! Returns the logger for the logging of the object itself, unchecked (see LoggerWrapper::getInternalLogger())
     private *LoggerInterface getInternalLogger() {
-        return logger;
+        # with a URL path mask, everything the client logs is masked (see setUrlPathMask())
+        return log_masker ?? logger;
     }
 
     #! Returns a scope string URI argument
@@ -4414,14 +4783,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         hash<auto> target = getNegotiateTargetInfo();
         return call_function_args("Krb5Util::buildHttpNegotiateClientAuthorization",
             (target.service, www_authenticate_header, gss_context, negotiate_credential_cache,
-                negotiate_keytab, target.opts, logger));
+                negotiate_keytab, target.opts, log_masker ?? logger));
     }
 
     #! Finds a Negotiate challenge in response headers
     private *hash<auto> findNegotiateChallenge(hash<auto> response_headers) {
         load_module("Krb5Util");
         return call_function_args("Krb5Util::findNegotiateHeader",
-            (response_headers, "www-authenticate", logger));
+            (response_headers, "www-authenticate", log_masker ?? logger));
     }
 
     #! Adds the initial preemptive Negotiate Authorization header when configured
@@ -4737,9 +5106,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         AbstractRestSchemaValidator v;
         if (!(validator instanceof NullRestSchemaValidator)) {
             v = remove self.validator;
-            validator = new NullRestSchemaValidator(logger);
+            validator = new NullRestSchemaValidator(log_masker ?? logger);
         }
         on_exit if (v) {
+            # a URL path mask set meanwhile applies to the restored validator too
+            AutoLock al(log_mask_lock);
+            if (logger) {
+                v.setLogger(log_masker ?? logger);
+            }
             validator = v;
         }
 
@@ -4773,11 +5147,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     */
     private hash<auto> doOAuth2LoginRequest(string url, hash<auto> login, *reference<hash<auto>> info,
             *string real_url) {
-        on_success debug("OAuth2: POST to %y successful", real_url ?? url);
+        on_success debug("OAuth2: POST to %y successful", maskDiagnosticUrl(real_url ?? url));
         # the request body (client secret, refresh token, password or authorization code) is not logged, and the
         # request headers are logged with their credentials redacted
         on_error debug("OAuth2: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-            get_masked_url(real_url ?? url), $1.err, $1.desc, info."request-uri",
+            maskDiagnosticUrl(real_url ?? url), $1.err, $1.desc,
+            info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
             RestDiagnostics::headers(info.headers, sensitive_headers), info."response-uri",
             RestDiagnostics::headers(info."response-headers-raw", sensitive_headers), info."response-body");
 
@@ -5044,6 +5419,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         on_error {
             hash<auto> safe = RestDiagnostics::redact($1, hdr, sensitive_headers);
             info = RestDiagnostics::redact(info, hdr, sensitive_headers);
+            # the shared send path of the request methods masks secret URL path segments (see setUrlPathMask())
+            *code<string(string)> mask = url_path_mask;
+            if (mask) {
+                safe = RestDiagnostics::maskUrlPathValue(mask, safe);
+            }
             rethrow safe.err, safe.desc, safe.arg;
         }
         hash<auto> h;
@@ -5071,20 +5451,26 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                         "body": body,
                         "hdr": hdr - shdr,
                     });
-                    debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", m, path, body.size(),
-                        RestDiagnostics::headers(hdr, sensitive_headers));
+                    if (isDebugEnabled()) {
+                        debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(path),
+                            body.size(), RestDiagnostics::headers(hdr, sensitive_headers));
+                    }
                 }
                 # in case of any "signer" and "shdr" args, the request could be signed twice
                 signRequest(m, path, body, \hdr);
-                debug("sending %y: path: %y body: %d bytes hdr: %y", m, path, body.size(),
-                    RestDiagnostics::headers(hdr, sensitive_headers));
+                if (isDebugEnabled()) {
+                    debug("sending %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(path), body.size(),
+                        RestDiagnostics::headers(hdr, sensitive_headers));
+                }
                 h = max_response_bytes
                     ? sendWithResponseLimit(body, m, path, hdr, \info, max_response_bytes)
                     : send(body, m, path, hdr, False, \info);
                 info."response-code" = h.status_code;
                 # a response body is a string only when its media type carries text; any other type is binary
                 # and has no character encoding
-                debug("RestClient sent: %y received: %y (%y: %s bytes%s)", info."request-uri", info."response-uri",
+                debug("RestClient sent: %y received: %y (%y: %s bytes%s)",
+                    info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
+                    info."response-uri",
                     (h.body.typeCode() == NT_STRING ? h.body.encoding() : (h.body ? h.body.type() : "n/a")),
                     h.body.size(), h.body.size() && h.headers."content-type" ? (" " + h.headers."content-type") : "");
                 if (!h.headers."content-type".val() && assume_content_type.val()) {
@@ -5102,8 +5488,13 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     continue;
                 }
             } catch (hash<ExceptionInfo> ex) {
-                error("RestClient sent: %y received: %y err: %s: %s", info."request-uri", info."response-uri", ex.err,
-                    RestDiagnostics::redact(ex.desc, hdr, sensitive_headers));
+                string redacted_desc = RestDiagnostics::redact(ex.desc, hdr, sensitive_headers);
+                if (url_path_mask && redacted_desc.val()) {
+                    redacted_desc = maskDiagnosticText(redacted_desc);
+                }
+                error("RestClient sent: %y received: %y err: %s: %s",
+                    info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
+                    info."response-uri", ex.err, redacted_desc);
                 info."response-code" = info."response-headers".status_code;
                 if (negotiate_retry && info."response-code" == 401
                         && tryNegotiateAuthRetry(info."response-headers", \hdr, \negotiate_context)) {
@@ -5184,6 +5575,13 @@ hash<auto> result = f.get();
     */
     RestRequestPollOperation startPollDoRequest(string m, string path, auto body,
             softbool decode_errors = True, *hash<auto> hdr) {
+        # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         hash<auto> info = {};
         checkLogin(\info);
         # Phase 1: Prepare (synchronous — runs all subclass hooks)
@@ -7717,6 +8115,13 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
         @param real_opts the connection options
     */
     constructor(AbstractRestConnection conn, RestClient rc, hash<auto> real_opts) {
+        # secret URL path segments are masked in every exception of the ping (see RestClient::setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = rc.maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         self.conn = conn;
         self.rc = rc;
         self.real_opts = real_opts;
@@ -7782,6 +8187,13 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
     #! Returns a hash to be used for I/O polling or @ref nothing in case the poll operation is complete
     *hash<SocketPollInfo> continuePoll() {
         AutoLock al(m);
+        # secret URL path segments are masked in every exception of the ping (see RestClient::setUrlPathMask())
+        on_error {
+            *hash<ExceptionInfo> mex = rc.maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         if (!poller) {
             return;
         }
@@ -7853,7 +8265,9 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                 }
                 conn.authFailure();
                 throw "REST-PING-ERROR", sprintf("%y returned from %y; response body: %y", resp.info."response-uri",
-                    resp.info."request-uri", LoggerUtil::getArgSummary(body));
+                    resp.info."request-uri".val() ? rc.maskDiagnosticRequestUri(resp.info."request-uri")
+                        : resp.info."request-uri",
+                    LoggerUtil::getArgSummary(body));
             }
 
             if (state == SPS_OAUTH2_GET_TOKEN || state == SPS_OAUTH2_REFRESH_TOKEN) {
@@ -7881,7 +8295,9 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                 }
                 conn.authFailure();
                 throw "REST-PING-ERROR", sprintf("%y returned from %y; response body: %y", resp.info."response-uri",
-                    resp.info."request-uri", LoggerUtil::getArgSummary(body));
+                    resp.info."request-uri".val() ? rc.maskDiagnosticRequestUri(resp.info."request-uri")
+                        : resp.info."request-uri",
+                    LoggerUtil::getArgSummary(body));
             }
 
             if (state == SPS_REST_PING) {
@@ -7902,8 +8318,11 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
                 }
                 if ((resp."code" / 100) == 2) {
                     AbstractRestSchemaValidator validator = rc.getValidator();
-                    on_error rethrow $1.err, sprintf("%s: info: %y", $1.desc, resp.info{"request-uri",
-                        "response-uri"});
+                    on_error rethrow $1.err, sprintf("%s: info: %y", $1.desc, {
+                        "request-uri": resp.info."request-uri".val()
+                            ? rc.maskDiagnosticRequestUri(resp.info."request-uri") : resp.info."request-uri",
+                        "response-uri": resp.info."response-uri",
+                    });
                     # remove any excess info from the body content type
                     resp.info."body-content-type" =~ s/;.*//;
                     #hash<RestResponseClientInfo> info =
@@ -7936,7 +8355,9 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
 
                 conn.authFailure();
                 throw "REST-PING-ERROR", sprintf("%y returned from %y; response body: %y", resp.info."response-uri",
-                    resp.info."request-uri", LoggerUtil::getArgSummary(body));
+                    resp.info."request-uri".val() ? rc.maskDiagnosticRequestUri(resp.info."request-uri")
+                        : resp.info."request-uri",
+                    LoggerUtil::getArgSummary(body));
             }
 
             checkOtherStates();
@@ -7993,8 +8414,9 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
         path = rc.prepareToSendTarget(method, ping_target, \request_body, \headers);
 
         string http_version = real_opts.http_version ?? "auto";
-        rc.debug("RestConnecton ping: start ping: %s %y path: %y http_version: %y hdr: %y", method, rc.getSafeURL(),
-            path, http_version, rc.getSafeHeaders(headers));
+        rc.debug("RestConnecton ping: start ping: %s %y path: %y http_version: %y hdr: %y", method,
+            rc.maskDiagnosticUrl(rc.getSafeURL()), rc.maskDiagnosticPath(path), http_version,
+            rc.getSafeHeaders(headers));
         state = SPS_REST_PING;
         poller = rc.startPollSendRecv(method, path, request_body, headers);
     }
@@ -8101,7 +8523,7 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
 
     #! Returns the goal description
     string getGoal() {
-        return sprintf("REST %s %s", method, path);
+        return sprintf("REST %s %s", method, rc.maskDiagnosticPath(path));
     }
 
     #! Returns the current state
@@ -8121,7 +8543,8 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
     *hash<SocketPollInfo> continuePoll() {
         AutoLock al(m);
         on_error {
-            hash<auto> safe = rc.getSafeDiagnostic($1, hdr);
+            # secret URL path segments are masked too (see RestClient::setUrlPathMask())
+            hash<auto> safe = rc.maskDiagnosticValue(rc.getSafeDiagnostic($1, hdr));
             info = rc.getSafeDiagnostic(info, hdr);
             rethrow safe.err, safe.desc, safe.arg;
         }
@@ -8229,7 +8652,8 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
                         RestClient::decodeAsyncError(h, \info);
                     }
                     throw "REST-RESPONSE-ERROR", sprintf("%d %s: %s (REST URL %s %s)", resp."code",
-                        resp.info."response-uri", rbody.val() ? rbody : "<empty>", method, path),
+                        resp.info."response-uri", rbody.val() ? rbody : "<empty>", method,
+                        rc.maskDiagnosticPath(path)),
                         h + {"decoded_body": info."response-body"};
                 }
 
@@ -8287,7 +8711,7 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
 
     private doStartSendRequest() {
         state = auth_refreshed ? SPS_AUTH_RETRY : SPS_SEND_REQUEST;
-        rc.debug("RestRequestPollOperation: sending %s %s", method, path);
+        rc.debug("RestRequestPollOperation: sending %s %s", method, rc.maskDiagnosticPath(path));
         poller = rc.startPollSendRecv(method, path, body, hdr);
     }
 

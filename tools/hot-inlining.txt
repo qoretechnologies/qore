@@ -122,3 +122,17 @@ tryExecuteInterpreterInlineIRStaticMethod QoreSourceProgramHolder::setInline
 AbstractStatement::exec RuntimeConfigLocationHelper::RuntimeConfigLocationHelper
 AbstractStatement::exec RuntimeConfigLocationHelper::~RuntimeConfigLocationHelper
 AbstractStatement::exec swap_runtime_statement_location
+# the store of each argument of a direct function call of the JIT in its argument list (qore#8717: GCC stopped
+# inlining qore_list_private::initEntry() into the call of 1 to LIST_PAD arguments that gives its temporaries to the
+# call when the unit grew elsewhere, +20 instructions per iteration of the cfa jit row); the call stores them with
+# pushInternInline(), the variant that only it calls (qore_rt_call_function_direct_impl<true, true>)
+qore_rt_call_function_direct_small_consume_args qore_list_private::initEntry
+# the line above checks the function that GCC inlines qore_rt_call_function_direct_impl<true, true>() into, and would
+# pass without checking anything if GCC called it out of line: its own inlining is checked too.  The names have no
+# template arguments: the one out-of-line call allowed is the tail call of qore_rt_call_function_direct_impl<true,
+# false>() for a call without temporaries, from qore_rt_call_function_direct_small(), whose inlining is checked as well
+# (called out of line, it would leave the one call allowed to qore_rt_call_function_direct_impl<true, true>()); with
+# both inlined, a second call fails.  The check cannot tell the two instances apart: if GCC inlined the one for a call
+# without temporaries and called the other out of line, the count would still be 1
+qore_rt_call_function_direct_small_consume_args qore_rt_call_function_direct_impl 1
+qore_rt_call_function_direct_small_consume_args qore_rt_call_function_direct_small

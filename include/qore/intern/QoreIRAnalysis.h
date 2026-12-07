@@ -423,6 +423,12 @@ DLLLOCAL void qore_ir_find_observable_temp_call_args(const QoreIRFunction& func,
 DLLLOCAL const LocalVar* qore_ir_get_written_local(
     const QoreIRInstruction* inst);
 
+//! returns the local that \a inst can change in place (an lvalue operation on the local: splice, extract, +=, a
+//! member or element store, ...), or nullptr if it changes none; StoreLocal, StoreClosure and the integer operations
+//! on a local (AddAssignLocalInt, IncrementLocalInt), which store a new value, and the instantiation and the end of
+//! the scope of a local (InstantiateLocal, UninstantiateLocal) are not changes in place
+DLLLOCAL const LocalVar* qore_ir_get_local_changed_in_place(const QoreIRInstruction* inst);
+
 //! Finds the values read from the storage of a local variable that a later write to the variable can release while
 //! they still have a use
 /** A LoadLocal gives the value the variable holds, as does a StoreLocal (the value it stored), and an engine can give
@@ -456,6 +462,11 @@ DLLLOCAL bool qore_ir_find_local_reads_overwritten_before_use(const QoreIRFuncti
     be released after its last use, as the AST interpreter borrows the value (qore#5712).
 */
 DLLLOCAL bool qore_ir_is_plain_local_read(const QoreIRLocalInstruction& load);
+
+//! Returns the number of instructions that QoreIRFunction::releasePlainLocalReadsBeforeWrites() has visited in the
+//! process (debug builds; 0 in other builds), so that a test can show that the pass is linear in the size of a
+//! function (#8812)
+DLLLOCAL int64 qore_ir_dbg_release_reads_steps();
 
 //! Returns false if \a value (of a local declared with type \a declared, if not null) can only be a value whose
 //! release cannot be observed: an int, a float, a bool, a string, a date, a binary or a number, which hold no other

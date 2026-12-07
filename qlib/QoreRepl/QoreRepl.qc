@@ -510,7 +510,7 @@ foreach string line in (QoreRepl::formatThreadNotices(events, "summary")) {
         # This is a simple heuristic; we look for ; not at the end
         string without_trailing = trimmed;
         if (without_trailing.endsWith(";")) {
-            without_trailing = without_trailing.substr(0, without_trailing.size() - 1);
+            without_trailing = without_trailing.substr(0, without_trailing.length() - 1);
         }
         if (without_trailing =~ /;/) {
             return code;

@@ -377,7 +377,7 @@ public class WebSocketPingPollOperationTest inherits QUnit::Test {
     tlsTest() {
         # "auto" uses an HTTP/1.1 Upgrade handshake even though the server supports HTTP/2
         WebSocketConnectionObject conn("ws-tls", "test", "wss://127.0.0.1:" + tls_port + "/tls",
-            {"monitor": False}, {"http_version": "auto"});
+            {"monitor": False}, {"http_version": "auto", "ssl_verify_cert": False});
         hash<auto> output = drivePoll(conn.startPollConnect(logger));
         assertEq(101, output.code);
         assertEq("h1", output.protocol);
@@ -385,7 +385,7 @@ public class WebSocketPingPollOperationTest inherits QUnit::Test {
 
         # HTTP/2: an extended CONNECT handshake (RFC 8441)
         conn = new WebSocketConnectionObject("ws-h2", "test", "wss://127.0.0.1:" + tls_port + "/h2",
-            {"monitor": False}, {"http_version": "2.0"});
+            {"monitor": False}, {"http_version": "2.0", "ssl_verify_cert": False});
         output = drivePoll(conn.startPollConnect(logger));
         assertEq(200, output.code);
         assertEq("h2", output.protocol);

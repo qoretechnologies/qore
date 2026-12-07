@@ -30,7 +30,9 @@ public hashdecl ConnectClientOptions {
     *hash<auto> ssl;
     #! Maximum message size in bytes (0 = no limit)
     *int max_message_size;
-    #! Accept all server certificates (for testing)
+    #! Accept all server certificates without verifying them; default @ref True "True"
+    /** see @ref Connect::ConnectClient "ConnectClient" for the verification of the server
+    */
     *bool accept_all_certs;
     #! HTTP protocol: "auto" (default, try HTTP/3 first then HTTP/2), "h2", or "h3"
     *string protocol;
@@ -46,6 +48,23 @@ public namespace Connect {
 
     Supports all four RPC patterns: unary, server-streaming, client-streaming,
     and bidirectional streaming.
+
+    @par TLS Verification of the Server
+    A client of an \c https URL does not verify the server's TLS certificate by default: the
+    @ref Connect::ConnectClientOptions "accept_all_certs" option is @ref True "True" unless it is given, and it turns
+    verification off explicitly, also under the default process-wide TLS verification mode,
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" (see set_global_tls_verify_mode()).  This default is kept for
+    compatibility with existing Connect clients and connections, which rely on it to reach the self-signed
+    certificates of development and internal Connect servers.  To verify the server, give \c accept_all_certs
+    @ref False "False": the server's certificate chain and host name are then verified according to the process-wide
+    mode (with the default @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", with the system's CA certificates), or
+    always when the \c ssl option is given.  The ping of a Connect connection (the \c connect scheme of the
+    ConnectDataProvider module) verifies the server as its client does.
+
+    @par Example (a client that verifies the server):
+    @code{.py}
+ConnectClient client("https://connect.example.com", NOTHING, <ConnectClientOptions>{"accept_all_certs": False});
+    @endcode
 
     @par Example (unary call):
     @code{.py}

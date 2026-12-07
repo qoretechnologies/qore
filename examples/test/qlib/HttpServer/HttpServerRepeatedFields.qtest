@@ -1,0 +1,311 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-platform: macos - HTTP/1.1 and HTTP/2 (TLS) connections of the async I/O controller
+# A field whose value is a comma-separated list that a request has more than once is received as a list of values,
+# one for each field line; RFC 9110 section 5.3 makes the lines equivalent to one line with the values joined with
+# commas.  The server must give such a request the same answer as the request with the joined line, and keep the
+# connection, for HTTP/1.1 and HTTP/2, whether the client sends the lines itself or the HTTP client sends a list
+# value of its header options as several lines (qore#8720).
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%requires QUnit
+%requires json
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerRepeatedFieldsTest
+
+#! returns a body larger than the compression threshold
+class BodyHandler inherits AbstractHttpRequestHandler {
+    private {
+        string body;
+    }
+
+    constructor(string body) {
+        self.body = body;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        return <HttpResponseInfo>{"code": 200, "body": self.body, "hdr": {"Content-Type": MimeTypeJson}};
+    }
+}
+
+#! returns the context values that the Accept-Encoding field of the request gives
+class ContextHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        hash<auto> rv = {
+            "identity-acceptable": cx."identity-acceptable",
+            "encoding": cx.encoding,
+            "accept-order": cx."header-info"."accept-encoding" ? keys cx."header-info"."accept-encoding" : NOTHING,
+            # as text: a float that is a whole number is an integer in JSON
+            "weights": sprintf("%y", cx."header-info"."accept-encoding-weights"),
+        };
+        return <HttpResponseInfo>{"code": 200, "body": make_json(rv), "hdr": {"Content-Type": MimeTypeJson}};
+    }
+}
+
+#! returns the request body that the handler gets
+class EchoHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        return <HttpResponseInfo>{"code": 200, "body": sprintf("%s:%s", b.typeCode() == NT_BINARY ? "binary" : "text",
+            b.typeCode() == NT_BINARY ? b.toHex() : b), "hdr": {"Content-Type": MimeTypeText}};
+    }
+}
+
+#! answers with an error, whose body is HTML if the request accepts it
+class ErrorHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        throw "TEST-ERROR", "error-text";
+    }
+}
+
+class HttpServerRepeatedFieldsTest inherits QUnit::Test {
+    public {
+        #! Accept-Encoding field lines, and the encoding of the response that they select
+        const EncodingCases = (
+            (("gzip;q=0.5", "deflate;q=0.9"), "deflate"),
+            (("deflate;q=0.2", "gzip"), "gzip"),
+            (("x-unknown", "bzip2"), "bzip2"),
+            (("gzip;q=0", "deflate"), "deflate"),
+            # an empty line adds no value
+            (("", "gzip"), "gzip"),
+        );
+    }
+
+    private {
+        #! a JSON body larger than the compression threshold
+        string body;
+
+        HttpServer server;
+        int port;
+        int ssl_port;
+    }
+
+    constructor() : Test("HttpServerRepeatedFieldsTest", "1.0", \ARGV) {
+        list<auto> l = ();
+        for (int i = 0; i < 400; ++i) {
+            l += {"name": "app-" + i, "desc": "record action provider connection message " + i};
+        }
+        body = make_json(l);
+
+        Logger logger("repeated-fields-test", LoggerLevel::getLevelInfo());
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setHandler("body", "/body", NOTHING, new BodyHandler(body));
+        server.setHandler("context", "/context", NOTHING, new ContextHandler());
+        server.setHandler("echo", "/echo", NOTHING, new EchoHandler());
+        server.setHandler("error", "/error", NOTHING, new ErrorHandler());
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        ssl_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+
+        addTestCase("HTTP/1.1: repeated Accept-Encoding selects the encoding of the joined value",
+            \testAcceptEncodingHttp1());
+        addTestCase("HTTP/1.1: repeated Accept-Encoding gives the context of the joined value",
+            \testAcceptEncodingContext());
+        addTestCase("HTTP client: a list header option", \testClientListHeader());
+        addTestCase("HTTP/2: repeated Accept-Encoding", \testAcceptEncodingHttp2());
+        addTestCase("HTTP/1.1: repeated Accept for an error response", \testAcceptErrorResponse());
+        addTestCase("HTTP/1.1: repeated Content-Encoding", \testContentEncoding());
+        addTestCase("HTTP/1.1: repeated Expect", \testExpect());
+        set_return_value(main());
+    }
+
+    destructor() {
+        delete server;
+    }
+
+    #! returns the request head with the given field lines
+    private static data makeRequest(string method, string path, list<auto> lines, *data body,
+            bool close = False) {
+        string req = sprintf("%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\n", method, path);
+        if (close) {
+            req += "Connection: close\r\n";
+        }
+        foreach string line in (lines) {
+            req += line + "\r\n";
+        }
+        if (exists body) {
+            req += sprintf("Content-Length: %d\r\n", body.size());
+        }
+        req += "\r\n";
+        return exists body ? binary(req) + binary(body) : req;
+    }
+
+    #! sends a request on the connection and returns the response with its body as binary data
+    private hash<auto> sendRequest(Socket s, data req) {
+        s.send(req);
+        hash<auto> hdr = s.readHTTPHeader(10s);
+        hdr.body = s.recvBinary(int(hdr."content-length"), 10s);
+        return hdr;
+    }
+
+    #! returns the field lines of a field with the given values
+    private static list<string> fieldLines(string name, list<auto> values) {
+        return map sprintf("%s: %s", name, $1), values;
+    }
+
+    testAcceptEncodingHttp1() {
+        foreach list<auto> c in (EncodingCases) {
+            # the joined value selects the expected encoding
+            Socket s();
+            s.connect("127.0.0.1:" + port, 10s);
+            on_exit s.close();
+            hash<auto> joined = sendRequest(s, makeRequest("GET", "/body",
+                fieldLines("Accept-Encoding", ((select c[0], $1).join(", "),))));
+            assertEq(200, joined.status_code, sprintf("joined %y", c[0]));
+            assertEq(c[1], joined."content-encoding", sprintf("joined %y", c[0]));
+
+            # the repeated field lines select the same encoding on the same connection, which stays open
+            for (int i = 0; i < 2; ++i) {
+                hash<auto> repeated = sendRequest(s, makeRequest("GET", "/body", fieldLines("Accept-Encoding", c[0])));
+                assertEq(200, repeated.status_code, sprintf("repeated %y, request %d", c[0], i));
+                assertEq(c[1], repeated."content-encoding", sprintf("repeated %y, request %d", c[0], i));
+                assertEq(joined.body, repeated.body, sprintf("repeated %y, request %d", c[0], i));
+            }
+        }
+    }
+
+    testAcceptEncodingContext() {
+        foreach list<auto> c in (EncodingCases) {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 10s);
+            on_exit s.close();
+            hash<auto> joined = sendRequest(s, makeRequest("GET", "/context",
+                fieldLines("Accept-Encoding", ((select c[0], $1).join(", "),))));
+            hash<auto> repeated = sendRequest(s, makeRequest("GET", "/context", fieldLines("Accept-Encoding", c[0])));
+            assertEq(200, joined.status_code);
+            assertEq(200, repeated.status_code, sprintf("%y", c[0]));
+            hash<auto> ctx = parse_json(repeated.body.toString());
+            assertEq(parse_json(joined.body.toString()), ctx, sprintf("%y", c[0]));
+            assertEq(c[1], ctx.encoding, sprintf("%y", c[0]));
+        }
+    }
+
+    testClientListHeader() {
+        HTTPClient hc({"url": "http://127.0.0.1:" + port, "timeout": 20s});
+        on_exit hc.disconnect();
+        for (int i = 0; i < 2; ++i) {
+            hash<auto> resp = hc.send(NOTHING, "GET", "/body", {"Accept-Encoding": ("deflate;q=0.2", "gzip")});
+            assertEq(200, resp.status_code, sprintf("request %d", i));
+            assertEq("gzip", resp."content-encoding", sprintf("request %d", i));
+            assertEq(body, resp.body, sprintf("request %d", i));
+        }
+        # the server got both values of the list
+        hash<auto> resp = hc.send(NOTHING, "GET", "/context", {"Accept-Encoding": ("deflate;q=0.2", "gzip")});
+        assertEq(200, resp.status_code);
+        assertEq(("gzip", "deflate"), parse_json(resp.body)."accept-order");
+    }
+
+    testAcceptEncodingHttp2() {
+        HTTPClient hc({
+            "url": "https://127.0.0.1:" + ssl_port,
+            "ssl_verify_cert": False,
+            "http_version": "2.0",
+            "timeout": 20s,
+        });
+        hc.setHttp2Mode("required");
+        on_exit hc.disconnect();
+        for (int i = 0; i < 2; ++i) {
+            hash<auto> resp = hc.send(NOTHING, "GET", "/body", {"Accept-Encoding": ("deflate;q=0.2", "gzip")});
+            assertEq("2", resp.http_version, sprintf("request %d", i));
+            assertEq(200, resp.status_code, sprintf("request %d", i));
+            assertEq("gzip", resp."content-encoding", sprintf("request %d", i));
+            assertEq(body, resp.body, sprintf("request %d", i));
+        }
+    }
+
+    testAcceptErrorResponse() {
+        foreach list<auto> values in ((MimeTypeJson, MimeTypeHtml), (MimeTypeHtml, MimeTypeJson),
+                (MimeTypeJson, MimeTypeHtml + ";q=0.5")) {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 10s);
+            on_exit s.close();
+            hash<auto> joined = sendRequest(s, makeRequest("GET", "/error",
+                fieldLines("Accept", (values.join(", "),)), NOTHING, True));
+            s.close();
+            s.connect("127.0.0.1:" + port, 10s);
+            hash<auto> repeated = sendRequest(s, makeRequest("GET", "/error", fieldLines("Accept", values), NOTHING,
+                True));
+            assertEq(500, joined.status_code, sprintf("%y", values));
+            # the error body is HTML, as the client accepts it
+            assertRegex("^<html>", joined.body.toString(), sprintf("%y", values));
+            assertEq(joined.status_code, repeated.status_code, sprintf("%y", values));
+            assertEq(joined.body, repeated.body, sprintf("%y", values));
+        }
+    }
+
+    testContentEncoding() {
+        binary gz = gzip("compressed request body");
+        # the server decodes one coding only: it refuses a list of codings in one line, and in several lines in the
+        # same way
+        foreach list<auto> values in (("gzip",), ("identity", "gzip"), ("gzip", "gzip")) {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 10s);
+            on_exit s.close();
+            hash<auto> joined = sendRequest(s, makeRequest("POST", "/echo",
+                fieldLines("Content-Encoding", (values.join(", "),)) + ("Content-Type: text/plain",), gz, True));
+            s.close();
+            s.connect("127.0.0.1:" + port, 10s);
+            hash<auto> repeated = sendRequest(s, makeRequest("POST", "/echo",
+                fieldLines("Content-Encoding", values) + ("Content-Type: text/plain",), gz, True));
+            assertEq(joined.status_code, repeated.status_code, sprintf("%y", values));
+            assertEq(joined.body, repeated.body, sprintf("%y", values));
+            if (values.size() == 1) {
+                assertEq(200, repeated.status_code);
+                assertEq("text:compressed request body", repeated.body.toString());
+            } else {
+                # the error names the joined value, which the server cannot decode
+                # the HTML error body has the value in quotes as an entity
+                assertRegex(sprintf("HTTP-UNSUPPORTED-CONTENT-ENCODING: .*content-encoding \"%s\"", values.join(", ")),
+                    replace(repeated.body.toString(), "&quot;", "\""), sprintf("%y", values));
+            }
+        }
+    }
+
+    testExpect() {
+        # the request waits for 100 Continue before sending its body; an Expect value that is not only 100-continue
+        # is refused at once (the body is not read), as the joined value is
+        foreach list<auto> values in (("100-continue",), ("100-continue", "100-continue"),
+                ("100-continue", "x-other")) {
+            list<auto> results = ();
+            foreach bool repeat in ((False, True)) {
+                if (values.size() == 1 && repeat) {
+                    continue;
+                }
+                Socket s();
+                s.connect("127.0.0.1:" + port, 10s);
+                on_exit s.close();
+                s.send(sprintf("POST /echo HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n"
+                    "Content-Type: text/plain\r\nContent-Length: 4\r\n%s\r\n",
+                    (map $1 + "\r\n", fieldLines("Expect", repeat ? values : (values.join(", "),))).join("")));
+                hash<auto> hdr = s.readHTTPHeader(10s);
+                if (hdr.status_code == 100) {
+                    s.send("body");
+                    hdr = s.readHTTPHeader(10s);
+                }
+                results += {"status": hdr.status_code, "body": s.recv(int(hdr."content-length"), 10s)};
+            }
+            if (values.size() == 1) {
+                assertEq(200, results[0].status, sprintf("%y", values));
+                assertEq("text:body", results[0].body, sprintf("%y", values));
+            } else {
+                assertEq(400, results[0].status, sprintf("joined %y", values));
+                assertEq(results[0], results[1], sprintf("%y", values));
+            }
+        }
+    }
+}

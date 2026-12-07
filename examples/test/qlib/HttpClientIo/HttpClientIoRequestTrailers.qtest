@@ -335,6 +335,7 @@ public class HttpClientIoRequestTrailersTest inherits QUnit::Test {
 
     private hash<HttpClientConnectionManagerOptions> getOptions(string proto) {
         return <HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": proto,
             "accept_encoding": "",
         };

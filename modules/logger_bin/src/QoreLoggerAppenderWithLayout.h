@@ -47,7 +47,14 @@ public:
     DLLLOCAL void setLayout(ExceptionSink* xsink, const QoreObject* layout);
 
 protected:
-    //! Adds the layout; called with the lock held (qore#7848)
+    //! Sets the layout; called with the lock held, once the layout was marked (qore#7882)
+    /** @param new_llp the private data of a pattern layout, taken if the layout is set
+        @param displaced set to the layout that the member held, which the caller releases after the lock (qore#7950)
+    */
+    DLLLOCAL void setLayoutLocked(ExceptionSink* xsink, const QoreObject* layout,
+            ReferenceHolder<QoreLoggerLayoutPattern>& new_llp, ReferenceHolder<QoreObject>& displaced);
+
+    //! Adds the layout; called with values_m held (qore#7848, qore#8061)
     DLLLOCAL virtual void addValuesForCheckLocked(QoreListNode& l) const override {
         if (layout) {
             l.push(layout->objectRefSelf(), nullptr);
@@ -61,8 +68,9 @@ public:
     DLLLOCAL QoreValue serializeImpl(ExceptionSink* xsink, const QoreObject* event, QoreLoggerEvent* e);
 
 protected:
-    //! The layout object; referenced by the layout internal member, or here after the object is destroyed
-    QoreObject* layout = nullptr;
+    //! The layout object; referenced by the layout internal member, or here after the object is destroyed; changed
+    //! only with values_m held (qore#8061)
+    QoreLoggerVisitedField<QoreObject*> layout;
     QoreLoggerLayoutPattern* llp = nullptr;
     //! if the layout may format the values of the host (%h, %P, %E) for this appender
     /** Decided for the code that sets the layout (when the appender is created, or with setLayout()): not if it

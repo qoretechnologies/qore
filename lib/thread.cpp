@@ -45,6 +45,13 @@
 #include <sys/syscall.h>
 #include <sys/mman.h>
 #include <unistd.h>
+// open() of the name of another thread (q_get_linux_thread_name())
+#include <fcntl.h>
+#ifdef DEBUG
+// the child of the dbg_thread_name_query_child() test hook
+#include <spawn.h>
+#include <sys/wait.h>
+#endif
 #endif
 
 #include "qore/intern/ThreadResourceList.h"
@@ -78,6 +85,7 @@
 #include "qore/intern/QC_Condition.h"
 #include "qore/intern/QC_RWLock.h"
 #include "qore/intern/QC_Gate.h"
+#include "qore/QoreEmbedding.h"
 #include "qore/intern/QC_Sequence.h"
 #include "qore/intern/QC_Counter.h"
 #include "qore/intern/QC_LazySharedValue.h"
@@ -947,7 +955,7 @@ static size_t q_linux_stack_guard_gap_from_cmdline(const char* cmdline, size_t p
 */
 static size_t q_linux_stack_guard_gap(size_t page_size, bool& known) {
     std::string cmdline;
-    FILE* f = fopen("/proc/cmdline", "re");
+    FILE* f = qore_fopen_internal("/proc/cmdline", "re");
     if (f) {
         ON_BLOCK_EXIT(fclose, f);
         char buf[1024];
@@ -1303,7 +1311,7 @@ static size_t q_get_primary_stack_top(size_t pos, size_t& size) {
     QoreStackMapping m;
     bool have_mapping = false;
     {
-        FILE* f = fopen("/proc/self/maps", "re");
+        FILE* f = qore_fopen_internal("/proc/self/maps", "re");
         if (f) {
             ON_BLOCK_EXIT(fclose, f);
             have_mapping = !q_find_stack_mapping(f, pos, m);
@@ -1596,6 +1604,15 @@ public:
         user call saves and restores
     */
     QoreParseOptions thread_caller_restrictions;
+    //! the origin of the chain below the thread's frames: the thread's root, narrowed by the captures applied
+    //! (QoreChainOriginScope); QCO_UNKNOWN unless set (qore#8257)
+    QoreChainOrigin chain_origin;
+    //! true once the thread entered the Program of Qore code (see ThreadProgramData::saveProgram()); never cleared
+    bool qore_code_entered = false;
+    //! the innermost QoreForeignRuntimeFrameHelper of the thread, or nullptr (qore#8257)
+    const QoreForeignRuntimeFrameHelper* foreign_runtime_frame = nullptr;
+    //! the number of stack locations of external modules on the thread's stack (see QoreExternalStackLocation)
+    unsigned external_stack_frames = 0;
     //! the innermost QoreCallerSandboxHelper of the thread that recorded caller restrictions, or nullptr (qore#7860)
     const QoreCallerSandboxHelper* restricted_caller = nullptr;
     //! the innermost QoreCallerSandboxHelper of the thread that switches to a target Program, or nullptr (qore#7860)
@@ -3545,6 +3562,10 @@ void ThreadEntry::activate(int tid, pthread_t n_ptid, QoreProgram* p, bool forei
         clearCancelState(QCR_SANDBOX_LIMIT | QCR_SCOPE_CANCEL);
     }
     ptid = n_ptid;
+#ifdef __linux__
+    // called on the thread itself: its kernel thread ID, under which the kernel keeps its name (qore#8692)
+    os_tid = static_cast<pid_t>(syscall(SYS_gettid));
+#endif
     // The native reaper owns external-lifecycle threads until pthread_join() completes.
     // Set this on activation, before the thread can release/reuse its Qore TID.
     if (flags & QTF_EXTERNAL_LIFECYCLE) {
@@ -3658,7 +3679,7 @@ static QoreNeverDestroyed<std::map<int, int>> qore_cancel_wakeup_pipe_map_storag
 static std::map<int, int>& qore_cancel_wakeup_pipe_map = qore_cancel_wakeup_pipe_map_storage.value;
 #endif
 
-#ifndef __linux__
+#ifdef DARWIN
 static int qore_set_cloexec_nonblock(int fd, bool nonblock) {
     int fdflags = fcntl(fd, F_GETFD);
     if (fdflags < 0 || fcntl(fd, F_SETFD, fdflags | FD_CLOEXEC) < 0) {
@@ -3677,8 +3698,9 @@ static int qore_set_cloexec_nonblock(int fd, bool nonblock) {
 //! creates a wakeup channel and returns the descriptor to poll, or -1 with errno set; thread_list.lck is held
 static int qore_cancel_wakeup_create() {
 #ifdef DARWIN
-    // a kqueue is never inherited over fork(); close-on-exec covers exec()
-    int kq = kqueue();
+    // a kqueue is never inherited over fork(); close-on-exec covers exec(); never on a standard descriptor number
+    // (qore#8540)
+    int kq = qore_move_internal_descriptor(kqueue());
     if (kq < 0) {
         return -1;
     }
@@ -3692,17 +3714,13 @@ static int qore_cancel_wakeup_create() {
     }
     return kq;
 #elif defined(__linux__)
-    return eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    // never on a standard descriptor number (qore#8540)
+    return qore_move_internal_descriptor(eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
 #else
+    // close-on-exec when it is created where the system has pipe2() (qore#8568), never on a standard descriptor
+    // number (qore#8540)
     int fds[2];
-    if (pipe(fds)) {
-        return -1;
-    }
-    if (qore_set_cloexec_nonblock(fds[0], true) || qore_set_cloexec_nonblock(fds[1], true)) {
-        int err = errno;
-        close(fds[0]);
-        close(fds[1]);
-        errno = err;
+    if (qore_pipe_cloexec(fds, true)) {
         return -1;
     }
     try {
@@ -3949,6 +3967,8 @@ bool ThreadProgramData::saveProgram(bool runtime, bool* first_entry) {
     // uncounted entries)
     bool first = qore_program_private::setThreadVarData(pgm, this, td->tlpd, false);
     if (first) {
+        // the thread can no longer be marked clean by the embedding application (qore#8257)
+        td->qore_code_entered = true;
         try {
             AutoLocker al(pslock);
             assert(pgm_set.find(pgm) == pgm_set.end());
@@ -4441,6 +4461,8 @@ public:
     QoreThreadRuntimeParseOptions runtime_po = QoreThreadRuntimeParseOptions::captureForThreadWithLentCall();
     //! the caller Program of the starting code, which the code of the new thread has as its caller (qore#6852)
     std::unique_ptr<QoreCallerProgramCapture> caller{new QoreCallerProgramCapture};
+    //! the origin of the starting code's call chain, the root of the new thread (qore#8257)
+    QoreChainOrigin chain_origin = qore_capture_chain_origin();
     //! true if the starting thread runs the module cleanup or work that it handed over; the new thread is then part
     //! of the cleanup (see qore_module_cleanup_delegation())
     bool module_cleanup_delegate = qore_module_cleanup_delegation();
@@ -5348,7 +5370,7 @@ int qore_reference_fast_resolution_enter(const QoreProgram* pgm, const lvalue_re
     return rc;
 }
 
-LocalVarValue* thread_try_instantiate_lvar() noexcept {
+LocalVarValue* thread_try_instantiate_lvar(const LocalVar* local) noexcept {
     ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
     assert(tlpd && "thread_try_instantiate_lvar called without tlpd - missing ProgramThreadCountContextHelper");
 #ifdef DEBUG
@@ -5362,6 +5384,7 @@ LocalVarValue* thread_try_instantiate_lvar() noexcept {
     if (__builtin_expect(!var, 0)) {
         return nullptr;
     }
+    tlpd->lvstack.noteInstantiated(local, var);
     // Set declaration order for proper cleanup ordering (issue #5168)
     var->setDeclOrder(tlpd->getNextVarOrder());
     return var;
@@ -5384,7 +5407,7 @@ int LocalVar::instantiateClosureSelf(QoreObject* value, ExceptionSink* xsink) co
     return 0;
 }
 
-LocalVarValue* thread_instantiate_lvar(QoreValue nval) {
+LocalVarValue* thread_instantiate_lvar(QoreValue nval, const LocalVar* local) {
     ThreadLocalProgramData* tlpd = thread_data.get()->tlpd;
     assert(tlpd && "thread_instantiate_lvar called without tlpd - missing ProgramThreadCountContextHelper");
 #ifdef DEBUG
@@ -5400,6 +5423,7 @@ LocalVarValue* thread_instantiate_lvar(QoreValue nval) {
     if (__builtin_expect(!var, 0)) {
         ThreadLocalVariableData::failInstantiation(nval);
     }
+    tlpd->lvstack.noteInstantiated(local, var);
     // Set declaration order for proper cleanup ordering (issue #5168)
     var->setDeclOrder(tlpd->getNextVarOrder());
     return var;
@@ -10111,7 +10135,9 @@ void ProgramThreadCountContextHelper::markCapability(const QoreObject* obj) {
     const QoreSandboxProvenanceHelper* frame = td->sandbox_provenance;
     const QoreSandboxContext* own = qore_object_private::get(*obj)->sandbox_provenance;
     // (the object's own frame can be applied more than once: again after a switch between Programs, qore#7302)
-    while (frame && own && frame->getContext() == own) {
+    // a frame of the host attestation's tag alone is no provenance for this decision either (qore#8257): it is not the
+    // frame of a reference that restricted code created, and it must not hide one below it
+    while (frame && ((own && frame->getContext() == own) || frame->getContext()->isAttestTagOnly())) {
         frame = frame->getPrevious();
     }
     if (frame) {
@@ -12164,6 +12190,20 @@ bool qore_calling_code_is_untrusted() {
     return td->current_pgm && qore_program_code_is_untrusted(td->current_pgm);
 }
 
+bool qore_calling_code_is_untrusted_besides(const QoreProgram* trusted) {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return false;
+    }
+    // the same tests as qore_calling_code_is_untrusted(), without testing the Program known to be trusted again
+    if (const QoreProgram* code_pgm = qore_foreign_calling_code_program()) {
+        if (code_pgm != trusted && qore_program_code_is_untrusted(code_pgm)) {
+            return true;
+        }
+    }
+    return td->current_pgm && td->current_pgm != trusted && qore_program_code_is_untrusted(td->current_pgm);
+}
+
 #ifdef DEBUG
 //! the number of sandbox resolutions in qore_caller_sandbox_state() that fail as if no memory could be allocated
 static std::atomic<int> dbg_fail_sandbox_resolutions{0};
@@ -12495,9 +12535,58 @@ void qore_thread_pop_foreign_code_entry(const QoreProgram* code_pgm) {
     assert(false);
 }
 
-bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker) {
+bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker, bool governed) {
     ThreadData* td = thread_data.get();
     if (!td) {
+        return false;
+    }
+    // any code that a sandbox governs, also trusted (governed) code, counts for the rule of registered objects
+    // (qore#7882); the same walk as below, with the governed classification
+    if (governed) {
+        auto sandboxed = [] (const QoreProgram* pgm) -> bool {
+            return pgm && qore_program_is_sandboxed(pgm);
+        };
+        if (td->sandboxed_caller && td->sandboxed_caller != marker.sandboxed_caller) {
+            return true;
+        }
+        if (sandboxed(td->current_pgm)) {
+            return true;
+        }
+        if (td->scope_class_frames_lost || td->scope_class_frames.size() < marker.class_frames) {
+            return true;
+        }
+        for (size_t i = marker.class_frames, e = td->scope_class_frames.size(); i < e; ++i) {
+            const qore_class_private* cls = td->scope_class_frames[i].cls;
+            if (cls->sandbox_ctx || cls->isSandboxedCode()) {
+                return true;
+            }
+        }
+        if ((td->sandbox_context != marker.sandbox_context && td->sandbox_context)
+                || (td->inherited_sandbox_context != marker.inherited_sandbox_context
+                    && td->inherited_sandbox_context)) {
+            return true;
+        }
+        const std::vector<const QoreProgram*>& entries = td->foreign_code_entries;
+        if (entries.size() < marker.foreign_entries) {
+            return true;
+        }
+        for (size_t i = marker.foreign_entries, e = entries.size(); i < e; ++i) {
+            if (sandboxed(entries[i])) {
+                return true;
+            }
+        }
+        if (td->runtime_po_state.code_pgm != marker.code_pgm && sandboxed(td->runtime_po_state.code_pgm)) {
+            return true;
+        }
+        for (const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx; ch != marker.ctx;
+                ch = ch->getOldContext()) {
+            if (!ch) {
+                return true;
+            }
+            if (ch->getOldContext() != marker.ctx && sandboxed(ch->getOldProgram())) {
+                return true;
+            }
+        }
         return false;
     }
     // only restricted code counts (qore#7737): code that a trusted (governed) sandbox governs changes shared objects
@@ -13143,7 +13232,7 @@ QoreParseOptions qore_get_caller_restricted_domains() {
     result is never less restricted than qore_get_calling_code_restrictions() (qore#7262)
 */
 static const QoreProgram* qore_get_nearest_non_module_program(ThreadData* td,
-        const ThreadData::ModuleInitBarrier* mib);
+        const ThreadData::ModuleInitBarrier* mib, bool call_ctx = true);
 
 //! returns the lent-to restrictions of the code that submitted the work that the thread runs for it (qore#6844)
 /** Work continued on another thread (QoreSandboxCaptureHelper) runs with the calling code's restrictions of its
@@ -13668,8 +13757,11 @@ bool qore_caller_may_receive_host_secrets() {
 //! returns the nearest Program on the call stack that is not a module's, as qore_get_caller_domain_restrictions()
 //! walks to it, or nullptr if there is none (only module code is on the stack, or the walk stops at the barrier of
 //! the initialization of library code, or of a trusted build)
+/** @param call_ctx if false, the thread's call Program context is not taken when no Program on the stack is found: it
+    can name the Program of an object whose builtin method runs (CodeContextHelperBase), whose code is not on the stack
+*/
 static const QoreProgram* qore_get_nearest_non_module_program(ThreadData* td,
-        const ThreadData::ModuleInitBarrier* mib) {
+        const ThreadData::ModuleInitBarrier* mib, bool call_ctx) {
     const QoreProgram* pgm = td->current_pgm;
     if (pgm && (!mib || mib->build || td->current_pgm_ctx != mib->ctx || pgm != mib->pgm)) {
         if (!qore_program_is_module_inline(pgm)) {
@@ -13685,7 +13777,7 @@ static const QoreProgram* qore_get_nearest_non_module_program(ThreadData* td,
             return old_pgm;
         }
     }
-    if (!mib && td->call_program_context && !qore_program_is_module_inline(td->call_program_context)) {
+    if (call_ctx && !mib && td->call_program_context && !qore_program_is_module_inline(td->call_program_context)) {
         return td->call_program_context;
     }
     return nullptr;
@@ -13752,7 +13844,7 @@ bool qore_sandbox_context_is_untrusted(const QoreSandboxContext* ctx) {
         || ctx->capturer_sandboxed || !ctx->program_ids.empty() || ctx->manager || ctx->provenance_manager;
 }
 
-void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts) {
+void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts, bool with_restricted) {
     facts = QoreThreadOriginFacts();
     ThreadData* td = thread_data.get();
     if (!td) {
@@ -13772,6 +13864,10 @@ void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts) {
         }
         if (qore_sandbox_context_is_untrusted(ctx)) {
             facts.untrusted_context = true;
+            // and whether it is restricted as well, if requested (qore#8257)
+            if (with_restricted && qore_sandbox_context_is_restricted(ctx)) {
+                facts.restricted_context = true;
+            }
         }
     }
     QoreParseOptions restrictions = td->thread_caller_restrictions & restricting;
@@ -13985,6 +14081,355 @@ int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
     return 0;
 }
 
+// qore#8257: fail-closed caller-provenance attestation for host services ------------------------------------------
+
+std::atomic<bool> qore_host_attestation_used{false};
+
+
+//! returns true if the code of a Program is library module code: neutral for the attestation's walk
+static bool qore_attestation_pgm_is_library(const QoreProgram* pgm) {
+    return qore_immediate_caller_is_module_pgm(pgm)
+        && qore_program_private::get(*const_cast<QoreProgram*>(pgm))->library_module;
+}
+
+namespace {
+//! the state of a walk of the call chain (qore#8257); allocation-free
+struct QoreChainWalk {
+    //! the AND of the attestation masks of the Programs on the chain (all bits for library code only)
+    uint64_t mask = ~static_cast<uint64_t>(0);
+    //! the first reason that the chain is not clean
+    QoreAttestationReason reason = QAR_OK;
+    //! true if the reason makes the chain untrusted (as opposed to unknown)
+    bool untrusted = false;
+
+    void fail(QoreAttestationReason r, bool u) {
+        if (reason == QAR_OK) {
+            reason = r;
+            untrusted = u;
+        }
+    }
+
+    //! counts the code of a Program on the chain
+    void frame(const QoreProgram* pgm) {
+        if (!pgm || reason != QAR_OK) {
+            return;
+        }
+        if (qore_attestation_pgm_is_library(pgm)) {
+            return;
+        }
+        if (qore_program_code_is_untrusted(pgm)) {
+            fail(QAR_UNTRUSTED_FRAME, true);
+            return;
+        }
+        mask &= qore_program_private::get(*const_cast<QoreProgram*>(pgm))->attestation_mask.load(
+            std::memory_order_acquire);
+    }
+};
+}
+
+//! walks the whole call chain of the thread: every frame, no boundary hides what is below it (qore#8257)
+/** Grants, capability frames, policy barriers and task scopes are transparent; module initialization and trusted
+    build barriers, broken nesting, lost records and unknown roots fail closed.  Allocates nothing
+*/
+static void qore_walk_call_chain(ThreadData* td, QoreChainWalk& w) {
+    if (!td) {
+        w.fail(QAR_UNKNOWN_ROOT, false);
+        return;
+    }
+    // barriers: the code below a module initialization or a trusted build is not known as the caller
+    if (!td->module_init_barriers.empty() || td->module_init_barrier_unrecorded || td->module_lifecycle_unrecorded
+            || !td->module_lifecycle_barrier_ctx.empty()) {
+        w.fail(QAR_BARRIER, false);
+        return;
+    }
+    // lost records fail closed
+    if (td->call_site_lost || td->lent_program_info_failed) {
+        w.fail(QAR_BROKEN_NESTING, false);
+        return;
+    }
+    // every Program switch: the program context helpers and the QoreProgramContextHelper switches made while each
+    // was current (as qore_get_immediate_caller() walks them)
+    size_t save = td->programContextSaveCount();
+    for (const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx; ; ch = ch->getOldContext()) {
+        while (save && td->programContextSave(save - 1).ctx == ch) {
+            w.frame(td->programContextSave(--save).pgm);
+        }
+        if (!ch) {
+            break;
+        }
+        w.frame(ch->getOldProgram());
+    }
+    if (save) {
+        // a switch made while no helper of the chain was current: broken nesting
+        w.fail(QAR_BROKEN_NESTING, false);
+        return;
+    }
+    w.frame(td->current_pgm);
+    w.frame(td->call_program_context);
+    w.frame(td->callback_caller_pgm);
+    for (const ThreadData::LentProgramInfo& lpi : td->lent_program_info) {
+        w.frame(lpi.target);
+        w.frame(lpi.borrower);
+    }
+    if (w.reason != QAR_OK) {
+        return;
+    }
+    // a sandboxed caller hidden by a switch, and the code of a class that restricted code declared
+    if (td->sandboxed_caller || qore_calling_class_is_restricted()) {
+        w.fail(QAR_UNTRUSTED_FRAME, true);
+        return;
+    }
+    // the code of the calling class counts as the code of its source Program, also where no frame of that Program is
+    // on the chain: qore_calling_class_is_restricted() counts sandboxed code only, while a frame of a Program with
+    // restrictions is untrusted as well (qore_program_code_is_untrusted())
+    {
+        const qore_class_private* cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
+            : runtime_get_class();
+        if (cls && !cls->sys) {
+            // a reference, as the class's Program can be another than the current one
+            SimpleRefHolder<QoreProgram> spgm(cls->getReferencedSourceProgram());
+            if (*spgm) {
+                w.frame(*spgm);
+                if (w.reason != QAR_OK) {
+                    return;
+                }
+            } else if (qore_program_id_t id = cls->released_spgm_id.load()) {
+                // a released (or deleted) source Program: its sandboxed state is recorded
+                // (qore_calling_class_is_restricted() has tested it), but not its parse options, and it can no longer
+                // be judged as a frame; the mask that the Program has now by its ID counts, which is 0 for a Program
+                // that is gone, so this fails closed
+                w.mask &= qore_program_private::getAttestationMaskById(id);
+            }
+        }
+    }
+    // code compiled in another Program than the one it runs in (qore#7202): the code of the Program that compiled it
+    for (const QoreProgram* pgm : td->foreign_code_entries) {
+        if (qore_program_code_is_untrusted(pgm)) {
+            w.fail(QAR_FOREIGN_CODE, true);
+            return;
+        }
+        w.frame(pgm);
+    }
+    if (td->runtime_po_state.code_pgm) {
+        if (qore_program_code_is_untrusted(td->runtime_po_state.code_pgm)) {
+            w.fail(QAR_FOREIGN_CODE, true);
+            return;
+        }
+        w.frame(td->runtime_po_state.code_pgm);
+    }
+    // foreign-language code: the frames that the language modules mark, and their stack locations, which they push
+    // when their code calls Qore code
+    for (const QoreForeignRuntimeFrameHelper* f = td->foreign_runtime_frame; f; f = f->getPrevious()) {
+        if (!f->getDefiningProgram()) {
+            w.fail(QAR_FOREIGN_CODE, false);
+            return;
+        }
+        if (qore_program_code_is_untrusted(f->getDefiningProgram())) {
+            w.fail(QAR_FOREIGN_CODE, true);
+            return;
+        }
+        w.frame(f->getDefiningProgram());
+    }
+    if (td->external_stack_frames) {
+        w.fail(QAR_FOREIGN_CODE, false);
+        return;
+    }
+    // every provenance frame on the thread: the closures, call references and objects called with a recorded origin
+    for (const QoreSandboxProvenanceHelper* p = td->sandbox_provenance; p; p = p->getPrevious()) {
+        const QoreSandboxContext* ctx = p->getContext();
+        if (ctx && (ctx->attest_untrusted.load(std::memory_order_relaxed) || qore_sandbox_context_is_untrusted(ctx))) {
+            w.fail(QAR_TAINTED_PROVENANCE, true);
+            return;
+        }
+        // a reference that another Program created: a frame of that Program (0 if it no longer exists)
+        if (ctx && ctx->attest_creator_id) {
+            w.mask &= qore_program_private::getAttestationMaskById(ctx->attest_creator_id);
+        }
+        // and one created on a thread whose origin was not clean for every attestation of its code
+        if (ctx) {
+            w.mask &= ctx->attest_origin_mask;
+        }
+    }
+    // the thread's inherited state: the facts of the helper shared with qore_get_immediate_caller(), applied
+    // unconditionally (no library code exemption at any frame); a barrier fails closed
+    {
+        QoreThreadOriginFacts facts;
+        qore_get_thread_origin_facts(facts);
+        if (facts.under_barrier) {
+            w.fail(QAR_BARRIER, false);
+            return;
+        }
+        // the in-module domain only marks the Programs of modules
+        static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
+            & ~QoreParseOptions(QDOM_IN_MODULE);
+        if (facts.untrusted_context || !!(facts.caller_restrictions & restricting)) {
+            w.fail(QAR_INHERITED_CONTEXT, true);
+            return;
+        }
+    }
+    // the root, narrowed by the captures applied
+    switch (td->chain_origin.state) {
+        case QCO_CLEAN:
+            w.mask &= td->chain_origin.mask;
+            break;
+        case QCO_UNTRUSTED:
+            w.fail(QAR_STARTER_CHAIN, true);
+            break;
+        default:
+            w.fail(QAR_UNKNOWN_ROOT, false);
+            break;
+    }
+}
+
+QoreChainOrigin qore_capture_chain_origin_intern() {
+    QoreChainWalk w;
+    qore_walk_call_chain(thread_data.get(), w);
+    QoreChainOrigin rv;
+    if (w.reason == QAR_OK) {
+        rv.state = QCO_CLEAN;
+        rv.mask = w.mask;
+    } else if (w.untrusted) {
+        rv.state = QCO_UNTRUSTED;
+    }
+    return rv;
+}
+
+QoreChainOriginScope::QoreChainOriginScope(const QoreChainOrigin& captured) : td(thread_data.get()) {
+    if (td) {
+        saved = td->chain_origin;
+#ifdef DEBUG
+        // a worker root has no Qore frame below the scope of its work
+        if (saved.state == QCO_WORKER) {
+            assert(!td->current_pgm_ctx);
+        }
+#endif
+        td->chain_origin = QoreChainOrigin::narrow(saved, captured);
+    }
+}
+
+QoreChainOriginScope::~QoreChainOriginScope() {
+    if (td) {
+        td->chain_origin = saved;
+    }
+}
+
+void qore_set_thread_worker_root() {
+    ThreadData* td = thread_data.get();
+    if (td) {
+        td->chain_origin = QoreChainOrigin::workerRoot();
+    }
+}
+
+QoreChainOrigin qore_thread_chain_origin() {
+    ThreadData* td = thread_data.get();
+    return td ? td->chain_origin : QoreChainOrigin();
+}
+
+bool qore_thread_chain_origin_not_clean() {
+    ThreadData* td = thread_data.get();
+    return !td || td->chain_origin.state != QCO_CLEAN;
+}
+
+ThreadData* qore_thread_external_frame_enter() {
+    ThreadData* td = thread_data.get();
+    if (td) {
+        ++td->external_stack_frames;
+    }
+    return td;
+}
+
+void qore_thread_external_frame_leave(ThreadData* td) {
+    if (!td) {
+        return;
+    }
+    // only the thread that counted the frame uncounts it: the count is not atomic and belongs to that thread, which may
+    // have ended; were the helper destroyed on another thread, the count would stay, which fails closed
+    assert(td == thread_data.get());
+    if (td != thread_data.get()) {
+        return;
+    }
+    assert(td->external_stack_frames);
+    --td->external_stack_frames;
+}
+
+QoreForeignRuntimeFrameHelper::QoreForeignRuntimeFrameHelper(const QoreProgram* defining_pgm) : pgm(defining_pgm) {
+    ThreadData* t = thread_data.get();
+    if (t) {
+        td = t;
+        prev = t->foreign_runtime_frame;
+        t->foreign_runtime_frame = this;
+    }
+}
+
+QoreForeignRuntimeFrameHelper::~QoreForeignRuntimeFrameHelper() {
+    if (td) {
+        ThreadData* t = static_cast<ThreadData*>(td);
+        assert(t->foreign_runtime_frame == this);
+        t->foreign_runtime_frame = prev;
+    }
+}
+
+int qore_check_call_chain_trusted(QoreAttestationReason* reason) {
+    QoreChainWalk w;
+    qore_walk_call_chain(thread_data.get(), w);
+    if (reason) {
+        *reason = w.reason;
+    }
+    return w.reason == QAR_OK ? 0 : -1;
+}
+
+int qore_attestation_check_intern(uint64_t bit, qore_program_id_t owner_id, QoreAttestationReason* reason) {
+    ThreadData* td = thread_data.get();
+    QoreChainWalk w;
+    // the code that asks: the current Program's, and not code compiled in another Program
+    if (!td || !td->current_pgm || td->current_pgm->getProgramId() != owner_id || td->runtime_po_state.code_pgm) {
+        w.fail(QAR_NOT_OWNER, false);
+    } else {
+        qore_walk_call_chain(td, w);
+        if (w.reason == QAR_OK && !(w.mask & bit)) {
+            w.fail(QAR_DISALLOWED_FRAME, false);
+        }
+    }
+    if (reason) {
+        *reason = w.reason;
+    }
+    return w.reason == QAR_OK ? 0 : -1;
+}
+
+QoreChainOrigin qore_attestation_snapshot_intern(uint64_t bit, qore_program_id_t owner_id) {
+    QoreChainOrigin rv;
+    if (!qore_attestation_check_intern(bit, owner_id, nullptr)) {
+        rv = qore_capture_chain_origin_intern();
+    }
+    return rv;
+}
+
+bool qore_attestation_caller_may_create(QoreProgram*& owner, QoreAttestationReason& reason) {
+    ThreadData* td = thread_data.get();
+    owner = td ? td->current_pgm : nullptr;
+    if (!owner || td->runtime_po_state.code_pgm || qore_program_is_module_inline(owner)
+            || qore_program_code_is_untrusted(owner) || qore_program_is_restricted(owner)) {
+        reason = QAR_NOT_OWNER;
+        return false;
+    }
+    return !qore_check_call_chain_trusted(&reason);
+}
+
+int qore_embedder_mark_thread_clean() {
+    ThreadData* td = thread_data.get();
+    // only on a registered foreign thread whose origin is not known (never on a thread that the library started, whose
+    // root is the origin of the code that started it, which may be untrusted), on which no Qore code has run, and that
+    // runs none now
+    if (!td || !td->foreign || td->chain_origin.state != QCO_UNKNOWN
+            || td->qore_code_entered || td->current_pgm || td->current_pgm_ctx || td->programContextSaveCount()
+            || td->current_stack_location.load(std::memory_order_relaxed) || td->external_stack_frames
+            || td->foreign_runtime_frame) {
+        return -1;
+    }
+    td->chain_origin = QoreChainOrigin::cleanRoot();
+    return 0;
+}
+
 QoreProgram* qore_get_calling_program() {
     ThreadData* td = thread_data.get();
     if (!td) {
@@ -14048,7 +14493,16 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
     // recorded all the same, and gives no Program's information (fails closed)
     const QoreProgram* borrower = qore_get_information_calling_program();
     if (borrower && borrower == target) {
-        return;
+        // the code of the target calls it: no lent call.  Unless the borrower is the borrower of a lent call, the
+        // target's code must be on the stack: the call Program context alone names the Program of an object whose
+        // builtin method makes the call (a reflection object of the target, made in module code on a thread that it
+        // started, where no Program of the borrower is on the stack), which is not the target's code; the borrower
+        // is then not known, and the call is recorded without one (fails closed; qore#8670)
+        if (qore_lent_program_record(t) || qore_get_nearest_non_module_program(t,
+                qore_get_caller_module_init_barrier(t), false) == target) {
+            return;
+        }
+        borrower = nullptr;
     }
     try {
         t->lent_program_info.push_back({target, borrower});
@@ -14915,6 +15369,9 @@ QoreSandboxContext::QoreSandboxContext(bool capture_budgets) {
         }
         // and continues its work (qore#7010)
         work_gen = td->work_gen;
+        // and the origin of its call chain, once a host attestation exists (qore#8257); computed here, at the
+        // capture, never where the work runs
+        chain_origin = qore_capture_chain_origin();
     }
     // the capturing code is restricted or acts for restricted code (qore#7737): recorded, as the managers alone do not
     // tell it (the code of a trusted, governed, sandbox that runs for restricted code is restricted); looked up only
@@ -14962,6 +15419,11 @@ void QoreSandboxContext::copyGoverning(const QoreSandboxContext* src) {
     capturer_module = src->capturer_module;
     restricted = src->restricted;
     app_id = src->app_id;
+    // the chain origin and the attestation tag go with the work (qore#8257)
+    chain_origin = src->chain_origin;
+    attest_untrusted.store(src->attest_untrusted.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    attest_creator_id = src->attest_creator_id;
+    attest_origin_mask = src->attest_origin_mask;
     // copied first, as they can throw std::bad_alloc; the references below are taken only after that
     program_ids = src->program_ids;
     budgets = src->budgets;
@@ -15625,6 +16087,72 @@ bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool 
         // the sandboxes cannot be compared: fails closed
         return false;
     }
+}
+
+QoreSandboxCreatorMatcher::QoreSandboxCreatorMatcher(const QoreSandboxContext* code) {
+    if (!code) {
+        return;
+    }
+    try {
+        qore_add_sandbox_context_managers(*code, managers);
+        // sandboxed code that no manager governs: fails closed
+        if (managers.empty()) {
+            return;
+        }
+        // only the managers at the enforcement level of tenant isolation decide; code that only code-safety sandboxes
+        // govern owns every object, as trusted code does (see qore_sandbox_current_code_created())
+        managers.erase(std::remove_if(managers.begin(), managers.end(),
+            [](const QoreSandboxManager* sm) { return !qore_sandbox_owner_rules_apply(*sm); }), managers.end());
+        mode = managers.empty() ? MATCH_ALL : MATCH_MANAGERS;
+    } catch (std::bad_alloc&) {
+        // the sandboxes cannot be resolved: refuses every creation (fails closed)
+        managers.clear();
+        mode = MATCH_NONE;
+    }
+}
+
+QoreSandboxCreatorRelation QoreSandboxCreatorMatcher::match(const QoreSandboxContext* creation) const {
+    switch (mode) {
+        case MATCH_NONE:
+            return QoreSandboxCreatorRelation::Refuse;
+        case MATCH_ALL:
+            return QoreSandboxCreatorRelation::Same;
+        case MATCH_MANAGERS:
+            break;
+    }
+    // an object with no recorded creator cannot be compared: fails closed
+    if (!creation) {
+        return QoreSandboxCreatorRelation::Refuse;
+    }
+    try {
+        scratch.clear();
+        qore_add_sandbox_context_managers(*creation, scratch);
+    } catch (std::bad_alloc&) {
+        // the sandboxes cannot be compared: fails closed
+        return QoreSandboxCreatorRelation::Refuse;
+    }
+    // only the creation's managers at the enforcement level of tenant isolation are compared, as the publisher's
+    scratch.erase(std::remove_if(scratch.begin(), scratch.end(),
+        [](const QoreSandboxManager* sm) { return !qore_sandbox_owner_rules_apply(*sm); }), scratch.end());
+    // the publisher's managers among the creation's
+    size_t publisher_in_creation = 0;
+    for (const QoreSandboxManager* sm : managers) {
+        if (std::find(scratch.begin(), scratch.end(), sm) != scratch.end()) {
+            ++publisher_in_creation;
+        }
+    }
+    // the publisher's sandbox, or one nested in it, created the object (the owner rules decide the same way)
+    if (publisher_in_creation == managers.size()) {
+        return QoreSandboxCreatorRelation::Same;
+    }
+    // no sandbox in common: another tenant's object (or one that no tenant-isolation sandbox created)
+    if (!publisher_in_creation) {
+        return QoreSandboxCreatorRelation::Other;
+    }
+    // some sandboxes in common only, also where the publisher runs in a sandbox nested in the creator's: the managers
+    // cannot tell a sandbox that the creating tenant's own code nests (which must not keep its objects from being
+    // frozen) from other code that composes its sandbox with the creator's (which must not freeze them); fails closed
+    return QoreSandboxCreatorRelation::Refuse;
 }
 
 bool qore_caller_created_object(const QoreObject& obj) {
@@ -17838,6 +18366,29 @@ QoreParseOptions runtime_get_effective_program_parse_options() {
     return runtime_get_effective_parse_options_for(thread_data.get()->current_pgm);
 }
 
+//! returns \a pgm, the Program running the code that makes a call, as the Program of that code, or nullptr if the code
+//! is not the own code of a library module that declares functional domains (qore#8634)
+/** The domains that the module declares relieve the restrictions of its own code only (see
+    qore_relieve_module_declared_domains()); whether the code running is its own is decided here, where the options
+    of the code making the call are taken, as the call changes the thread's state (the Program and the override of a
+    module that it enters) before the options are checked.  A null Program gives no relief and fails closed: the
+    options are then checked as those of a caller in another Program.  A Program whose module declares no domain is
+    returned as it is
+
+    @param td the thread's data
+    @param pgm the Program running the code that makes the call
+    @param module_dom the domains that the module of \a pgm declares
+    (qore_program_private::getModuleTrustedDomainsForDecision()), read by the caller with the private data of \a pgm
+    that the options load; 0 for a null Program
+*/
+static QORE_INTERN_ALWAYS_INLINE const QoreProgram* qore_caller_code_program(const ThreadData* td,
+        const QoreProgram* pgm, int64 module_dom) {
+    if (module_dom && !runtime_runs_library_own_code(td, pgm)) [[unlikely]] {
+        return nullptr;
+    }
+    return pgm;
+}
+
 QoreParseOptions runtime_take_call_caller_parse_options() {
     const QoreProgram* code_pgm;
     return runtime_take_call_caller_parse_options(code_pgm);
@@ -17854,8 +18405,14 @@ QoreParseOptions runtime_get_call_caller_parse_options(const QoreProgram*& code_
         code_pgm = td->callback_caller_pgm;
         return qore_program_private::getParseOptions(*td->callback_caller_pgm);
     }
-    code_pgm = td->current_pgm;
-    return runtime_get_effective_parse_options_for(td, td->current_pgm);
+    // the module's declared domains are read with the Program's private data that the options load, and the decision
+    // is taken after the options; code_pgm is stored last, as a store through the reference could alias the thread's
+    // state for the compiler
+    const QoreProgram* pgm = td->current_pgm;
+    const int64 module_dom = pgm ? qore_program_private::getModuleTrustedDomainsForDecision(*pgm) : 0;
+    QoreParseOptions po = runtime_get_effective_parse_options_for(td, pgm);
+    code_pgm = qore_caller_code_program(td, pgm, module_dom);
+    return po;
 }
 
 QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, const QoreProgram*& code_pgm) {
@@ -17869,8 +18426,14 @@ QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, c
         code_pgm = caller;
         return qore_program_private::getParseOptions(*caller);
     }
-    code_pgm = td->current_pgm;
-    return runtime_get_effective_parse_options_for(td, td->current_pgm);
+    // the module's declared domains are read with the Program's private data that the options load, and the decision
+    // is taken after the options; code_pgm is stored last, as a store through the reference could alias the thread's
+    // state for the compiler
+    const QoreProgram* pgm = td->current_pgm;
+    const int64 module_dom = pgm ? qore_program_private::getModuleTrustedDomainsForDecision(*pgm) : 0;
+    QoreParseOptions po = runtime_get_effective_parse_options_for(td, pgm);
+    code_pgm = qore_caller_code_program(td, pgm, module_dom);
+    return po;
 }
 
 QoreCallReferenceCallHelper::QoreCallReferenceCallHelper(RuntimeConfig& n_rc, const QoreListNode* args,
@@ -18476,6 +19039,24 @@ void RuntimeParseOptionsOverrideHelper::set(ThreadData* td, const QoreCallParseO
     state->po = apply_runtime_po_override(td, state->po);
 }
 
+void RuntimeParseOptionsOverrideHelper::setReflectionCall(const QoreParseOptions& mask,
+        const QoreParseOptions& value) {
+    ThreadData* td = thread_data.get();
+    assert(!state);
+    state = &td->runtime_po_state;
+    old = *state;
+    state->override_mask = mask;
+    state->override_value = value;
+    // the code called is not the module's own: the module call state, which lifts the module's own options and its
+    // declared domains, is cleared; the state of a sandboxed caller (sandboxed, app_pgm_id, caller_restrictions and
+    // their generation, code_pgm) is kept, so that the module code that the called code calls in turn inherits the
+    // caller's restrictions as it does in a direct call (qore#8670)
+    state->override_replace = false;
+    state->module_pgm = nullptr;
+    state->override_pgm = nullptr;
+    state->po = apply_runtime_po_override(td, state->po);
+}
+
 void RuntimeParseOptionsOverrideHelper::setCleared() {
     setCleared(thread_data.get());
 }
@@ -18595,7 +19176,11 @@ QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::capture() {
     rv.override.value = td->runtime_po_state.override_value;
     rv.override.replace = td->runtime_po_state.override_replace
         ? QoreParseOptions(QORE_MODULE_OWN_ACCESS_OPTIONS) : QoreParseOptions();
-    rv.override.caller_restrictions = td->runtime_po_state.caller_restrictions;
+    // the caller restrictions of the override apply to the code of its module Program only: those that a reflection
+    // call keeps without one (RuntimeParseOptionsOverrideHelper::setReflectionCall(), qore#8670) are restrictions of
+    // the calling code, which caller_domain_restrictions below carries to the thread
+    rv.override.caller_restrictions = td->runtime_po_state.module_pgm
+        ? td->runtime_po_state.caller_restrictions : QoreParseOptions();
     rv.override.module_pgm = td->runtime_po_state.module_pgm;
     rv.override.app_pgm_id = td->runtime_po_state.app_pgm_id;
     rv.override.sandboxed = td->runtime_po_state.sandboxed;
@@ -18607,7 +19192,11 @@ QoreThreadRuntimeParseOptions QoreThreadRuntimeParseOptions::capture() {
     // the code that loads it; one that the code of an object or call reference that restricted code created starts
     // runs for that code (qore#6520); one that trusted code starts in a host grant does not run for the code that
     // established it in the lent domains
-    rv.caller_domain_restrictions = qore_get_calling_code_restrictions(td, false);
+    // the restrictions of a sandboxed caller that a reflection call keeps without a module Program (qore#8670) are not
+    // in the override above: they are counted here, with the rule of host grants that the checks of the calling code
+    // apply to them
+    rv.caller_domain_restrictions = qore_get_calling_code_restrictions(td,
+        !td->runtime_po_state.module_pgm && td->runtime_po_state.caller_restrictions);
     // and as the checks that a lent object's method does not lend see them: a thread that such a method starts runs
     // for the borrower there (qore#6844)
     rv.lent_to_domain_restrictions = qore_get_lent_to_restrictions(td);
@@ -18737,6 +19326,38 @@ void QoreThreadRuntimeParseOptionsHelper::restoreCallerRestrictions() {
 const QoreProgram* runtime_get_foreign_code_program(ThreadData* td) {
     assert(td == thread_data.get());
     return td->runtime_po_state.code_pgm;
+}
+
+bool runtime_runs_library_own_code(const QoreProgram* lib_pgm) {
+    ThreadData* td = thread_data.get();
+    return td && runtime_runs_library_own_code(td, lib_pgm);
+}
+
+const QoreProgram* runtime_caller_code_program(const QoreProgram* pgm) {
+    if (!pgm) {
+        return nullptr;
+    }
+    const int64 module_dom = qore_program_private::getModuleTrustedDomainsForDecision(*pgm);
+    if (!module_dom) {
+        return pgm;
+    }
+    ThreadData* td = thread_data.get();
+    return td ? qore_caller_code_program(td, pgm, module_dom) : nullptr;
+}
+
+bool runtime_runs_library_own_code(const ThreadData* td, const QoreProgram* lib_pgm) {
+    assert(td);
+    // an override set for anything else (the restrictions of a reflection caller, of a call across Programs) is not
+    // the module's, and its state does not record the caller
+    const QoreRuntimePoState& st = td->runtime_po_state;
+    // the Program of a module's override is only recorded with the override's mask
+    assert(!st.override_pgm || st.override_mask);
+    if (st.override_mask ? st.override_pgm != lib_pgm : runtime_get_program(td) != lib_pgm) {
+        return false;
+    }
+    // code compiled in another Program than the one it runs in is that Program's code (qore#7202), unless the call is
+    // of the module's own code, which keeps the marker of its foreign caller
+    return !st.code_pgm || st.override_pgm == lib_pgm;
 }
 
 bool runtime_module_call_override_in_effect(const QoreProgram* module_pgm) {
@@ -19687,6 +20308,9 @@ struct ThreadArg {
     //! the caller Program of the starting code, which the new thread's code has as its caller unless it does not work
     //! on behalf of the starting code (\ref QTF_NO_SANDBOX_INHERIT), as with the sandbox (qore#6852)
     std::unique_ptr<QoreCallerProgramCapture> caller;
+    //! the origin of the starting code's call chain, the root of the new thread unless it does not work on behalf
+    //! of the starting code (\ref QTF_NO_SANDBOX_INHERIT): then QCO_UNKNOWN (qore#8257)
+    QoreChainOrigin chain_origin;
 
     DLLLOCAL ThreadArg(q_thread_t n_f, void* a, int n_tid, int n_flags = QTF_NONE,
             std::unique_ptr<QoreInheritedSandbox>&& n_sandbox = std::unique_ptr<QoreInheritedSandbox>())
@@ -19696,6 +20320,7 @@ struct ThreadArg {
             // the thread runs as part of the lent Program call that starts it, if any (qore#7693)
             runtime_po = QoreThreadRuntimeParseOptions::captureForThreadWithLentCall();
             caller.reset(new QoreCallerProgramCapture);
+            chain_origin = qore_capture_chain_origin();
         }
     }
 
@@ -19881,6 +20506,24 @@ public:
         mutex.lock();
     }
 
+#ifdef DEBUG
+    //! waits until every reaper that was started has named itself (debug builds, tests; qore#8598)
+    /** @return true if they have, false on timeout
+    */
+    bool dbgWaitNamed(int timeout_ms) {
+        int64 deadline_us = q_get_monotonic_us() + static_cast<int64>(timeout_ms) * 1000;
+        AutoLocker al(mutex);
+        while (dbg_named < dbg_started) {
+            int64 remaining_ms = (deadline_us - q_get_monotonic_us()) / 1000;
+            if (remaining_ms <= 0) {
+                return false;
+            }
+            dbg_named_cond.wait(mutex, static_cast<int>(std::min<int64>(remaining_ms, INT_MAX)));
+        }
+        return true;
+    }
+#endif
+
     //! releases the lock in the parent after fork()
     void forkParent() {
         mutex.unlock();
@@ -19903,6 +20546,10 @@ public:
         head = tail = nullptr;
         counted_head = counted_tail = nullptr;
         qore_condition_ops(condition).reinitAfterFork();
+#ifdef DEBUG
+        dbg_started = dbg_named = 0;
+        qore_condition_ops(dbg_named_cond).reinitAfterFork();
+#endif
         // held by this thread since forkPrepare(): released (issue #6817)
         mutex.unlock();
     }
@@ -19950,6 +20597,13 @@ private:
     //! true in a child process created with fork(), where the reaper of the parent does not exist
     bool forked = false;
     bool stopping = false;
+#ifdef DEBUG
+    //! the number of reapers started and the number that have named themselves (debug builds; qore#8598)
+    unsigned dbg_started = 0;
+    unsigned dbg_named = 0;
+    //! signalled when a reaper has named itself
+    QoreCondition dbg_named_cond;
+#endif
 
     static void* entry(void* arg) {
         static_cast<ExternalThreadReaper*>(arg)->run();
@@ -19986,9 +20640,10 @@ private:
             reapers.push_back(id);
             // the new reaper waits for threads to join as soon as it runs
             ++idle;
-#if defined(__linux__) && defined(QORE_HAVE_PTHREAD_SETNAME_NP_2)
-            // named here too, so that it has its name as soon as it exists (it names itself in run() as well)
-            pthread_setname_np(id, "qore-reaper");
+            // the reaper names itself in run(): naming another thread opens a file of the thread on Linux
+            // (/proc/self/task/<tid>/comm), a descriptor that could take a closed standard descriptor number (qore#8598)
+#ifdef DEBUG
+            ++dbg_started;
 #endif
         }
         return rc;
@@ -20033,6 +20688,10 @@ private:
         // its completion is published. This native worker has no Qore program/TID.
         // The reaper is counted in idle when it starts and after each join.
         SafeLocker lock(mutex);
+#ifdef DEBUG
+        ++dbg_named;
+        dbg_named_cond.broadcast();
+#endif
         while (true) {
             // a reaper that has ended is joined by another one, which is counted in idle meanwhile
             while (!ended.empty()) {
@@ -20120,6 +20779,12 @@ void qore_stop_external_thread_reaper() {
     external_thread_reaper.stop();
 }
 
+#ifdef DEBUG
+bool qore_dbg_wait_thread_reapers_named(int timeout_ms) {
+    return external_thread_reaper.dbgWaitNamed(timeout_ms);
+}
+#endif
+
 //! Leaves thread_counter for a thread that has released its TID, once its thread-local destructors have run
 /** The thread was marked as joined before it released its TID, so it was not detached: the reaper joins it and then
     decrements thread_counter, so that exit() and qore_cleanup(), which wait for thread_counter, also wait for the
@@ -20201,6 +20866,10 @@ namespace {
         qore_dbg_hold_thread_start();
 #endif
         register_thread(ta->tid, pthread_self(), 0, false, ta->flags);
+        // the root of the thread is the origin of the starting code's call chain (qore#8257)
+        if (ThreadData* td = thread_data.get()) {
+            td->chain_origin = ta->chain_origin;
+        }
         printd(5, "q_run_thread() ta: %p TID %d started\n", ta, ta->tid);
 
         set_tid_thread_name(ta->tid);
@@ -20310,6 +20979,10 @@ namespace {
         // register thread
         register_thread(btp->tid, pthread_self(), btp->pgm);
         printd(5, "op_background_thread() btp: %p TID %d started\n", btp, btp->tid);
+        // the root of the thread is the origin of the starting code's call chain (qore#8257)
+        if (ThreadData* td = thread_data.get()) {
+            td->chain_origin = btp->chain_origin;
+        }
 
         set_tid_thread_name(btp->tid);
 
@@ -21109,7 +21782,81 @@ void q_set_thread_name(const char* name) {
 #else
 #error no pthread_setname_np()
 #endif
+#ifdef __linux__
+#ifdef DEBUG
+//! the dbg_thread_name_query_child() test hook: called by the thread that reads the name of another thread while the
+//! descriptor of the read is open, with that descriptor (qore#8692)
+static thread_local void (*dbg_thread_name_fd_hook)(int fd, void* arg) = nullptr;
+//! the argument of dbg_thread_name_fd_hook
+static thread_local void* dbg_thread_name_fd_hook_arg = nullptr;
+#endif
+
+//! Gets the name of another thread from the kernel, given its kernel thread ID (qore#8692)
+/** glibc's pthread_getname_np() reads the name of another thread from /proc/self/task/<tid>/comm, which it opens
+    without close-on-exec: a program that another thread starts meanwhile inherits the descriptor, which can also take a
+    standard descriptor number that the process has closed.  The file is read here with a descriptor opened
+    close-on-exec and moved off the standard descriptor numbers (qore_move_internal_descriptor()); the name of the
+    calling thread is read with prctl() (pthread_getname_np() of pthread_self()),
+    without a descriptor.  The thread must not end while its name is read; an empty name if it cannot be read
+*/
+static void q_get_linux_thread_name(pid_t os_tid, QoreString& str) {
+    str.clear();
+    char path[64];
+    snprintf(path, sizeof path, "/proc/self/task/%d/comm", static_cast<int>(os_tid));
+    int fd;
+    do {
+        fd = open(path, O_RDONLY | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    // never on a standard descriptor number (qore#8540): a descriptor that the library opens for itself
+    fd = qore_move_internal_descriptor(fd);
+    if (fd < 0) {
+        return;
+    }
+    char buf[MAX_THREAD_NAME_SIZE + 1];
+    ssize_t n;
+    {
+        // the descriptor is closed however the read ends
+        struct FdCloser {
+            int fd;
+            ~FdCloser() {
+                close(fd);
+            }
+        } fc{fd};
+#ifdef DEBUG
+        if (dbg_thread_name_fd_hook) {
+            dbg_thread_name_fd_hook(fd, dbg_thread_name_fd_hook_arg);
+        }
+#endif
+        do {
+            n = read(fd, buf, sizeof buf);
+        } while (n < 0 && errno == EINTR);
+    }
+    if (n <= 0) {
+        return;
+    }
+    // the kernel ends the name with a newline
+    if (buf[n - 1] == '\n') {
+        --n;
+    }
+    str.concat(buf, n);
+}
+#endif
+
+#ifdef __linux__
+//! Gets the name of the calling thread, which glibc and musl read with prctl(), without a descriptor
+static void q_get_own_pthread_name(QoreString& str) {
+    str.clear();
+    str.reserve(MAX_THREAD_NAME_SIZE);
+    if (!pthread_getname_np(pthread_self(), (char*)str.c_str(), MAX_THREAD_NAME_SIZE + 1)) {
+        str.terminate(strlen(str.c_str()));
+    } else {
+        str.terminate(0);
+    }
+}
+#else
 //! Gets the name of the given thread; the thread must not end while its name is read
+/** Not on Linux, where the name of another thread is read with q_get_linux_thread_name() (qore#8692)
+*/
 static void q_get_pthread_name(pthread_t ptid, QoreString& str) {
     str.clear();
     str.reserve(MAX_THREAD_NAME_SIZE);
@@ -21123,13 +21870,19 @@ static void q_get_pthread_name(pthread_t ptid, QoreString& str) {
         str.terminate(0);
     }
 }
+#endif
 
 void q_get_thread_name(QoreString& str) {
+#ifdef __linux__
+    q_get_own_pthread_name(str);
+#else
     q_get_pthread_name(pthread_self(), str);
+#endif
 }
 
 int QoreThreadList::getThreadName(int tid, QoreString& str, const QoreThreadVisibility* vis) {
-    // the lock keeps the thread registered, so it does not end while its name is read
+    // the lock keeps the thread registered, so it does not end while its name is read; in debug builds, the
+    // dbg_thread_name_query_child() test hook runs its child while the lock is held, so the child must be short
     AutoLocker al(lck);
     if (tid <= 0 || tid >= MAX_QORE_THREADS || !entry[tid].active()) {
         return -1;
@@ -21138,9 +21891,126 @@ int QoreThreadList::getThreadName(int tid, QoreString& str, const QoreThreadVisi
     if (vis && !visibleLocked(tid, *vis)) {
         return -1;
     }
+#ifdef __linux__
+    // another thread's name is read with a descriptor opened close-on-exec (qore#8692)
+    if (pthread_equal(entry[tid].ptid, pthread_self())) {
+        q_get_own_pthread_name(str);
+    } else {
+        q_get_linux_thread_name(entry[tid].os_tid, str);
+    }
+#else
     q_get_pthread_name(entry[tid].ptid, str);
+#endif
     return 0;
 }
+
+#if defined(__linux__) && defined(DEBUG)
+namespace {
+//! the state of the dbg_thread_name_query_child() test hook
+struct DbgThreadNameQueryChild {
+    //! the child's argument vector
+    const char* const* argv;
+    //! the descriptor of the query, or -1 if the hook was not called
+    int fd = -1;
+    //! true if the descriptor of the query is close-on-exec
+    bool cloexec = false;
+    //! the output of the child, or the error of its start
+    std::string out;
+};
+
+//! Starts the child while the descriptor of the query is open, and reads its output (qore#8692)
+static void dbg_thread_name_query_start_child(int fd, void* arg) {
+    DbgThreadNameQueryChild& c = *static_cast<DbgThreadNameQueryChild*>(arg);
+    c.fd = fd;
+    int flags = fcntl(fd, F_GETFD);
+    c.cloexec = flags >= 0 && (flags & FD_CLOEXEC);
+    int pfd[2];
+    if (pipe2(pfd, O_CLOEXEC)) {
+        c.out = std::string("pipe2: ") + strerror(errno);
+        return;
+    }
+    // the read end is closed and the child is waited for however the hook ends
+    struct ChildGuard {
+        int rfd;
+        int wfd;
+        pid_t pid = -1;
+        ~ChildGuard() {
+            if (wfd >= 0) {
+                close(wfd);
+            }
+            close(rfd);
+            if (pid > 0) {
+                int status;
+                while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+                }
+            }
+        }
+    } cg{pfd[0], pfd[1]};
+    posix_spawn_file_actions_t fa;
+    int rc = posix_spawn_file_actions_init(&fa);
+    if (rc) {
+        c.out = std::string("posix_spawn_file_actions_init: ") + strerror(rc);
+        return;
+    }
+    rc = posix_spawn_file_actions_adddup2(&fa, pfd[1], 1);
+    if (!rc) {
+        rc = posix_spawn_file_actions_adddup2(&fa, pfd[1], 2);
+    }
+    if (!rc) {
+        pid_t pid;
+        rc = posix_spawnp(&pid, c.argv[0], &fa, nullptr, const_cast<char* const*>(c.argv), environ);
+        if (!rc) {
+            cg.pid = pid;
+        }
+    }
+    posix_spawn_file_actions_destroy(&fa);
+    // the child has the write end; EOF on the read end means that it ended
+    close(cg.wfd);
+    cg.wfd = -1;
+    if (rc) {
+        c.out = std::string("starting the child: ") + strerror(rc);
+        return;
+    }
+    char buf[1024];
+    while (true) {
+        ssize_t n = read(cg.rfd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;
+        }
+        c.out.append(buf, n);
+    }
+}
+}
+
+int qore_dbg_thread_name_query_child(int tid, const char* const* argv, QoreString& name, int& fd, bool& cloexec,
+        std::string& out) {
+    DbgThreadNameQueryChild c;
+    c.argv = argv;
+    // the hook is reset however the query ends
+    struct HookHelper {
+        HookHelper(DbgThreadNameQueryChild& c) {
+            dbg_thread_name_fd_hook = dbg_thread_name_query_start_child;
+            dbg_thread_name_fd_hook_arg = &c;
+        }
+        ~HookHelper() {
+            dbg_thread_name_fd_hook = nullptr;
+            dbg_thread_name_fd_hook_arg = nullptr;
+        }
+    };
+    int rc;
+    {
+        HookHelper hh(c);
+        rc = q_get_thread_name(tid, name);
+    }
+    fd = c.fd;
+    cloexec = c.cloexec;
+    out = std::move(c.out);
+    return rc;
+}
+#endif
 
 int q_get_thread_name(int tid, QoreString& str) {
     return thread_list.getThreadName(tid, str);
@@ -21170,6 +22040,10 @@ void init_qore_threads() {
 
     // setup parent thread data
     thread_list.activate(initial_thread = get_thread_entry());
+    // the main thread is a clean root: nothing is below it (qore#8257)
+    if (ThreadData* td = thread_data.get()) {
+        td->chain_origin = QoreChainOrigin::cleanRoot();
+    }
     // mark the initial thread as joined so cleanup() does not call pthread_detach();
     // the main thread exits naturally with the process and must not be detached
     thread_list.setJoined(initial_thread);
@@ -22671,6 +23545,12 @@ void QoreThreadList::forkChild(int tid) {
         ++qore_fork_vanished_generation;
     }
     num_threads = (tid > 0 && !entry[tid].available()) ? 1 : 0;
+#ifdef __linux__
+    // the forking thread has a kernel thread ID of its own in the child (qore#8692)
+    if (tid >= 0 && tid < MAX_QORE_THREADS && !entry[tid].available()) {
+        entry[tid].os_tid = static_cast<pid_t>(syscall(SYS_gettid));
+    }
+#endif
     // the main thread ends the process when it ends; a child that another thread created has no main thread and ends
     // when its last thread that runs Qore code ends (qore#7613)
     fork_child_without_main = fork_thread_not_main;
@@ -23410,8 +24290,9 @@ int64 q_get_cancel_sandbox_lookup_count() {
 }
 #endif
 
-// the check of qore_check_cancel() for the thread's data
-template <bool check_sandbox>
+// the check of qore_check_cancel() for the thread's data; \a check_limits: also the sandbox call budgets and memory
+// limits (qore_check_cancel_no_limits() leaves them out)
+template <bool check_sandbox, bool check_limits = check_sandbox>
 static bool qore_check_cancel_intern(ThreadData* td, ExceptionSink* xsink, const char* operation) {
     // a cleanup critical section must be able to complete on a cancelled or interrupted thread;
     // the pending request is deliberately left untouched here, so the first cancellation point
@@ -23426,7 +24307,7 @@ static bool qore_check_cancel_intern(ThreadData* td, ExceptionSink* xsink, const
     int tid = td ? td->tid : 0;
     unsigned bits = thread_list.getCancelBits(tid);
     // an expired sandbox call budget first: it cannot be cleared by the thread and ends the whole call
-    if (check_sandbox && (bits & QCR_SANDBOX_LIMIT) && td) {
+    if (check_limits && (bits & QCR_SANDBOX_LIMIT) && td) {
         // code of another tenant entered in a trusted build: it must not run (qore#6536)
         if (td->sandbox_budgets.isIsolationRefused()) {
             if (xsink) {
@@ -23493,11 +24374,12 @@ static bool qore_check_cancel_intern(ThreadData* td, ExceptionSink* xsink, const
 }
 
 //! the check of qore_check_cancel_impl() when a request may be pending: out of line, as its frame (the strings of the
-//! exceptions that it raises) is not needed by the check that finds none
-template <bool check_sandbox>
+//! exceptions that it raises) is not needed by the check that finds none; \a check_limits: also the sandbox call
+//! budgets and memory limits (qore_check_cancel_no_limits() leaves them out)
+template <bool check_sandbox, bool check_limits>
 static QORE_INTERN_NOINLINE bool qore_check_cancel_pending(ThreadData* td, ExceptionSink* xsink,
         const char* operation) {
-    if (!qore_check_cancel_intern<check_sandbox>(td, xsink, operation)) {
+    if (!qore_check_cancel_intern<check_sandbox, check_limits>(td, xsink, operation)) {
         return false;
     }
     if (td) {
@@ -23510,7 +24392,7 @@ static QORE_INTERN_NOINLINE bool qore_check_cancel_pending(ThreadData* td, Excep
     return true;
 }
 
-template <bool check_sandbox>
+template <bool check_sandbox, bool check_limits = check_sandbox>
 static bool qore_check_cancel_impl(ThreadData* td, ExceptionSink* xsink, const char* operation) {
 #ifdef DEBUG
     ++cancel_check_count;
@@ -23521,7 +24403,7 @@ static bool qore_check_cancel_impl(ThreadData* td, ExceptionSink* xsink, const c
             && (!check_sandbox || !qore_sandbox_interrupt_count.load(std::memory_order_seq_cst))) {
         return false;
     }
-    return qore_check_cancel_pending<check_sandbox>(td, xsink, operation);
+    return qore_check_cancel_pending<check_sandbox, check_limits>(td, xsink, operation);
 }
 
 bool qore_check_cancel(ExceptionSink* xsink, const char* operation) {
@@ -23530,6 +24412,10 @@ bool qore_check_cancel(ExceptionSink* xsink, const char* operation) {
 
 bool qore_check_thread_cancel(ExceptionSink& xsink, const char* operation) {
     return qore_check_cancel_impl<false>(thread_data.get(), &xsink, operation);
+}
+
+bool qore_check_cancel_no_limits(const char* operation) {
+    return qore_check_cancel_impl<true, false>(thread_data.get(), nullptr, operation);
 }
 
 // the inline poll of native code reads the words with 32-bit atomic loads (see "Inline polls of native code" in

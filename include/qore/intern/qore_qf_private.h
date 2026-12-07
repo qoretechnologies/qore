@@ -43,6 +43,7 @@
 #include "qore/AbstractPollState.h"
 #include "qore/intern/QorePollCompat.h"
 #include <qore/QoreSandboxManager.h>
+#include "qore/QoreSharedObject.h"
 
 #include <algorithm>
 #include <atomic>
@@ -256,6 +257,14 @@ struct qore_qf_private {
     //! object whose path derives from it), or empty (qore#7662)
     std::string cwd_base;
     mutable QoreThreadLock m;
+    //! protects event_queue and event_arg for the registration walks (qore#7882)
+    /** Taken only briefly, inside \c m when they are changed, and alone by getValuesForCheck(), which so reads them
+        also while \c m is held across I/O (a read that blocks); no blocking call is made and no value is released
+        while it is held, and the only lock taken with it held is the event queue's (by the visitor), which a queue
+        holds only briefly.  The code that reads them with \c m held needs no other lock, as every
+        change takes \c m too.
+    */
+    mutable QoreThreadLock event_m;
     Queue* event_queue = nullptr;
     //! argument for the event queue
     QoreValue event_arg{};
@@ -574,7 +583,25 @@ struct qore_qf_private {
         // dup2() will close this file descriptor
         // the descriptor now refers to the other file
         forgetFifoEndRead(true);
-        int rc = dup2(file.fd, fd);
+        int rc;
+#if defined(__linux__) && defined(O_CLOEXEC)
+        // a descriptor that is not a standard one stays close-on-exec, as the library opens its files, so that a
+        // program that the process starts does not inherit it (dup2() clears the flag; qore#8641); a standard
+        // descriptor is inherited by design
+        if (fd > STDERR_FILENO && file.fd != fd) {
+            rc = dup3(file.fd, fd, O_CLOEXEC);
+        } else {
+            rc = dup2(file.fd, fd);
+        }
+#else
+        rc = dup2(file.fd, fd);
+#ifndef _Q_WINDOWS
+        // not atomic: a program that another thread starts before the flag is set inherits the descriptor
+        if (rc != -1 && fd > STDERR_FILENO) {
+            fcntl(fd, F_SETFD, FD_CLOEXEC);
+        }
+#endif
+#endif
         // the descriptor may refer to another kind of file now, also after an error (dup2() may have closed it)
         resetReadWait();
 #ifdef DARWIN
@@ -2315,7 +2342,9 @@ struct qore_qf_private {
     }
 
     DLLLOCAL QoreHashNode* getEvent(int event, int source = QORE_SOURCE_FILE) const {
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        // held until it is returned: memory that cannot be allocated for a member (std::bad_alloc) frees it
+        // (qore#8743)
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
         if (event_arg) {
             h->setKeyValue("arg", event_arg.refSelf(), nullptr);
         }
@@ -2324,62 +2353,87 @@ struct qore_qf_private {
         h->setKeyValue("source", source, nullptr);
         h->setKeyValue("id", (int64)this, nullptr);
 
-        return h;
+        return h.release();
     }
 
-    DLLLOCAL void setEventQueue(ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data) {
-        AutoLocker al(m);
-        if (event_queue) {
-            if (event_arg) {
-                event_arg.discard(xsink);
+    //! Sets the event queue and its argument (\a q and \a arg referenced, taken over)
+    /** @param parent the object of the file, if the caller marked \a arg and the queue for a registration
+        (qore_registered_object_mark_store()) and must store them only if the object was not registered since; then
+        \a was_registered is whether it was registered before that
+        @return 0 if stored, 1 if \a parent was registered since the caller marked the values: nothing is stored or
+        taken over, and the caller marks them again (qore#7882)
+    */
+    DLLLOCAL int setEventQueue(ExceptionSink* xsink, Queue* q, QoreValue arg, bool with_data,
+            const QoreObject* parent = nullptr, bool was_registered = true) {
+        Queue* old_queue = nullptr;
+        QoreValue old_arg;
+        {
+            AutoLocker al(m);
+            AutoLocker el(event_m);
+            if (parent && !was_registered && qore_object_is_registered(parent)) {
+                return 1;
             }
-            event_queue->deref(xsink);
+            old_queue = event_queue;
+            old_arg = event_arg;
+            event_queue = q;
+            event_arg = arg;
+            event_data = with_data;
         }
-        event_queue = q;
-        event_arg = arg;
-        event_data = with_data;
+        // the values replaced are released with no lock held
+        if (old_queue) {
+            old_arg.discard(xsink);
+            old_queue->deref(xsink);
+        }
+        return 0;
     }
 
     DLLLOCAL void cleanup(ExceptionSink* xsink) {
-        AutoLocker al(m);
-        if (event_queue) {
-            // close the file before the delete message is put on the queue
-            // the file would be closed anyway in the destructor
-            close_intern();
+        Queue* old_queue = nullptr;
+        QoreValue old_arg;
+        {
+            AutoLocker al(m);
+            if (event_queue) {
+                // close the file before the delete message is put on the queue
+                // the file would be closed anyway in the destructor
+                close_intern();
 
-            event_queue->pushAndTakeRef(getEvent(QORE_EVENT_DELETED));
+                event_queue->pushAndTakeRef(getEvent(QORE_EVENT_DELETED));
 
-            // deref and remove event queue and arg
-            if (event_arg) {
-                event_arg.discard(xsink);
+                // remove the event queue and arg, which are released with no lock held
+                AutoLocker el(event_m);
+                old_queue = event_queue;
+                old_arg = event_arg;
                 event_arg.clear();
+                event_queue = nullptr;
             }
-            event_queue->deref(xsink);
-            event_queue = nullptr;
+        }
+        if (old_queue) {
+            old_arg.discard(xsink);
+            old_queue->deref(xsink);
         }
     }
 
     DLLLOCAL void do_open_event_unlocked(const char* fn, int flags, int mode, const QoreEncoding* enc) const {
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_OPEN_FILE);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_OPEN_FILE), nullptr);
             h->setKeyValue("filename", new QoreStringNode(fn), nullptr);
             h->setKeyValue("flags", flags, nullptr);
             h->setKeyValue("mode", mode, nullptr);
             h->setKeyValue("encoding", new QoreStringNode(enc->getCode()), nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
     DLLLOCAL void do_opened_event_unlocked(const char* fn, int flags, int mode, const QoreEncoding* enc) const {
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_FILE_OPENED);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_FILE_OPENED), nullptr);
             h->setKeyValue("source", QORE_SOURCE_FILE, nullptr);
             h->setKeyValue("id", (int64)this, nullptr);
             h->setKeyValue("filename", new QoreStringNode(fn), nullptr);
             h->setKeyValue("flags", flags, nullptr);
             h->setKeyValue("mode", mode, nullptr);
             h->setKeyValue("encoding", new QoreStringNode(enc->getCode()), nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
@@ -2392,22 +2446,22 @@ struct qore_qf_private {
     DLLLOCAL void do_read_event_unlocked(int64 bytes_read, int64 total_read, int64 bufsize) const {
         // post bytes read on event queue, if any
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_DATA_READ);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_DATA_READ), nullptr);
             h->setKeyValue("read", bytes_read, nullptr);
             h->setKeyValue("total_read", total_read, nullptr);
             h->setKeyValue("total_to_read", bufsize, nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
     DLLLOCAL void do_write_event_unlocked(int64 bytes_written, int64 total_written, int64 bufsize) const {
         // post bytes sent on event queue, if any
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_DATA_WRITTEN);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_DATA_WRITTEN), nullptr);
             h->setKeyValue("written", bytes_written, nullptr);
             h->setKeyValue("total_written", total_written, nullptr);
             h->setKeyValue("total_to_write", bufsize, nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 

@@ -1,0 +1,550 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - rename(), file size limits (RLIMIT_FSIZE, EFBIG), modes, symbolic links of the file system
+
+/*  dataframe-csv-atomic-write.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ../../../examples/test/TestInterpreter.qm
+%requires ./DataFrameTestChild.qm
+%requires FsUtil
+%requires Util
+
+%requires dataframe
+
+%exec-class DataFrameCsvAtomicWriteTest
+
+#! DataFrame::writeCSV() writes a temporary file in the directory of the target and renames it over the target only
+#! when the whole file was written, so a failure leaves a file that exists at the path unchanged (qore#8509)
+class DataFrameCsvAtomicWriteTest inherits QUnit::Test {
+    private {
+        #! the content of the file that exists before a write
+        const Original = "orig\nkeep-1\nkeep-2\n";
+
+        #! the time limit of a wait for the data or the result of a writer of a FIFO
+        const FifoTimeout = 60s;
+
+        #! the time limit of a child process
+        const ChildTimeout = 120s;
+
+        #! the child script for a string that the default encoding (ISO-8859-1) cannot represent; it has only ASCII
+        #! characters, so that it means the same in any default encoding
+        const EncodingScript = "%modern
+%requires dataframe
+
+string path = ARGV[0];
+# a euro sign, which ISO-8859-1 cannot represent, after rows that can be written
+string euro = binary_to_string(<e282ac>, \"UTF-8\");
+list<string> vals = map \"row-\" + $1, xrange(1000);
+push vals, euro;
+DataFrame::DataFrame df({\"v\": vals});
+try {
+    df.writeCSV(path);
+    printf(\"error=none\\n\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"error=%s\\n\", ex.err);
+}
+";
+
+        #! the child script for a write that exceeds the file size limit of the process
+        const SizeLimitScript = "%modern
+%requires dataframe
+
+string path = ARGV[0];
+# about 1.1 MB of CSV text, much more than the file size limit
+DataFrame::DataFrame df({\"v\": map sprintf(\"value-%08d-abcdefghijklmnopqrstuvwxyz\", $1), xrange(30000)});
+try {
+    df.writeCSV(path);
+    printf(\"error=none\\n\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"error=%s\\n\", ex.err);
+    printf(\"desc=%s\\n\", ex.desc);
+}
+";
+    }
+
+    constructor() : Test("DataFrameCsvAtomicWriteTest", "1.0", \ARGV) {
+        addTestCase("new file", \newFileTest());
+        addTestCase("existing file", \existingFileTest());
+        addTestCase("permission bits", \permissionTest());
+        addTestCase("symbolic link", \symlinkTest());
+        addTestCase("dangling symbolic link", \danglingSymlinkTest());
+        addTestCase("encoding error", \encodingErrorTest());
+        addTestCase("file size limit", \sizeLimitTest());
+        addTestCase("unwritable directory", \unwritableDirTest());
+        addTestCase("not a regular file", \nonRegularTest());
+        addTestCase("FIFO reader closes", \fifoBrokenPipeTest());
+        addTestCase("long file names", \longNameTest());
+        addTestCase("cancellation", \cancelTest());
+        addTestCase("cancellation while writing", \cancelWhileWritingTest());
+        addTestCase("sandbox", \sandboxTest());
+        addTestCase("sandbox without delete access", \sandboxNoDeleteTest());
+        set_return_value(main());
+    }
+
+    newFileTest() {
+        TmpDir tmp("dataframe-csv-atomic-new");
+        string path = tmp.path + DirSep + "new.csv";
+        DataFrame::DataFrame df({"a": (1, 2), "b": ("x", "y")});
+        df.writeCSV(path);
+        assertEq("a,b\n1,x\n2,y\n", ReadOnlyFile::readTextFile(path), "a new file is written");
+        assertEq("REGULAR", hlstat(path).type, "the new file is a regular file");
+        # a new file gets the mode of the umask, as a file created with open() and mode 0666
+        int mask = umask(0);
+        umask(mask);
+        assertEq(0666 & ~mask, hstat(path).mode & 07777, "a new file has the default mode of the umask");
+        assertEq(("new.csv",), getEntries(tmp.path), "no temporary file is left");
+    }
+
+    existingFileTest() {
+        TmpDir tmp("dataframe-csv-atomic-existing");
+        string path = writeOriginal(tmp.path, "data.csv");
+        DataFrame::DataFrame df({"a": (1, 2)});
+        df.writeCSV(path);
+        assertEq("a\n1\n2\n", ReadOnlyFile::readTextFile(path), "an existing file is replaced");
+        # a shorter file replaces a longer one completely
+        (new DataFrame::DataFrame({"z": (1,)})).writeCSV(path);
+        assertEq("z\n1\n", ReadOnlyFile::readTextFile(path), "a shorter file replaces a longer one");
+        assertEq(("data.csv",), getEntries(tmp.path), "no temporary file is left");
+
+        # a value that cannot be written is found before the temporary file is made
+        DataFrame::DataFrame bad({"a": (1, <00>)});
+        assertThrows("DATAFRAME-IO-ERROR", \bad.writeCSV(), path, "a binary value cannot be written");
+        assertEq("z\n1\n", ReadOnlyFile::readTextFile(path), "the file is unchanged after a value error");
+        assertEq(("data.csv",), getEntries(tmp.path), "no temporary file is left after a value error");
+
+        # a directory cannot be written
+        mkdir(tmp.path + DirSep + "dir");
+        assertThrows("DATAFRAME-IO-ERROR", \df.writeCSV(), tmp.path + DirSep + "dir", "a directory is not written");
+        assertEq("DIRECTORY", hlstat(tmp.path + DirSep + "dir").type, "the directory is unchanged");
+        assertEq(("data.csv", "dir"), getEntries(tmp.path), "no temporary file is left after a directory error");
+
+        # a missing directory
+        assertThrows("DATAFRAME-IO-ERROR", \df.writeCSV(), tmp.path + DirSep + "missing" + DirSep + "x.csv",
+            "a file in a missing directory is not written");
+    }
+
+    permissionTest() {
+        TmpDir tmp("dataframe-csv-atomic-mode");
+        foreach int mode in ((0600, 0640, 0644, 0755, 0606)) {
+            string path = writeOriginal(tmp.path, sprintf("mode-%o.csv", mode));
+            chmod(path, mode);
+            (new DataFrame::DataFrame({"a": (mode,)})).writeCSV(path);
+            assertEq(sprintf("a\n%d\n", mode), ReadOnlyFile::readTextFile(path), sprintf("mode %o: written", mode));
+            assertEq(mode, hstat(path).mode & 07777, sprintf("the mode %o of the existing file is kept", mode));
+        }
+        assertEq(5, getEntries(tmp.path).size(), "no temporary file is left");
+
+        # a file that cannot be written is not replaced, although the directory can be written
+        if (getuid()) {
+            string path = writeOriginal(tmp.path, "read-only.csv");
+            chmod(path, 0444);
+            assertThrows("DATAFRAME-IO-ERROR", "Permission denied", \(new DataFrame::DataFrame({"a": (1,)})).writeCSV(),
+                path, "a read-only file is not replaced");
+            assertEq(Original, ReadOnlyFile::readTextFile(path), "the read-only file is unchanged");
+            assertEq(0444, hstat(path).mode & 07777, "the mode of the read-only file is unchanged");
+            assertEq(6, getEntries(tmp.path).size(), "no temporary file is left after the error");
+        }
+    }
+
+    symlinkTest() {
+        TmpDir tmp("dataframe-csv-atomic-link");
+        string real_dir = tmp.path + DirSep + "real";
+        string link_dir = tmp.path + DirSep + "links";
+        mkdir(real_dir);
+        mkdir(link_dir);
+        string real = writeOriginal(real_dir, "real.csv");
+        chmod(real, 0640);
+        # a relative link in another directory, and a link to that link
+        string link = link_dir + DirSep + "link.csv";
+        symlink("../real/real.csv", link);
+        string link2 = tmp.path + DirSep + "link2.csv";
+        symlink(link, link2);
+
+        (new DataFrame::DataFrame({"a": (1,)})).writeCSV(link);
+        assertEq("SYMBOLIC-LINK", hlstat(link).type, "the link is kept");
+        assertEq("a\n1\n", ReadOnlyFile::readTextFile(real), "the file that the link points to is replaced");
+        assertEq(0640, hstat(real).mode & 07777, "the mode of the file that the link points to is kept");
+
+        (new DataFrame::DataFrame({"b": (2,)})).writeCSV(link2);
+        assertEq("SYMBOLIC-LINK", hlstat(link2).type, "the link to the link is kept");
+        assertEq("SYMBOLIC-LINK", hlstat(link).type, "the link that the link points to is kept");
+        assertEq("b\n2\n", ReadOnlyFile::readTextFile(real), "the file at the end of the links is replaced");
+
+        assertEq(("real.csv",), getEntries(real_dir), "no temporary file is left in the directory of the file");
+        assertEq(("link.csv",), getEntries(link_dir), "no temporary file is left in the directory of the link");
+        assertEq(("link2.csv", "links", "real"), getEntries(tmp.path), "no temporary file is left");
+
+        # a failure through a link leaves the file that it points to unchanged
+        assertThrows("DATAFRAME-IO-ERROR", \(new DataFrame::DataFrame({"a": (<00>,)})).writeCSV(), link);
+        assertEq("b\n2\n", ReadOnlyFile::readTextFile(real), "the file is unchanged after an error");
+
+        # a loop of links
+        symlink("loop-b", tmp.path + DirSep + "loop-a");
+        symlink("loop-a", tmp.path + DirSep + "loop-b");
+        assertThrows("DATAFRAME-IO-ERROR", \(new DataFrame::DataFrame({"a": (1,)})).writeCSV(),
+            tmp.path + DirSep + "loop-a", "a loop of links");
+        assertEq("SYMBOLIC-LINK", hlstat(tmp.path + DirSep + "loop-a").type, "a link of a loop is kept");
+    }
+
+    danglingSymlinkTest() {
+        TmpDir tmp("dataframe-csv-atomic-dangling");
+        string link = tmp.path + DirSep + "link.csv";
+        symlink("target.csv", link);
+        (new DataFrame::DataFrame({"a": (1,)})).writeCSV(link);
+        assertEq("SYMBOLIC-LINK", hlstat(link).type, "the link is kept");
+        assertEq("a\n1\n", ReadOnlyFile::readTextFile(tmp.path + DirSep + "target.csv"),
+            "the file that a dangling link points to is created");
+        assertEq(("link.csv", "target.csv"), getEntries(tmp.path), "no temporary file is left");
+    }
+
+    #! a string that the default encoding cannot represent, found after rows were written
+    encodingErrorTest() {
+        TmpDir tmp("dataframe-csv-atomic-encoding");
+        string path = writeOriginal(tmp.path, "data.csv");
+        chmod(path, 0640);
+        string script = writeScript(tmp.path, EncodingScript);
+        hash<string, string> res = runChild("export QORE_CHARSET=ISO-8859-1", sprintf("%s %s %s 2>&1",
+            quote(TestInterpreter::qore_interpreter()), quote(script), quote(path)));
+        assertEq("DATAFRAME-ENCODING-ERROR", res.error, "the encoding error is raised: " + res.output);
+        assertEq(Original, ReadOnlyFile::readTextFile(path), "the existing file is unchanged");
+        assertEq(0640, hstat(path).mode & 07777, "the mode of the existing file is unchanged");
+        assertEq(("child.q", "data.csv"), getEntries(tmp.path), "no temporary file is left");
+
+        # a new file is not created
+        string new_path = tmp.path + DirSep + "new.csv";
+        res = runChild("export QORE_CHARSET=ISO-8859-1", sprintf("%s %s %s 2>&1",
+            quote(TestInterpreter::qore_interpreter()), quote(script), quote(new_path)));
+        assertEq("DATAFRAME-ENCODING-ERROR", res.error, "the encoding error is raised for a new file: " + res.output);
+        assertFalse(is_file(new_path), "no file is created");
+        assertEq(("child.q", "data.csv"), getEntries(tmp.path), "no temporary file is left for a new file");
+    }
+
+    #! a write that fails with EFBIG; the child process has a file size limit and ignores SIGXFSZ
+    sizeLimitTest() {
+        TmpDir tmp("dataframe-csv-atomic-size");
+        string path = writeOriginal(tmp.path, "data.csv");
+        string script = writeScript(tmp.path, SizeLimitScript);
+        # a limit of 64 blocks (32 KiB or 64 KiB, as the shell counts blocks of 512 or 1024 bytes) is much smaller
+        # than the file and much larger than what the interpreter writes elsewhere; SIGXFSZ is ignored, so that the
+        # write fails with EFBIG instead of the signal ending the process
+        hash<string, string> res = runChild("ulimit -f 64 && trap '' XFSZ", sprintf("%s %s %s 2>&1",
+            quote(TestInterpreter::qore_interpreter()), quote(script), quote(path)));
+        assertEq("DATAFRAME-IO-ERROR", res.error, "a write error is raised: " + res.output);
+        assertRegex(strerror(EFBIG), res.desc ?? "", "the error has the text of EFBIG");
+        assertEq(Original, ReadOnlyFile::readTextFile(path), "the existing file is unchanged");
+        assertEq(("child.q", "data.csv"), getEntries(tmp.path), "no temporary file is left");
+
+        string new_path = tmp.path + DirSep + "new.csv";
+        res = runChild("ulimit -f 64 && trap '' XFSZ", sprintf("%s %s %s 2>&1",
+            quote(TestInterpreter::qore_interpreter()), quote(script), quote(new_path)));
+        assertEq("DATAFRAME-IO-ERROR", res.error, "a write error is raised for a new file: " + res.output);
+        assertFalse(is_file(new_path), "no file is created");
+        assertEq(("child.q", "data.csv"), getEntries(tmp.path), "no temporary file is left for a new file");
+    }
+
+    #! a file in a directory that cannot be written is not replaced: the temporary file cannot be made
+    unwritableDirTest() {
+        if (!getuid()) {
+            testSkip("root can write to any directory");
+        }
+        TmpDir tmp("dataframe-csv-atomic-dir");
+        string dir = tmp.path + DirSep + "ro";
+        mkdir(dir);
+        string path = writeOriginal(dir, "data.csv");
+        chmod(dir, 0555);
+        on_exit chmod(dir, 0755);
+        assertThrows("DATAFRAME-IO-ERROR", "temporary file", \(new DataFrame::DataFrame({"a": (1,)})).writeCSV(),
+            path, "a file in a directory that cannot be written is not replaced");
+        assertEq(Original, ReadOnlyFile::readTextFile(path), "the existing file is unchanged");
+        assertEq(("data.csv",), getEntries(dir), "no temporary file is made");
+    }
+
+    #! a target that exists and is not a regular file is written to directly
+    nonRegularTest() {
+        (new DataFrame::DataFrame({"a": (1,)})).writeCSV("/dev/null");
+        assertEq("CHARACTER-DEVICE", hlstat("/dev/null").type, "/dev/null is still a device");
+    }
+
+    #! a FIFO whose reader closes it early: the write fails with EPIPE (SIGPIPE is ignored by qore)
+    fifoBrokenPipeTest() {
+        TmpDir tmp("dataframe-csv-atomic-fifo");
+        string fifo = tmp.path + DirSep + "out.fifo";
+        assertEq(0, mkfifo(fifo, 0600), "the FIFO is made");
+        # the reader opens the FIFO first, for reading and writing, which does not wait for the writer: the writer
+        # opens a FIFO without waiting for a reader, and a FIFO that no process reads is an error (qore#8548)
+        File f();
+        f.open2(fifo, O_RDWR);
+        Queue result();
+        # the writer opens the FIFO and writes much more than a pipe holds
+        background sub () {
+            try {
+                makeLargeFrame().writeCSV(fifo);
+                result.push("none");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        # the reader reads a few bytes and closes the FIFO, so that the writer has no reader any more; each wait has
+        # a time limit
+        {
+            *binary b;
+            try {
+                b = f.readBinary(16, FifoTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                # the writer may still open the FIFO: see DataFrameTestChild::drain_fifo()
+                drain_fifo(f, result, FifoTimeout);
+                rethrow;
+            }
+            assertTrue(exists b && b.size() > 0, "the reader reads the start of the file");
+            f.close();
+        }
+        string res = getResult(result);
+        assertRegex("^DATAFRAME-IO-ERROR: .*" + strerror(EPIPE), res, "the write error of the FIFO is raised");
+        assertEq("FIFO", hlstat(fifo).type, "the FIFO is kept");
+        assertEq(("out.fifo",), getEntries(tmp.path), "no temporary file is made for a FIFO");
+    }
+
+    #! the temporary name does not depend on the name of the target
+    longNameTest() {
+        TmpDir tmp("dataframe-csv-atomic-names");
+        # a name of 145 bytes of multi-byte characters, which a cut at a fixed length would split
+        string long_utf8 = "x" + strmul(binary_to_string(<c3a9>, "UTF-8"), 70) + ".csv";
+        assertEq(145, long_utf8.size(), "the multi-byte name has 145 bytes");
+        # a name of exactly 255 bytes, the longest name of the file systems
+        string long_ascii = strmul("n", 251) + ".csv";
+        assertEq(255, long_ascii.size(), "the ASCII name has 255 bytes");
+        foreach string name in ((long_utf8, long_ascii)) {
+            string path = tmp.path + DirSep + name;
+            # a new file, then a replaced one
+            (new DataFrame::DataFrame({"a": (1,)})).writeCSV(path);
+            assertEq("a\n1\n", ReadOnlyFile::readTextFile(path),
+                sprintf("a new file is written (%d bytes)", name.size()));
+            (new DataFrame::DataFrame({"a": (2,)})).writeCSV(path);
+            assertEq("a\n2\n", ReadOnlyFile::readTextFile(path),
+                sprintf("the file is replaced (%d bytes)", name.size()));
+        }
+        assertEq(2, getEntries(tmp.path).size(), "no temporary file is left");
+    }
+
+    #! a cancelled thread writes nothing
+    cancelTest() {
+        TmpDir tmp("dataframe-csv-atomic-cancel");
+        string path = writeOriginal(tmp.path, "data.csv");
+        DataFrame::DataFrame df({"a": (1, 2)});
+        code write = sub () {
+            # a scope that is requested at once
+            Qore::Thread::CancellationScope scope(0);
+            on_exit scope.release();
+            df.writeCSV(path);
+        };
+        assertThrows("THREAD-CANCELLED", write);
+        assertEq(Original, ReadOnlyFile::readTextFile(path), "the existing file is unchanged");
+        assertEq(("data.csv",), getEntries(tmp.path), "no temporary file is left");
+    }
+
+    #! the cancellation check in the write loop: the writer writes to a FIFO, and the reader cancels the writer after
+    #! the first data it reads
+    /** This is deterministic: when the reader has read the first data, the writer can write at most what the pipe and
+        its buffer hold (some 128 KiB) before it must wait for the reader, which is far from the end of the 4 MiB
+        file, so the writer reaches a check of the loop (every 100 rows) after the request.  A regular file cannot be
+        used for this, as nothing makes the writer wait at a known row; the removal of the temporary file of a regular
+        file is the same as for the other errors (encoding, file size limit), which are tested above.
+    */
+    cancelWhileWritingTest() {
+        TmpDir tmp("dataframe-csv-atomic-cancel-fifo");
+        string fifo = tmp.path + DirSep + "out.fifo";
+        assertEq(0, mkfifo(fifo, 0600), "the FIFO is made");
+        Queue result();
+        DataFrame::DataFrame df = makeLargeFrame(120000);
+        # the reader opens the FIFO first, for reading and writing, which does not wait for the writer: the writer
+        # opens a FIFO without waiting for a reader, and a FIFO that no process reads is an error (qore#8548)
+        File rw();
+        rw.open2(fifo, O_RDWR);
+        int writer = background sub () {
+            try {
+                df.writeCSV(fifo);
+                result.push("none");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        int total = 0;
+        {
+            # each read has a time limit
+            *binary b;
+            try {
+                b = rw.readBinary(16, FifoTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                # the writer may still open the FIFO: see DataFrameTestChild::drain_fifo()
+                drain_fifo(rw, result, FifoTimeout);
+                rethrow;
+            }
+            assertTrue(exists b && b.size() > 0, "the reader reads the start of the file");
+            total += b.size();
+            # the writer has opened the FIFO, so this open does not wait; the rest is read with this descriptor
+            # only, so that the read finds the end of the file when the writer closes the FIFO
+            ReadOnlyFile f(fifo);
+            rw.close();
+            cancel_thread(writer);
+            # the rest is read, so that the writer is never blocked by the reader, until the writer closes the FIFO
+            while (*binary chunk = f.readBinary(65536, FifoTimeout)) {
+                if (!chunk.size()) {
+                    break;
+                }
+                total += chunk.size();
+            }
+        }
+        assertEq("THREAD-CANCELLED", getResult(result), "the writer is cancelled in the write loop");
+        assertLt(1024 * 1024, total, "the writer stopped long before the end of the file");
+        assertEq(("out.fifo",), getEntries(tmp.path), "no temporary file is made");
+    }
+
+    #! a sandboxed program replaces a file in its sandbox root, also through a link that stays in the root
+    sandboxTest() {
+        TmpDir tmp("dataframe-csv-atomic-sandbox");
+        string allowed = tmp.path + DirSep + "allowed";
+        string outside = tmp.path + DirSep + "outside";
+        mkdir(allowed);
+        mkdir(outside);
+        string path = writeOriginal(allowed, "data.csv");
+        chmod(path, 0640);
+        string secret = writeOriginal(outside, "secret.csv");
+        symlink("data.csv", allowed + DirSep + "inside-link.csv");
+        symlink("../outside/secret.csv", allowed + DirSep + "outside-link.csv");
+
+        Program program(PO_NO_CHILD_PO_RESTRICTIONS);
+        program.parse("
+%modern
+%requires dataframe
+
+sub write_csv(string path, int v) {
+    DataFrame::DataFrame df({\"a\": (v,)});
+    df.writeCSV(path);
+}
+        ", "dataframe_csv_atomic_sandbox");
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(allowed);
+        program.setSandboxManager(sm);
+
+        program.callFunction("write_csv", path, 1);
+        assertEq("a\n1\n", ReadOnlyFile::readTextFile(path), "a file in the sandbox root is replaced");
+        assertEq(0640, hstat(path).mode & 07777, "its mode is kept");
+        program.callFunction("write_csv", allowed + DirSep + "inside-link.csv", 2);
+        assertEq("a\n2\n", ReadOnlyFile::readTextFile(path), "a file is replaced through a link in the root");
+        assertEq("SYMBOLIC-LINK", hlstat(allowed + DirSep + "inside-link.csv").type, "the link is kept");
+
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \program.callFunction(), ("write_csv", outside + DirSep + "new.csv",
+            3), "a file outside the sandbox root is not written");
+        assertThrows("FILESYSTEM-ACCESS-DENIED", \program.callFunction(),
+            ("write_csv", allowed + DirSep + "outside-link.csv", 3), "a link to a file outside the root is refused");
+        assertEq(Original, ReadOnlyFile::readTextFile(secret), "the file outside the root is unchanged");
+        assertEq(("secret.csv",), getEntries(outside), "nothing is created outside the root");
+        assertEq(("data.csv", "inside-link.csv", "outside-link.csv"), getEntries(allowed),
+            "no temporary file is left in the root");
+    }
+
+    #! the rename removes the existing file, so the sandbox must allow deleting it
+    sandboxNoDeleteTest() {
+        TmpDir tmp("dataframe-csv-atomic-sandbox-nodelete");
+        string dir = tmp.path + DirSep + "data";
+        mkdir(dir);
+        string path = writeOriginal(dir, "data.csv");
+
+        Program program(PO_NO_CHILD_PO_RESTRICTIONS);
+        program.parse("
+%modern
+%requires dataframe
+
+sub write_csv(string path) {
+    DataFrame::DataFrame df({\"a\": (1,)});
+    df.writeCSV(path);
+}
+        ", "dataframe_csv_atomic_sandbox_nodelete");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(False);
+        # files in the directory may be read, written and created, but not deleted
+        sm.addFilesystemAllowedPath(dir, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+        program.setSandboxManager(sm);
+
+        # the rules of a policy are prefixes of paths, so a policy cannot allow deleting the temporary file but not
+        # the target in the same directory; the target is checked first, so its denial names the target itself
+        assertThrows("FILESYSTEM-ACCESS-DENIED", "'[^']*/data\\.csv'.*delete", \program.callFunction(),
+            ("write_csv", path), "an existing file that the sandbox does not allow to delete is not replaced");
+        assertEq(Original, ReadOnlyFile::readTextFile(path), "the file is unchanged");
+        assertEq(("data.csv",), getEntries(dir), "no temporary file is left");
+    }
+
+    #! returns the result of a writer of a FIFO within the time limit
+    private string getResult(Queue result) {
+        try {
+            return result.get(FifoTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        fail("the writer of the FIFO did not finish within the time limit");
+        return "";
+    }
+
+    #! returns a frame whose CSV text has about 37 bytes per row
+    private static DataFrame::DataFrame makeLargeFrame(int rows = 30000) {
+        return new DataFrame::DataFrame({"v": map sprintf("value-%08d-abcdefghijklmnopqrstuvwxyz", $1),
+            xrange(rows)});
+    }
+
+    #! writes the original content to a new file and returns its path
+    private string writeOriginal(string dir, string name) {
+        string path = dir + DirSep + name;
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Original);
+        f.close();
+        return path;
+    }
+
+    private string writeScript(string dir, string text) {
+        string script = dir + DirSep + "child.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+        f.close();
+        return script;
+    }
+
+    #! returns the sorted names of the entries of a directory, including hidden ones
+    private list<string> getEntries(string dir) {
+        Dir d();
+        d.chdir(dir);
+        return sort(map $1, d.list(), $1 != "." && $1 != "..") ?? ();
+    }
+
+    #! runs a shell command in a child process with a time limit, and returns the "name=value" lines that it prints,
+    #! and its output as "output"
+    /** @param setup shell commands to run before the command (see DataFrameTestChild::run_bounded_child())
+        @param cmd the command, which the shell runs with \c exec
+    */
+    private hash<string, string> runChild(string setup, string cmd) {
+        hash<ChildResult> child = run_bounded_child(setup, cmd, ChildTimeout);
+        assertTrue(child.done, "the child process ended within the time limit: " + child.output);
+        hash<string, string> res = {"output": child.output};
+        foreach string line in (child.output.split("\n")) {
+            *list<*string> parts = (line =~ x/^([a-z]+)=(.*)$/);
+            if (parts) {
+                res{parts[0]} = parts[1];
+            }
+        }
+        return res;
+    }
+
+    #! quotes a string for the shell
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+}

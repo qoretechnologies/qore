@@ -34,6 +34,9 @@
 
 #include <exception>
 #include <unistd.h>
+#ifndef _Q_WINDOWS
+#include <fcntl.h>
+#endif
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreFormatBounds.h"
@@ -3620,8 +3623,9 @@ bool q_path_is_readable(const char* path) {
     if ((rc = stat(path, &sbuf)))
         return false;
 
+    // the descriptors of the checks never take a standard descriptor number (qore#8540)
     if (S_ISDIR(sbuf.st_mode)) { // If path is a directory.
-        DIR* dp = opendir(path);
+        DIR* dp = qore_opendir_internal(path);
         if (dp != NULL) {
             closedir(dp);
             return true;
@@ -3629,7 +3633,7 @@ bool q_path_is_readable(const char* path) {
         return false;
     }
 
-    rc = open(path, O_RDONLY);
+    rc = qore_move_internal_descriptor(open(path, O_RDONLY | O_CLOEXEC));
     if (rc != -1) {
         close(rc);
         return true;
@@ -3651,7 +3655,9 @@ bool q_path_is_readable(const char* path) {
         return true;
 
     // otherwise try to open file, if successful, then the file is readable
-    rc = open(path, O_RDONLY);
+    // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641); never on
+    // a standard descriptor number (qore#8540)
+    rc = qore_move_internal_descriptor(open(path, O_RDONLY | O_CLOEXEC));
     if (rc != -1) {
         close(rc);
         return true;
@@ -6102,6 +6108,7 @@ static void qore_set_module_option_intern(std::string mod, std::string opt, Qore
     }
 }
 
+// process-wide registry getter (qore#8245)
 QoreValue qore_get_module_option(std::string mod, std::string opt) {
     AutoLocker al(mod_opt_lock);
     mod_opt_map_t::const_iterator i = mod_opt_map.find(mod);
@@ -6136,6 +6143,7 @@ void qore_set_app_registry(std::string key, QoreValue val) {
     old.discard(&xsink);
 }
 
+// process-wide registry getter (qore#8245)
 QoreValue qore_get_app_registry(std::string key) {
     AutoLocker al(app_reg_lock);
     app_reg_map_t::const_iterator i = app_reg_map.find(key);

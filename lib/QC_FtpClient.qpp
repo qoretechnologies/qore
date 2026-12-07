@@ -1165,6 +1165,53 @@ bool FtpClient::isDataSecure() [flags=CONSTANT] {
     return f->isDataSecure();
 }
 
+//! Sets the verification of the certificate of the server in the TLS connections of the client
+/** @par Example:
+    @code{.py}
+# do not verify the server, whatever the process-wide TLS verification mode
+ftp.setSslVerifyCert(False);
+    @endcode
+
+    @param verify @ref True "True": the certificate of the server and its host name are verified, and a connection
+    fails if they are not valid; @ref False "False": the server is not verified; @ref nothing: the connections follow
+    the process-wide TLS verification mode (see set_global_tls_verify_mode()), which verifies the server by default
+
+    The control connection and the data connections are verified for the host name of the control connection.  The
+    setting applies to connections set up afterwards; a connection that is already established is not affected.
+
+    @see
+    - @ref Qore::FtpClient::getSslVerifyCert() "FtpClient::getSslVerifyCert()"
+    - set_global_tls_verify_mode()
+
+    @since %Qore 3.0
+*/
+nothing FtpClient::setSslVerifyCert(*bool verify) [flags=NAMED_ARGS] {
+    // the generated bool is False also for NOTHING
+    f->setSslVerifyMode(get_param_value(args, 0).isNothing() ? QORE_SSL_VERIFY_MODE_UNSET
+        : (verify ? SSL_VERIFY_PEER : SSL_VERIFY_NONE));
+}
+
+//! Returns the verification setting of the certificate of the server in the TLS connections of the client
+/** @par Example:
+    @code{.py}
+*bool verify = ftp.getSslVerifyCert();
+    @endcode
+
+    @return @ref True "True" if the server is verified, @ref False "False" if it is not verified, or @ref nothing if
+    the connections follow the process-wide TLS verification mode (see set_global_tls_verify_mode())
+
+    @see @ref Qore::FtpClient::setSslVerifyCert() "FtpClient::setSslVerifyCert()"
+
+    @since %Qore 3.0
+*/
+*bool FtpClient::getSslVerifyCert() [flags=CONSTANT] {
+    int mode = f->getSslVerifyMode();
+    if (mode == QORE_SSL_VERIFY_MODE_UNSET) {
+        return QoreValue();
+    }
+    return mode != SSL_VERIFY_NONE;
+}
+
 //! Returns the name of the cipher for an encrypted connection or @ref nothing if an encrypted connection is not established
 /** @return the name of the cipher for an encrypted connection or @ref nothing if an encrypted connection is not established
 

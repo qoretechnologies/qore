@@ -32,6 +32,8 @@
 #ifndef _QORE_INTERN_THREADLOCALVARIABLEDATA_H
 #define _QORE_INTERN_THREADLOCALVARIABLEDATA_H
 
+#include <memory>
+#include <new>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -46,6 +48,107 @@ private:
         int pos;        // position of the marker within the block
     };
     std::vector<FrameMarkerRecord> frame_marker_stack;
+
+    //! An entry of the lookup cache of findMaybe(const LocalVar*): the entry of a variable on the stack (#7936)
+    /** Most lookups of a local variable by its LocalVar (thread_find_lvar()) are for a local of the frame that runs,
+        near the top of the stack; the search of the stack from its top costs about 6 instructions per entry that it
+        passes.  findMaybe() therefore first tries the top LookupTopEntries entries of the stack, as the search does,
+        and uses the cache only for a variable deeper in the stack.  The cache holds, for each variable that it has
+        seen, the entry that a lookup found or that the variable was instantiated in.  It is only a hint: an entry is
+        used only when validCacheEntry() accepts it, and a lookup that it fails searches the stack; no change of the
+        stack updates or clears it, except the instantiation of a variable (noteInstantiated()).
+    */
+    struct LookupCacheEntry {
+        //! the variable
+        const LocalVar* local = nullptr;
+        //! the block of the stack that held the variable's entry; compared, never dereferenced
+        const Block* block = nullptr;
+        //! the variable's entry in \a block; dereferenced only once \a block is the current block or the one before
+        //! it
+        LocalVarValue* var = nullptr;
+    };
+
+    //! the base 2 logarithm of the number of entries of the lookup cache
+    /** 256 entries (6 KB on 64-bit platforms) hold the locals of the frames near the top of the stack of an HTTP
+        server's request dispatch: about 80% of its lookups hit, against about 37% with 16 entries, whose slots the
+        locals of a frame keep taking from each other (#7936).  The cache is allocated only for a thread and Program
+        whose lookups go past the top entries of the stack (see lookup_cache)
+    */
+    static constexpr unsigned LookupCacheBits = 8;
+    //! the number of entries of the lookup cache
+    static constexpr unsigned LookupCacheSize = 1u << LookupCacheBits;
+
+    //! the number of entries at the top of the stack that findMaybe() tries before the lookup cache
+    /** A lookup of a variable among them costs what the search of the stack costs, less than a cache lookup (#7936)
+    */
+    static constexpr int LookupTopEntries = 4;
+
+    //! the lookup cache of findMaybe(const LocalVar*), indexed by lookupCacheIndex() (#7936)
+    /** Allocated by the first lookup that the top entries of the stack do not satisfy, so that a thread and Program
+        whose lookups do not go deeper have no cache and pay no update of it at an instantiation; nullptr until then,
+        or if it could not be allocated (lookups then search the stack).  An entry is set only while the cache
+        exists, and every instantiation then updates it (noteInstantiated()), so that the cache gives the newest
+        entry of a variable whenever it was created (see validCacheEntry())
+    */
+    std::unique_ptr<LookupCacheEntry[]> lookup_cache;
+
+    //! returns the index of the entry of \a local in the lookup cache
+    DLLLOCAL static unsigned lookupCacheIndex(const LocalVar* local) {
+        // the high bits of a multiplicative hash: the low bits of the addresses of heap objects are mostly the same
+        return static_cast<unsigned>((static_cast<uint64_t>(reinterpret_cast<uintptr_t>(local))
+            * 0x9e3779b97f4a7c15ull) >> (64 - LookupCacheBits));
+    }
+
+    //! returns true if the lookup cache entry \a e gives the entry that a search of the stack would find for \a local
+    /** The cached entry is accepted only if it is in the current block, below the top of the stack, or in the block
+        before it, which the stack filled before it grew past it (so that the entry is in memory of the stack), and
+        an entry of \a local and no frame boundary; it is then the newest entry of \a local, as any later
+        instantiation of \a local has replaced the cache entry (noteInstantiated()), and so the entry that the
+        search of the stack finds, which also does not stop at the frame boundary markers.  A cache entry that the stack left behind (its variable uninstantiated, its frame or
+        block released, its entry reused) fails one of these checks, and is a miss.
+    */
+    DLLLOCAL bool validCacheEntry(const LookupCacheEntry& e, const LocalVar* local) const {
+        if (e.local != local) {
+            return false;
+        }
+        if (e.block == curr) {
+            // below the top of the stack
+            if (e.var >= curr->var + curr->pos) {
+                return false;
+            }
+        } else if (e.block != curr->prev) {
+            // the block before the current one is full, as the stack grew past it, and so holds no entry above the
+            // top of the stack
+            return false;
+        }
+        const LocalVarValue* var = e.var;
+        // an entry reused by another variable, or a frame boundary marker, is not the variable's
+        return var->local_var == local && !var->frame_boundary;
+    }
+
+    //! searches the stack from its top for the newest entry of \a local; returns nullptr if it has none
+    /** @param e if not null, the lookup cache entry of \a local, which is set to the entry found if it is in the
+        current block or the one before it
+    */
+    DLLLOCAL LocalVarValue* findMaybeScan(const LocalVar* local, LookupCacheEntry* e) {
+        Block* w = curr;
+        while (w) {
+            int p = w->pos;
+            while (p) {
+                --p;
+                LocalVarValue* var = &w->var[p];
+                if (var->local_var == local && !var->frame_boundary) {
+                    if (e && (w == curr || w == curr->prev)) {
+                        *e = {local, w, var};
+                    }
+                    return var;
+                }
+            }
+            w = w->prev;
+        }
+        return nullptr;
+    }
+
 public:
     //! A stable location on this thread's local stack, sampled after the caller instantiated its body locals.
     struct Position {
@@ -128,7 +231,7 @@ public:
     }
 
     //! returns the next entry of the stack, or nullptr if a new block cannot be allocated; the stack is then unchanged
-    /** For a variable that takes a value (thread_instantiate_lvar(QoreValue)), whose caller releases the value then
+    /** For a variable that takes a value (thread_instantiate_lvar(QoreValue, const LocalVar*)), whose caller releases the value then
         (failInstantiation(), qore#8324): the value is not prepared for the failure on the fast path
     */
     DLLLOCAL LocalVarValue* instantiateOrNull() noexcept {
@@ -204,23 +307,51 @@ public:
         return rv;
     }
 
+    //! returns the newest entry of \a local on the stack, or nullptr if it has none
+    /** The top LookupTopEntries entries of the stack are tried first, as the search of the stack does; then the
+        entry is taken from the lookup cache when the cache entry of \a local passes validCacheEntry(), otherwise the
+        stack is searched from its top (findMaybeScan()), as before the cache (#7936)
+    */
     DLLLOCAL LocalVarValue* findMaybe(const LocalVar* local) {
         if (!local) {
             return nullptr;
         }
-        Block* w = curr;
-        while (w) {
-            int p = w->pos;
-            while (p) {
-                --p;
-                LocalVarValue* var = &w->var[p];
+        {
+            LocalVarValue* top = curr->var + curr->pos;
+            const int n = curr->pos < LookupTopEntries ? curr->pos : LookupTopEntries;
+            for (int i = 1; i <= n; ++i) {
+                LocalVarValue* var = top - i;
                 if (var->local_var == local && !var->frame_boundary) {
                     return var;
                 }
             }
-            w = w->prev;
         }
-        return nullptr;
+        if (__builtin_expect(!lookup_cache, 0)) {
+            // value-initialized: no entry
+            lookup_cache.reset(new (std::nothrow) LookupCacheEntry[LookupCacheSize]());
+            if (!lookup_cache) {
+                return findMaybeScan(local, nullptr);
+            }
+        }
+        LookupCacheEntry& e = lookup_cache[lookupCacheIndex(local)];
+        if (validCacheEntry(e, local)) {
+            // the cache gives what the search of the stack gives, at every hit
+            assert(e.var == findMaybeScan(local, nullptr));
+            return e.var;
+        }
+        return findMaybeScan(local, &e);
+    }
+
+    //! records the entry that a variable was instantiated in, at the top of the stack, in the lookup cache
+    /** Called by the functions that instantiate a variable (thread_instantiate_lvar(),
+        thread_try_instantiate_lvar()) with the entry that instantiateOrNull() returned: the newest entry of a variable
+        is the one that findMaybe() returns, as the cache must (see validCacheEntry())
+    */
+    DLLLOCAL void noteInstantiated(const LocalVar* local, LocalVarValue* var) noexcept {
+        assert(var == &curr->var[curr->pos - 1]);
+        if (lookup_cache) {
+            lookup_cache[lookupCacheIndex(local)] = {local, curr, var};
+        }
     }
 
     //! pushes a frame boundary marker

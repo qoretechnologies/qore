@@ -139,7 +139,7 @@ public:
     static int getWindowSize(int &rows, int &columns, ExceptionSink *xsink) {
         struct winsize ws;
 
-        int fd = open("/dev/tty", O_RDONLY);
+        int fd = qore_move_internal_descriptor(open("/dev/tty", O_RDONLY | O_CLOEXEC));
         if (fd == -1) {
             xsink->raiseErrnoException("TERMIOS-GET-WINDOW-SIZE-ERROR", errno, "cannot open controlling terminal");
             return -1;

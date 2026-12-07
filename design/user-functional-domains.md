@@ -91,9 +91,30 @@ rest (class domain, builtins) is checked as before.
   untagged method using `thread_yield()` works for the restricted caller by every route).  Review fixes: the
   iterator helper of `foreach` (`AbstractIteratorHelper::getCheckVariant()`), the type-based lookups
   (`checkVariantDomain()`) and `runtimeGetCallVariants()` pass the current Program, which is the calling code's
-  there (no switch).  Only the variant lookup of reflection is relieved: its own call check
-  (`QoreReflectionCaller::allowsDomain()`, `reflection_check_variant_call()`) is not, so a module's reflection call of
-  its own declared code is still refused for a sandboxed caller (it fails closed).  An AOT image binds variants at
+  there (no switch).  Reflection's own domain check (`QoreReflectionCaller::allowsDomain()`) relieves the caller's
+  options for the module's own code when the module call override is the module's Program
+  (`qore_relieve_running_module_code_declared_domains()`, qore#8643), as `create_object()` and the by-name `new` paths
+  do (`qore_class_private::runtimeCheckInstantiateClassByName()`); the caller's options themselves are not relieved,
+  as they also decide its access to other Programs.  This relieves `Class::newObject()`/`newObjectArgs()` and member
+  reads (`StaticMethod::call()` of a builtin static method of a declared domain was relieved already).
+  `QoreReflectionCallCheckHelper`, which the reflection calls install (the function path before its `allowsDomain()`
+  check), replaces the thread's override with one of the caller's
+  restrictions without a module Program, which dropped the relief for `Function::call()`/`callArgs()` of a builtin
+  function and in the body of a builtin that checks again (`create_object()`); it keeps the module call override
+  instead when the caller is the running module's code and the target is the module's own Program
+  (`qore_reflection_call_keeps_module_override()`, qore#8656): that override applies the sandboxed caller's
+  restrictions already.  A target in any other Program, and the caller's own code (also a `Function` of the caller's
+  Program that module code calls), get the replacement override (fail closed); so does a module's `Function` that the
+  module returns to its caller, when the caller calls it (unlike a call reference that the module creates, which keeps
+  the relief).  A `Function` of the module's own Program that the caller gives to the module, which the module calls,
+  is relieved, as `call_function()` with a name that the caller gives is: a module that calls what its caller names
+  lets the caller reach the builtin code of its declared domains.  The module's own code that declares a
+  domain is still refused
+  for a restricted caller through reflection (`Function::call()`, `Class::newObject()`): it is checked against the
+  code that calls the module when it is entered (qore#6337, `declared-domain-relief.qtest`).  The run-time domain check
+  of a builtin constant that has a functional domain, such as `BuildHost` (`ConstantEntry::checkRuntimeDomain()` and
+  `runtimeAllowsDomain()`), relieves the module's own code in the same way (qore#8712), so that a direct read is
+  decided as the read with reflection is.  An AOT image binds variants at
   load time without a domain check (`qore_aot_resolve_variant_from_arg_type_signature()` falls back to
   `parseFindVariantNoDiagnostics()`); the image-level `FUNCTIONAL_DOMAIN` check governs there, so the current Program
   passed by `checkVariantDomain()` does not matter for it; the creator relief tests `::getProgram()`, the Program
@@ -129,6 +150,64 @@ rest (class domain, builtins) is checked as before.
   and without a sandbox, with source and AOT modules in every execution mode, and the module code that a restricted
   tenant's code calls while it runs in a Program of the host (qore#7202); the caller's own calls stay refused, also
   when the caller gives its code to the module to call, directly and on a thread of the module.
+- **The relief is for the module's own code only** (qore#8634): whether the code making a call is the module's own is
+  decided where the options of that code are taken, `runtime_take_call_caller_parse_options()` and
+  `runtime_get_call_caller_parse_options()`, before the call enters another Program or sets a module's override: for
+  the Program of a module that declares domains, the Program of the code is returned only if
+  `runtime_runs_library_own_code()` holds, decided as the library relief of uncontrolled APIs decides it (qore#7832),
+  and nullptr otherwise, which relieves nothing (`qore_relieve_module_declared_domains()`) and fails closed.  The code
+  is the module's own if the options in effect are those of a call of the module's code (an override set for its
+  Program, `QoreRuntimePoState::override_pgm`) or, without an override, those of its Program running its code, and
+  the foreign-code marker of qore#7202 (`QoreRuntimePoState::code_pgm`) is not set by a call that is not of the
+  module's code.  Not relieved, then: code compiled in another Program that runs in the module's Program; the
+  options of an override set for anything else, such as the check of a reflection call
+  (`QoreReflectionCallCheckHelper`), which carries the restrictions of the code that makes it, also when that is the
+  module's code, as in step 1; a thread without thread data.  A callback that C++ code makes on behalf of a module's
+  Program (`QoreCallbackCallerHelper`) is decided with the options of that Program and relieved; the only such callbacks
+  are those of `DebugProgram` objects, whose code runs with the restrictions of its own Program.  The module's code that
+  foreign code calls is the module's own again: the call sets the module's override and keeps the marker
+  (`qore_set_module_call_runtime_po_override()`).  Deciding before the call matters for a call that the module's code
+  makes into another Program whose variant is found at run time: the options of the calling module's code are checked
+  after the call has entered the callee's Program and set its override (`CodeEvaluationHelper::initImpl()`), so a test
+  of the thread's state there would refuse the module's own call.  The decision costs one load for the Programs of
+  modules that declare no domain.  The decision and the relief that follows it read the declared domains separately
+  (`qore_program_private::getModuleTrustedDomainsForDecision()`): a call made while the Program declares none is not
+  decided, and if the domains are applied before its options are checked, the relief applies to it, whatever code
+  made it.  A module's own Program gets its domains while its header is parsed, before any code runs in it; a Program
+  container that a library module is loaded into (`Program::loadApplyToUserModule()`) can already run code, as the
+  comment of `getModuleTrustedDomainsForDecision()` says.  No host code can be parsed into the container before the
+  load, and no path to the window was found.  The rule is a second line behind #7202 for Qore code, which runs in the
+  Program that compiled it (a class's methods in its source Program, closures and call references in their compiling
+  Program), so that the code of another Program reaches the module's Program only with the marker, and the
+  restrictions of that code are refused by #7202 in any case.  Tests: `ut_module_trust_relieves_own_code_only()`
+  (`run_unit_tests()`; the states, as both captures take them, the options taken before a call enters another Program,
+  and the three checks that take the calling code's Program from the current Program, `runtimeGetCallVariants()`,
+  `checkVariantDomain()` and `qore_check_fixed_call_variant_domains()`, with `is_file()`), and in
+  `declared-domain-relief.qtest` the module code that uses the builtin code of the domain of a class that another
+  module owns (a member read, an object created), for a restricted caller, sandboxed or not, with the source and AOT
+  modules in every mode, and as a guard the code of a tenant's class that the host imports into the module's
+  container (`Program::loadApplyToUserModule()`), which the module's code calls and which runs in its source Program
+  with its restrictions.
+  User variants that declare a domain are never cached, and the variant caches of other calls (the AOT method
+  dispatch cache, the IR inline cache) are per call site, keyed with the options in effect before the relief.
+- **Object creation by name is relieved like `new`** (qore#8643): `create_object()`, `create_object_args()`, every
+  by-name or deferred `new` and reflection's `Class::newObject()`/`newObjectArgs()` check the class's domain in
+  `qore_class_private::runtimeCheckInstantiateClassByName()` (and `QoreReflectionCaller::allowsDomain()`, which
+  `allowsClassDomain()` calls first) against
+  the current Program's runtime options, which are the sandboxed caller's in module code; the module's declared
+  domains are lifted from them while the module call override is the module's Program
+  (`qore_relieve_running_module_code_declared_domains()`, also used for the creator options of call references), so
+  module code creates the objects of its own and of builtin classes of its declared domains as `new` does, also on
+  the threads that it starts.  A module without the declaration, a module loaded by its path, and the caller's own
+  creation stay refused, also through a reference to `create_object()` or `Class::newObject()` that the caller gives
+  to the module, which runs in the caller's Program.  A reference to `create_object()` that the module creates and
+  hands to its caller keeps the relief, as every reference that module code creates does: it creates any class of the
+  declared domains whose name resolves in the module's Program, so a module should not hand one out.  A reflection
+  call (`Function::call()`) of `create_object()` from module code is relieved too (qore#8656): a reflection call of
+  the module's own Program keeps the override of the module call, so the module's own user code that it calls still
+  runs with the sandboxed caller's restrictions; a reflection call into another Program keeps the caller's sandboxed
+  state but not the module's options nor its relief (qore#8670).  A binary module must give `QoreClass` its
+  namespace path in the full `::Ns::Class` form: the AOT image records a builtin parent by that path (qore#8648).
 - **A module's own code that declares a domain is checked against the calling code when it is entered** (qore#6337,
   David's decision (a): domains are checked against the restricted code that started the call chain, so an
   undeclared function, method or constructor of the module does not reach its declared code for that code; threads

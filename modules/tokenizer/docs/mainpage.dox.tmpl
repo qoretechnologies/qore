@@ -36,7 +36,14 @@
     - \c Metaspace — SentencePiece word boundary marking with \c ▁
     - \c Punctuation — isolates ASCII punctuation and Unicode punctuation characters
     - \c Digits — splits Unicode numbers into runs, or into individual characters with \c individual_digits
-    - \c Whitespace / \c WhitespaceSplit / \c Sequence
+    - \c Whitespace — splits as Hugging Face's <tt>\\w+|[^\\w\\s]+</tt> does: into runs of word characters (Unicode
+      letters, marks, decimal digits, letter numbers, connector punctuation, the joiners ZWNJ and ZWJ and the
+      circled and squared Latin letters) and runs of the other characters that are not whitespace (punctuation,
+      symbols such as \c ▁ and the other numbers such as \c ²); the categories are those of the Unicode version of
+      the system's utf8proc library, so a character that a later Unicode version assigns may be classified
+      differently than by Hugging Face tokenizers
+    - \c WhitespaceSplit — splits on Unicode whitespace only
+    - \c Sequence — chains multiple pre-tokenizers
 
     @subsection tokenizer_postprocessors Supported Post-processors
     - \c TemplateProcessing — configurable special token insertion

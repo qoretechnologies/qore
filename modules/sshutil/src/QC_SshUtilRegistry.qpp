@@ -37,7 +37,7 @@
 
     @since sshutil 1.0
 */
-qclass SshUtilRegistry [arg=SshUtilRegistryData* p; ns=Qore::SshUtil];
+qclass SshUtilRegistry [arg=SshUtilRegistryData* p; ns=Qore::SshUtil; flags=noQoreValues];
 
 //! Registers a client identity provider.
 /** @throw SSHUTIL-REGISTRY-ERROR the name is invalid or already registered and \c replace is False
@@ -70,6 +70,7 @@ static *AbstractSshClientIdentityProvider SshUtilRegistry::deregisterClientIdent
     return SshUtilRegistry::deregisterClientIdentityProvider(name->c_str());
 }
 
+// process-wide registry getter (qore#8245)
 //! Returns a client identity provider by registry name.
 /** @return the registered provider or NOTHING
     @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot get providers from the
@@ -130,6 +131,7 @@ static *AbstractSshServerHostKeyProvider SshUtilRegistry::deregisterServerHostKe
     return SshUtilRegistry::deregisterServerHostKeyProvider(name->c_str());
 }
 
+// process-wide registry getter (qore#8245)
 //! Returns a server host-key provider by registry name.
 /** @return the registered provider or NOTHING
     @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot get providers from the
@@ -187,6 +189,7 @@ static *AbstractSshHostKeyStore SshUtilRegistry::deregisterHostKeyStore(string n
     return SshUtilRegistry::deregisterHostKeyStore(name->c_str());
 }
 
+// process-wide registry getter (qore#8245)
 //! Returns a host-key store by registry name.
 /** @return the registered store or NOTHING
     @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot get providers from the

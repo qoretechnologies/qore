@@ -104,7 +104,8 @@ public class Http1ClientPollOperation inherits Http1ClientPollOperationBase, Htt
             *SSLTrustStore ssl_trust_store) :
             Http1ClientPollOperationBase(
                 Http1ClientPollOperation::createAndConfigureSocket(url_info, ssl_verify_mode,
-                    accept_all_certs, client_cert, client_pk, ssl_ca_file, ssl_ca_path, ssl_trust_store),
+                    accept_all_certs, client_cert, client_pk, ssl_ca_file, ssl_ca_path, ssl_trust_store,
+                    proxy_info.ssl ? True : False),
                 Http1ClientPollOperation::computeConnectTarget(url_info, proxy_info),
                 url_info.host, url_info.port,
                 url_info.protocol == "https",
@@ -192,15 +193,18 @@ public class Http1ClientPollOperation inherits Http1ClientPollOperationBase, Htt
 
     #! Internal: creates and configures a TCP socket for HTTP/1.1
     /** No ALPN is set — HTTP/1.1 is the default protocol.
+
+        The verification and trust settings apply to every TLS connection of the socket: to the target server, and to
+        an HTTPS proxy, also when the request to the target is plain HTTP (qore#8721)
     */
     private static Socket createAndConfigureSocket(hash<auto> url_info, *int ssl_verify_mode,
             bool accept_all_certs, *SSLCertificate client_cert, *SSLPrivateKey client_pk, *string ssl_ca_file,
-            *string ssl_ca_path, *SSLTrustStore ssl_trust_store) {
+            *string ssl_ca_path, *SSLTrustStore ssl_trust_store, bool proxy_ssl = False) {
         # the caller check of the operation, which this method runs first (qore#6981)
         HttpClientCallerExemption::check(ssl_ca_file, ssl_ca_path);
         bool ssl_required = url_info.protocol == "https";
         Socket sock = ssl_required ? http_client_tls_socket(url_info, client_cert, client_pk) : new Socket();
-        if (ssl_required) {
+        if (ssl_required || proxy_ssl) {
             if (exists ssl_verify_mode) {
                 sock.setSslVerifyMode(ssl_verify_mode);
             }

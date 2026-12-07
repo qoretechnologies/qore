@@ -177,10 +177,34 @@ public:
     //! value-aware registration checks (qore#7745)
     /** The caller releases the values given, also when it fails.
 
-        @return 0 for OK, -1 if a captured variable cannot be read safely now, holds a reference, or an allocation
-        failed (fails closed)
+        @param values the values given, referenced
+        @param skip_references true to leave out a captured variable that holds a reference, whose storage is not part
+        of the closure (the walk that marks a registered graph, which follows no reference, qore#7882); false to fail
+        for one, as the registration checks do, which cannot judge its target
+
+        @param busy if not nullptr, the lock of a captured variable is taken only if it is free now (a walk whose thread
+        holds the lock of an object, qore#7882); for one that another thread holds, it is set to the variable, and -2
+        returned
+
+        @param with_bound_object false to leave out the object that the closure is bound to, which the caller then
+        gets with getBoundObjectForCheck() (the registration walks, which follow it only if it records the provenance
+        of a sandbox, qore#7882)
+
+        @return 0 for OK, -1 if a captured variable cannot be read safely now (the thread holds its lock), holds a
+        reference (with \a skip_references false), or an allocation failed (fails closed); -2: see \a busy
     */
-    DLLLOCAL virtual int getCapturedValuesForCheck(std::vector<QoreValue>& values) const;
+    DLLLOCAL virtual int getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references = false,
+            const ClosureVarValue** busy = nullptr, bool with_bound_object = true) const;
+
+    //! Returns the object that the closure is bound to (the \c self of the method that created it), or nullptr
+    DLLLOCAL virtual const QoreObject* getBoundObjectForCheck() const {
+        return nullptr;
+    }
+
+    //! returns true if the closure was created on a thread whose chain origin was not clean (qore#8257)
+    DLLLOCAL bool attestUncleanOrigin() const {
+        return attest_unclean_origin;
+    }
 
 protected:
     const QoreClosureParseNode* closure;
@@ -200,6 +224,9 @@ protected:
     //! true if the closure's own Program is not the one that compiled its code (qore#7202); set when the closure is
     //! created and never changed (see qore_closure_note_execution_program())
     bool runs_foreign = false;
+    //! true if the closure was created on a thread whose chain origin was not clean (qore#8257); set when the closure
+    //! is created and never changed (see qore_capture_call_reference_origin())
+    bool attest_unclean_origin = false;
     //! true once the closure has been run in an update scope of a shared object (see takeSharedUpdate())
     mutable std::atomic<bool> shared_update_used{false};
 
@@ -384,7 +411,7 @@ public:
             pgm(::getProgram()) {
         pgm->depRef();
         // a closure of library module code records the restrictions of the code that creates it (qore#6520)
-        qore_capture_call_reference_origin(this, qore_closure_code_program(this));
+        attest_unclean_origin = qore_capture_call_reference_origin(this, qore_closure_code_program(this));
         runs_foreign = qore_closure_note_execution_program(this, pgm);
     }
 
@@ -444,7 +471,7 @@ public:
             captureObjectReceiver(obj);
         }
         // a closure of library module code records the restrictions of the code that creates it (qore#6520)
-        qore_capture_call_reference_origin(this, qore_closure_code_program(this));
+        attest_unclean_origin = qore_capture_call_reference_origin(this, qore_closure_code_program(this));
         runs_foreign = qore_closure_note_execution_program(this, obj->getProgram());
     }
 
@@ -463,7 +490,12 @@ public:
     }
 
     //! The captured values, and the object that the closure is bound to (qore#7745)
-    DLLLOCAL int getCapturedValuesForCheck(std::vector<QoreValue>& values) const override;
+    DLLLOCAL int getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references = false,
+            const ClosureVarValue** busy = nullptr, bool with_bound_object = true) const override;
+
+    DLLLOCAL const QoreObject* getBoundObjectForCheck() const override {
+        return obj;
+    }
 
     DLLLOCAL virtual QoreObject* refSelfForBackground(ExceptionSink* xsink) const override;
 

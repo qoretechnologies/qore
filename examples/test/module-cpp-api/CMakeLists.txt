@@ -416,6 +416,28 @@ if (CMAKE_HOST_APPLE)
     target_link_options(ancestryprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module whose builtin classes are created with paths that do not name them -------------------------------
+# (see aot-builtin-parent/aotparentprobe-module.cpp and aot-builtin-parent/aot-builtin-parent.qtest; qore#8648)
+
+add_library(aotparentprobe MODULE aot-builtin-parent/aotparentprobe-module.cpp)
+add_dependencies(aotparentprobe libqore)
+target_include_directories(aotparentprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(aotparentprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(aotparentprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/aotparentprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(aotparentprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # --- the module that uses pending class types in the declarations of its classes -------------------
 # (see pending-class/pendingprobe-module.cpp and pending-class/*.qtest; qore#7703)
 
@@ -629,6 +651,6 @@ endif()
 foreach(_cppapi_test_module cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe dsoptprobe dbitargetprobe
         restrictedbuiltinprobe callsiteprobe
         tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
-        ancestryprobe pendingprobe quiescentwaitprobe moddepbase moddepuser ${_isomod_modules})
+        ancestryprobe aotparentprobe pendingprobe quiescentwaitprobe moddepbase moddepuser ${_isomod_modules})
     qore_remove_stale_module_api_files(${_cppapi_test_module})
 endforeach()

@@ -57,7 +57,7 @@ QoreSSLPrivateKey::~QoreSSLPrivateKey() {
 }
 
 QoreSSLPrivateKey::QoreSSLPrivateKey(const char* fn, const char* pp, ExceptionSink* xsink) : priv(new qore_sslpk_private(0)) {
-    FILE* fp = fopen(fn, "r");
+    FILE* fp = qore_fopen_internal(fn, "r");
     if (!fp) {
         xsink->raiseErrnoException("SSLPRIVATEKEY-CONSTRUCTOR-ERROR", errno, "'%s'", fn);
         return;

@@ -32,7 +32,11 @@
 
 #define _QORE_MODULE_LOGGER_LOGGER_H
 
+#include "qore_logger.h"
+
 #include <vector>
+
+class QoreLoggerStoreMark;
 
 //! an appender of a Logger
 /** While the Logger object exists, the reference to the appender object is held by its \c appenders internal member,
@@ -130,10 +134,14 @@ public:
             if (currentLevel) {
                 currentLevel->deref(xsink);
             }
-            if (parent) {
-                parent->deref(xsink);
+            // no visitor can reach the object at its last reference; the fields are taken out as every write of them
+            // is made (see QoreLoggerVisitedField), and released after the lock
+            QoreLogger* p = parent.exchange(values_m, nullptr);
+            if (p) {
+                p->deref(xsink);
             }
-            for (auto& i : appenders) {
+            app_vec_t apps = appenders.exchange(values_m, app_vec_t());
+            for (auto& i : apps) {
                 i.deref(xsink, owns_apps);
             }
             delete this;
@@ -183,10 +191,11 @@ public:
     DLLLOCAL QoreListNode* getAppenders(ExceptionSink* xsink);
 
     //! Returns the Qore values that the private data holds, for the value-aware registration checks (qore#7848)
-    /** The lock is only tried: if it is held (also by the current thread, which can run Qore code with it held), the
-        values cannot be read safely now and nullptr is returned, so that the object is refused (fails closed)
+    /** Takes the lock of the fields that it reads (values_m), which no thread holds for long, and not the lock of the
+        setters, which can be held while Qore code runs: the values are read whatever that code does (qore#8061)
 
-        @return a new list of the values (referenced), or nullptr if they cannot be read now
+        @return a new list of the values (referenced), or nullptr if they cannot be read (an appender or parent object
+        that was deleted, which the logger still uses: refused, fails closed)
     */
     DLLLOCAL QoreListNode* getValuesForCheck();
 
@@ -209,12 +218,13 @@ protected:
     //! The assigned Logger level. If @ref nothing, the parent level is used
     QoreLoggerLevel* currentLevel = nullptr;
 
-    //! The parent logger. Unassigned if this is the root logger.
-    QoreLogger* parent = nullptr;
+    //! The parent logger. Unassigned if this is the root logger; changed only with values_m held (qore#8061)
+    QoreLoggerVisitedField<QoreLogger*> parent;
 
-    //! Appender list; the appender objects are referenced by the \c appenders internal member, see AppenderInfo
+    //! Appender list; the appender objects are referenced by the \c appenders internal member, see AppenderInfo;
+    //! changed only with values_m held (qore#8061)
     typedef std::vector<AppenderInfo> app_vec_t;
-    app_vec_t appenders;
+    QoreLoggerVisitedField<app_vec_t> appenders;
 
     //! True if the references to the appender objects are held by the list (after the Logger object is destroyed)
     bool owns_apps = false;
@@ -233,8 +243,44 @@ protected:
     DLLLOCAL int setAppenderMember(ExceptionSink* xsink, ValueHolder& displaced, const QoreObject* skip = nullptr,
             const QoreObject* add = nullptr);
 
+    //! Marks the appenders that the appenders internal member holds now with \a sm, before the lock is taken: a
+    //! change of the list stores them again (qore#7882)
+    DLLLOCAL int markAppenders(QoreLoggerStoreMark& sm, ExceptionSink* xsink);
+
     //! The lock to protect object manipulation
     QoreRWLock lock;
+
+    //! The lock of the fields that the visitor of the registration walks reads: \c appenders and \c parent (qore#8061)
+    /** Innermost: a setter, which holds \c lock, takes it only to change those fields, after it wrote the internal
+        member that holds the new value (which marks the value if the logger is registered); it calls no Qore code, frees
+        nothing that runs code, takes no other lock and raises no exception with it held.  getValuesForCheck() takes it
+        alone, so it waits only for such a change
+    */
+    mutable QoreThreadLock values_m;
+
+#ifdef DEBUG
+public:
+    //! Makes getValuesForCheck() say that the values cannot be read now (tests, qore#8061)
+    QoreLoggerDbgValuesBusy dbg_values_busy;
+
+    //! Runs \a code with the lock that the setters take held for writing; the visitor of the registration walks does
+    //! not wait for it (tests, qore#7882, qore#8061)
+    DLLLOCAL void dbgWithLock(const ResolvedCallReferenceNode* code, ExceptionSink* xsink) {
+        QoreAutoRWWriteLocker awl(lock);
+        code->execValue(nullptr, xsink).discard(xsink);
+    }
+
+    //! Returns true if the lock that the setters take is free now: the current thread does not hold it, nor does
+    //! another (tests: the code that a marking walk runs, qore#7882)
+    DLLLOCAL bool dbgLockFree() {
+        if (lock.trywrlock()) {
+            return false;
+        }
+        lock.unlock();
+        return true;
+    }
+protected:
+#endif
 
     DLLLOCAL QoreLoggerLevel* getLoggerLevel(ExceptionSink* xsink, bool effective = true);
 

@@ -36,6 +36,7 @@
 #include "qore/intern/QoreHandlerRun.h"
 #include "qore/intern/QorePseudoMethods.h"
 #include "qore/intern/JITRuntime.h"
+#include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreIRPointerSlot.h"
 #include "qore/intern/QoreValueEncoding.h"
 #include "qore/intern/QoreJITException.h"
@@ -1427,6 +1428,15 @@ extern "C" DLLEXPORT void qore_rt_release_reference_read(uint64_t* slot, uint64_
     }
     *slot = 0;
     qore_rt_decref(val, xsink);
+}
+
+extern "C" DLLEXPORT void qore_rt_release_unobservable_reference_read(uint64_t* slot, uint64_t val) {
+    if (!val || *slot != val || QoreStatementTempScope::isObservable(fromBits(val))) {
+        return;
+    }
+    *slot = 0;
+    // a value whose lifetime cannot be observed has no destructor that can raise an exception
+    qore_rt_decref_nothrow(val);
 }
 
 extern "C" DLLEXPORT void qore_rt_decref_nothrow(uint64_t val) {
@@ -15321,7 +15331,13 @@ extern "C" DLLEXPORT uint64_t qore_fast_abs(uint64_t arg_bits, ExceptionSink* xs
 
 //! \a SmallArgs: the call has 1 to LIST_PAD arguments, which its code knows (the _small helpers): it takes one of the
 //! thread's spare implicit argument lists without testing their number (qore#8056)
-template <bool SmallArgs = false>
+/** \a InlineStore: the arguments are stored with qore_list_private::pushInternInline(), which inlines the store
+    explicitly; for the small call that gives its temporaries to the call, which GCC stopped inlining it into when the
+    unit grew elsewhere (qore#8717: +20 instructions per iteration of the cfa jit row; tools/hot-inlining.txt).  The
+    other instances call pushIntern(), which GCC inlines on its own there, and better: forced into the small call
+    without temporaries, the store kept the value in the frame (+3 instructions per iteration of the cf jit row)
+*/
+template <bool SmallArgs = false, bool InlineStore = false>
 static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, QoreProgram* pgm,
         uint64_t* args, uint64_t** arg_cleanups, int nargs,
@@ -15357,7 +15373,11 @@ static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
             if (val.needsRef()) {
                 val.refSelf();
             }
-            priv->pushIntern(val);
+            if constexpr (InlineStore) {
+                priv->pushInternInline(val);
+            } else {
+                priv->pushIntern(val);
+            }
         }
     }
     if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
@@ -15426,7 +15446,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_function_direct_small_consume_args(co
     if (!arg_cleanups) {
         return qore_rt_call_function_direct_small(func, variant, pgm, args, nargs, xsink);
     }
-    return qore_rt_call_function_direct_impl<true>(func, variant, pgm, args, arg_cleanups, nargs, xsink);
+    return qore_rt_call_function_direct_impl<true, true>(func, variant, pgm, args, arg_cleanups, nargs, xsink);
 }
 
 //! qore_rt_call_function_direct_with_inst() for a call that gives the references of its temporary arguments to the
@@ -16039,6 +16059,14 @@ static QORE_INTERN_NOINLINE QoreValue qore_rt_exec_deopt_body(StatementBlock* st
 //! qore#7394); defined in the main unit of the JIT runtime, and used by its copies in the units of the calls that give
 //! their arguments (JITRuntimeGivenArgs.cpp, JITRuntimeTakeOver.cpp) as well
 DLLLOCAL bool qore_dbg_jit_force_deopt_enabled();
+#ifdef DEBUG
+//! the deletes through an lvalue path of two or more steps that the JIT runtime finished
+//! (dbg_jit_lv_path_delete_count(); qore#7882)
+DLLLOCAL extern std::atomic<int64> qore_dbg_jit_lv_path_delete_count;
+#ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
+std::atomic<int64> qore_dbg_jit_lv_path_delete_count{0};
+#endif
+#endif
 #ifndef QORE_JIT_RUNTIME_GIVEN_ARGS_UNIT
 //! forces the AST retry of the bodies of the fast calls of the thread (dbg_jit_force_deopt())
 static thread_local bool qore_dbg_jit_force_deopt_flag = false;
@@ -18552,9 +18580,12 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t 
     uint64_t raw_args[QORE_AOT_CALLREF_MAX_PARAMS];
     fill(raw_args, *entry);
     // the reference's sandbox provenance is not applied (QoreSandboxProvenanceHelper): the admission found none
-    // recorded for it (creatorContextIsCurrent(), which looks it up in the same registry; a reference has it from its
-    // construction on, or never), so the helper would apply nothing
-    assert(!qore_call_reference_has_provenance(admitted.ref));
+    // recorded for it (creatorContextIsCurrent(), which looks it up in the same registry; a reference has a recorded
+    // context from its construction on, or never), so the helper would apply nothing.  A reference flagged with an
+    // unclean origin gains the host attestation's tag when the first attestation exists (qore#8257): a call admitted
+    // just before that runs without the tag, the residual of a call that started before the first attestation
+    // (design/host-attestation.md), so only the recorded context is asserted
+    assert(!qore_call_reference_has_recorded_provenance(admitted.ref));
     // the frame is named by the function, at the caller's current location, as AOT code names the frame of a direct
     // call
     // the function runs in another Program than the caller's (admitted.cross_pgm), tested on the Programs themselves
@@ -23648,6 +23679,17 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_unary(
         if (inst->unary_op != LVUnaryOp::Delete) {
             return true;
         }
+#ifdef DEBUG
+        qore_dbg_jit_lv_path_delete_count.fetch_add(1, std::memory_order_relaxed);
+#endif
+        // nothing is deleted after the lvalue raised an exception, such as a removal that the commit of a registered
+        // write refused when the lvalue ended (qore#7882): the value is only released, as the AST interpreter does
+        // (LValueRemoveHelper)
+        if (*xsink) {
+            value.discard(xsink);
+            value = QoreValue();
+            return false;
+        }
         if (direct_list && value.getType() == NT_LIST) {
             ListIterator li(value.get<QoreListNode>());
             while (li.next()) {
@@ -23899,9 +23941,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_unary(
                 if (o->isSystemObject()) {
                     xsink->raiseException("SYSTEM-OBJECT-ERROR", "cannot delete a system constant object (class '%s')",
                         o->getClassName());
-                } else {
+                } else if (!*xsink) {
                     // refused for a shared object (qore#6843), then for one that the code's sandbox does not own
-                    // (qore#6842), in qore_operator_delete_object()
+                    // (qore#6842), in qore_operator_delete_object(); not after the lvalue raised an exception, such
+                    // as a removal that the commit of a registered write refused (qore#7882), as the AST interpreter
+                    // deletes nothing then (LValueRemoveHelper)
                     qore_operator_delete_object(o, xsink);
                 }
             }

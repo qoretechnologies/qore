@@ -9074,8 +9074,9 @@ QoreIRValue QoreIRLowering::lowerExpression(const QoreValue& expr, std::string& 
         FunctionalSourceCapture& capture = functional_source_captures.back();
         if (capture.node && capture.node == expr.getInternalNode() && !capture.value.isValid()) {
             // a read of a local variable is released only if it is a plain read, whose value the frame holds with a
-            // reference of its own: a read through a reference and one of a closure-bound or top-level local keep
-            // their value to the end of the statement (see FunctionalSourceRelease::sourceNode())
+            // reference of its own: a read through a reference of a value whose lifetime can be observed (see
+            // ReleasePlainLocalRead) and one of a closure-bound or top-level local keep their value to the end of the
+            // statement (see FunctionalSourceRelease::sourceNode())
             if (!dynamic_cast<const VarRefNode*>(capture.node)) {
                 capture.value = rv;
             } else if (QoreIRBasicBlock* block = builder.getBlock()) {
@@ -9111,8 +9112,9 @@ QoreIRValue QoreIRLowering::lowerExpression(const QoreValue& expr, std::string& 
     frame owns it as a temporary.  A plain read of a local variable holds a reference of the frame, while the AST
     interpreter's operator borrows the variable's value, so such a read is released after the operator too, as a call
     argument is (<tt>f(map $1, l) + (l = NOTHING)</tt> destroys the list's objects before the rest of the statement
-    runs; qore#5801). A read through a reference or from a closure-bound or top-level local lives until the statement
-    ends. For a dynamically typed local the load records whether it read through a reference.
+    runs; qore#5801). A read through a reference of a value whose lifetime can be observed, or one from a
+    closure-bound or top-level local, lives until the statement ends. For a dynamically typed local the load records
+    whether it read through a reference (see ReleasePlainLocalRead).
 
     The operator's value must not borrow from the source: a source that is known to be a list (or NOTHING) gives a new
     list or hash of the values that the operator's expressions gave, each with a reference of its own, or NOTHING, but
@@ -11863,7 +11865,14 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
                 || qore_ir_is_enum_lvalue_type(ti)
                 // a union lvalue that holds an int is assigned the result of the arithmetic operator for a float or a
                 // number operand, which the union accepts (doPlusEqualsOnLValue(), qore#6407)
-                || QoreTypeInfo::getUnionType(ti)) {
+                || QoreTypeInfo::getUnionType(ti)
+                // a softstring is appended to by the generic +=, which no analysis makes in place, so that it copied
+                // the string for every append (qore#8695)
+                || ti == softStringTypeInfo
+                // the append to a string variable is made in place by an optimization pass
+                // (qore_ir_mark_in_place_string_appends()), which top-level code does not run: see lowering_top_level
+                // (qore#8695)
+                || (lowering_top_level && ti == stringTypeInfo)) {
             left_var = nullptr;  // Force lvalue path
         }
     }
@@ -27851,8 +27860,9 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     // the iterator of an operator in an expression (see QoreIRInstruction::restore_on_exception_exit)
     iter_inst->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
     if (release_plain_source) {
-        // The iterator now owns the source. The load's discriminator preserves a reference read until the
-        // statement ends, even if the stages subsequently change the variable (qore#6638).
+        // The iterator now owns the source. The load's discriminator preserves an observable value read through a
+        // reference until the statement ends, even if the stages subsequently change the variable (qore#6638,
+        // qore#8702).
         builder.createReleaseOwnedTemp(source, loc)->opcode = QoreIROpcode::ReleasePlainLocalRead;
     }
 

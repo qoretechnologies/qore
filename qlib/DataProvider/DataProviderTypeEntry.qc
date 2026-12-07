@@ -146,6 +146,9 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
             # every type and field that it holds must be marked: one that sandboxed code created cannot be, and its
             # creator could delete it from the cache (qore#7740)
             Priv::freeze_for_shared(type);
+            # every caller of the cache gets the type: it is marked as registered with what it holds, once it is
+            # frozen (qore#7882)
+            SandboxManager::checkProcessWideRegistrationOf("register a data provider type", type);
         }
     }
 
@@ -218,6 +221,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         return epheremal_type_id;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns free-form information related to the type, if any
     /** @note Not to be confused with getInfo()
 
@@ -331,6 +335,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         return rv;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns information about this entry
     /** @param rec_children_only if @ref True, then only children with fields are returned
 
@@ -407,6 +412,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         return keys (type_children + children);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the type at the entry level, if any
     /** @return the type at the entry level, if any
     */
@@ -414,6 +420,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         return type;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the type at the entry level, if any, otherwise throws an exception
     /** @return the type at the entry level, if any, otherwise throws an exception
 
@@ -427,6 +434,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         return type;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the given child, if any
     /** @return the given child, if any
     */
@@ -434,6 +442,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         return children{child} ?? type_children{child};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the given child, if any, otherwise throws an exception
     /** @return the given child, if any, otherwise throws an exception
 

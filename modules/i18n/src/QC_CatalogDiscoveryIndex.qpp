@@ -61,7 +61,7 @@ foreach string domain in (domains) {
 }
     @endcode
 */
-qclass CatalogDiscoveryIndex [arg=I18nCatalogDirIndex* index; ns=Qore::I18n; flags=final];
+qclass CatalogDiscoveryIndex [arg=I18nCatalogDirIndex* index; ns=Qore::I18n; flags=final,noQoreValues];
 
 //! Creates an empty discovery index.
 /** The first query for a directory reads it; every later query for the same directory is answered from the
