@@ -108,6 +108,8 @@ class Http3StreamErrorEndsDispatchTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("Http3StreamErrorEndsDispatch", "1.0") {
+        addTestCase("the hold points of the HTTP/3 client dispatch accept a release Counter unless they only report",
+            \testHoldPointArming());
         addTestCase("an HTTP/3 error output that the I/O thread dispatches ends the stream",
             \testIoDispatchedErrorEndsStream());
         addTestCase("an HTTP/3 error output buffered before the request was registered ends the stream",
@@ -184,6 +186,29 @@ class Http3StreamErrorEndsDispatchTest inherits QUnit::Test {
         assertEq(binary("part-1:"), res.data, "the data received with the error is delivered before it");
         string err = res.last.error.err ?? res.last.err ?? "";
         assertEq("QUIC-STREAM-RESET", err, sprintf("the stream ends with the error: %y", res.last));
+    }
+
+    #! the points that are reached with no lock held may hold the thread that reaches them; the others only report
+    #! (qore#8819); the case runs before any request, so no thread reaches a point while it is armed
+    testHoldPointArming() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_hold_at()");
+        }
+        on_exit call_function("dbg_http_hold_clear");
+        foreach string point in (("h3-response-buffered", "h3-read-closed", "stream-end-dispatched")) {
+            Counter release(1);
+            call_function("dbg_http_hold_at", point, new Counter(1), release);
+            # a second arming of the point is refused: the first one was accepted
+            assertThrows("DBG-ARGUMENT-ERROR", "already armed", \call_function(),
+                ("dbg_http_hold_at", point, new Counter(1), new Counter(0)), point);
+            release.dec();
+            call_function("dbg_http_hold_clear");
+        }
+        foreach string point in (("create-wait", "connection-closed", "client-stream-closed",
+                "quic-streaming-response-full", "h3-end-unclaimed")) {
+            assertThrows("DBG-ARGUMENT-ERROR", "can only report", \call_function(),
+                ("dbg_http_hold_at", point, new Counter(1), new Counter(1)), point);
+        }
     }
 
     #! the server sends data and the end of the stream after the error that the I/O thread dispatched

@@ -49183,16 +49183,20 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     client ping poll operation) has taken it, and is about to use it; \c "stream-end-dispatched": an HTTP/1.1 or
     HTTP/3 client poll operation dispatched the end of a request's response and released the reference to the
     request's action that the dispatch held, on the I/O thread or, for an HTTP/3 response that arrived before its
-    request was registered, on the thread that registered it (with a release Counter of 0, the point only reports it);
+    request was registered, on the thread that registered it (with a release Counter of 0, the point only reports it;
+    with another, it holds the thread with no lock held: on the I/O thread, as described below, and on the registering
+    thread, a close of the HTTP/3 client connection waits for the release, as it waits for the call in flight;
+    qore#8819);
     \c "continue-poll": an I/O thread of the asynchronous I/O controller is about to continue a C++ poll operation on
     the thread (to call its continuePoll()), armed for the operation's object; \c "h3-register": an HTTP/3 client poll
     operation is entering registerStream() (for every caller: submitRequest() and the registerStreamWith*() methods),
     after waking its I/O thread, so that the request is sent and its response can arrive before the registration;
     \c "h3-response-buffered": an HTTP/3 client poll operation received the response of a request that is not
-    registered yet and kept it for the registration (with a release Counter of 0, it only reports it);
+    registered yet and kept it for the registration (with a release Counter of 0, it only reports it; with another, it
+    holds the I/O thread with no lock held, as described below; qore#8819);
     \c "h3-read-closed": a read pass of an HTTP/3 client poll operation found the connection closed, recorded the
     error, and released the state of the requests that are not registered (with a release Counter of 0, it only reports
-    it; qore#8200); \c "h3-buffered-dispatch": an HTTP/3 client poll operation registered a request that took
+    it; with another, it holds the I/O thread with no lock held, as described below; qore#8200, qore#8819); \c "h3-buffered-dispatch": an HTTP/3 client poll operation registered a request that took
     buffered responses and released stream_lock, right before dispatching them on the registering thread, so that a
     later response or a reset of the stream can arrive meanwhile, which is queued behind them (qore#8220, qore#8513);
     \c "h3-io-dispatch": an HTTP/3 client poll operation's I/O thread took a stream's action in handleReading() and
@@ -49241,6 +49245,15 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     \c "h3-end-unclaimed": an HTTP/3 client poll operation read the end of a stream whose request has ended already
     (with an error or a cancellation) and released the stream (the polling thread, within its poll pass: to be armed
     only with a release Counter of 0, so that it only reports it; qore#8527)
+
+    A point armed with a release Counter that is not 0 holds the thread that reaches it until the Counter is 0, for
+    at most 60 seconds.  A point held on an I/O thread of the asynchronous I/O controller holds every operation of that
+    thread: a close or a cancellation through the controller waits for the release, while the calls that take only the
+    operation's own locks (abort(), the cancellation or registration of a stream) do not; a test that holds such a
+    point releases it before it waits for such a close.  The points that are reached with a lock held, or whose hold
+    would keep the operation that a test performs there from completing, can only report: they are refused with a
+    release Counter that is not 0 (see the exception below; qore#8819).
+
     @param reached decremented when a thread reaches the point
     @param release the thread waits until it reaches zero
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
@@ -49353,7 +49366,9 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     if (*xsink) {
         return QoreValue();
     }
-    // report-only points run on the I/O thread or under a lock and must never block
+    // the points that can only report are reached with a lock held, or where a hold would keep the operation that a
+    // test performs there from completing (see the documentation above; qore#8819); the other points may hold the
+    // thread that reaches them, including an I/O thread
     if ((point == static_cast<int>(QoreDbgHttpHoldPoint::CreateWait)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ConnectionClosed)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed)
