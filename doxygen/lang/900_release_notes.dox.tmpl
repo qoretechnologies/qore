@@ -1901,6 +1901,12 @@
     locale is set, with \c q_concat_float_g() (\c QORE_HAS_CONCAT_FLOAT_G;
     <a href="https://github.com/qoretechnologies/qore/issues/8421">issue 8421</a>).
 
+    @par Holding a Program Without Entering It in the C++ API
+    Binary modules keep a @ref Qore::Program "Program" from being deleted while they read its declarations in the
+    context of the calling code with the new \c QoreExternalProgramHold class (\c _QORE_HAS_EXTERNAL_PROGRAM_HOLD;
+    additive in module API 2.4;
+    <a href="https://github.com/qoretechnologies/qore/issues/8856">issue 8856</a>).
+
     @par Waiting in an Asynchronous I/O Callback
     @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()" reports whether the caller is in a callback that a flush waits for, and
     @ref Qore::AsyncIoController::waitOutsideCallback() "waitOutsideCallback(flusher_tid, wait, ...)" requires the \c THREAD_CONTROL
@@ -2832,6 +2838,9 @@
         clients, async clients, data providers, pings and poll operations of its FTP, HTTP and file system connections
         only by calling a connection that the host lent it, not through library code (see @ref sandbox_caller_domains;
         <a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
+      - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" bounds and cancels the start of
+        a ping and can be stopped with a timeout that reports the ping tasks still running (see
+        @ref pcm_start_contract; <a href="https://github.com/qoretechnologies/qore/issues/8842">issue 8842</a>)
       - see @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
@@ -3051,6 +3060,10 @@
         @ref HttpServer::HttpServerOptionInfo::request_query_log_masking "request_query_log_masking" selects
         (see @ref httpserverutil_query_log_masking;
         <a href="https://github.com/qoretechnologies/qore/issues/8627">issue 8627</a>)
+      - @ref HttpServer::HttpServer::log() "HttpServer::log()", @ref HttpServer::HttpServer::logError() "logError()" and
+        @ref HttpServer::HttpServer::isLogInfoEnabled() "isLogInfoEnabled()" drop the logger's errors, so a failing
+        logger no longer interrupts the server
+        (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
       - see @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
@@ -3732,6 +3745,15 @@
       generic \c "UTF-16" or \c "UTF-32" encoding that starts with a byte order mark to its own encoding returned it
       unchanged, with the byte order mark and in its byte order (see @ref utf16_byte_order)
       (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
+
+    - the @ref reflectionintro "reflection" accessors that look up, navigate or compare the namespaces, classes,
+      methods, constants, global variables, enums and typed hashes of a deleted @ref Qore::Program "Program" read freed
+      memory and could crash; they now raise \c PROGRAM-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8836">issue 8836</a>)
+
+    - serializing a @ref Qore::Reflection::Class "Class" object of a deleted @ref Qore::Program "Program" read the
+      freed class and could crash; it now raises \c PROGRAM-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8836">issue 8836</a>)
 
     - fixed @ref Qore::Socket::startPollConnectSsl() "Socket::startPollConnectSsl()" and
       @ref Qore::Socket::startPollUpgradeClientToSSL() "Socket::startPollUpgradeClientToSSL()" on a UNIX domain

@@ -901,7 +901,7 @@ static size_t q_linux_stack_guard_gap_from_cmdline(const char* cmdline, size_t p
     size_t pages = QORE_LINUX_DEFAULT_STACK_GUARD_GAP_PAGES;
     const char* p = cmdline;
     while (*p) {
-        while (*p && isspace(static_cast<unsigned char>(*p))) {
+        while (*p && qore_isspace(*p)) {
             ++p;
         }
         if (!*p) {
@@ -910,7 +910,7 @@ static size_t q_linux_stack_guard_gap_from_cmdline(const char* cmdline, size_t p
         // one argument: up to a space outside double quotes, the quotes removed, as the kernel parses it
         std::string arg;
         bool in_quote = false;
-        while (*p && (in_quote || !isspace(static_cast<unsigned char>(*p)))) {
+        while (*p && (in_quote || !qore_isspace(*p))) {
             if (*p == '"') {
                 in_quote = !in_quote;
             } else {
@@ -971,7 +971,7 @@ static size_t q_linux_stack_guard_gap(size_t page_size, bool& known) {
     known = false;
     for (char c : cmdline) {
         // the whitespace of the command line's parser (q_linux_stack_guard_gap_from_cmdline())
-        if (!isspace(static_cast<unsigned char>(c))) {
+        if (!qore_isspace(c)) {
             known = true;
             break;
         }
@@ -18000,6 +18000,52 @@ void QoreNativeCallProgramPin::release() {
     }
     // a deletion of the Program that the call made is completed here (see deferDerefIfRunning())
     qore_program_private::decThreadCount(*p, tid, xsink);
+}
+
+//! the state of a QoreExternalProgramHold: the hold of the Program, as a native call holds the Program of the code
+//! that it calls (QoreNativeCallProgramPin)
+class QoreExternalProgramHoldPriv {
+public:
+    DLLLOCAL QoreExternalProgramHoldPriv(ExceptionSink* xsink, QoreProgram* p) {
+        assert(xsink);
+        // the hold counts the thread in the Program, which only a Qore thread can be, and an exception raised here
+        // reads the thread's Qore data: the caller must be a Qore thread (a documented precondition)
+        assert(is_valid_qore_thread());
+        // no Program is a caller's error (a documented precondition), refused rather than dereferenced in a build
+        // without assertions
+        if (!p) {
+            xsink->raiseException("PROGRAM-ERROR", "no Program was given to be held");
+            return;
+        }
+        if (pin.pin(p, xsink)) {
+            return;
+        }
+        // the hold was refused: the Program cannot be entered by the thread
+        qore_program_private* pp = qore_program_private::get(*p);
+        if (pp->module_lifetime.load(std::memory_order_acquire) && qore_module_programs_closed_current()) {
+            qore_raise_module_programs_closed_current(xsink);
+        } else if (pp->dataDestructionStarted()) {
+            xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore "
+                "cannot be accessed at runtime");
+        } else {
+            // the thread could not be counted in the Program: no memory could be allocated, or the Program's teardown
+            // by another thread has started before its data is destroyed (a foreign thread at the end of the process)
+            xsink->raiseException("PROGRAM-ERROR", "the Program accessed could not be held by the current thread: it "
+                "is being torn down, or the thread could not be counted in it");
+        }
+    }
+
+private:
+    //! the hold; released by its destructor
+    QoreNativeCallProgramPin pin;
+};
+
+QoreExternalProgramHold::QoreExternalProgramHold(ExceptionSink* xsink, QoreProgram* pgm)
+        : priv(new QoreExternalProgramHoldPriv(xsink, pgm)) {
+}
+
+QoreExternalProgramHold::~QoreExternalProgramHold() {
+    delete priv;
 }
 
 bool qore_reference_program_needs_entry(const QoreProgram* p, int& tid) {

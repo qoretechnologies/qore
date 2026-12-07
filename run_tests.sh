@@ -117,6 +117,8 @@ print_usage () {
   echo "                           least 2), e.g. examples/test/ir/CMakeBuildHelpers*.qtest."
   echo "  QORE_TEST_PRESERVE_PROVIDER_ENV"
   echo "                           Set to '1' to preserve external provider discovery env vars."
+  echo "  QORE_TEST_STRICT_CTYPE   Set to '1' on Linux to compile examples/test/runner/strict_ctype.c and preload it"
+  echo "                           via LD_PRELOAD so any out-of-domain ctype call (negative plain char) aborts."
 }
 
 err_multiple_format_opts() {
@@ -2732,8 +2734,9 @@ TEST_START_MARKER=""
 TEST_CORES_BEFORE=""
 TEST_EVENT_DIR=""
 TEST_EVENT_FIFO=""
+TEST_STRICT_CTYPE_SO=""
 remove_runner_files() {
-    for f in "$TEST_START_MARKER" "$TEST_CORES_BEFORE" "$TEST_EVENT_FIFO"; do
+    for f in "$TEST_START_MARKER" "$TEST_CORES_BEFORE" "$TEST_EVENT_FIFO" "$TEST_STRICT_CTYPE_SO"; do
         if [ -n "$f" ]; then
             rm -f "$f"
         fi
@@ -3013,6 +3016,22 @@ TEST_CORES_BEFORE=$(mktemp "$CORE_DIR_ABS/test-cores.XXXXXX") || exit 1
 TEST_EVENT_TMP=${TMPDIR:-/tmp}
 TEST_EVENT_DIR=$(mktemp -d "${TEST_EVENT_TMP%/}/qore-test-events.XXXXXX") || exit 1
 TEST_EVENT_FIFO="$TEST_EVENT_DIR/events"
+if [ "${QORE_TEST_STRICT_CTYPE}" = "1" ]; then
+    if [ "`uname -s`" != "Linux" ]; then
+        echo "ERROR: QORE_TEST_STRICT_CTYPE=1 is supported only on Linux (LD_PRELOAD)" >&2
+        exit 1
+    fi
+    STRICT_CTYPE_SRC="$QORE_SOURCE_DIR/examples/test/runner/strict_ctype.c"
+    if [ ! -f "$STRICT_CTYPE_SRC" ]; then
+        echo "ERROR: QORE_TEST_STRICT_CTYPE=1: missing $STRICT_CTYPE_SRC" >&2
+        exit 1
+    fi
+    TEST_STRICT_CTYPE_SO="$TEST_EVENT_DIR/strict_ctype.so"
+    if ! ${CC:-cc} -shared -fPIC -O2 -o "$TEST_STRICT_CTYPE_SO" "$STRICT_CTYPE_SRC" -ldl; then
+        echo "ERROR: QORE_TEST_STRICT_CTYPE=1: failed to compile $STRICT_CTYPE_SRC" >&2
+        exit 1
+    fi
+fi
 
 # A test that exceeds its time limit first has the native call stacks of its other processes printed (see
 # capture_descendant_stacks() below), and is then sent SIGUSR1 when the signal cannot end it (see run_with_watchdog()):
@@ -3981,6 +4000,9 @@ run_test() {
     # find_test_survivors())
     TEST_PROCESS_MARK="$$.$i"
     TEST_ENV="env QORE_TEST_PROCESS_MARK=$TEST_PROCESS_MARK"
+    if [ -n "$TEST_STRICT_CTYPE_SO" ]; then
+        TEST_ENV="$TEST_ENV LD_PRELOAD=${TEST_STRICT_CTYPE_SO}${LD_PRELOAD:+:${LD_PRELOAD}}"
+    fi
     # with QORE_TEST_TMP_LEAKS, the test's own temporary directory, given to it as TMPDIR (which tmp_location(),
     # TmpDir, TmpFile and mktemp use): it is in the directory of the test's events, which is the test's own in a
     # parallel run, so tests running beside each other do not share it, and what the test leaves in it is reported
