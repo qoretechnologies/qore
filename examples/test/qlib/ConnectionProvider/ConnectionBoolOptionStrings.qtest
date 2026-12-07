@@ -56,13 +56,13 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
     }
 
     httpConnection() {
-        checkConnection(sub (hash<auto> opts) returns AbstractConnection {
+        checkConnection(AbstractConnection sub (hash<auto> opts) {
             return new HttpConnection("http-8857", "test", "https://127.0.0.1:1", {"monitor": False}, opts);
         }, "HttpConnection");
     }
 
     pop3Connection() {
-        checkConnection(sub (hash<auto> opts) returns AbstractConnection {
+        checkConnection(AbstractConnection sub (hash<auto> opts) {
             return new Pop3Connection("pop3-8857", "test", "pop3s://user:pass@127.0.0.1:1", {"monitor": False},
                 opts);
         }, "Pop3Connection");

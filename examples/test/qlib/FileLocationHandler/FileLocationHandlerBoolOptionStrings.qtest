@@ -79,7 +79,7 @@ class FileLocationHandlerBoolOptionStringsTest inherits QUnit::Test {
         assertThrows("LOCATION-ERROR", "option \"ssl_verify_cert\" was passed with string \"maybe\"", sub () {
             FileLocationHandler::getTextFileFromLocation("https://127.0.0.1:1/x{ssl_verify_cert=maybe}");
         });
-        # the location string option is parsed: the value is a bool value
+        # any other string in the location string is refused too
         assertThrows("LOCATION-ERROR", "option \"ssl_verify_cert\" was passed with string \"verify\"", sub () {
             FileLocationHandler::getTextFileFromLocation("https://127.0.0.1:1/x{ssl_verify_cert=verify}");
         });
