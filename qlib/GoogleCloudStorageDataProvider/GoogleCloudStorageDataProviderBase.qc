@@ -59,10 +59,11 @@ public hashdecl GcsAuthContext {
     */
     *string access_token;
 
-    #! The trust options that verify the TLS peers of the token and IAM endpoints
-    /** \c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path (see
-        @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions"), taken from the \c restclient_options
-        option; without them, the system's default CA certificates verify those endpoints
+    #! The TLS options that verify the TLS peers of the token and IAM endpoints
+    /** The options that @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" gives of the
+        \c restclient_options option: the trust options (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path) and
+        \c ssl_verify_cert @ref True "True" for a setting that turns verification on; without trust options, the
+        system's default CA certificates verify those endpoints
     */
     *hash<auto> tls_trust;
 }
@@ -212,7 +213,8 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
             "quota_project_id": copts.gcp_quota_project_id,
             "signer_email": copts.gcp_signer_email,
             "access_token": copts.gcp_access_token,
-            "tls_trust": copts.restclient_options{RestClient::ServiceTlsTrustOptions},
+            # the token and IAM exchanges carry credentials to other servers (qore#8724)
+            "tls_trust": RestClient::rest_credential_tls_options(copts.restclient_options),
         };
         # validate the access level now rather than at the first request
         GoogleCloudStorageRestClient::gcsScopes(auth.access);

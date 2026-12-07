@@ -335,11 +335,14 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
         iam_mutex.lock();
         on_exit iam_mutex.unlock();
         if (!iam) {
-            # the IAM endpoint's TLS certificate and host name are verified with the provider's trust options
-            iam = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({
+            # the IAM endpoint's TLS certificate and host name are verified with the provider's trust options and a
+            # setting that turns verification on (qore#8724)
+            hash<auto!> opts = {
                 "url": GoogleCloudStorageRestClient::IamCredentialsUrl,
                 "data": "json",
-            }, auth.tls_trust));
+            };
+            opts += auth.tls_trust;
+            iam = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
         }
         return iam;
     }
