@@ -516,6 +516,10 @@ public class VertexAiLlmProvider inherits GeminiBodyShape::AbstractGeminiModelPr
     }
 
     #! Returns @ref True: the provider gives @ref QoreLlmUtils::LlmBackendConfig::tls_options to its REST client
+    /** @note A subclass that overrides @ref createRestClient() must give the options of
+        @ref QoreLlmUtils::AbstractLlmProvider::getClientTlsOptions() "getClientTlsOptions()" to the client that it
+        creates, or override this method to return @ref False, or the TLS options are silently dropped
+    */
     bool supportsTlsOptions() {
         return True;
     }
@@ -721,6 +725,11 @@ hash<ChatResponse> r = provider.chat(
     }
 
     #! Builds the regional Vertex RestClientIo (auth is applied per request via headers)
+    /** @note An override must give the options of
+        @ref QoreLlmUtils::AbstractLlmProvider::getClientTlsOptions() "getClientTlsOptions()" to the client, as this
+        provider supports @ref QoreLlmUtils::LlmBackendConfig::tls_options (see @ref supportsTlsOptions()), or the
+        TLS options are silently dropped
+    */
     RestClientIo::RestClientIo createRestClient() {
         hash<auto!> opts;
         opts.url = getConfig().url
