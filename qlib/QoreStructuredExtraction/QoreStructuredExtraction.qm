@@ -28,6 +28,7 @@
 
 %requires(reexport) QoreLlmUtils
 %requires json
+%requires ProducerClose
 
 module QoreStructuredExtraction {
     version = "1.0.0";

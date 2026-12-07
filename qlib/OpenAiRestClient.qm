@@ -134,8 +134,9 @@ stream.close();
     no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
     and \c SSL_CERT_DIR environment variables.
 
-    @ref OpenAiRestClient::OpenAiLlmProvider "OpenAiLlmProvider" and the providers based on it take the same TLS
-    options from \c provider_options.
+    @ref OpenAiRestClient::OpenAiLlmProvider "OpenAiLlmProvider" and the providers based on it give their client the
+    TLS options of @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options", which include
+    client certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section OpenAiRestClientRelnotes Release Notes
 
@@ -1236,6 +1237,11 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         return "http";
     }
 
+    #! Returns @ref True: the provider gives @ref QoreLlmUtils::LlmBackendConfig::tls_options to its REST client
+    bool supportsTlsOptions() {
+        return True;
+    }
+
     #! Returns the chat-completions endpoint path (subclass override hook)
     /** The default \c /v1/chat/completions matches OpenAI, xAI Grok,
         Together, Fireworks, Groq, DeepSeek, Mistral, Ollama, vLLM, and
@@ -2122,8 +2128,9 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                 if (getConfig().protocol.val()) {
                     opts.protocol = getConfig().protocol;
                 }
-                # the server's TLS certificate and host name are verified unless provider_options opts out
-                opts += getConfig().provider_options{RestClient::ServiceTlsOptions};
+                # the TLS options of LlmBackendConfig::tls_options, or else those of provider_options; the server's
+                # TLS certificate and host name are verified unless they opt out
+                opts += getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions});
                 rest_client = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
             }
         }
