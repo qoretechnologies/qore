@@ -1681,6 +1681,12 @@
     server's TLS certificate and host name with the configured or system CA certificates; \c ssl_verify_cert set to
     @ref False "False" opts out (see @ref restclient_service_tls).
 
+    @par PostgreSQL Alignment Runs Temporary DDL to Compare Trigger WHEN Conditions
+    When a template trigger and the database trigger both have a \c WHEN condition that does not match textually,
+    @ref SqlUtil::AbstractTable::getAlignSql() "getAlignSql()" on PostgreSQL deparses the template's condition on the
+    server with temporary objects that it rolls back, so it needs \c TEMP privilege and a writable session, and raises
+    \c TRIGGER-WHEN-NORMALIZATION-ERROR without them (see @ref pgsql_triggers).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Pinned Paths for Binary Modules
     Binary modules can pin a path checked with the sandbox filesystem policy and create, write, rename and remove files

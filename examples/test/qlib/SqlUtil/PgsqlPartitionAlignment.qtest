@@ -68,6 +68,12 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             \whenServerNormalization());
         addTestCase("server-side WHEN normalization handles autocommit, outside-tx, pool, read-only, and no-TEMP "
             "(qore#8824)", \whenServerNormalizationModesAndErrors());
+        addTestCase("a template WHEN that the current table cannot parse is a different trigger, in every session "
+            "mode (qore#8788)", \whenUsesColumnOfTemplate());
+        addTestCase("a template WHEN that the server rejects is a different trigger and the SQLSTATE decides what "
+            "raises (qore#8788)", \whenInvalidTemplateExpressions());
+        addTestCase("a role without TEMP privilege gets a TRIGGER-WHEN-NORMALIZATION-ERROR that names the cause "
+            "(qore#8788)", \whenNoTempRole());
         set_return_value(main());
     }
 
@@ -678,6 +684,18 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         assertThrows("TRIGGER-ERROR", "pa_trg_p1.*pa_trg_when.*\"pa_trg\"",
             sub () { preview(ds, "pa_trg_p1", p1_with_when_mismatch); },
             NOTHING, "partition template with mismatched WHEN on cloned trigger raises TRIGGER-ERROR");
+        # a WHEN of the template that the current partition cannot parse is a different definition: TRIGGER-ERROR,
+        # not a normalization error (qore#8788)
+        hash<auto> p1_with_when_unparsable = p1_desc + {
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "pa_trg_when": "before update on pa_trg_p1 for each row when (old.nocol != new.c1) "
+                    "execute function pa_tf()",
+            },
+        };
+        assertThrows("TRIGGER-ERROR", "pa_trg_p1.*pa_trg_when.*\"pa_trg\"",
+            sub () { preview(ds, "pa_trg_p1", p1_with_when_unparsable); },
+            NOTHING, "unparsable template WHEN on a cloned trigger raises TRIGGER-ERROR");
         ds.execRaw("drop trigger pa_trg_when on pa_trg");
 
         # a trigger declared directly on the partition itself is still described, created, and dropped normally
@@ -1100,24 +1118,215 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         # 4. Read-only transaction: raises TRIGGER-WHEN-NORMALIZATION-ERROR instead of silent drop+create
         ds.beginTransaction();
         ds.execRaw("set transaction read only");
-        assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR", "pa_wn_modes.*t_neq",
+        assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR", "pa_wn_modes.*t_neq.*session is read-only",
             sub () { preview(ds, "pa_wn_modes", desc); },
-            NOTHING, "read-only session raises TRIGGER-WHEN-NORMALIZATION-ERROR");
+            NOTHING, "read-only session raises TRIGGER-WHEN-NORMALIZATION-ERROR naming the cause");
+        ds.rollback();
+    }
+
+    #! Returns the template of the table pa_wc(id, a) with the trigger that the cases of this class change
+    private static hash<auto> whenColumnsTemplate(bool with_b) {
+        hash<auto> desc = {
+            "columns": {
+                "id": {"native_type": "integer", "notnull": True},
+                "a": {"native_type": "integer"},
+            },
+            "functions": {"pa_wc_tf()": TriggerFunctionSource},
+            "triggers": {
+                "t_w": "before update on pa_wc for each row when (old.a is distinct from new.a) "
+                    "execute function pa_wc_tf()",
+            },
+        };
+        if (with_b) {
+            desc.columns.b = {"native_type": "integer"};
+            desc.triggers.t_w = "before update on pa_wc for each row when (old.a is distinct from new.a or "
+                "old.b is distinct from new.b) execute function pa_wc_tf()";
+        }
+        return desc;
+    }
+
+    #! Creates the table pa_wc(id, a) with its trigger, committed, and returns a function that drops them
+    private static code createWhenColumnsTable(Datasource ds) {
+        ds.execRaw("create function pa_wc_tf() " + TriggerFunctionSource);
+        ds.execRaw("create table pa_wc (id integer not null, a integer)");
+        ds.execRaw("create trigger t_w before update on pa_wc for each row when (old.a is distinct from new.a) "
+            "execute function pa_wc_tf()");
+        ds.commit();
+        return sub () {
+            try {
+                if (ds.getAutoCommit()) {
+                    ds.setAutoCommit(False);
+                }
+                ds.rollback();
+                ds.execRaw("drop table if exists pa_wc");
+                ds.execRaw("drop function if exists pa_wc_tf()");
+                ds.commit();
+            } catch () {
+                try { ds.rollback(); } catch () {}
+            }
+        };
+    }
+
+    #! Returns the number of temporary tables that are visible to the session
+    private static int countTempTables(Datasource ds) {
+        return ds.selectRow("select count(*) as c from pg_catalog.pg_class where relpersistence = 't' "
+            "and pg_catalog.pg_table_is_visible(oid)").c;
+    }
+
+    #! Checks the alignment SQL of the template that adds the column b and extends the WHEN of t_w to use it
+    private checkWhenColumnAlignment(list<auto> sql, string what) {
+        assertEq(3, sql.size(), sprintf("%s: add column, drop trigger, create trigger: %y", what, sql));
+        assertRegex("^alter table .*pa_wc add b ", sql[0], what + ": the column is added first");
+        assertRegex("^drop trigger t_w on ", sql[1], what + ": the trigger is dropped");
+        assertRegex("^create trigger t_w .*old\\.b is distinct from new\\.b", sql[2],
+            what + ": the trigger is created with the new WHEN");
+    }
+
+    #! A template that adds a column and extends the WHEN of a trigger to use it is aligned with ALTER, DROP and CREATE
+    /** The template is compared against the table as it is before its own ALTERs run, so the server cannot parse the
+        new WHEN against the current row type (qore#8788)
+    */
+    whenUsesColumnOfTemplate() {
+        Datasource ds = datasource(110000);
+        code cleanup = createWhenColumnsTable(ds);
+        on_exit cleanup();
+        hash<auto> desc = whenColumnsTemplate(True);
+
+        # outside a transaction, non-autocommit
+        list<auto> sql = preview(ds, "pa_wc", desc);
+        checkWhenColumnAlignment(sql, "outside a transaction");
+        assertFalse(ds.inTransaction(), "no transaction is left behind");
+        assertEq(0, countTempTables(ds), "no temporary table is left behind");
+
+        # inside a transaction of the caller: the prior work survives and the transaction is usable afterwards
+        ds.beginTransaction();
+        ds.execRaw("insert into pa_wc (id, a) values (1, 1)");
+        checkWhenColumnAlignment(preview(ds, "pa_wc", desc), "inside a transaction");
+        assertTrue(ds.inTransaction(), "the caller's transaction is still open");
+        assertEq(1, ds.selectRow("select count(*) as c from pa_wc").c,
+            "the work of the caller's transaction survives");
         ds.rollback();
 
-        # 5. Role without TEMP privilege (when QORE_DB_CONNSTR_PGSQL_NOTEMP is configured): raises error, not silent drop
-        if (ENV.QORE_DB_CONNSTR_PGSQL_NOTEMP) {
-            Datasource nt(ENV.QORE_DB_CONNSTR_PGSQL_NOTEMP);
-            on_exit { try { nt.rollback(); } catch () {} }
-            string cur_schema = ds.selectRow("select current_schema() as s").s;
-            string nt_user = nt.getUserName();
-            ds.execRaw(sprintf("grant usage on schema %s to %s", cur_schema, nt_user));
-            ds.execRaw(sprintf("grant select on %s.pa_wn_modes to %s", cur_schema, nt_user));
-            ds.commit();
-            nt.execRaw(sprintf("set search_path to %s", cur_schema));
-            assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR", "pa_wn_modes.*t_neq",
-                sub () { preview(nt, "pa_wn_modes", desc); },
-                NOTHING, "no-TEMP role raises TRIGGER-WHEN-NORMALIZATION-ERROR");
+        # autocommit datasource: autocommit is restored
+        ds.setAutoCommit(True);
+        checkWhenColumnAlignment(preview(ds, "pa_wc", desc), "autocommit");
+        assertTrue(ds.getAutoCommit(), "autocommit is restored");
+        ds.setAutoCommit(False);
+
+        # pool
+        DatasourcePool dsp(ds.getConfigHash());
+        checkWhenColumnAlignment(preview(dsp, "pa_wc", desc), "pool");
+
+        # idempotence: apply the SQL, and the second alignment produces none
+        run(ds, sql);
+        ds.commit();
+        assertEq((), preview(ds, "pa_wc", desc), "the second alignment produces no SQL");
+        assertRegex("old\\.b IS DISTINCT FROM new\\.b", ds.selectRow("select pg_catalog.pg_get_triggerdef(oid) as d "
+            "from pg_catalog.pg_trigger where tgrelid = 'pa_wc'::regclass and tgname = 't_w'").d,
+            "the trigger in the database has the new WHEN");
+    }
+
+    #! A template WHEN that the server rejects is a different trigger; only other server errors raise
+    whenInvalidTemplateExpressions() {
+        Datasource ds = datasource(110000);
+        code cleanup = createWhenColumnsTable(ds);
+        on_exit cleanup();
+
+        # the error of the expression itself, by SQLSTATE: 42601 syntax, 42703 column, 42883 function, 42804 type, and
+        # the data exceptions of class 22 that the server raises while it parses a constant: 22P02
+        hash<string, string> exprs = {
+            "42601": "old.a is distinct from",
+            "42703": "old.nocol is distinct from new.a",
+            "42883": "nofunc(old.a) > 0",
+            "42804": "new.a",
+            "22P02": "old.a > 'a'::int",
+        };
+        map testInvalidWhen(ds, $1.key, $1.value), exprs.pairIterator();
+
+        # a server error that says nothing about the expression raises, naming the SQLSTATE: another session holds a
+        # lock on the table and this one gives up waiting for it at once (55P03, lock_not_available)
+        hash<auto> desc = whenColumnsTemplate(False);
+        desc.triggers.t_w = "before update on pa_wc for each row when (old.a is distinct from new.a or old.id = 0) "
+            "execute function pa_wc_tf()";
+        PgsqlTable template(ds, "pa_wc");
+        template.setupTable(desc);
+        PgsqlTable current(ds, "pa_wc");
+        current.getTriggers();
+        Datasource locker(ds.getConfigHash());
+        on_exit { try { locker.rollback(); } catch () {} }
+        locker.execRaw("lock table pa_wc in access exclusive mode");
+        ds.execRaw("set lock_timeout = '1ms'");
+        ds.commit();
+        on_exit {
+            try { ds.rollback(); ds.execRaw("reset lock_timeout"); ds.commit(); } catch () {}
         }
+        assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR",
+            "pa_wc.*t_w.*unexpected server error \\(SQLSTATE 55P03\\)",
+            sub () { current.getAlignSql(template); }, NOTHING, "an unexpected server error raises");
+        ds.rollback();
+        assertEq(0, countTempTables(ds), "no temporary table is left behind");
+    }
+
+    #! Checks that a template with the WHEN expression is a different trigger, and that its SQL fails when executed
+    private testInvalidWhen(Datasource ds, string state, string expr) {
+        hash<auto> desc = whenColumnsTemplate(False);
+        desc.triggers.t_w = sprintf("before update on pa_wc for each row when (%s) execute function pa_wc_tf()", expr);
+        list<auto> sql = preview(ds, "pa_wc", desc);
+        assertEq(2, sql.size(), sprintf("%s: drop and create: %y", state, sql));
+        assertRegex("^drop trigger t_w on ", sql[0], state + ": the trigger is dropped");
+        assertRegex("^create trigger t_w ", sql[1], state + ": the trigger is created");
+        assertFalse(ds.inTransaction(), state + ": no transaction is left behind");
+        assertEq(0, countTempTables(ds), state + ": no temporary table is left behind");
+
+        # the CREATE reports the real error of the template when the SQL is executed
+        string err_state;
+        try {
+            run(ds, sql);
+        } catch (hash<ExceptionInfo> ex) {
+            err_state = ex.arg.alterr;
+        }
+        ds.rollback();
+        assertEq(state, err_state, state + ": the server reports the error of the expression when the SQL runs");
+    }
+
+    #! A role without TEMP privilege gets an error that names the cause, also for a template that the table cannot parse
+    /** Needs \c QORE_DB_CONNSTR_PGSQL_NOTEMP: a connection of a role with \c CONNECT but without \c TEMP privilege
+        to the database of \c QORE_DB_CONNSTR_PGSQL
+    */
+    whenNoTempRole() {
+        Datasource ds = datasource(110000);
+        if (!ENV.QORE_DB_CONNSTR_PGSQL_NOTEMP) {
+            testSkip("QORE_DB_CONNSTR_PGSQL_NOTEMP is not set");
+        }
+        code cleanup = createWhenColumnsTable(ds);
+        on_exit cleanup();
+
+        Datasource nt(ENV.QORE_DB_CONNSTR_PGSQL_NOTEMP);
+        on_exit { try { nt.rollback(); } catch () {} }
+        # the premise of the case: the role cannot create temporary objects
+        assertFalse(nt.selectRow("select pg_catalog.has_database_privilege(current_user, current_database(), "
+            "'TEMP') as p").p, "the role has no TEMP privilege");
+        assertTrue(ds.selectRow("select pg_catalog.has_database_privilege(current_user, current_database(), "
+            "'TEMP') as p").p, "the owner has TEMP privilege");
+
+        string cur_schema = ds.selectRow("select current_schema() as s").s;
+        string nt_user = nt.getUserName();
+        ds.execRaw(sprintf("grant usage on schema %s to %s", cur_schema, nt_user));
+        ds.execRaw(sprintf("grant select on %s.pa_wc to %s", cur_schema, nt_user));
+        ds.commit();
+        nt.execRaw(sprintf("set search_path to %s", cur_schema));
+        nt.commit();
+
+        # a template whose WHEN differs textually must be deparsed on the server: raises, naming TEMP privilege
+        hash<auto> desc = whenColumnsTemplate(False);
+        desc.triggers.t_w = "before update on pa_wc for each row when (old.a != new.a) execute function pa_wc_tf()";
+        assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR", "pa_wc.*t_w.*lacks a required privilege.*TEMP privilege",
+            sub () { preview(nt, "pa_wc", desc); }, NOTHING, "the role without TEMP privilege raises");
+        assertFalse(nt.inTransaction(), "no transaction is left behind");
+
+        # the privilege error takes precedence over the template error: the table cannot parse the WHEN either
+        assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR", "pa_wc.*t_w.*TEMP privilege",
+            sub () { preview(nt, "pa_wc", whenColumnsTemplate(True)); }, NOTHING,
+            "the privilege error is not mistaken for an error in the expression");
     }
 }
