@@ -5842,6 +5842,10 @@
     - when the OpenSSL legacy provider could not be loaded, the next OpenSSL error that the main thread reported was
       that of the failed load (see @ref openssl_legacy_provider)
       (<a href="https://github.com/qoretechnologies/qore/issues/8222">issue 8222</a>)
+    - a destructor run by the release of a @ref Qore::Program "Program's" variables at its end can read its constants,
+      which were deleted first (no value or a crash); they are now released after the variables, while the objects
+      that only they hold are still destroyed before them
+      (<a href="https://github.com/qoretechnologies/qore/issues/8590">issue 8590</a>)
     - the HTTP clients give an IPv6 address literal in brackets in the \c Host header, the HTTP/2 and HTTP/3
       \c :authority, the \c CONNECT target and the request target sent to a proxy, and the user modules in the URLs
       that they rebuild from @ref Qore::parse_url() "parse_url()", such as the safe URL of a connection

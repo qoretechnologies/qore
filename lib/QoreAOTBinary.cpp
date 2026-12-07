@@ -2907,6 +2907,13 @@ static ConstantEntry* aot_resolve_constant_by_fqn(QoreProgram* pgm, const char* 
             if (ce) {
                 return ce;
             }
+            // a constant that the teardown of the Program released, while it releases the values (qore#8590)
+            if (pp->const_release_list) {
+                ce = pp->const_release_list->findReleased(&ns->constant, pending_scope.getIdentifier());
+                if (ce) {
+                    return ce;
+                }
+            }
         }
     }
 
@@ -2936,8 +2943,13 @@ static ConstantEntry* aot_resolve_constant_by_fqn(QoreProgram* pgm, const char* 
     if (!qc) {
         return nullptr;
     }
-    return const_cast<ConstantEntry*>(
-        qore_class_private::get(*qc)->constlist.findEntry(const_name.c_str()));
+    const ConstantList& constlist = qore_class_private::get(*qc)->constlist;
+    ce = const_cast<ConstantEntry*>(constlist.findEntry(const_name.c_str()));
+    if (!ce && pp->const_release_list) {
+        // a class constant that the teardown of the Program released, while it releases the values (qore#8590)
+        ce = pp->const_release_list->findReleased(&constlist, const_name.c_str());
+    }
+    return ce;
 }
 
 QoreValue qore_aot_resolve_constant_path_value(QoreProgram* pgm, const char* path,
