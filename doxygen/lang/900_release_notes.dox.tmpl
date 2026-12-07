@@ -2721,6 +2721,11 @@
     environment and dependencies of its own (@ref aot_module_compile_env;
     <a href="https://github.com/qoretechnologies/qore/issues/8654">issue 8654</a>).
 
+    @par Active Exception Count of the Current Thread
+    @ref Qore::active_exception_count() "active_exception_count()" returns the number of exceptions active on the
+    current thread, so that a scope guard can tell a new exception leaving its scope from one that was already active
+    when it was created (<a href="https://github.com/qoretechnologies/qore/issues/8823">issue 8823</a>).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0

@@ -468,6 +468,11 @@ DLLLOCAL QoreValue background_check_value_capture(QoreValue v, ExceptionSink* xs
 // updates the active exception count
 DLLLOCAL void inc_active_exceptions(int diff);
 
+//! returns the number of exceptions active on the current thread (the count that backs q_active_exception())
+/** q_active_exception() is true exactly when this count is greater than 0; used by active_exception_count()
+*/
+DLLLOCAL unsigned q_active_exception_count();
+
 // returns 0 if the last mark has been cleared, -1 if there are more marks to check
 DLLLOCAL int purge_thread_resources_to_mark(ExceptionSink* xsink);
 DLLLOCAL void purge_thread_resources(ExceptionSink* xsink);
