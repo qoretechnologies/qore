@@ -140,6 +140,7 @@ class HttpClientIpv6HostHeaderTest inherits QUnit::Test {
         addTestCase("HTTPClient Host header", \httpClientTest());
         addTestCase("HTTPClient through a proxy", \httpClientProxyTest());
         addTestCase("HTTPClient CONNECT through a proxy", \httpClientConnectTest());
+        addTestCase("HTTPClient proxy URL with user info or an unbracketed IPv6 host", \httpClientProxyUrlFormsTest());
         addTestCase("HTTPClient HTTP/2 :authority", \http2Test());
         addTestCase("HttpClientIo HTTP/2 CONNECT through a proxy", \http2ConnectTest());
         addTestCase("HttpClientIo Digest authentication of a CONNECT", \digestConnectTest());
@@ -240,6 +241,30 @@ class HttpClientIpv6HostHeaderTest inherits QUnit::Test {
         hash<RawRequestInfo> req = proxy.get();
         assertEq("CONNECT [2001:db8::1]:8443 HTTP/1.1", req.line);
         assertEq("[2001:db8::1]:8443", req.host);
+    }
+
+    httpClientProxyUrlFormsTest() {
+        RawHttpServer proxy = getServer("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        if (!proxy) {
+            return;
+        }
+        on_exit proxy.stop();
+        # the C++ connection manager of HTTPClient refuses a proxy URL with user information or with an IPv6 host
+        # without brackets (qore#8674); HTTPClient accepts both forms in its own proxy URL: it gives the credentials
+        # to the manager separately and the host in brackets, so the CONNECT reaches the proxy with the credentials
+        HTTPClient hc({"url": "https://[2001:db8::1]:8446", "proxy": sprintf("http://user:secret@[::1]:%d",
+            proxy.port)});
+        assertThrows("HTTP1-CONNECT-ERROR", "403", sub () { hc.send(NOTHING, "GET", "/m"); });
+        hash<RawRequestInfo> req = proxy.get();
+        assertEq("CONNECT [2001:db8::1]:8446 HTTP/1.1", req.line);
+        assertEq("Basic " + make_base64_string("user:secret"), req.proxy_authorization);
+
+        hc = new HTTPClient({"url": "https://[2001:db8::1]:8447", "proxy": sprintf("http://::1:%d", proxy.port)});
+        assertThrows("HTTP1-CONNECT-ERROR", "403", sub () { hc.send(NOTHING, "GET", "/n"); });
+        req = proxy.get();
+        assertEq("CONNECT [2001:db8::1]:8447 HTTP/1.1", req.line);
+        assertEq("[2001:db8::1]:8447", req.host);
+        assertNothing(req.proxy_authorization);
     }
 
     http2Test() {

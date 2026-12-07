@@ -664,6 +664,7 @@ public class MediaProviderRegistry {
         remove video_cache{mode};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the image-generator factory for the given mode, lazy-loading if needed
     static *AbstractImageGeneratorFactory getImageGeneratorFactory(string mode) {
         if (image_cache{mode}) {
@@ -683,6 +684,7 @@ public class MediaProviderRegistry {
         return image_cache{mode};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the image-generator factory or throws
     static AbstractImageGeneratorFactory getImageGeneratorFactoryEx(string mode) {
         *AbstractImageGeneratorFactory f = getImageGeneratorFactory(mode);
@@ -695,6 +697,7 @@ public class MediaProviderRegistry {
         return f;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the video-generator factory for the given mode, lazy-loading if needed
     static *AbstractVideoGeneratorFactory getVideoGeneratorFactory(string mode) {
         if (video_cache{mode}) {
@@ -714,6 +717,7 @@ public class MediaProviderRegistry {
         return video_cache{mode};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the video-generator factory or throws
     static AbstractVideoGeneratorFactory getVideoGeneratorFactoryEx(string mode) {
         *AbstractVideoGeneratorFactory f = getVideoGeneratorFactory(mode);

@@ -264,7 +264,10 @@ class ContentRecorder:
             raise CacheError("the compile dependencies have more than %d files, directories and links"
                              % CONTENT_RECORD_MAX_ENTRIES)
         sig = stat_signature(path)
-        self.stats[path] = sig
+        # a path that one key reaches more than once (two links to one file next to it) keeps the status of its
+        # first read, whose content the memo gives again: a change between the reads is no stable input
+        if self.stats.setdefault(path, sig) != sig:
+            raise CacheError("compile dependency '%s' changed while the cache key was computed" % path)
         if sig is None:
             return "MISSING"
         mode = sig[0]
@@ -1867,25 +1870,26 @@ def audit_selected(key, setting):
     return value < rate
 
 
-def resolve_content_path(path, source_dir, binary_dir):
-    """The file of a compile dependency of the compile hook (--source-content), as CMake takes it (qore#8654)
+def resolve_content_paths(path, source_dir, binary_dir):
+    """The files of a compile dependency of the compile hook (--source-content) that a key records (qore#8654)
 
-    An absolute path is taken as it is; a relative one, which a generator expression of QORE_QMOD_COMPILE_DEPENDS can
-    give (the macro resolves the other entries), is the file in the current source directory of the module if it
-    exists there, otherwise the one in the current binary directory, as CMake resolves a relative DEPENDS entry; an
-    empty one, or a relative one without the directories, raises CacheError (the module is compiled without the
-    cache), as it would name the working directory of the rule.
+    An absolute path is taken as it is.  A relative one, which a generator expression of QORE_QMOD_COMPILE_DEPENDS
+    can give (the macro resolves the other entries), is the file in the current source directory of the module if it
+    exists there, otherwise the one in the current binary directory, as CMake resolves a relative DEPENDS entry; but
+    CMake decides when it generates the build system, and the tool runs later, when a file of the same name can have
+    been added to the source directory (or removed from it) without a new configure: both files are returned, so that
+    the key records the one that the rule of the module depends on, whichever it is, and a change to it is never a
+    stale hit (#8654 review S10).  A file that does not exist is recorded as missing, so that one that appears
+    changes the key.  An empty path, or a relative one without the directories, raises CacheError (the module is
+    compiled without the cache), as it would name the working directory of the rule.
     """
     if not path:
         raise CacheError("a compile dependency is empty")
     if os.path.isabs(path):
-        return os.path.abspath(path)
+        return [os.path.abspath(path)]
     if not source_dir or not binary_dir:
         raise CacheError("compile dependency '%s' is relative, and no directories are given to resolve it in" % path)
-    candidate = os.path.join(source_dir, path)
-    if os.path.exists(candidate):
-        return os.path.abspath(candidate)
-    return os.path.abspath(os.path.join(binary_dir, path))
+    return [os.path.abspath(os.path.join(source_dir, path)), os.path.abspath(os.path.join(binary_dir, path))]
 
 
 class Module:
@@ -1899,8 +1903,8 @@ class Module:
         self.source_root = os.path.abspath(args.source_root)
         self.build_dir = os.path.abspath(args.build_dir)
         self.extra = [os.path.abspath(p) for p in args.source]
-        self.content = [resolve_content_path(p, args.source_content_dir, args.source_content_binary_dir)
-                        for p in args.source_content]
+        self.content = [f for p in args.source_content
+                        for f in resolve_content_paths(p, args.source_content_dir, args.source_content_binary_dir)]
         # the content of the compile dependencies, and the status of the paths read for it, which describe() checks
         self.recorder = ContentRecorder()
         self.key_names = frozenset(args.key_env)

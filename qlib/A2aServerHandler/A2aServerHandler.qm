@@ -119,13 +119,20 @@ module A2aServerHandler {
 
     @section A2aServerHandler_push_tls TLS Verification of Push Notification Deliveries
 
-    Push notifications are delivered to a webhook server only if its TLS certificate chain and host name are
-    verified: with the system's CA certificates (which honor \c SSL_CERT_FILE and \c SSL_CERT_DIR), or with a
-    private CA given with
+    The verification of the TLS certificate chain and host name of a webhook server follows the process-wide TLS
+    verification mode (see set_global_tls_verify_mode()) unless the handler sets it explicitly.  With the default,
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", push notifications are delivered to a webhook server only if its
+    certificate chain and host name are verified: with the system's CA certificates (which honor \c SSL_CERT_FILE and
+    \c SSL_CERT_DIR), or with a private CA given with
     @ref A2aServerHandler::A2aServerHandler::setPushTlsOptions() "setPushTlsOptions()" (\c ssl_ca_file,
-    \c ssl_ca_path or \c ssl_trust_store); a delivery that fails verification is logged as a failed delivery.  An
-    explicit opt-out given there (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or
-    \c ssl_verify_mode \c SSL_VERIFY_NONE) turns verification off.  A host that builds the manager itself passes the
+    \c ssl_ca_path or \c ssl_trust_store); a delivery that fails verification is logged as a failed delivery.  With
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant", a handler that does not set verification delivers without
+    verifying the webhook server.  An explicit setting given with
+    @ref A2aServerHandler::A2aServerHandler::setPushTlsOptions() "setPushTlsOptions()" wins over the process-wide
+    mode both ways: an opt-out (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or
+    \c ssl_verify_mode \c SSL_VERIFY_NONE) turns verification off, and \c ssl_verify_cert @ref True "True" or
+    \c ssl_verify_mode \c SSL_VERIFY_PEER turns it on, also under
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant".  A host that builds the manager itself passes the
     same options to
     @ref A2aServerHandler::A2aServerHandler::getPushConnectionManagerOptions() "getPushConnectionManagerOptions()";
     a manager given with

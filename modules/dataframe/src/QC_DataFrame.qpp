@@ -1488,6 +1488,9 @@ static DataFrame DataFrame::readCSV(string path, *hash<CsvOptions> options) [dom
     - an existing path that is not a regular file (such as \c /dev/null or a FIFO) is written to directly, as it
       cannot be replaced: a write error (ex: \c "Broken pipe" when the reader of a FIFO closes it) then leaves the
       data written before the error in it
+    - a FIFO must already be open for reading by another process: the writer does not wait for a reader, as a shell
+      redirection does, and a FIFO that no process reads fails at once with \c DATAFRAME-IO-ERROR
+      (\c "No such device or address", \c ENXIO); start the reader of the FIFO before the write
     - the rename is not synced to the disk: after a crash of the system, the path has either the old or the new file
 
     @throw DATAFRAME-OPTION-ERROR if \c separator or \c quote_char is CR or LF, or if \c separator equals
@@ -1890,7 +1893,10 @@ static DataFrame DataFrame::readParquet(string path, *hash<ParquetReadOptions> o
     existing file, the permission bits of an existing file are kept (but not its owner and group), a symbolic link is
     kept and the file that it points to is replaced, a file of another owner in a directory with the sticky bit set
     cannot be replaced by an unprivileged process, and an existing path that is not a regular file (such as
-    \c /dev/null) is written to directly, and keeps the data written to it before an error.
+    \c /dev/null) is written to directly, and keeps the data written to it before an error.  A FIFO must already be
+    open for reading by another process: the writer does not wait for a reader, as a shell redirection does, and a
+    FIFO that no process reads fails at once with \c DATAFRAME-IO-ERROR (\c "No such device or address",
+    \c ENXIO).
 
     A cancellation of the thread is checked before the data is converted and the file is opened, and then leaves an
     existing file unchanged; the conversion checks it every 100 columns, but the write of the table by Parquet is a

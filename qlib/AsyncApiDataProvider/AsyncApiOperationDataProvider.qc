@@ -204,6 +204,7 @@ public class AsyncApiOperationDataProvider inherits AsyncApiDataProviderBase, Da
         subscription = NOTHING;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the description of a request message, if any
     private *AbstractDataProviderType getRequestTypeImpl() {
         if (op.action != "send") {

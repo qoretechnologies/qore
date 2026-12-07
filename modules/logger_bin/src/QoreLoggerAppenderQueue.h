@@ -41,10 +41,11 @@ DLLLOCAL extern const char* LoggerQueueDeletedErr;
 class QoreLoggerAppenderQueue : public AbstractPrivateData {
 public:
     //! Returns the Qore values that the private data holds, for the value-aware registration checks (qore#7848)
-    /** The lock is only tried: if it is held (also by the current thread, which can run Qore code with it held), the
-        values cannot be read safely now and nullptr is returned, so that the object is refused (fails closed)
+    /** Takes no lock: the only value, the Queue object, is set when the object is created and never changes (it is
+        the q internal member too)
 
-        @return a new list of the values (referenced), or nullptr if they cannot be read now
+        @return a new list of the values (referenced), or nullptr if the list cannot be allocated, so that the object
+        is refused (fails closed)
     */
     DLLLOCAL QoreListNode* getValuesForCheck();
 

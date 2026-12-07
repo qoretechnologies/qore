@@ -482,10 +482,6 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
             "error_passthru": True,
             "allow_any_response": True,
         };
-        if (!exists client_opts.ssl_verify_cert) {
-            # like the synchronous client, server certificates are only verified if requested
-            client_opts.ssl_verify_cert = False;
-        }
         object rest = RestIoSupport::createClient(client_opts);
         return new RestIoRequestPollOperation(rest, method, path, body, opts.headers, False,
             opts.error_passthru.toBool());

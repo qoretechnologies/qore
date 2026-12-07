@@ -226,11 +226,32 @@ nothing getDBIDriverCapabilities() [flags=NOOP,DEPRECATED] {
       @ref Qore::SQL::dbi_get_driver_options() "dbi_get_driver_options()"); an option that a driver registers without
       option flags (as drivers built before %Qore 3.0 do) counts as undeclared, as an option that the driver does not
       declare (such as an option of a driver that passes its options through)
-    - the name of the option has none of \c "pass", \c "pwd", \c "secret", \c "token", \c "key", \c "cred",
-      \c "conn", \c "url", \c "dsn" or \c "auth" in it, without case, whatever the driver declares
+    - the name of the option names no credential and no connection string or URL that can embed one under the
+      option name rule below, whatever the driver declares
     - the value is a string, a number or a boolean whose string form has only printable ASCII characters and none of
       \c "@", \c "%", \c "{", \c "}", \c "(", \c ")", \c ",", \c "=", \c ";" or \c "://", so that a URL or a
       connection string with credentials is not shown; the value is then given as a string
+
+    The option name rule is defense in depth against an option declared not sensitive by mistake (since %Qore 3.0,
+    issues #7070 and #8811).  It is applied to the name that the driver registered and to the name as given, without
+    case: the value is masked if either matches.  The words of a name are separated by every character other than an
+    ASCII letter or digit (so \c "api-key" and \c "api_key" have the words \c "api" and \c "key"; \c "apiKey" is one
+    word); the name names a credential or a connection string or URL if:
+    - it has \c "pass", \c "pw", \c "secret", \c "token", \c "cred", \c "url" or \c "dsn" anywhere in it (ex:
+      \c "password", \c "pwd", \c "bindpw", \c "access_token", \c "jdbc-url")
+    - a word of it has \c "key", \c "auth", \c "uri" or \c "conn" anywhere in it, unless the whole word is one of the
+      harmless words below (ex: \c "apikey", \c "sslkey", \c "keyfile", \c "oauth", \c "authorization", \c "dburi",
+      \c "conn", \c "dbconn", \c "conninfo", \c "connect-string", \c "connection")
+
+    |!Word in the name|!Harmless words (whole words only, without case)
+    |\c "key"|\c "keyspace", \c "keyspaces", \c "keyword", \c "keywords", \c "monkey"
+    |\c "auth"|\c "author", \c "authors"
+    |\c "uri"|\c "security"
+    |\c "conn"|\c "connect" and \c "connection", only when the next word of the name is \c "timeout", \c "retries", \
+        \c "retry", \c "attempts" or \c "limit" (ex: \c "connect-timeout")
+
+    An option that the rule does not match, such as \c "connect-timeout", \c "application-name" or \c "keyspace",
+    is shown only if its driver declares it not sensitive, as above.
 
     The values of the pool size options \c "min" and \c "max", which %Qore takes as the size of a
     @ref Qore::SQL::DatasourcePool "DatasourcePool" and never gives to the driver, have their own rule, whatever the
@@ -555,8 +576,8 @@ string mask_datasource(hash<auto> config, *hash<auto> opts) [flags=RET_VALUE_ONL
     @ref Qore::SQL::dbi_get_driver_options() "dbi_get_driver_options()"), if the name of the option names no
     credential, and only as a string, if it is a string, a number or a boolean whose string form can be shown in a
     datasource string; every other value is replaced with \c "****": the value of a sensitive option (a credential,
-    or a connection string or URL that can embed one), of an option whose name has \c "pass", \c "pwd",
-    \c "secret", \c "token", \c "key", \c "cred", \c "conn", \c "url", \c "dsn" or \c "auth" in it, a value that
+    or a connection string or URL that can embed one), of an option whose name names one under the option name rule
+    of @ref datasource_mask_options (such as \c "password", \c "api-key" or \c "conn"), a value that
     cannot be shown (such as a URL or a connection string, a hash or a list), the value of an option that the driver
     registers without option flags or does not declare, and of every option of a driver that is not loaded.  The
     driver is never loaded by this function.

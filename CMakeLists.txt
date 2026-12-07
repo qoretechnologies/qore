@@ -1934,6 +1934,7 @@ set(LIBQORE_CPP_SRC
     lib/QoreIoUring.cpp
     lib/QoreLoggerBridge.cpp
     lib/QoreAsyncIoLogger.cpp
+    lib/QoreFdStreambuf.cpp
     lib/AsyncIoControllerPriv.cpp
     lib/QoreHttpClientConnectionBase.cpp
     lib/QoreHttp1ClientConnection.cpp
@@ -2313,6 +2314,7 @@ if (SINGLE_COMPILATION_UNIT)
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreIoUring.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreLoggerBridge.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreAsyncIoLogger.cpp\"
+#include \"${CMAKE_SOURCE_DIR}/lib/QoreFdStreambuf.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/AsyncIoControllerPriv.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreHttpClientConnectionBase.cpp\"
 #include \"${CMAKE_SOURCE_DIR}/lib/QoreHttp1ClientConnection.cpp\"
@@ -4370,6 +4372,7 @@ qore_user_module("qlib/DebugUtil.qm")
 qore_user_module("qlib/FsUtil.qm")
 qore_user_module("qlib/HttpStreamClient.qm")
 qore_user_module("qlib/ParseOptions.qm")
+qore_user_module("qlib/ProducerClose.qm")
 qore_user_module("qlib/Qdx.qm")
 qore_user_module("qlib/Qorize.qm")
 set(QORE_DOC_EXTRA_MODULES_QoreHistory QoreRepl linenoise)

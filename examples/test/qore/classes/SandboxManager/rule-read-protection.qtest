@@ -1,0 +1,440 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class SandboxRuleReadProtectionTest
+
+#! the host's function for the composed sandbox: opens the file for reading
+string sub read_file(string path) {
+    try {
+        ReadOnlyFile f(path);
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! the host's function for the composed network check: connects to the port
+string sub connect_host(string host, int port) {
+    Socket s();
+    try {
+        s.connectINET(host, port, 5s);
+        s.close();
+        return "connected";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! the host's function for the composed bind check: binds to the port
+string sub bind_host(string host, int port) {
+    Socket s();
+    try {
+        s.bindINET(host, port, True);
+        s.close();
+        return "bound";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! every check of a sandbox manager reads its rules in a read section (qore#8727)
+/** Debug builds count each access of a published rule set by a check, and each one made outside a read section
+    (dbg_sandbox_rule_read_stats()): each case drives a check and asserts that it read the rules, and that it read them
+    in a read section
+
+    QoreNetworkSecurityManager::checkHostname() and isHostAllowed() are only called from C++; the unit test of the
+    network rules in the library (ut_network_security_rules() in lib/ql_debug.cpp) covers them
+*/
+class SandboxRuleReadProtectionTest inherits QUnit::Test {
+    public {
+        #! the code governed by the managers under test
+        const Source = "%modern
+string sub check_connect(string host, int port) {
+    try {
+        SandboxManager::checkNetworkConnect(host, port);
+        return \"allowed\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+bool sub fs_allowed(string path, int mode) {
+    return SandboxManager::isFilesystemAccessAllowed(path, mode);
+}
+string sub connect(string host, int port) {
+    Socket s();
+    try {
+        s.connectINET(host, port, 5s);
+        s.close();
+        return \"connected\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub bind(string host, int port = 0, *bool desc) {
+    Socket s();
+    try {
+        s.bindINET(host, port, True);
+        s.close();
+        return \"bound\";
+    } catch (hash<ExceptionInfo> ex) {
+        return desc ? ex.desc : ex.err;
+    }
+}
+string sub connect_client(string url) {
+    try {
+        HTTPClient c({\"url\": url, \"connect_timeout\": 5s});
+        c.connect();
+        c.disconnect();
+        return \"connected\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub open_file(string path) {
+    try {
+        File f();
+        f.open2(path);
+        f.close();
+        return \"opened\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub composed_connect(Program governed, string host, int port) {
+    try {
+        return SandboxManager::callGovernedComposed(\\connect_host(), governed, (host, port));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub composed_bind(Program governed, string host, int port) {
+    try {
+        return SandboxManager::callGovernedComposed(\\bind_host(), governed, (host, port));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub composed(Program governed, string path) {
+    try {
+        return SandboxManager::callGovernedComposed(\\read_file(), governed, path);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    private {
+        #! a directory of the test, which the file-system rules name
+        string dir;
+
+        #! a file in the directory
+        string file;
+
+        #! the port of a listener on the local host
+        int port;
+
+        #! the listener
+        Socket listener;
+    }
+
+    constructor() : QUnit::Test("SandboxManager rule read protection", "1.0", \ARGV) {
+        addTestCase("the configuration and policy getters", \getterTest());
+        addTestCase("the rule changes that read the rules", \changeTest());
+        addTestCase("the file-system checks", \filesystemTest());
+        addTestCase("the network checks", \networkTest());
+        addTestCase("the checks of a composed sandbox", \composedTest());
+        addTestCase("no access outside a read section in the whole run", \wholeRunTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir("qore-8727-read-");
+        file = dir + DirSep + "file.txt";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("data");
+        f.close();
+
+        listener = new Socket();
+        listener.bind("localhost:0", True);
+        port = listener.getSocketInfo().port;
+        listener.listen();
+    }
+
+    globalTearDown() {
+        if (listener) {
+            listener.close();
+        }
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    getterTest() {
+        if (!checkDebug()) {
+            return;
+        }
+        SandboxManager sm = getManager();
+        assertProtected("getConfiguration()", sub () {
+            hash<auto> h = sm.getConfiguration();
+            assertEq("allow", h.filesystem.default_policy);
+            assertEq("allow", h.network.default_policy);
+        });
+        assertProtected("getFilesystemConfiguration()", sub () {
+            assertEq(realpath(dir) + DirSep + "denied",
+                sm.getFilesystemConfiguration().denied_paths[0]);
+        });
+        assertProtected("getNetworkConfiguration()", sub () {
+            assertEq(1, sm.getNetworkConfiguration().denied_ranges_count);
+        });
+        assertProtected("filesystemRestricts()", sub () { assertTrue(sm.filesystemRestricts()); });
+        assertProtected("networkRestricts()", sub () { assertTrue(sm.networkRestricts()); });
+        assertProtected("restricts()", sub () { assertTrue(sm.restricts()); });
+        assertProtected("getFilesystemDefaultPolicy()", sub () { assertTrue(sm.getFilesystemDefaultPolicy()); });
+        assertProtected("getNetworkDefaultPolicy()", sub () { assertTrue(sm.getNetworkDefaultPolicy()); });
+    }
+
+    changeTest() {
+        if (!checkDebug()) {
+            return;
+        }
+        SandboxManager sm = getManager();
+        sm.setFilesystemSandboxRoot(dir);
+        assertProtected("clearFilesystemSandboxRoot()", sub () {
+            sm.clearFilesystemSandboxRoot();
+            assertEq(NOTHING, sm.getFilesystemConfiguration().sandbox_root);
+        });
+        # with no port rule: the port is allowed already
+        assertProtected("allowHTTPSOnly()", sub () {
+            sm.allowHTTPSOnly();
+            list<hash<PortRangeInfo>> ports = sm.getNetworkConfiguration().allowed_ports;
+            assertEq(1, ports.size());
+            assertEq({"low": 443, "high": 443, "proto": QSEC_NET_TCP}, ports[0]{"low", "high", "proto"});
+        });
+        assertProtected("copy()", sub () {
+            SandboxManager copy = sm.copy();
+            assertEq(sm.getConfiguration().network.allowed_ports, copy.getConfiguration().network.allowed_ports);
+        });
+    }
+
+    filesystemTest() {
+        if (!checkDebug()) {
+            return;
+        }
+        # the default policy denies: the allowed path, the denied path and an unlisted path
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.addFilesystemAllowedPath(dir, QSEC_READ);
+        sm.addFilesystemDeniedPath(dir + DirSep + "denied");
+        Program p = getProgram(sm);
+        assertProtected("an allowed path", sub () { assertTrue(p.callFunction("fs_allowed", file, QSEC_READ)); });
+        assertProtected("a denied path", sub () {
+            assertFalse(p.callFunction("fs_allowed", dir + DirSep + "denied" + DirSep + "x", QSEC_READ));
+        });
+        assertProtected("an access not permitted", sub () {
+            assertFalse(p.callFunction("fs_allowed", file, QSEC_WRITE));
+        });
+        assertProtected("File::open2() allowed", sub () { assertEq("opened", p.callFunction("open_file", file)); });
+        assertProtected("File::open2() denied", sub () {
+            assertEq("FILESYSTEM-ACCESS-DENIED", p.callFunction("open_file", realpath(tmp_location())
+                + DirSep + "qore-8727-unlisted"));
+        });
+
+        # a path outside the sandbox root
+        SandboxManager rooted = getManager();
+        rooted.setFilesystemSandboxRoot(dir);
+        Program rp = getProgram(rooted);
+        assertProtected("a path outside the sandbox root", sub () {
+            assertFalse(rp.callFunction("fs_allowed", realpath(tmp_location()) + DirSep + "qore-8727-out",
+                QSEC_READ));
+        });
+        assertProtected("a path in the sandbox root", sub () {
+            assertTrue(rp.callFunction("fs_allowed", file, QSEC_READ));
+        });
+    }
+
+    networkTest() {
+        if (!checkDebug()) {
+            return;
+        }
+        # a denied range, a denied port, an allowed host, an allowed range and the default policy
+        SandboxManager sm = getManager();
+        sm.addNetworkAllowedPort(port);
+        sm.addNetworkAllowedPort(80);
+        Program p = getProgram(sm);
+        assertProtected("checkNetworkConnect() to a denied range", sub () {
+            assertEq("NETWORK-ACCESS-DENIED", p.callFunction("check_connect", "192.0.2.1", 80));
+        });
+        assertProtected("checkNetworkConnect() to a denied port", sub () {
+            assertEq("NETWORK-ACCESS-DENIED", p.callFunction("check_connect", "127.0.0.1", 81));
+        });
+        assertProtected("checkNetworkConnect() allowed by default", sub () {
+            assertEq("allowed", p.callFunction("check_connect", "127.0.0.1", 80));
+        });
+        assertProtected("Socket::connectINET()", sub () {
+            assertEq("connected", p.callFunction("connect", "localhost", port));
+        });
+        assertProtected("Socket::bindINET()", sub () {
+            assertEq("bound", p.callFunction("bind", "localhost"));
+        });
+        assertProtected("a bind to a denied range", sub () {
+            assertEq("NETWORK-ACCESS-DENIED", p.callFunction("bind", "192.0.2.1"));
+        });
+        # the address is described in the message of a denial
+        assertProtected("the message of a bind to a denied range", sub () {
+            assertEq("Binding to 192.0.2.1 denied by security policy (private/blocked network)",
+                p.callFunction("bind", "192.0.2.1", 0, True));
+        });
+        assertProtected("a bind to a denied port", sub () {
+            assertEq("Binding to port 81 denied by security policy", p.callFunction("bind", "localhost", 81, True));
+        });
+        assertProtected("HTTPClient::connect()", sub () {
+            assertEq("connected", p.callFunction("connect_client", "http://localhost:" + port));
+        });
+
+        # the default policy denies: an allowed host name, an allowed range and neither
+        SandboxManager strict();
+        strict.setFilesystemDefaultPolicy(True);
+        strict.addNetworkAllowedHost("localhost");
+        strict.addNetworkAllowedIPRange("198.51.100.0/24");
+        Program sp = getProgram(strict);
+        assertProtected("an allowed host name", sub () {
+            assertEq("allowed", sp.callFunction("check_connect", "localhost", 80));
+        });
+        assertProtected("an allowed range", sub () {
+            assertEq("allowed", sp.callFunction("check_connect", "198.51.100.1", 80));
+        });
+        assertProtected("an address not in an allowed range", sub () {
+            assertEq("NETWORK-ACCESS-DENIED", sp.callFunction("check_connect", "203.0.113.1", 80));
+        });
+        assertProtected("a bind not in an allowed range", sub () {
+            assertEq("NETWORK-ACCESS-DENIED", sp.callFunction("bind", "127.0.0.1"));
+        });
+
+        # the default policy denies, with no allowed range
+        SandboxManager none();
+        none.setFilesystemDefaultPolicy(True);
+        Program np = getProgram(none);
+        assertProtected("the default policy denies", sub () {
+            assertEq("NETWORK-ACCESS-DENIED", np.callFunction("check_connect", "127.0.0.1", 80));
+        });
+        assertProtected("a bind that the default policy denies", sub () {
+            assertEq("NETWORK-ACCESS-DENIED", np.callFunction("bind", "127.0.0.1"));
+        });
+    }
+
+    composedTest() {
+        if (!checkDebug()) {
+            return;
+        }
+        # the caller's sandbox allows the file, the governed Program's denies it: both are checked
+        SandboxManager caller_sm = getManager();
+        SandboxManager governed_sm = getManager();
+        governed_sm.addFilesystemDeniedPath(dir);
+        Program caller = getProgram(caller_sm);
+        Program governed(PO_NEW_STYLE);
+        governed.setSandboxManager(governed_sm);
+        assertProtected("a composed sandbox", sub () {
+            assertEq("FILESYSTEM-ACCESS-DENIED", caller.callFunction("composed", governed, file));
+        });
+        SandboxManager open = getManager();
+        Program open_pgm(PO_NEW_STYLE);
+        open_pgm.setSandboxManager(open);
+        assertProtected("a composed sandbox that allows", sub () {
+            assertEq("ok", caller.callFunction("composed", open_pgm, file));
+        });
+
+        # the network: the governed Program's sandbox allows only port 80, the caller's every port
+        SandboxManager governed_net = getManager();
+        governed_net.addNetworkAllowedPort(80);
+        Program governed_net_pgm(PO_NEW_STYLE);
+        governed_net_pgm.setSandboxManager(governed_net);
+        assertProtected("a composed network check", sub () {
+            assertEq("NETWORK-ACCESS-DENIED", caller.callFunction("composed_connect", governed_net_pgm, "localhost",
+                port));
+        });
+        assertProtected("a composed network check that allows", sub () {
+            assertEq("connected", caller.callFunction("composed_connect", open_pgm, "localhost", port));
+        });
+        # the caller's sandbox denies what the governed Program's allows: both apply
+        SandboxManager caller_net = getManager();
+        caller_net.addNetworkAllowedPort(80);
+        Program caller_net_pgm = getProgram(caller_net);
+        assertProtected("a composed network check that the caller's sandbox denies", sub () {
+            assertEq("NETWORK-ACCESS-DENIED", caller_net_pgm.callFunction("composed_connect", open_pgm, "localhost",
+                port));
+        });
+        # the composed bind check: port 0 (system-assigned) is not restricted, port 81 is outside the governed
+        # Program's allowed ports
+        assertProtected("a composed bind check that allows", sub () {
+            assertEq("bound", caller.callFunction("composed_bind", governed_net_pgm, "localhost", 0));
+        });
+        assertProtected("a composed bind check", sub () {
+            assertEq("NETWORK-ACCESS-DENIED", caller.callFunction("composed_bind", governed_net_pgm, "localhost", 81));
+        });
+    }
+
+    wholeRunTest() {
+        if (!checkDebug()) {
+            return;
+        }
+        # the tests above, and every check that the setup made
+        hash<auto> h = getStats();
+        assertGt(0, h.checked);
+        assertEq(0, h.unprotected);
+    }
+
+    #! asserts that the code reads published rules, and only in read sections
+    private assertProtected(string label, code c) {
+        hash<auto> before = getStats();
+        c();
+        hash<auto> after = getStats();
+        assertGt(before.checked, after.checked, label + ": the rules were read");
+        assertEq(before.unprotected, after.unprotected, label + ": the rules were read in a read section");
+    }
+
+    private bool checkDebug() {
+%ifndef QoreDebug
+        testSkip("dbg_sandbox_rule_read_stats() is only registered in a debug build of the Qore library");
+%endif
+        return True;
+    }
+
+    private hash<auto> getStats() {
+%ifdef QoreDebug
+        return dbg_sandbox_rule_read_stats();
+%else
+        return {};
+%endif
+    }
+
+    #! returns a manager that allows by default, with a denied path and a denied range
+    private SandboxManager getManager() {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        sm.addFilesystemDeniedPath(dir + DirSep + "denied");
+        sm.addNetworkDeniedIPRange("192.0.2.0/24");
+        return sm;
+    }
+
+    private Program getProgram(SandboxManager sm) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importFunction("read_file");
+        p.importFunction("connect_host");
+        p.importFunction("bind_host");
+        p.parse(Source, "rule-read-protection");
+        p.setSandboxManager(sm);
+        return p;
+    }
+}

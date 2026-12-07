@@ -107,6 +107,7 @@ class HttpDrainAcceptRaceTest inherits QUnit::Test {
         busy.connect(addr, 10s);
         on_exit busy.close();
         if (kind == "tls") {
+            busy.setSslVerifyMode(SSL_VERIFY_NONE);
             busy.upgradeClientToSSL(10s);
         }
         busy.send("GET /block HTTP/1.1\r\nHost: localhost\r\n\r\n");
@@ -148,6 +149,7 @@ class HttpDrainAcceptRaceTest inherits QUnit::Test {
         if (kind == "tls") {
             # the handshake ends during the drain, or after it is released; either way the connection is registered
             # after the snapshot
+            late.setSslVerifyMode(SSL_VERIFY_NONE);
             late.upgradeClientToSSL(10s);
         } else {
             # the plain connection was registered (accepted after the snapshot)

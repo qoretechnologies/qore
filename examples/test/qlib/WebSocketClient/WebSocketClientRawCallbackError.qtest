@@ -1,0 +1,317 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) WebSocket connections and async I/O delivery
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An exception of the raw frame callback for one frame is logged and the frame is skipped; the frames that were
+# received with it are still delivered (qore#8735).  Before, the exception ended the round that drained the received
+# frames, and the frames left after the failing one waited for the next notification, which data that nothing follows
+# never gets.  The server writes the frames in one piece, so that the client's decoder queues them all for one
+# notification of the data's arrival.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketClientRawCallbackErrorTest
+
+#! a hang guard only, never a timing assertion: a frame that is not delivered never arrives
+const HangGuard = 30s;
+
+#! the heartbeat interval of the server and of the client in seconds: far longer than the hang guard, so that no ping
+#! or pong is data that a frame left behind is delivered with
+const HeartbeatInterval = 3600;
+
+#! the message for which the raw frame callback raises an exception
+const FailingMessage = "fail";
+
+#! Sends the messages that the client asks for in one piece
+class BatchConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
+    }
+
+    gotMessage(string msg) {
+        if (msg =~ /^batch /) {
+            # the frames are written in one piece, so that the client receives them with one read
+            binary frames = binary();
+            foreach string m in (msg.substr(6).split(",")) {
+                frames += ws_encode_message(m);
+            }
+            *AsyncSocketIo::AbstractStreamContext ctx = getStreamContext();
+            if (ctx) {
+                ctx.sendData(frames);
+            } else {
+                sendEncoded(frames);
+            }
+        }
+    }
+}
+
+class BatchHandler inherits WebSocketHandler {
+    #! no heartbeat during a case (see HeartbeatInterval)
+    constructor() : WebSocketHandler(NOTHING, {"heartbeat": HeartbeatInterval}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new BatchConnection(self);
+    }
+}
+
+#! Records the errors that the client logs
+class ClientErrors inherits LoggerAppenderWithLayout {
+    private {
+        list<string> errors = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("raw-callback-errors", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        AutoLock al(lck);
+        push errors, params;
+    }
+
+    list<string> getErrors() {
+        AutoLock al(lck);
+        return errors;
+    }
+}
+
+class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        int port;
+    }
+
+    constructor() : QUnit::Test("WebSocketClientRawCallbackError", "1.0") {
+        foreach string ver in (("1.1", "2.0", "3.0")) {
+            addTestCase(sprintf("HTTP/%s: the frames received with a frame whose raw callback fails are delivered",
+                ver), \testFramesAfterFailure(), ver);
+            addTestCase(sprintf("HTTP/%s: a raw callback that fails for the last frame received", ver),
+                \testLastFrameFails(), ver);
+            addTestCase(sprintf("HTTP/%s: %s", ver, ver == "1.1"
+                ? "the raw callback is not called for a pong"
+                : "the return value of a raw callback for a pong is ignored"), \testControlFrameReturn(), ver);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
+        server.setDefaultHandler("ws", new BatchHandler());
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "localhost",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    #! The frames received with a frame whose raw callback fails, in the same read, are delivered in order
+    testFramesAfterFailure(string ver) {
+        Client c = connect(ver);
+        on_exit c.disconnect();
+
+        c.wsc.send("batch " + FailingMessage + ",one,two");
+        # nothing is sent after the frames: they are delivered only by the round that the failure interrupted
+        c.waitFor(2);
+        assertEq(("one", "two"), c.getReceived(), "the frames after the failing one, in order");
+        assertEq((FailingMessage, "one", "two"), c.getRaw(), "the raw callback saw each frame once");
+        checkLogged(c, 1);
+
+        # the connection works after the failure
+        c.wsc.send("batch three," + FailingMessage + ",four");
+        c.waitFor(4);
+        assertEq(("one", "two", "three", "four"), c.getReceived(), "the frames of the next batch");
+        checkLogged(c, 2);
+        assertTrue(c.wsc.isOpen(), "the connection is open");
+    }
+
+    #! A raw callback that fails for the last frame of a read skips that frame only
+    testLastFrameFails(string ver) {
+        Client c = connect(ver);
+        on_exit c.disconnect();
+
+        c.wsc.send("batch one," + FailingMessage);
+        c.waitFor(1);
+        # the next batch shows that the failing frame was not delivered after "one"
+        c.wsc.send("batch two");
+        c.waitFor(2);
+        assertEq(("one", "two"), c.getReceived(), "the failing frame is skipped");
+        checkLogged(c, 1);
+    }
+
+    #! A raw callback that returns no value for a control frame (a pong) is no error: its return value is ignored; on
+    #! HTTP/1.1 it is not called for control frames
+    testControlFrameReturn(string ver) {
+        Client c = connect(ver);
+        on_exit c.disconnect();
+
+        c.wsc.ping("probe");
+        assertEq("probe", c.pongs.get(HangGuard), "the pong is received");
+        # a message after the pong shows that the frames that follow it are delivered
+        c.wsc.send("batch after");
+        c.waitFor(1);
+        assertEq(("after",), c.getReceived());
+        # the raw callback sees the control frames on HTTP/2 and HTTP/3 only
+        assertEq(ver == "1.1" ? () : ("pong",), c.getControl(), "the control frames that the raw callback saw");
+        assertEq((), c.log.getErrors(), "no error is logged");
+    }
+
+    private checkLogged(Client c, int count) {
+        list<string> errs = (select c.log.getErrors(), $1 =~ /TEST-RAW-ERROR/);
+        assertEq(count, errs.size(), sprintf("each exception of the raw callback is logged once: %y", errs));
+        foreach string e in (errs) {
+            assertRegex("raw frame callback", e, "the log names the raw frame callback");
+            assertRegex("the raw frame callback fails", e, "the log has the exception's description");
+        }
+    }
+
+    private Client connect(string ver) {
+        if (ver == "3.0" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available in this build");
+        }
+        Client c(port, ver);
+        c.wsc.connect();
+        if (ver == "2.0" && !c.wsc.isHttp2()) {
+            testSkip("HTTP/2 was not negotiated");
+        }
+        assertEq(ver == "3.0", c.wsc.isHttp3(), "the connection uses the HTTP version");
+        return c;
+    }
+}
+
+#! A client that records the messages and the raw frames that it receives
+class Client {
+    public {
+        WebSocketClient wsc;
+        ClientErrors log();
+    }
+
+    private {
+        Mutex m();
+        list<string> received = ();
+        list<string> raw = ();
+        Counter pending();
+        list<string> control = ();
+    }
+
+    public {
+        #! the payloads of the pongs received
+        Queue pongs();
+    }
+
+    constructor(int port, string ver) {
+        Logger logger("raw-callback-client", LoggerLevel::getLevelError());
+        logger.addAppender(log);
+        wsc = new WebSocketClient(\gotMessage(), {
+            "url": sprintf("wss://localhost:%d", port),
+            "http_version": ver,
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            # no ping during a case (see HeartbeatInterval)
+            "heartbeat": HeartbeatInterval * 1000,
+            "logger": logger,
+            "raw_callback": \rawFrame(),
+            "pong_callback": sub (*data msg) {
+                pongs.push(msg.typeCode() == NT_BINARY ? msg.toString() : msg);
+            },
+        });
+    }
+
+    disconnect() {
+        try {
+            wsc.disconnect();
+        } catch () {
+        }
+    }
+
+    #! Waits until \a n messages were received in all
+    waitFor(int n) {
+        {
+            AutoLock al(m);
+            int need = n - received.size() - pending.getCount();
+            for (int i = 0; i < need; ++i) {
+                pending.inc();
+            }
+        }
+        int rc = pending.waitForZero(HangGuard);
+        if (rc) {
+            throw "TEST-ERROR", sprintf("%d message(s) of %d not received; received: %y", pending.getCount(), n,
+                getReceived());
+        }
+    }
+
+    list<string> getReceived() {
+        AutoLock al(m);
+        return received;
+    }
+
+    list<string> getControl() {
+        AutoLock al(m);
+        return control;
+    }
+
+    list<string> getRaw() {
+        AutoLock al(m);
+        return raw;
+    }
+
+    private gotMessage(*data msg) {
+        if (!exists msg) {
+            return;
+        }
+        AutoLock al(m);
+        received += msg.typeCode() == NT_BINARY ? msg.toString() : msg;
+        if (pending.getCount()) {
+            pending.dec();
+        }
+    }
+
+    #! the raw frame callback: returns no value for a control frame, whose return value is ignored
+    private auto rawFrame(hash<WsMsgInfo> event) {
+        if (event.op == WSOP_Ping || event.op == WSOP_Pong) {
+            AutoLock al(m);
+            control += event.op == WSOP_Ping ? "ping" : "pong";
+            return;
+        }
+        if (event.op != WSOP_Text) {
+            return WSC_Process;
+        }
+        string msg = event.msg.typeCode() == NT_BINARY ? event.msg.toString() : event.msg;
+        {
+            AutoLock al(m);
+            raw += msg;
+        }
+        if (msg == FailingMessage) {
+            throw "TEST-RAW-ERROR", "the raw frame callback fails";
+        }
+        return WSC_Process;
+    }
+}

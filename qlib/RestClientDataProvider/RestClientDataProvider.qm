@@ -315,6 +315,9 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     @section restclientdataprovider_relnotes Release Notes
 
     @subsection restclientdataprovider_v2_4 RestClientDataProvider v2.4
+    - the \c ssl_verify_cert option has no default value: without it, the process-wide TLS verification mode
+      applies (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server
+      by default (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
     - fixed @ref RestClientDataProvider::RestClientDataProvider::processRestOptions() "processRestOptions()" to
       accept an option hash whose values all have the same type, such as a literal with \c ssl_cert_location and
       \c ssl_cert_der strings; adding the binary certificate or key data raised \c RUNTIME-TYPE-ERROR

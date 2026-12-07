@@ -147,10 +147,11 @@ public class SseEventFormat {
 
         @param data event stream text in any character encoding, such as a frame returned by @ref formatEvent()
 
-        @return the UTF-8 bytes of the text
+        @return the UTF-8 bytes of the text; the bytes of a string that is already in UTF-8 are returned as they are,
+        without being validated
 
-        @throw SSE-EVENT-ERROR the text cannot be converted to UTF-8 (it is not valid in its own encoding); the error
-        is raised to the code that sends the event, and nothing is sent
+        @throw SSE-EVENT-ERROR the text is in another encoding and cannot be converted to UTF-8 (its bytes are not
+        valid in its encoding); the error is raised to the code that sends the event, and nothing is sent
 
         @since %HttpServerAsyncIo 1.0
     */

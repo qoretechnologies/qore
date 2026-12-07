@@ -4923,8 +4923,8 @@ QoreSocketObject::QoreSocketObject(QoreSocketObject& orig, int descriptor)
     if (!src->socketname.empty()) {
         dst->socketname = src->socketname;
     }
-    dst->setSslVerifyMode(src->ssl_verify_mode);
-    dst->acceptAllCertificates(src->ssl_accept_all_certs);
+    // a mode that the listening socket does not set stays unset (qore#8721)
+    dst->copySslVerifySettings(*src);
     if (src->ssl_capture_remote_cert) {
         dst->ssl_capture_remote_cert = true;
     }
@@ -7070,6 +7070,16 @@ int QoreSocketObject::getSslVerifyMode() const {
         return -1;
     }
     return rc;
+}
+
+int qore_socket_object_private::getSslVerifyModeSetting(ExceptionSink* xsink) {
+    if (qore_on_async_io_thread() || qore_in_async_io_continue_poll_worker()) {
+        AutoLocker al(priv->m);
+        return qore_socket_private::get(*priv->socket)->getSslVerifyModeSetting();
+    }
+
+    return qore_socket_object_exec_setup(so, new SocketSetupPollOperation(xsink, so,
+        SocketSetupPollOperation::ConfigAction::GetSslVerifyModeSetting), "getSslVerifyModeSetting", "done", xsink);
 }
 
 void QoreSocketObject::acceptAllCertificates(bool accept_all) {

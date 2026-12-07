@@ -2255,6 +2255,7 @@ class MyProvider {
         remove lazy_values{key};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns a value registered with registerLazyValue(), building it the first time
     /** @param id the ID returned by registerLazyValue()
 
@@ -4055,6 +4056,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         return keys appmodmap{app};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the source-owned presentation contributions registered by a module
     /** The module match is based only on the technical module identity in the registration context. Ambient modules
         and transitive dependencies do not contribute entries unless they registered the app or action themselves.
@@ -4621,6 +4623,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         return t0.isEqual(t1) ? 0 : -1;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns all applications in the cache without initializing actions
     /**
         @return all applications in the cache without initializing actions
@@ -4693,6 +4696,7 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
         return sort(keys names);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns all applications in the cache
     /**
         @return all applications in the cache
@@ -4844,6 +4848,7 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
             map $1.value, allowed);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the application definition for the given application name
     /** @param app the app name
 
@@ -4862,6 +4867,7 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
         return appcache{app};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the application definition for the given application name
     /** @param app the app name
 
@@ -5124,6 +5130,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
     }
 
+    # process-wide registry getter (qore#8245)
     #! Searches for applications whose names or descriptions match a regular expression pattern
     /** @param regex_pattern A regular expression pattern to match in the \c name and \c desc fields
         @param regex_options Regular expression options; a case-insensitive match is performed by default
@@ -5143,6 +5150,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             regex($1.name, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Searches for applications whose names or descriptions match a substring
     /** @param substr A substring to match in the \c name and \c desc fields; pending apps only are matched with the
         name
@@ -5174,6 +5182,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return map $1, appcache.values(), ($1.name.find(substr) >= 0) || ($1.desc.find(substr) >= 0);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns all actions for a particular connection scheme
     /** @param scheme the connection scheme
 
@@ -5196,6 +5205,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return smap{scheme};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns a hash of all actions for the given application
     /** @param app the data provider application
 
@@ -5217,6 +5227,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return app_actionmap{app};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns a hash of all actions for the given application
     /** @param app the data provider application
 
@@ -5292,6 +5303,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return count;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns all actions for the given application
     /** @param app the data provider application
         @param check_index if \c True, check the provider index for an on-demand module before reading registered
@@ -5317,6 +5329,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return app_actionmap{app}.values();
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the currently registered actions for one application without loading or initializing provider modules
     /** This accessor exposes only actions already present in the in-process catalog. Pending lazy registrations
         (see registerPendingApp() and registerPendingAppAction()) are intentionally omitted so callers can overlay
@@ -5336,6 +5349,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return app_actionmap{app}.values();
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns all actions for the given application; throws an exception if the app is not registered
     /** @param app the data provider application
 
@@ -5362,6 +5376,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         throw "APP-ERROR", sprintf("application %y is not registered", app);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns all actions in the cache
     /** @return all actions in the cache
         @note an output type whose callback failed is not attempted again, and its action is returned with
@@ -5376,6 +5391,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return top_actionmap.values();
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the action definition for the given application and action
     /** @param app the app name
         @param action the action name
@@ -5399,6 +5415,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return app_actionmap{app}{action};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the application definition for the given application name
     /** @param app the app name
         @param action the action name
@@ -5505,6 +5522,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         ImplicitModuleTransaction::add(sub () { DataProviderActionCatalog::removeAppFileApi(app); });
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the single-file read/write mapping for an application, if any
     /** @param app the application name
 
@@ -5594,6 +5612,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return Class::forName(action.cls).newObject(constructor_opts);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Searches for application actions whose descriptions match a regular expression pattern
     /** @param app The application to search for actions in
         @param regex_pattern A regular expression pattern to match in the \c short_desc and \c desc fields
@@ -5619,6 +5638,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Searches for application actions whose descriptions match a substring
     /** @param app The application to search for actions in
         @param substr A substring to match in the \c short_desc and \c desc fields
@@ -5648,6 +5668,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return map $1, app_actionmap{app}.values(), ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Searches for application actions whose descriptions match a regular expression pattern
     /** @param app The application to search for actions in
         @param regex_pattern A regular expression pattern to match in the \c short_desc and \c desc fields
@@ -5679,6 +5700,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Searches for application actions whose descriptions match a substring
     /** @param app The application to search for actions in
         @param substr A substring to match in the \c short_desc and \c desc fields
@@ -5714,6 +5736,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return map $1, appmap.values(), ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Searches for actions whose descriptions match a regular expression pattern
     /** @param regex_pattern A regular expression pattern to match in the \c short_desc and \c desc fields
         @param regex_options Regular expression options; a case-insensitive match is performed by default
@@ -5733,6 +5756,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Searches for actions whose descriptions match a substring
     /** @param substr A substring to match in the \c short_desc and \c desc fields
         @param ignore_case Ignore case when searching
@@ -5984,6 +6008,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return rv;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the action with its dynamic options built
     /** If the action was registered with a \c get_dynamic_options callback, the callback is called with the action,
         without the catalog lock held, and the action that it completes is returned.  For a caller that may publish

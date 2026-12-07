@@ -471,6 +471,7 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
     */
     private static HttpClientIo::HttpClientConnectionManager h3Client(timeout max_wait = HangTimeout) {
         return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h3",
             "logger": new Logger("deleted-listener-objects-client", LoggerLevel::getLevelError()),
             "request_timeout": max_wait,
@@ -774,6 +775,7 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
         Socket sock();
         on_exit sock.close();
         if (paired_quic) {
+            sock.setSslVerifyMode(SSL_VERIFY_NONE);
             sock.connectSSL("127.0.0.1:" + li.port, HangTimeout);
         } else {
             sock.connect("127.0.0.1:" + li.port, HangTimeout);

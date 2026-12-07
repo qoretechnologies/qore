@@ -101,6 +101,7 @@ public namespace EdifactUtil {
             }
         }
 
+        # process-wide registry getter (qore#8245)
         #! Returns the schema for a release if loaded
         /** The schema is shared by every caller: code that is sandboxed or acts for sandboxed code cannot change it
         */

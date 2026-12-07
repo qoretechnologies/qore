@@ -14,6 +14,7 @@
 #include "QC_DataFrame.h"
 #include "QC_DataFrameExpr.h"
 #include "QC_GroupedDataFrame.h"
+#include "df_atomic_file.h"
 #include "df_csv.h"
 #include "df_plugin.h"
 
@@ -104,6 +105,11 @@ static void dataframe_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsi
     // (matching QDOM_DEBUG_HOOK in lib/ql_debug.cpp) so sandboxed / locked-down Programs cannot reach it (qore#8522)
     DFNS.addBuiltinVariant("dbg_csv_set_pass1_hook", QoreDataFrameNS::f_dbg_csv_set_pass1_hook, QCF_NO_FLAGS,
         QDOM_PROCESS | QDOM_UNCONTROLLED_API, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "cb");
+    // Debug-only one-shot hook between the check of the target of a writer and its open (qore#8548); restricted as
+    // the hook above
+    DFNS.addBuiltinVariant("dbg_atomic_file_set_open_hook", QoreDataFrameNS::f_dbg_atomic_file_set_open_hook,
+        QCF_NO_FLAGS, QDOM_PROCESS | QDOM_UNCONTROLLED_API, nothingTypeInfo, 1, codeOrNothingTypeInfo,
+        QORE_PARAM_NO_ARG, "cb");
 #endif
 
     registerDataFramePluginTypes(ctx, xsink);
@@ -117,5 +123,6 @@ static void dataframe_module_ns_init(QoreNamespace* rns, QoreNamespace* qns,
 static void dataframe_module_delete() {
 #ifdef DEBUG
     QoreDataFrameNS::df_csv_clear_debug_hooks();
+    QoreDataFrameNS::df_atomic_file_clear_debug_hooks();
 #endif
 }

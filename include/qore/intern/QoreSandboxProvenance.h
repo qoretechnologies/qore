@@ -78,6 +78,17 @@ public:
     DLLLOCAL static int dbgHeldRuleRead(QoreSandboxManager& sm, const std::function<void()>& change,
         HeldRuleReadInfo& info);
 
+    //! the accesses of published rule sets by the checks (qore#8727; counted in debug builds only, else 0)
+    struct RuleReadStats {
+        //! the accesses
+        int64_t checked = 0;
+        //! the accesses made outside a read section of the rules: each one is an error
+        int64_t unprotected = 0;
+    };
+
+    //! for the tests: returns the accesses of published rule sets by the checks since the process started (qore#8727)
+    DLLLOCAL static RuleReadStats dbgRuleReadStats();
+
     //! The mixed isolation domain value: never a domain that can be set (see qore_isolation_domain_is_mixed())
     DLLLOCAL static const std::string& MixedIsolationDomain;
 

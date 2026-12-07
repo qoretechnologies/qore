@@ -1,0 +1,207 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  utf8-rfind.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class Utf8RfindTest
+
+public class Utf8RfindTest inherits QUnit::Test {
+    constructor() : Test("Utf8RfindTest", "1.0") {
+        addTestCase("ASCII and multi-byte correctness", \correctnessTest());
+        addTestCase("start offsets at ends, out of range, and negative", \offsetBoundsTest());
+        addTestCase("invalid UTF-8 raises INVALID-ENCODING", \invalidUtf8Test());
+        addTestCase("deterministic scan-byte regression (qore#8757)", \scanBytesRegressionTest());
+        addTestCase("ASCII prefix cache disabled parity", \uncachedParityTest());
+
+        set_return_value(main());
+    }
+
+    correctnessTest() {
+        # Pure ASCII UTF-8
+        string ascii = "abc;def;ghi;jkl";
+        assertEq(11, ascii.rfind(";"));
+        assertEq(11, rindex(ascii, ";"));
+        assertEq(11, ascii.rfind(";", -1));
+        assertEq(11, ascii.rfind(";", 14));
+        assertEq(11, ascii.rfind(";", 11));
+        assertEq(7, ascii.rfind(";", 10));
+        assertEq(7, ascii.rfind(";", 7));
+        assertEq(3, ascii.rfind(";", 6));
+        assertEq(-1, ascii.rfind(";", 2));
+        assertEq(0, ascii.rfind("abc", 2));
+        assertEq(-1, ascii.rfind("abc", 1));
+
+        # Multi-byte haystack with ASCII needle
+        # chars: 0:'é'(2B) 1:'a'(1B) 2:';'(1B) 3:'€'(3B) 4:'b'(1B) 5:';'(1B) 6:'😀'(4B) 7:'c'(1B)
+        string mb = "éa;€b;😀c";
+        assertEq(8, mb.length());
+        assertEq(14, mb.size());
+        assertEq(5, mb.rfind(";"));
+        assertEq(5, rindex(mb, ";"));
+        assertEq(5, mb.rfind(";", 7));
+        assertEq(5, mb.rfind(";", 5));
+        assertEq(2, mb.rfind(";", 4));
+        assertEq(2, mb.rfind(";", 2));
+        assertEq(-1, mb.rfind(";", 1));
+        assertEq(-1, mb.rfind(";", 0));
+        # brindex uses byte offsets: ';' is at bytes 3 and 8
+        assertEq(8, brindex(mb, ";"));
+        assertEq(8, brindex(mb, ";", 8));
+        assertEq(3, brindex(mb, ";", 7));
+
+        # Multi-byte needle in multi-byte haystack
+        # chars: 0:'café'(0..3) 4:' ' 5:'😀' 6:' ' 7:'café'(7..10) 11:'!'
+        string mb2 = "café 😀 café!";
+        assertEq(12, mb2.length());
+        assertEq(7, mb2.rfind("café"));
+        assertEq(7, rindex(mb2, "café"));
+        assertEq(7, mb2.rfind("café", 10));
+        assertEq(0, mb2.rfind("café", 9));
+        assertEq(0, mb2.rfind("café", 3));
+        assertEq(-1, mb2.rfind("café", 2));
+        assertEq(5, mb2.rfind("😀"));
+        assertEq(5, mb2.rfind("😀", 5));
+        assertEq(-1, mb2.rfind("😀", 4));
+
+        # Match at index 0 with multi-byte character
+        string lead = "😀xyz";
+        assertEq(0, lead.rfind("😀"));
+        assertEq(0, lead.rfind("😀", 0));
+        assertEq(0, lead.rfind("😀", -4));
+
+        # Empty needle
+        assertEq(8, mb.rfind(""));
+        assertEq(8, mb.rfind("", -1));
+        assertEq(5, mb.rfind("", 5));
+        assertEq(0, mb.rfind("", 0));
+        assertEq(8, mb.rfind("", 100));
+        assertEq(-1, mb.rfind("", -100));
+    }
+
+    offsetBoundsTest() {
+        string mb = "é" + strmul("a", 50) + ";" + "😀z";
+        # length: 1 + 50 + 1 + 2 = 54; ';' is at char 51
+        assertEq(54, mb.length());
+        assertEq(51, mb.rfind(";", -1));
+        assertEq(51, mb.rfind(";", -3));
+        assertEq(-1, mb.rfind(";", -4));
+        assertEq(-1, mb.rfind(";", -54));
+        assertEq(-1, mb.rfind(";", -55));
+        assertEq(-1, mb.rfind(";", -1000));
+        assertEq(51, mb.rfind(";", 53));
+        assertEq(51, mb.rfind(";", 54));
+        assertEq(51, mb.rfind(";", 10000));
+        assertEq(51, mb.rfind(";", MAXINT));
+        assertEq(51, mb.rfind(";", 51));
+        assertEq(-1, mb.rfind(";", 50));
+
+        # Match closer to start than to pos (exercises forward prefix path vs backward tail path)
+        string near_start = "é;a" + strmul("b", 200);
+        assertEq(1, near_start.rfind(";", -1));
+        assertEq(1, near_start.rfind(";", 150));
+        assertEq(1, near_start.rfind(";", 1));
+        assertEq(-1, near_start.rfind(";", 0));
+    }
+
+    invalidUtf8Test() {
+        # Invalid UTF-8 bytes at start, middle, and end must raise INVALID-ENCODING when scanned
+        string bad_start = (<c328> + ("a;b").toBinary()).toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_start.rfind(";"); assertEq(-1, i); });
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_start.rfind(";", 2); assertEq(-1, i); });
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_start.rfind("z", -1); assertEq(-1, i); });
+        assertThrows("INVALID-ENCODING", \rindex(), (bad_start, ";", 2));
+
+        string bad_mid = (("ab").toBinary() + <80> + ("cd;ef").toBinary()).toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_mid.rfind(";"); assertEq(-1, i); });
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_mid.rfind(";", 5); assertEq(-1, i); });
+
+        string bad_end = (("éa;bc").toBinary() + <e282>).toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_end.rfind(";"); assertEq(-1, i); });
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_end.rfind(";", 10); assertEq(-1, i); });
+
+        # Needle starting with a UTF-8 continuation byte (mid-character match) raises INVALID-ENCODING
+        # 1. Near start: exercises forward head counting loop
+        string hay = "éa;€b";
+        string cont_needle = (<a9> + ("a").toBinary()).toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { int i = hay.rfind(cont_needle); assertEq(-1, i); });
+
+        # 2. Near end: (blen - uind) < (uind - prefix) exercises backward tail counting loop invalid branch
+        string hay_tail = "é" + strmul("a", 50) + "éx";
+        string cont_tail = (<a9> + ("x").toBinary()).toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { int i = hay_tail.rfind(cont_tail); assertEq(-1, i); });
+        assertThrows("INVALID-ENCODING", sub () { int i = hay_tail.rfind(cont_tail, 52); assertEq(-1, i); });
+    }
+
+    scanBytesRegressionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_get_string_scan_bytes() requires a debug build");
+        }
+        code<int()> scanned = int sub () {
+            return call_function("dbg_get_string_scan_bytes");
+        };
+
+        # 1. Pure-ASCII UTF-8 string (200 KB): after the ASCII prefix is cached, repeated rfind()/rindex()
+        #    at increasing offsets must scan 0 bytes for offset conversion.
+        int n = 200000;
+        string ascii = strmul("a", n) + ";abcd";
+        assertEq(n + 5, ascii.length());
+        int before = scanned();
+        for (int i = 0; i < 20; ++i) {
+            assertEq(n, ascii.rfind(";", n + 4));
+            assertEq(n, rindex(ascii, ";", n + 4));
+            assertEq(n, ascii.rfind(";", -1));
+        }
+        int delta_ascii = scanned() - before;
+        assertEq(0, delta_ascii, "pure-ASCII UTF-8 rfind()/rindex() scans 0 bytes after prefix is cached");
+
+        # 2. Non-ASCII-prefixed UTF-8 string ("é" + 200 KB ASCII + ";abcd"):
+        #    Backward search with a nearby match must do at most ONE prefix walk (clen or blen), NOT two.
+        #    On unfixed base, rfind(";", -1) walked ~400,000 bytes (getCharLength + getCharPosTo).
+        string mb = "é" + strmul("a", n) + ";abcd";
+        int b1 = scanned();
+        assertEq(n + 1, mb.rfind(";", -1));
+        int d1 = scanned() - b1;
+        assertTrue(d1 <= n + 32, sprintf("mb.rfind(';', -1) walked %d bytes (expected <= %d, 1 prefix walk + tail)",
+            d1, n + 32));
+
+        int b2 = scanned();
+        assertEq(n + 1, mb.rfind(";", n + 4));
+        int d2 = scanned() - b2;
+        assertTrue(d2 <= n + 32, sprintf("mb.rfind(';', n+4) walked %d bytes (expected <= %d, 1 prefix walk + tail)",
+            d2, n + 32));
+
+        # Search position at last char (l - 1), at length (l), past end (l + 10), and MAXINT must ALSO do at most
+        # ONE prefix walk + tail (not fall back to a second full prefix walk when blen == len; qore#8757)
+        int l = mb.length();
+        foreach int p in ((l - 1, l, l + 10, MAXINT)) {
+            int bp = scanned();
+            assertEq(n + 1, mb.rfind(";", p));
+            int dp = scanned() - bp;
+            assertTrue(dp <= n + 32, sprintf("mb.rfind(';', %d) walked %d bytes (expected <= %d, 1 prefix walk + tail)",
+                p, dp, n + 32));
+        }
+    }
+
+    uncachedParityTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_set_ascii_prefix_cache() requires a debug build");
+        }
+        bool prev = call_function("dbg_set_ascii_prefix_cache", False);
+        on_exit call_function("dbg_set_ascii_prefix_cache", prev);
+
+        string s = "é" + strmul("a", 500) + ";😀b;cd";
+        assertEq(504, s.rfind(";", -1));
+        assertEq(504, s.rfind(";", 506));
+        assertEq(501, s.rfind(";", 503));
+        assertEq(502, s.rfind("😀", -1));
+        assertEq(0, s.rfind("é", -1));
+        assertEq(-1, s.rfind("z", -1));
+    }
+}

@@ -376,6 +376,13 @@ public:
     */
     DLLEXPORT int getPort() const;
 
+    //! returns true if the URL gives a port, including port 0
+    /** @return true if the URL gives a port, including port 0 (getPort() returns 0 both for port 0 and for no port)
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT bool hasPort() const;
+
     // the "take" methods return the char*  pointers for the data
     // the caller owns the memory
 

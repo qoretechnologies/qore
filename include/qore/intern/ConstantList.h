@@ -106,6 +106,7 @@ struct ClassNs {
 
 class RuntimeConstantRefNode;
 class ConstantEntry;
+class ConstantList;
 
 DLLLOCAL bool qore_is_deferred_runtime_init_exception(ExceptionSink* xsink);
 
@@ -145,8 +146,72 @@ DLLLOCAL bool qore_constant_deep_resolve_in_flight(const ConstantEntry* ce);
 */
 DLLLOCAL uint64_t qore_next_constant_init_seq();
 
+//! The values and the entries of the constants that a Program, a namespace or a class releases (qore#8590)
+/** Clearing constants at run time moves their values here, and the entries that it releases too; the values are
+    released when the list is destroyed, and the entries are deleted only after that.  Releasing a value can run a
+    destructor that reads a constant through a reference compiled into the code (a RuntimeConstantRefNode, which
+    holds its entry), also one released here: that read finds the entry, which has no value then (see
+    ConstantEntry::released), and never a freed entry.
+*/
+class ConstantReleaseList {
+public:
+    //! @param xsink for the exceptions of the destructors run when the values are released
+    /** @param active if not null, set to this list until the entries are deleted, so that a reference to a
+        constant that is resolved by name while the values are released finds the entry
+        (qore_program_private::const_release_list; see findReleased())
+    */
+    DLLLOCAL ConstantReleaseList(ExceptionSink* xsink, ConstantReleaseList** active = nullptr);
+
+    //! Releases the values, then deletes the entries
+    DLLLOCAL ~ConstantReleaseList();
+
+    //! The list that the values of the constants are appended to
+    DLLLOCAL QoreListNode& getValues() {
+        return *values;
+    }
+
+    //! Takes an entry whose values were moved to getValues(), to delete it after the values are released
+    DLLLOCAL void retire(ConstantEntry* ce);
+
+    //! Keeps the entry that the cleared list \a cl had under its name, to be found until the entries are deleted
+    /** Code compiled ahead of time resolves a reference to a constant by its name when the code first runs
+        (qore_aot_resolve_constant_path_value()), where the other execution modes hold the entry from the parse; a
+        reference that first runs while the values are released finds the same entry here, which reads as no value
+        if it was released (ConstantEntry::released), as in the other modes, and not an unknown constant
+        (qore#8590)
+    */
+    DLLLOCAL void index(const ConstantList* cl, ConstantEntry* ce);
+
+    //! Takes a reference to an entry that another list holds as well, released after the values (see index())
+    /** The entry stays valid while it is indexed, also if the other holder releases it meanwhile
+
+        @return false if the reference could not be kept (no memory), true if it was taken
+    */
+    DLLLOCAL bool holdShared(ConstantEntry* ce);
+
+    //! Returns the entry that the cleared list \a cl had under \a name, or nullptr
+    DLLLOCAL ConstantEntry* findReleased(const ConstantList* cl, const char* name) const;
+
+private:
+    ExceptionSink* xsink;
+    QoreListNode* values;
+    std::vector<ConstantEntry*> entries;
+    //! the entries of the cleared lists, by list (see index())
+    std::vector<std::pair<const ConstantList*, ConstantEntry*>> released;
+    //! the entries that another list holds too, with a reference of their own (see holdShared())
+    std::vector<ConstantEntry*> shared;
+    //! the pointer that refers to this list while it is active, reset when the entries are deleted
+    ConstantReleaseList** active;
+
+    // not implemented
+    ConstantReleaseList(const ConstantReleaseList&) = delete;
+    ConstantReleaseList& operator=(const ConstantReleaseList&) = delete;
+};
+
 class ConstantEntry : public QoreReferenceCounter {
     friend class ConstantEntryInitHelper;
+    // deletes the entries whose values it released (qore#8590)
+    friend class ConstantReleaseList;
     friend class RuntimeConstantRefNode;
     friend class ConstantList;
 
@@ -183,6 +248,9 @@ public:
     std::atomic<bool> aot_shell_pending;         // AOT-deserialized shell whose init-func has not run
     std::atomic<bool> rt_in_init;                // runtime value evaluation in progress (parseCommitRuntimeInit)
     std::atomic<bool> aot_parse_shell_value_set; // a preloaded `.qo` shell supplied a compile-time value
+    //! the values were moved to a ConstantReleaseList, which deletes the entry only after releasing them: a
+    //! destructor run by their release that reads the constant gets no value, and no initializer runs (qore#8590)
+    std::atomic<bool> released{false};
 
     //! deferred AOT initializer for an unpopulated shell, or nullptr; owned by the AOT runtime
     /** Copied with the entry so that every Program importing the same AOT module can run the initializer from
@@ -209,10 +277,11 @@ public:
         }
     }
 
-    DLLLOCAL void deref(QoreListNode& l) {
+    //! Releases a reference; the last one moves the values to \a l, which deletes the entry after releasing them
+    DLLLOCAL void deref(ConstantReleaseList& l) {
         if (ROdereference()) {
-            del(l);
-            delete this;
+            del(l.getValues());
+            l.retire(this);
         }
     }
 
@@ -522,7 +591,20 @@ protected:
     //! the parse define value of a runtime-dependent builtin in code compiled ahead of time
     QoreValue runtime_compiled_define{};
 
+#ifdef DEBUG
+    //! the value of dbg_live while the entry exists
+    static constexpr uint64_t DbgLive = 0x436f6e7374456e74ULL;
+    //! DbgLive while the entry exists: a reference that reads the entry after it was deleted fails an assertion
+    //! (RuntimeConstantRefNode::assertLive()), also when its memory has not been reused (qore#8590); the last member,
+    //! so that the allocator's bookkeeping in a freed block does not overwrite it
+    uint64_t dbg_live = DbgLive;
+#endif
+
     DLLLOCAL ~ConstantEntry() {
+#ifdef DEBUG
+        // a volatile store: it must not be removed as a store to an object that is being deleted
+        *static_cast<volatile uint64_t*>(&dbg_live) = 0;
+#endif
         assert(!rt_retired);
         assert(saved_val.isNothing());
         assert(aot_init_expr.isNothing());
@@ -534,6 +616,12 @@ protected:
 
     DLLLOCAL void del(ExceptionSink* xsink);
     DLLLOCAL void del(QoreListNode& l);
+
+    //! Appends this entry's value to \a l, leaving the entry as it is, if the caller holds its last reference
+    /** For the teardown of a Program, which finds the objects that its constants hold before it releases its variables
+        (qore#8590); see qore_program_private::waitForTerminationAndClear().
+    */
+    DLLLOCAL void collectValue(std::vector<QoreValue>& l);
 
     //! The lock that orders runtime changes to this entry's value with copies of it; a leaf lock
     /** Nothing else is acquired while it is held and no Qore code runs under it: a value it replaces is retired,
@@ -688,7 +776,9 @@ public:
 
     DLLLOCAL QoreHashNode* getInfo();
     DLLLOCAL void parseDeleteAll();
-    DLLLOCAL void clear(QoreListNode& l);
+    DLLLOCAL void clear(ConstantReleaseList& l);
+    //! Appends the values of the constants whose entries the caller holds last to \a l, leaving them (qore#8590)
+    DLLLOCAL void collectValues(std::vector<QoreValue>& l) const;
     DLLLOCAL void deleteAll(ExceptionSink* xsink);
     DLLLOCAL void reset();
     //! Removes a specific constant by name (for selective rollback support)
@@ -814,6 +904,7 @@ protected:
     }
 
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
+        assertLive();
         if (ce->getDomain() && !ce->checkRuntimeDomain(xsink)) {
             return QoreValue();
         }
@@ -860,6 +951,9 @@ protected:
         // handled above); any other eval path is a programmer error (typically
         // parse-time fold of an unpopulated pending constant) and must raise
         // rather than loop.
+        if (ce->released) {
+            return QoreValue();
+        }
         if (ce->external_stub) {
             xsink->raiseException("EXTERNAL-STUB-CONSTANT",
                 "cannot evaluate external stub constant '%s'; the runtime host "
@@ -911,6 +1005,11 @@ protected:
     DLLLOCAL ~RuntimeConstantRefNode() {
     }
 
+    //! a debug build checks that the entry still exists when the reference is read (qore#8590)
+    DLLLOCAL void assertLive() const {
+        assert(ce->dbg_live == ConstantEntry::DbgLive);
+    }
+
 public:
     DLLLOCAL RuntimeConstantRefNode(const QoreProgramLocation* loc, ConstantEntry* n_ce) : ParseNode(loc,
             NT_RTCONSTREF, true, false), ce(n_ce) {
@@ -931,12 +1030,16 @@ public:
     }
 
     DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const {
+        assertLive();
         if (ce->saved_val_set) {
             ConstantEntry::acquireRuntimeValue();
             return ce->saved_val.getAsString(str, foff, xsink);
         }
         if (ce->hasAOTParseShellValue()) {
             return ce->aot_parse_shell_value.getAsString(str, foff, xsink);
+        }
+        if (ce->released) {
+            return 0;
         }
         if (ce->external_stub) {
             xsink->raiseException("EXTERNAL-STUB-CONSTANT",
@@ -960,12 +1063,17 @@ public:
     }
 
     DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const {
+        assertLive();
         if (ce->saved_val_set) {
             ConstantEntry::acquireRuntimeValue();
             return ce->saved_val.getAsString(del, foff, xsink);
         }
         if (ce->hasAOTParseShellValue()) {
             return ce->aot_parse_shell_value.getAsString(del, foff, xsink);
+        }
+        if (ce->released) {
+            del = true;
+            return new QoreString;
         }
         if (ce->external_stub) {
             xsink->raiseException("EXTERNAL-STUB-CONSTANT",
