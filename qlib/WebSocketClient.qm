@@ -355,6 +355,9 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
+    - an exception of the \c raw_callback is logged and the data frame is skipped; the connection stays open
+      (before, the connection was closed with code 1011), and the other frames received with the frame are delivered
+      (<a href="https://github.com/qoretechnologies/qore/issues/8735">issue 8735</a>)
     - the client honors \c ssl_verify_cert @ref True "True" (and \c ssl_verify_mode), \c ssl_ca_file,
       \c ssl_ca_path and \c ssl_trust_store on every protocol, as @ref restclientiointro "RestClientIo" does
     - the connection information of
@@ -1928,7 +1931,9 @@ WebSocketClient ws(\event(), {
           established, all within the \c timeout (default: 3; 0 disables the retries)
         - \c raw_callback: an optional @ref closure "closure" or @ref call_reference "call reference" for
           receiving raw WebSocket messages before processing; takes a single <tt>hash&lt;WsMsgInfo&gt;</tt>
-          argument and must return one of the following values: @ref WSClientRawCallbackReturnCodes
+          argument and must return one of the following values: @ref WSClientRawCallbackReturnCodes; it is called
+          for a ping or a pong only on HTTP/2 and HTTP/3, and its return value is ignored for them; an exception
+          that it raises is logged with the \c logger, and the data frame is skipped (as with @ref WSC_Continue)
         - \c async_io: compatibility option; socket I/O always uses the global
           @ref AsyncSocketIo::AsyncSocketIoController, and @ref False is ignored (default @ref True)
         - \c reconnect: try to reconnect when the connection is closed or lost (default @ref False)
@@ -3147,7 +3152,8 @@ ws.connect();
             try {
                 drained = cast<WebSocketClientHcioPollOp>(op).initialDrain();
             } catch (hash<ExceptionInfo> ex) {
-                # an exception of the raw frame callback, logged as in notifyIo(); the frames drained are delivered
+                # an exception of the processing of the frames (the operation logs an exception of the raw frame
+                # callback and skips its frame, qore#8735); the frames drained are delivered
                 logError("exception delivering the frames received with the handshake: %s: %s", ex.err, ex.desc);
                 drained = True;
             }
@@ -6440,7 +6446,9 @@ class MyObserver inherits Observer {
         - \c raise_ping_events: if @ref True then events will be raised when pings are received
         - \c raw_callback: an optional @ref closure "closure" or @ref call_reference "call reference" for
           receiving raw WebSocket messages before processing; takes a single <tt>hash&lt;WsMsgInfo&gt;</tt>
-          argument and must return one of the following values: @ref WSClientRawCallbackReturnCodes
+          argument and must return one of the following values: @ref WSClientRawCallbackReturnCodes; it is called
+          for a ping or a pong only on HTTP/2 and HTTP/3, and its return value is ignored for them; an exception
+          that it raises is logged with the \c logger, and the data frame is skipped (as with @ref WSC_Continue)
         - \c reconnect: try to reconnect when the connection is closed or lost (default @ref False)
         - \c yield: an options @ref closure "closure" or @ref call_reference "call reference" for yielding the
             current thread's execution to another thread (default value: @ref Qore::thread_yield())
@@ -8478,7 +8486,7 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
                     "rsv2": ctx.rsv2,
                     "rsv3": ctx.rsv3,
                 };
-                int rc = raw_callback(h);
+                int rc = callRawCallback(h);
                 if (rc == WSC_Continue) {
                     return;
                 }
@@ -8541,6 +8549,27 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
 
         # Encode with client masking and queue via C++ send_queue
         sendRawFrame(ws_encode_message(msg, op, True, fin, rsv_bits));
+    }
+
+    #! Calls the raw frame callback for a data frame; an exception that it raises is logged, and the frame is skipped
+    /** The frames received with the frame are delivered: an exception that ended the round that drains them would
+        leave them until data that may never come is received (qore#8735).
+
+        @param evt the frame
+
+        @return the callback's return value, or @ref WSC_Continue if it raised an exception (also for a value that is
+        not an integer)
+
+        @since WebSocketClient 2.5
+    */
+    private:internal int callRawCallback(hash<WsMsgInfo> evt) {
+        try {
+            return raw_callback(evt);
+        } catch (hash<ExceptionInfo> ex) {
+            logError("exception in the raw frame callback; the frame is skipped: %s: %s: %s", get_ex_pos(ex), ex.err,
+                ex.desc);
+        }
+        return WSC_Continue;
     }
 
     private logError(string fmt, ...) {
@@ -9059,7 +9088,7 @@ public class WebSocketClientHcioPollOp {
             };
             recv_channel.send({"type": "ping", "msg": evt, "data": h.data});
             if (raw_callback) {
-                raw_callback(evt);
+                callRawCallbackControl(evt);
             }
             return;
         }
@@ -9074,7 +9103,7 @@ public class WebSocketClientHcioPollOp {
             };
             recv_channel.send({"type": "pong", "msg": evt, "data": h.data});
             if (raw_callback) {
-                raw_callback(evt);
+                callRawCallbackControl(evt);
             }
             return;
         }
@@ -9144,7 +9173,7 @@ public class WebSocketClientHcioPollOp {
                 "rsv2": rsv2,
                 "rsv3": rsv3,
             };
-            int rc = raw_callback(evt);
+            int rc = callRawCallback(evt);
             if (rc == WSC_Continue) {
                 return;
             }
@@ -9622,6 +9651,43 @@ public class WebSocketClientHcioPollOp {
                     sprintf("WebSocket connection lost: %s: %s", ex.err, ex.desc);
             }
             rethrow;
+        }
+    }
+
+    #! Calls the raw frame callback for a data frame; an exception that it raises is logged, and the frame is skipped
+    /** The frames received with the frame are delivered: an exception that ended the round that drains them would
+        leave them until data that may never come is received (qore#8735).
+
+        @param evt the frame
+
+        @return the callback's return value, or @ref WSC_Continue if it raised an exception (also for a value that is
+        not an integer)
+
+        @since WebSocketClient 2.5
+    */
+    private:internal int callRawCallback(hash<WsMsgInfo> evt) {
+        try {
+            return raw_callback(evt);
+        } catch (hash<ExceptionInfo> ex) {
+            logError("exception in the raw frame callback; the frame is skipped: %s: %s: %s", get_ex_pos(ex), ex.err,
+                ex.desc);
+        }
+        return WSC_Continue;
+    }
+
+    #! Calls the raw frame callback for a control frame (a ping or a pong), whose return value is ignored; an exception
+    #! that it raises is logged
+    /** The frame is delivered before the callback is called (see callRawCallback(), qore#8735).
+
+        @param evt the frame
+
+        @since WebSocketClient 2.5
+    */
+    private:internal callRawCallbackControl(hash<WsMsgInfo> evt) {
+        try {
+            raw_callback(evt);
+        } catch (hash<ExceptionInfo> ex) {
+            logError("exception in the raw frame callback: %s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
         }
     }
 

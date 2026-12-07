@@ -637,6 +637,11 @@
     @ref WebSocketUtil::ws_read_message() "ws_read_message()" raises \c WEBSOCKET-INVALID-PAYLOAD when a complete
     text frame with no extension bits contains invalid UTF-8 (issue #6756).
 
+    @par An Exception of the WebSocketClient Raw Callback No Longer Closes the Connection
+    An exception that the \c raw_callback of @ref websocketclientintro "WebSocketClient" raises is logged and its
+    data frame is skipped; the connection stays open, where WebSocketClient 2.3 closed it with code 1011
+    (@ref wsc_v2_5; issue #8735).
+
     @par Error Responses Give No Exception Location Unless Debugging Is Enabled
     The error responses for an exception of @ref httpserverintro "HttpServer", @ref resthandlerintro "RestHandler"
     (its \c 409 body), \c DataStreamRequestHandler and \c YamlRpcHandler no longer give the location of the exception
@@ -3315,6 +3320,8 @@
         <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>)
       - the \c max_message_size constructor option bounds incoming messages, including decompressed messages,
         on HTTP/1.1, HTTP/2 and HTTP/3 (@ref wsc_v2_5)
+      - an exception of the \c raw_callback is logged and its data frame skipped instead of closing the connection
+        with code 1011 (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8735">issue 8735</a>)
       - see @ref wsc_v2_5 for all changes
 
     - @ref websockethandlerintro "WebSocketHandler" module
