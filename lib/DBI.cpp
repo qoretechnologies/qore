@@ -1021,7 +1021,7 @@ const char* const q_dbi_optname_conn_except[] = {"connect", "connection"};
 const char* const q_dbi_optname_conn_except_next[] = {"timeout", "retries", "retry", "attempts", "limit"};
 
 #define QORE_DBI_OPTNAME_LIST(name, a) {name, a, sizeof(a) / sizeof(a[0])}
-const QoreDbiOptNameList q_dbi_optname_lists[] = {
+constexpr QoreDbiOptNameList q_dbi_optname_lists[] = {
     QORE_DBI_OPTNAME_LIST("anywhere", q_dbi_optname_anywhere),
     QORE_DBI_OPTNAME_LIST("stem", q_dbi_optname_stem),
     QORE_DBI_OPTNAME_LIST("key-except", q_dbi_optname_key_except),
@@ -1046,7 +1046,7 @@ enum QoreDbiOptNameListIndex : size_t {
 static_assert(QDOL_COUNT == sizeof(q_dbi_optname_lists) / sizeof(q_dbi_optname_lists[0]),
     "every list of the option name rule has an index");
 // the exception list of each stem, in the order of q_dbi_optname_stem
-const QoreDbiOptNameListIndex q_dbi_optname_stem_except[] = {
+constexpr QoreDbiOptNameListIndex q_dbi_optname_stem_except[] = {
     QDOL_KEY_EXCEPT, QDOL_AUTH_EXCEPT, QDOL_URI_EXCEPT, QDOL_CONN_EXCEPT,
 };
 static_assert(sizeof(q_dbi_optname_stem_except) / sizeof(q_dbi_optname_stem_except[0])
