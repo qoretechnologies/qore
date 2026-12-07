@@ -2537,8 +2537,7 @@ size_t QoreFile::setPos(size_t pos) {
         return -1;
 
     // the text at the new position is read from the initial shift state
-    priv->resetDecoder();
-    return lseek(priv->fd, pos, SEEK_SET);
+    return priv->seek(pos, SEEK_SET);
 }
 
 size_t QoreFile::setPos(size_t pos, ExceptionSink* xsink) {
@@ -2551,8 +2550,7 @@ size_t QoreFile::setPos(size_t pos, ExceptionSink* xsink) {
         return -1;
 
     // the text at the new position is read from the initial shift state
-    priv->resetDecoder();
-    return lseek(priv->fd, pos, SEEK_SET);
+    return priv->seek(pos, SEEK_SET);
 }
 
 // FIXME: deleteme
@@ -2576,16 +2574,35 @@ QoreStringNode* QoreFile::getchar(ExceptionSink* xsink) {
     }
 
     // a character read after the start of the file is not the start of a text, which can start with a byte order
-    // mark (qore#8686)
-    const QoreEncoding* enc = priv->getTextEncoding();
+    // mark (qore#8686); at the start of the text, a byte order mark is consumed and gives the byte order of the
+    // characters read (in a generic encoding, ex: "UTF-16", of the text after it), as with read() (qore#8779).  The
+    // start is checked only in an encoding that has a byte order mark, and once per call; once a read has returned
+    // data, no system call is made for it (see qore_qf_private::start_passed), and the state is checked first
+    const QoreEncoding* enc;
+    // the bytes of the first character read at the start of a pipe in place of a byte order mark
+    char first[4];
+    size_t first_len = 0;
+    bool regular = false;
+    if (priv->start_passed.load(std::memory_order_relaxed) || !priv->canStartWithBom()
+            || !priv->atTextStart(regular)) {
+        enc = priv->getTextEncoding(false);
+    } else {
+        enc = regular ? priv->getRegularStartEncoding(xsink) : priv->readStreamStartEncoding(first, first_len, xsink);
+        if (!enc) {
+            return nullptr;
+        }
+    }
     SimpleRefHolder<QoreStringNode> str(new QoreStringNode(enc));
 
-    int c = priv->readChar(xsink);
-    if (c < 0) {
-        return nullptr;
+    if (!first_len) {
+        int c = priv->readChar(xsink);
+        if (c < 0) {
+            return nullptr;
+        }
+        str->concat((char)c);
+    } else {
+        str->concat(first, first_len);
     }
-
-    str->concat((char)c);
     if (!enc->isMultiByte()) {
         // a single-byte encoding: only US-ASCII has bytes that are not characters
         if (q_check_read_text(**str, priv->encoding_errors, "ReadOnlyFile", "getchar", "character read", xsink)) {
@@ -2610,7 +2627,7 @@ QoreStringNode* QoreFile::getchar(ExceptionSink* xsink) {
             // an invalid byte sequence
             break;
         }
-        c = priv->readChar(xsink);
+        int c = priv->readChar(xsink);
         if (c < 0) {
             // a wait for data that was cancelled has raised its exception
             if (*xsink) {
@@ -2626,7 +2643,7 @@ QoreStringNode* QoreFile::getchar(ExceptionSink* xsink) {
     // so that the next read starts at a code unit boundary, in either byte order
     const size_t unit = enc->getMinCharWidth();
     while (unit > 1 && (str->size() % unit)) {
-        c = priv->readChar(xsink);
+        int c = priv->readChar(xsink);
         if (c < 0) {
             if (*xsink) {
                 return nullptr;
@@ -2649,7 +2666,9 @@ QoreStringNode* QoreFile::getchar(ExceptionSink* xsink) {
 
     // the bytes read are not a valid character
     if (priv->encoding_errors == qore_encoding_errors_t::RAISE) {
-        q_raise_invalid_read_text(xsink, "ReadOnlyFile", "getchar", "character read", enc, 0);
+        // text in a generic Unicode encoding without a byte order mark is named as declared (qore#8779)
+        const QoreEncoding* name_enc = priv->getMessageEncoding(enc);
+        q_raise_invalid_read_text(xsink, "ReadOnlyFile", "getchar", "character read", name_enc ? name_enc : enc, 0);
         return nullptr;
     }
     if (priv->encoding_errors == qore_encoding_errors_t::LATIN1) {

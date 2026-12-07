@@ -482,8 +482,9 @@ class StreamReaderTest inherits QUnit::Test {
         assertEq(NOTHING, sr.readLine());
         # a single byte is a code unit cut off by the end of the stream
         sr = new StreamReader(new BinaryInputStream(<ff>), "UTF-16");
-        # without a byte order mark, the text is read in UTF-16BE (qore#8686)
-        assertThrows("INVALID-ENCODING", "not valid UTF-16BE: invalid byte sequence at byte offset 0$",
+        # without a byte order mark, the text is read in UTF-16BE (qore#8686), and the message names the encoding
+        # declared (qore#8779)
+        assertThrows("INVALID-ENCODING", "not valid UTF-16: invalid byte sequence at byte offset 0$",
             \sr.readLine());
         sr = new StreamReader(new BinaryInputStream(<ff>), "UTF-16", "keep");
         assertThrows("ENCODING-CONVERSION-ERROR", auto sub () { return convert_encoding(sr.readLine(), "UTF-8"); });

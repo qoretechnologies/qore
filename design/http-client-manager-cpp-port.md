@@ -51,13 +51,12 @@ that belong in C++" vs "features that belong in Qore":
 | Stream acquisition (`acquireStream()`) | ~200 | **Yes** |
 | Proxy handling (parse, wire CONNECT tunnel) | ~150 | **Yes** |
 | Protocol cache (host → observed proto) | ~100 | Optional |
-| H2c upgrade probe | ~150 | Optional |
 | Alt-Svc discovery + h3_probe | ~200 | Stay in Qore |
 | Retry orchestration (`MaxRequestRetries` loop) | ~200 | Stay in Qore |
 | Cookie jar integration | ~50 | Stay in Qore |
 | OAuth2 token refresh (actually in HttpClientStreamHandle) | — | Stay in Qore |
 
-**C++ basics scope: ~1000–1250 LOC of new C++.** Less than the
+**C++ basics scope: ~1000–1100 LOC of new C++.** Less than the
 Phase 3 mini-manager, and it delivers real unification — both
 `QoreHttpClientObject` and `qlib/HttpClientIo/HttpClientConnectionManager.qc`
 use the same C++ base for pool + lifecycle. Dual maintenance ends
@@ -1013,7 +1012,7 @@ follows the contract in section 7.3.
 ### Testing cost
 Each phase needs its own unit tests. Eight new C++ test files
 (one per class or concept). Probably ~2500 LOC of test code on
-top of the ~1250 LOC of implementation. Budget accordingly.
+top of the ~1100 LOC of implementation. Budget accordingly.
 
 ---
 

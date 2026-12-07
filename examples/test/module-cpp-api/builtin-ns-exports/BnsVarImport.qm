@@ -1,0 +1,40 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module that imports BnsVarOnly without reexport and declares only private global variables plus a
+# private subnamespace containing a public class in builtin namespaces Qore and ExpProbe: the private
+# subnamespace sets may_have_user_exports == true so isExportedNamespace() enters hasUserExports() and
+# scans var_list.vmap (holding builtin + imported is_ref + private globals), returning false (qore#8708)
+
+%modern
+%requires BnsVarOnly
+
+module BnsVarImport {
+    version = "1.0";
+    desc = "imports public global variables in builtin namespaces without reexport";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace Qore {
+    our int privImpQgv;
+    namespace PrivImpQSub {
+        public class Inner {
+        }
+    }
+}
+
+public namespace ExpProbe {
+    our int privImpBgv;
+    namespace PrivImpBSub {
+        public class Inner {
+        }
+    }
+}
+
+public namespace BnsVarImport {
+    public int sub readImported() {
+        return Qore::onlyQgv + ExpProbe::onlyBgv;
+    }
+}

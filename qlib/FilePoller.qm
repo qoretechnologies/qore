@@ -851,6 +851,18 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
             : FilePoller::startThread(ref));
     }
 
+    #! for tests: returns @ref True if the module's code calls \c run_end_hook (it was parsed with debugging enabled)
+    /** The hook is called only by code with debugging enabled: a module built without debugging (the AOT-compiled
+        module of a release build) ignores it, and a test of the hook can then only be skipped (qore#8815)
+    */
+    private static bool runEndHookHonored() {
+        bool rv = False;
+        @debug {
+            rv = True;
+        }
+        return rv;
+    }
+
     #! stops the polling operation, returns when the polling operation has been stopped
     /** if polling was not in progress then this method returns immediately
 

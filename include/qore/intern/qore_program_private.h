@@ -185,6 +185,7 @@ public:
 #include "qore/intern/QoreDataBreakpoint.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 struct ThreadLocalProgramData {
 public:
@@ -1682,8 +1683,7 @@ public:
             ir_fallback_counts[reason]++;
         }
         if (q_env_is_set("QORE_IR_TRACE_FALLBACK")) {
-            fprintf(stderr, "[ir-fallback] %s\n", reason.c_str());
-            fflush(stderr);
+            qore_stderr_printf("[ir-fallback] %s\n", reason.c_str());
         }
     }
 
