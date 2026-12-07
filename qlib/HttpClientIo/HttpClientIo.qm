@@ -913,6 +913,41 @@ public namespace HttpClientIo {
         bool redirect_passthru = False;
     }
 
+    #! Returns the boolean value of an option of a client, such as a TLS option
+    /** A string is converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()", and any other string,
+        including an empty or whitespace-only string, raises an exception, so that a misspelled value of an option such
+        as \c ssl_verify_cert does not set the TLS verification of the server other than intended (qore#8875); a value
+        of another type is converted to a boolean value as with \c toBool()
+
+        @param opt the name of the option, for the exception
+        @param val the value of the option
+        @param err the code of the exception raised for a string that is not a boolean value
+
+        @return the boolean value of the option
+
+        @throw HTTPCLIENT-OPTION-ERROR (or \a err) \a val is a string that is not a boolean value; the exception
+        names the option and shows the value
+
+        @par Example:
+        @code{.py}
+bool verify = http_client_bool_option("ssl_verify_cert", "yes");    # True
+verify = http_client_bool_option("ssl_verify_cert", "");            # raises HTTPCLIENT-OPTION-ERROR
+        @endcode
+
+        @since HttpClientIo 1.0
+    */
+    public bool sub http_client_bool_option(string opt, auto val, string err = "HTTPCLIENT-OPTION-ERROR") {
+        if (val.typeCode() == NT_STRING) {
+            *bool b = parse_boolean_strict(val);
+            if (!exists b) {
+                throw err, sprintf("option %y was passed with string %y, which is not a boolean value; expecting for "
+                    "example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", opt, val);
+            }
+            return b;
+        }
+        return val.toBool();
+    }
+
     #! Returns the TLS options of a connection manager from the TLS options of a client
     /** The clients that take the TLS options of @ref Qore::HTTPClient "HTTPClient" and of the connection manager
         (ex: @ref restclientiointro "RestClientIo" and @ref WebSocketClient::WebSocketClient "WebSocketClient") give
@@ -921,6 +956,8 @@ public namespace HttpClientIo {
           @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" (@ref True "True") or
           @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" (@ref False "False")
         - a true \c accept_all_certs is passed on
+        - \c ssl_verify_cert and \c accept_all_certs are converted with
+          @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()": a string must be a boolean value
         - \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store and \c ssl_pinned_cert (the certificate pinned for the
           server, an @ref Qore::SSLCertificate "SSLCertificate" object or a certificate in PEM format) are passed on
 
@@ -930,6 +967,9 @@ public namespace HttpClientIo {
         @return the TLS options of the connection manager that the client's options give, as a hash with only the
         members of @ref HttpClientConnectionManagerOptions that the client's options set, to be added to the
         manager's options
+
+        @throw HTTPCLIENT-OPTION-ERROR \c ssl_verify_cert or \c accept_all_certs is a string that is not a boolean
+        value (including an empty or whitespace-only string)
 
         @par Example:
         @code{.py}
@@ -942,13 +982,18 @@ mgr_opts += http_client_tls_manager_options({"ssl_verify_cert": True, "ssl_ca_fi
     */
     public hash<auto> sub http_client_tls_manager_options(hash<auto> opts) {
         hash<auto> rv = {};
+        # a string, also an empty one, must be a boolean value, also when ssl_verify_mode is given (qore#8875)
+        if (exists opts.ssl_verify_cert) {
+            bool verify = http_client_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
+            if (!exists opts.ssl_verify_mode) {
+                rv.ssl_verify_mode = verify ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
+            }
+        }
         if (exists opts.ssl_verify_mode) {
             rv.ssl_verify_mode = opts.ssl_verify_mode;
-        } else if (exists opts.ssl_verify_cert) {
-            rv.ssl_verify_mode = opts.ssl_verify_cert.toBool() ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
         }
-        if (opts.accept_all_certs) {
-            rv.accept_all_certs = opts.accept_all_certs.toBool();
+        if (exists opts.accept_all_certs && http_client_bool_option("accept_all_certs", opts.accept_all_certs)) {
+            rv.accept_all_certs = True;
         }
         if (opts.ssl_ca_file) {
             rv.ssl_ca_file = opts.ssl_ca_file;

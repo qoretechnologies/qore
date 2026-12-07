@@ -355,6 +355,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
+    - a \c ssl_verify_cert or \c accept_all_certs option given a string that is not a boolean value (see
+      @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"), including an empty string, raises
+      \c WEBSOCKET-ERROR when the client is created
+      (<a href="https://github.com/qoretechnologies/qore/issues/8875">issue 8875</a>)
     - an exception of the \c raw_callback is logged and the data frame is skipped; the connection stays open
       (before, the connection was closed with code 1011), and the other frames received with the frame are delivered
       (<a href="https://github.com/qoretechnologies/qore/issues/8735">issue 8735</a>)
@@ -3703,6 +3707,14 @@ ws.setEventQueue();
         # += to keep "http_opts" "hash<auto>"
         http_opts += opts;
         url = getString(opts, "url", True);
+
+        # the TLS options given as strings must be boolean values; they are kept as boolean values, which the
+        # client's checks of an opt-out take (qore#8875)
+        foreach string opt in ("ssl_verify_cert", "accept_all_certs") {
+            if (exists http_opts{opt}) {
+                http_opts{opt} = HttpClientIo::http_client_bool_option(opt, http_opts{opt}, "WEBSOCKET-ERROR");
+            }
+        }
 
         if (http_opts.hasKey("yield")) {
             if (!http_opts.yield.callp()) {

@@ -658,12 +658,14 @@ hash<RestResponseInfo> resp = f.get(30s);
           @ref HttpClientIo::HttpClientConnectionManagerOptions::enable_http3 "HttpClientConnectionManagerOptions::enable_http3"
         - \c ssl_verify_mode: SSL verification mode
         - \c ssl_verify_cert: if \c True, the server certificate is verified (\c SSL_VERIFY_PEER), as with
-          @ref RestClient::RestClient "RestClient"; ignored if \c ssl_verify_mode is set
+          @ref RestClient::RestClient "RestClient"; ignored if \c ssl_verify_mode is set; a string must be a boolean
+          value (see @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"), also if it is ignored
         - \c ssl_ca_file: a file with one or more CA certificates in PEM format used to verify the server
           certificate instead of the default CA certificates of the system
         - \c ssl_ca_path: a directory of CA certificates in PEM format used to verify the server certificate
           instead of the default CA certificates of the system
-        - \c accept_all_certs: if \c True, accept all certificates including self-signed
+        - \c accept_all_certs: if \c True, accept all certificates including self-signed; a string must be a boolean
+          value
         - \c ssl_pinned_cert: the certificate pinned for the server, as an @ref Qore::SSLCertificate "SSLCertificate"
           object, in PEM format or in DER format as a binary value: the server is accepted if and only if its
           certificate is this certificate, without verifying the certificate chain and the host name; it takes
@@ -1312,7 +1314,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             @throw RESTCLIENTIO-ERROR if the \c url option is missing or invalid
             @throw RESTCLIENTIO-OPTION-ERROR \a shared_mgr does not use the trust store given with \c ssl_trust_store, or
-            does not pin the certificate given with \c ssl_pinned_cert
+            does not pin the certificate given with \c ssl_pinned_cert; \c ssl_verify_cert or \c accept_all_certs is a
+            string that is not a boolean value (see @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
         */
         constructor(hash<auto> opts0, *HttpClientIo::HttpClientConnectionManager shared_mgr) {
             initClient(opts0, shared_mgr);
@@ -1361,13 +1364,20 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 remove opts.http_version;
             }
 
-            # Normalize ssl_verify_cert (RestClient legacy bool) → ssl_verify_mode
-            if (exists opts.ssl_verify_cert && !exists opts.ssl_verify_mode) {
-                opts.ssl_verify_mode = opts.ssl_verify_cert.toBool()
-                    ? Qore::SSL_VERIFY_PEER
-                    : Qore::SSL_VERIFY_NONE;
+            # Normalize ssl_verify_cert (RestClient legacy bool) → ssl_verify_mode; a string, also an empty one, must
+            # be a boolean value, also when ssl_verify_mode is given (qore#8875)
+            if (exists opts.ssl_verify_cert) {
+                bool verify = HttpClientIo::http_client_bool_option("ssl_verify_cert", opts.ssl_verify_cert,
+                    "RESTCLIENTIO-OPTION-ERROR");
+                if (!exists opts.ssl_verify_mode) {
+                    opts.ssl_verify_mode = verify ? Qore::SSL_VERIFY_PEER : Qore::SSL_VERIFY_NONE;
+                }
             }
             remove opts.ssl_verify_cert;
+            if (exists opts.accept_all_certs) {
+                opts.accept_all_certs = HttpClientIo::http_client_bool_option("accept_all_certs",
+                    opts.accept_all_certs, "RESTCLIENTIO-OPTION-ERROR");
+            }
 
             if (!opts.url) {
                 throw "RESTCLIENTIO-ERROR", "url option is required";

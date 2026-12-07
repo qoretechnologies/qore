@@ -227,6 +227,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
 
     @section restclientv2_7 RestClient v2.7
+    - the \c ssl_verify_cert option given a string that is not a boolean value, including an empty string, raises
+      an error: \c HTTP-CLIENT-OPTION-ERROR from the constructor (see @ref Qore::HTTPClient "HTTPClient"), and
+      \c RESTCLIENT-ERROR from @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" (also for
+      \c accept_all_certs) and @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8875">issue 8875</a>)
     - added @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and its option constants,
       the TLS verification policy of the cloud and AI service clients, which verify their TLS peers by default and
       follow the process-wide TLS verification mode when they do not set verification themselves (see
@@ -1032,6 +1037,30 @@ bool sub rest_service_tls_trust_value(auto v) {
     return exists v && v !== "";
 }
 
+#! Returns the boolean value of a TLS verification option of a client
+/** A string is converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()", and any other string,
+    including an empty or whitespace-only string, raises an exception, so that it does not set the verification of the
+    server other than intended (qore#8875); a value of another type is converted as with \c toBool()
+
+    @param opt the name of the option (\c ssl_verify_cert or \c accept_all_certs)
+    @param v the value of the option
+
+    @return the boolean value of the option
+
+    @throw RESTCLIENT-ERROR \a v is a string that is not a boolean value
+*/
+bool sub rest_tls_bool_option(string opt, auto v) {
+    if (v.typeCode() == NT_STRING) {
+        *bool b = parse_boolean_strict(v);
+        if (!exists b) {
+            throw "RESTCLIENT-ERROR", sprintf("option %y was passed with string %y, which is not a boolean value; "
+                "expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", opt, v);
+        }
+        return b;
+    }
+    return v.toBool();
+}
+
 #! Returns the options of a cloud or AI service client with the verification of its TLS peer
 /** Cloud and AI service clients verify the certificate chain and the host name of the TLS server they connect to
     unless they opt out, or the process-wide TLS verification mode is
@@ -1069,7 +1098,12 @@ bool sub rest_service_tls_trust_value(auto v) {
     @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions" are read from it
     @param force if @ref True "True", verification is required and an opt-out in \a opts is overridden
 
-    @return the client options with the TLS verification policy applied
+    @return the client options with the TLS verification policy applied; \c ssl_verify_cert and \c accept_all_certs
+    are returned as boolean values
+
+    @throw RESTCLIENT-ERROR \c ssl_verify_cert or \c accept_all_certs in \a opts is a string that is not a boolean
+    value (see @ref Util::parse_boolean_strict() "parse_boolean_strict()"), including an empty or whitespace-only
+    string
 
     @par Example:
     @code{.py}
@@ -1091,6 +1125,13 @@ opts = rest_service_tls_options({"url": "https://localhost:8443", "ssl_verify_ce
 public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trust_src, bool force = False) {
     # the caller's options may be narrowed (ex: hash<string, string>), and a bool value is added
     hash<auto!> rv = opts;
+    # the verification options given as strings must be boolean values, and they are returned as boolean values
+    # (qore#8875)
+    foreach string opt in ("ssl_verify_cert", "accept_all_certs") {
+        if (exists rv{opt}) {
+            rv{opt} = rest_tls_bool_option(opt, rv{opt});
+        }
+    }
     # a trust option counts only with a value: a key without one, or with an empty string (ex: an empty form field),
     # gives no trust and is removed, so that it neither blocks the trust of the source nor reaches the client
     foreach string opt in (ServiceTlsTrustOptions) {
@@ -1148,6 +1189,9 @@ hash<auto> opts = rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_
 
     @return the TLS options for the new client; other options are not returned
 
+    @throw RESTCLIENT-ERROR for a client with \c ssl_pinned_cert and a URL of another origin: \c ssl_verify_cert is
+    a string that is not a boolean value (see @ref Util::parse_boolean_strict() "parse_boolean_strict()")
+
     @since RestClient 2.7 (qore#8723)
 */
 public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_url, string url) {
@@ -1168,7 +1212,8 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
     # a pinned client's verification opt-outs rely on the pin, which is not given for another server
     if (exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE) {
         rv.ssl_verify_mode = opts.ssl_verify_mode;
-    } else if (opts.ssl_verify_cert.toBool()) {
+    } else if (exists opts.ssl_verify_cert && rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert)) {
+        # a string must be a boolean value (qore#8875)
         rv.ssl_verify_cert = True;
     }
     return rv;

@@ -1958,6 +1958,23 @@ DLLLOCAL T* binary_to_string(BinaryNode* bin, const QoreEncoding* qe) {
 */
 DLLLOCAL bool qore_string_get_as_bool(const char* str, size_t len);
 
+//! Parses a string strictly as a boolean value, with the same spellings as Util::parse_boolean_strict()
+/** Accepts only (ASCII letters compared without regard to case; the string is not trimmed):
+    - \c "true", \c "on", \c "yes", \c "y", or \c "enable" followed by ASCII letters only: true
+    - \c "false", \c "off", \c "no", \c "n", or \c "disable" followed by ASCII letters only: false
+    - a decimal integer of any size with an optional sign: true if any digit is not zero, otherwise false
+
+    Any other string, including an empty or whitespace-only string, a string with any other character (also a NUL
+    byte or a non-ASCII character) and a number in another format, is not a boolean value.
+
+    @param str the string content in an ASCII-compatible encoding
+    @param len the length of the string in bytes
+    @param rv the value, set only if the string is a boolean value
+
+    @return 0 if the string is a boolean value, -1 if not
+*/
+DLLLOCAL int qore_string_parse_bool_strict(const char* str, size_t len, bool& rv);
+
 //! Returns true if the string is valid in its encoding; never raises an exception
 /** A UTF-8 string is checked strictly (RFC 3629: no overlong forms, surrogates, values above U+10FFFF or unexpected
     continuation bytes; see IconvHelper::validUtf8Prefix()), as the regular expression engine checks it; ASCII text in

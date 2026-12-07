@@ -198,7 +198,8 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         - \c method and \c body: the HTTP method and request body (default: \c GET without a body)
         - \c http_version, \c proxy, \c max_redirects, \c redirect_passthru, \c ssl_verify_cert, \c ssl_cert_path,
           \c ssl_cert_data, \c ssl_key_path, \c ssl_key_data, \c ssl_key_password, \c max_response_body_size:
-          HTTP options of the REST client
+          HTTP options of the REST client; a string \c ssl_verify_cert must be a boolean value (see
+          @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
         - \c logger: a logger
         - \c yield: callable to yield thread execution (for sandboxed environments); the event thread holds it while it
           reads events, so a closure that refers to the client (one created in a method of a subclass, for example)
@@ -292,8 +293,10 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             "logger": opts.logger,
         };
         # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8721)
+        # a string, also an empty one, must be a boolean value (qore#8875)
         if (exists opts.ssl_verify_cert) {
-            rest_opts.ssl_verify_mode = opts.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
+            rest_opts.ssl_verify_mode = HttpClientIo::http_client_bool_option("ssl_verify_cert", opts.ssl_verify_cert,
+                "SSE-ERROR") ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
         }
         foreach string key in (RestClientOptions) {
             if (exists opts{key}) {

@@ -1,0 +1,265 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - TLS verification of RestClient, RestClientIo and ServerSentEventClientIo connections with OpenSSL
+
+%modern
+%enable-all-warnings
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+%requires ServerSentEventClient
+%requires ../../TestCertificates.qm
+
+%exec-class RestClientIoSslVerifyCertStringsTest
+
+#! An HTTPS server with a self-signed certificate, which a client that verifies the server refuses
+class SelfSignedEndpoint inherits AbstractHttpRequestHandler {
+    public {
+        string url;
+    }
+
+    private {
+        HttpServer server;
+    }
+
+    constructor() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("verify-strings", LoggerLevel::getLevelInfo()),
+        });
+        server.setDefaultHandler("all", self);
+        hash<auto> info = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        });
+        url = sprintf("https://127.0.0.1:%d", info.port);
+    }
+
+    destructor() {
+        delete server;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "{}", {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! The TLS verification options of the REST and SSE clients given as strings (issue #8875)
+/** A string \c ssl_verify_cert or \c accept_all_certs is read with the spellings of Util::parse_boolean_strict(),
+    and any other string, including an empty or whitespace-only string, raises an exception naming the option and the
+    value when the client is created, before any connection; bool values are taken as before
+*/
+class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
+    public {
+        #! strings that are not boolean values
+        const BadStrings = (
+            "", " ", "  ", "\t", "ture", "verify", " true", "true ", "1.0", "maybe", "0x1", "true\n",
+        );
+
+        #! spellings of True
+        const TrueStrings = ("true", "TRUE", "on", "yes", "Y", "enabled", "1", "+1");
+
+        #! spellings of False
+        const FalseStrings = ("false", "False", "off", "NO", "n", "disabled", "0", "-0");
+
+        #! the URL of the clients that are only created: nothing listens there
+        const NoServerUrl = "https://127.0.0.1:1";
+    }
+
+    private {
+        *SelfSignedEndpoint ep;
+    }
+
+    constructor() : QUnit::Test("RestClientIoSslVerifyCertStrings", "1.0") {
+        addTestCase("RestClientIo: strings that are not boolean values are refused", \restClientIoBad());
+        addTestCase("RestClientIo: the verification follows the value read", \restClientIoVerification());
+        addTestCase("RestClient: strings that are not boolean values are refused", \restClientBad());
+        addTestCase("RestClient: the verification follows the value read", \restClientVerification());
+        addTestCase("ServerSentEventClientIo", \sseClient());
+        addTestCase("rest_service_tls_options()", \serviceTlsOptions());
+        addTestCase("rest_tls_options_for_url()", \tlsOptionsForUrl());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        ep = new SelfSignedEndpoint();
+    }
+
+    globalTearDown() {
+        remove ep;
+    }
+
+    restClientIoBad() {
+        foreach string str in (BadStrings) {
+            foreach hash<auto> opts in ({"ssl_verify_cert": str}, {"accept_all_certs": str},
+                    # also when ssl_verify_mode takes precedence
+                    {"ssl_verify_cert": str, "ssl_verify_mode": SSL_VERIFY_PEER}) {
+                string opt = opts.firstKey();
+                assertThrows("RESTCLIENTIO-OPTION-ERROR", sprintf("^option \"%s\" was passed with string %s, which "
+                    "is not a boolean value", opt, regex_escape(sprintf("%y", str))), sub () {
+                    RestClientIo::RestClientIo rest({"url": NoServerUrl} + opts);
+                }, NOTHING, sprintf("%y", opts));
+            }
+        }
+    }
+
+    #! Returns the error of a request with RestClientIo, or NOTHING if it succeeds
+    private *string restIo(hash<auto> opts) {
+        try {
+            RestClientIo::RestClientIo rest({"url": ep.url, "connect_timeout": 10s, "timeout": 20s,
+                "max_request_retries": 0, "data": "json"} + opts);
+            on_exit rest.close();
+            rest.restGet("/");
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    restClientIoVerification() {
+        # the server's certificate is self-signed: a client that verifies the server refuses it
+        foreach auto val in (TrueStrings + (True,)) {
+            assertRegex("verif", restIo({"ssl_verify_cert": val}) ?? "", sprintf("%y", val));
+            assertNothing(restIo({"accept_all_certs": val}), sprintf("accept_all_certs %y", val));
+        }
+        foreach auto val in (FalseStrings + (False,)) {
+            assertNothing(restIo({"ssl_verify_cert": val}), sprintf("%y", val));
+            # a false value is not an opt-out
+            assertRegex("verif", restIo({"accept_all_certs": val}) ?? "", sprintf("accept_all_certs %y", val));
+        }
+        # an explicit mode takes precedence over a valid string
+        assertRegex("verif", restIo({"ssl_verify_cert": "no", "ssl_verify_mode": SSL_VERIFY_PEER}) ?? "");
+    }
+
+    restClientBad() {
+        # RestClient inherits HTTPClient, whose constructor reads the option
+        foreach string str in (BadStrings) {
+            assertThrows("HTTP-CLIENT-OPTION-ERROR", sprintf("^the \"ssl_verify_cert\" option was passed the string "
+                "%s, which is not a boolean value", regex_escape(sprintf("\"%s\"", str))), sub () {
+                RestClient rest({"url": NoServerUrl, "ssl_verify_cert": str});
+            }, NOTHING, sprintf("%y", str));
+        }
+    }
+
+    #! Returns the error of a request with RestClient, or NOTHING if it succeeds
+    private *string rest(hash<auto> opts) {
+        try {
+            RestClient rest({"url": ep.url, "connect_timeout": 10s, "timeout": 20s, "data": "json"} + opts);
+            rest.get("/");
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    restClientVerification() {
+        foreach auto val in (TrueStrings + (True,)) {
+            assertRegex("^SOCKET-SSL-ERROR", rest({"ssl_verify_cert": val}) ?? "", sprintf("%y", val));
+        }
+        foreach auto val in (FalseStrings + (False,)) {
+            assertNothing(rest({"ssl_verify_cert": val}), sprintf("%y", val));
+        }
+    }
+
+    #! Connects an SSE client; returns the error, or NOTHING if it connects
+    private *string sse(auto val) {
+        ServerSentEventClientIo sse({"url": ep.url, "connect_timeout": 10s, "timeout": 20s, "ssl_verify_cert": val});
+        on_exit sse.disconnect();
+        try {
+            sse.connect();
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    sseClient() {
+        foreach string str in (BadStrings) {
+            assertThrows("SSE-ERROR", sprintf("^option \"ssl_verify_cert\" was passed with string %s, which is not a "
+                "boolean value", regex_escape(sprintf("%y", str))), sub () {
+                ServerSentEventClientIo sse({"url": NoServerUrl, "ssl_verify_cert": str});
+            }, NOTHING, sprintf("%y", str));
+        }
+        # the server's certificate is self-signed: a client that verifies the server refuses it; the server is no SSE
+        # server, so a client that does not verify the server either connects or fails after the TLS handshake
+        foreach auto val in (("yes", "1", True)) {
+            assertRegex("verif", sse(val) ?? "", sprintf("%y", val));
+        }
+        foreach auto val in (("no", "0", "off", False)) {
+            *string err = sse(val);
+            assertFalse(err =~ /verif|SSL/i, sprintf("%y: %y", val, err));
+        }
+    }
+
+    serviceTlsOptions() {
+        foreach string str in (TrueStrings) {
+            assertEq({"ssl_verify_cert": True}, rest_service_tls_options({"ssl_verify_cert": str}),
+                sprintf("%y", str));
+            # an opt-out of the asynchronous client is that of the synchronous client too
+            assertEq({"accept_all_certs": True, "ssl_verify_cert": False},
+                rest_service_tls_options({"accept_all_certs": str}), sprintf("%y", str));
+        }
+        foreach string str in (FalseStrings) {
+            assertEq({"ssl_verify_cert": False}, rest_service_tls_options({"ssl_verify_cert": str}),
+                sprintf("%y", str));
+            # a false value is not an opt-out
+            assertEq({"accept_all_certs": False}, rest_service_tls_options({"accept_all_certs": str}),
+                sprintf("%y", str));
+        }
+        foreach string str in (BadStrings) {
+            foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
+                assertThrows("RESTCLIENT-ERROR", sprintf("^option \"%s\" was passed with string %s, which is not a "
+                    "boolean value", opt, regex_escape(sprintf("%y", str))), \rest_service_tls_options(),
+                    ({opt: str},), sprintf("%s: %y", opt, str));
+                # also with force, which overrides both
+                assertThrows("RESTCLIENT-ERROR", "was passed with string", \rest_service_tls_options(),
+                    ({opt: str}, NOTHING, True), sprintf("%s: %y", opt, str));
+            }
+        }
+        # bool values as before; the function is idempotent
+        assertEq({"ssl_verify_cert": False}, rest_service_tls_options({"ssl_verify_cert": False}));
+        assertEq({"accept_all_certs": True, "ssl_verify_cert": False},
+            rest_service_tls_options({"accept_all_certs": True}));
+        hash<auto> opts = rest_service_tls_options({"accept_all_certs": "yes"});
+        assertEq(opts, rest_service_tls_options(opts));
+    }
+
+    tlsOptionsForUrl() {
+        string pem = TestCertificates::CertPem;
+        string client_url = "https://api.example.com";
+        string other_url = "https://auth.example.com/token";
+        # a pinned client: for another origin, only a setting that turns verification on is returned
+        foreach string str in (TrueStrings) {
+            assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_pinned_cert": pem,
+                "ssl_verify_cert": str}, client_url, other_url), sprintf("%y", str));
+        }
+        foreach string str in (FalseStrings) {
+            assertEq({}, rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_cert": str}, client_url,
+                other_url), sprintf("%y", str));
+        }
+        foreach string str in (BadStrings) {
+            assertThrows("RESTCLIENT-ERROR", "option \"ssl_verify_cert\" was passed with string",
+                \rest_tls_options_for_url(), ({"ssl_pinned_cert": pem, "ssl_verify_cert": str}, client_url,
+                other_url), sprintf("%y", str));
+        }
+        # bool values as before
+        assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_pinned_cert": pem,
+            "ssl_verify_cert": True}, client_url, other_url));
+        assertEq({}, rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_cert": False}, client_url,
+            other_url));
+        # the same origin, or no pin: the options are returned as they are, and the client that takes them reads them
+        assertEq({"ssl_verify_cert": "no"}, rest_tls_options_for_url({"ssl_verify_cert": "no"}, client_url,
+            other_url));
+    }
+}

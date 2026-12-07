@@ -1,0 +1,201 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - TLS verification of HttpClientIo connection manager connections with OpenSSL
+
+%modern
+%enable-all-warnings
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ConnectionProvider
+%requires HttpClientDataProvider
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientBoolOptionStringsTest
+
+#! An HTTPS server with a self-signed certificate, which a client that verifies the server refuses
+class SelfSignedEndpoint inherits AbstractHttpRequestHandler {
+    public {
+        string url;
+    }
+
+    private {
+        HttpServer server;
+    }
+
+    constructor() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("verify-strings", LoggerLevel::getLevelInfo()),
+        });
+        server.setDefaultHandler("all", self);
+        hash<auto> info = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        });
+        url = sprintf("https://127.0.0.1:%d", info.port);
+    }
+
+    destructor() {
+        delete server;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "{}", {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! TLS options of the HttpClientIo clients given as strings (issue #8875)
+/** http_client_bool_option() reads a string with the spellings of Util::parse_boolean_strict(), and any other string,
+    including an empty or whitespace-only string, raises an exception naming the option and the value; the TLS
+    options of the connection managers (http_client_tls_manager_options(),
+    HttpConnection::getAsyncConnectionManager() and HttpClientDataProviderBase::getHttpConnectionManager()) are read
+    with it
+*/
+class HttpClientBoolOptionStringsTest inherits QUnit::Test {
+    public {
+        #! strings that are not boolean values
+        const BadStrings = (
+            "", " ", "  ", "\t", "ture", "verify", " true", "true ", "1.0", "maybe", "0x1", "true\n",
+        );
+
+        #! spellings of True
+        const TrueStrings = ("true", "TRUE", "on", "yes", "Y", "enabled", "1", "+1", "99999999999999999999999");
+
+        #! spellings of False
+        const FalseStrings = ("false", "False", "off", "NO", "n", "disabled", "0", "-0");
+    }
+
+    private {
+        *SelfSignedEndpoint ep;
+    }
+
+    constructor() : QUnit::Test("HttpClientBoolOptionStrings", "1.0") {
+        addTestCase("http_client_bool_option()", \boolOption());
+        addTestCase("http_client_tls_manager_options()", \managerOptions());
+        addTestCase("HttpConnection::getAsyncConnectionManager()", \asyncConnectionManager());
+        addTestCase("HttpClientDataProviderBase::getHttpConnectionManager()", \dataProviderManager());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        ep = new SelfSignedEndpoint();
+    }
+
+    globalTearDown() {
+        remove ep;
+    }
+
+    boolOption() {
+        foreach string str in (TrueStrings) {
+            assertEq(True, http_client_bool_option("opt", str), sprintf("%y", str));
+        }
+        foreach string str in (FalseStrings) {
+            assertEq(False, http_client_bool_option("opt", str), sprintf("%y", str));
+        }
+        foreach string str in (BadStrings) {
+            assertThrows("HTTPCLIENT-OPTION-ERROR", sprintf("^option \"ssl_verify_cert\" was passed with string %s, "
+                "which is not a boolean value", regex_escape(sprintf("%y", str))), \http_client_bool_option(),
+                ("ssl_verify_cert", str), sprintf("%y", str));
+            # the exception code can be given
+            assertThrows("MY-ERROR", "\"accept_all_certs\" was passed with string", \http_client_bool_option(),
+                ("accept_all_certs", str, "MY-ERROR"), sprintf("%y", str));
+        }
+        # values of other types are converted as before
+        assertTrue(http_client_bool_option("opt", True));
+        assertFalse(http_client_bool_option("opt", False));
+        assertTrue(http_client_bool_option("opt", 1));
+        assertFalse(http_client_bool_option("opt", 0));
+        assertFalse(http_client_bool_option("opt", NOTHING));
+    }
+
+    managerOptions() {
+        foreach string str in (TrueStrings) {
+            assertEq({"ssl_verify_mode": SSL_VERIFY_PEER}, http_client_tls_manager_options({"ssl_verify_cert": str}),
+                sprintf("%y", str));
+            assertEq({"accept_all_certs": True}, http_client_tls_manager_options({"accept_all_certs": str}),
+                sprintf("%y", str));
+        }
+        foreach string str in (FalseStrings) {
+            assertEq({"ssl_verify_mode": SSL_VERIFY_NONE}, http_client_tls_manager_options({"ssl_verify_cert": str}),
+                sprintf("%y", str));
+            # a false value is not an opt-out
+            assertEq({}, http_client_tls_manager_options({"accept_all_certs": str}), sprintf("%y", str));
+        }
+        foreach string str in (BadStrings) {
+            foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
+                assertThrows("HTTPCLIENT-OPTION-ERROR", sprintf("option \"%s\" was passed with string", opt),
+                    \http_client_tls_manager_options(), ({opt: str},), sprintf("%s: %y", opt, str));
+            }
+            # also when ssl_verify_mode takes precedence
+            assertThrows("HTTPCLIENT-OPTION-ERROR", "option \"ssl_verify_cert\" was passed with string",
+                \http_client_tls_manager_options(), ({"ssl_verify_cert": str, "ssl_verify_mode": SSL_VERIFY_PEER},),
+                sprintf("%y", str));
+        }
+        # bool values are converted as before, and an explicit mode takes precedence
+        assertEq({"ssl_verify_mode": SSL_VERIFY_PEER}, http_client_tls_manager_options({"ssl_verify_cert": True}));
+        assertEq({"ssl_verify_mode": SSL_VERIFY_NONE}, http_client_tls_manager_options({"ssl_verify_cert": False}));
+        assertEq({"ssl_verify_mode": SSL_VERIFY_PEER}, http_client_tls_manager_options({"ssl_verify_cert": "no",
+            "ssl_verify_mode": SSL_VERIFY_PEER}));
+        assertEq({"accept_all_certs": True}, http_client_tls_manager_options({"accept_all_certs": True}));
+        assertEq({}, http_client_tls_manager_options({"accept_all_certs": False}));
+    }
+
+    #! Returns the error of a request with the given manager, or NOTHING if it succeeds
+    private *string request(HttpClientConnectionManager mgr) {
+        on_exit mgr.closeAll();
+        try {
+            mgr.request(ep.url, "GET", "/", NOTHING);
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    asyncConnectionManager() {
+        foreach string str in (BadStrings) {
+            assertThrows("HTTPCLIENT-OPTION-ERROR", "option \"ssl_verify_cert\" was passed with string",
+                \HttpConnection::getAsyncConnectionManager(), ({"ssl_verify_cert": str},), sprintf("%y", str));
+        }
+        # the server's certificate is self-signed: a client that verifies the server refuses it
+        foreach auto val in (("yes", "1", True)) {
+            assertRegex("verif", request(HttpConnection::getAsyncConnectionManager({"ssl_verify_cert": val,
+                "connect_timeout": 10s, "max_request_retries": 0})) ?? "", sprintf("%y", val));
+        }
+        foreach auto val in (("no", "0", "off", False)) {
+            assertNothing(request(HttpConnection::getAsyncConnectionManager({"ssl_verify_cert": val,
+                "connect_timeout": 10s, "max_request_retries": 0})), sprintf("%y", val));
+        }
+    }
+
+    dataProviderManager() {
+        foreach string str in (BadStrings) {
+            assertThrows("CONSTRUCTOR-ERROR", "option \"ssl_verify_cert\" was passed with string",
+                \HttpClientDataProviderBase::getHttpConnectionManager(), ({"ssl_verify_cert": str},),
+                sprintf("%y", str));
+        }
+        foreach auto val in (("yes", "1", True)) {
+            assertRegex("verif", request(HttpClientDataProviderBase::getHttpConnectionManager({
+                "ssl_verify_cert": val, "connect_timeout": 10s})) ?? "", sprintf("%y", val));
+        }
+        foreach auto val in (("no", "0", "off", False)) {
+            assertNothing(request(HttpClientDataProviderBase::getHttpConnectionManager({"ssl_verify_cert": val,
+                "connect_timeout": 10s})), sprintf("%y", val));
+        }
+        # the data provider's constructor refuses such a string with its option types, before the manager is created
+        foreach string str in (("", "ture")) {
+            assertThrows("OPTION-VALUE-ERROR", "option \"ssl_verify_cert\" of type \"bool\"", sub () {
+                HttpClientDataProvider dp({"url": ep.url, "ssl_verify_cert": str});
+            }, NOTHING, sprintf("%y", str));
+        }
+    }
+}

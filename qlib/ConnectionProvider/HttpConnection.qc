@@ -713,7 +713,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         @return a new @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager"; connections are
         established on demand
 
-        @throw HTTPCLIENT-OPTION-ERROR an invalid \c http_version value was given
+        @throw HTTPCLIENT-OPTION-ERROR an invalid \c http_version value was given; \c ssl_verify_cert is a string that
+        is not a boolean value (see @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
 
         @since ConnectionProvider 3.1
     */
@@ -732,8 +733,11 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             };
         # the connection's ssl_verify_cert option selects verification, as for HTTPClient; without it, the
         # process-wide TLS verification mode applies (qore#8721)
+        # a string, also an empty one, must be a boolean value (qore#8875)
         if (exists opts.ssl_verify_cert) {
-            async_opts.ssl_verify_mode = opts.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
+            async_opts.ssl_verify_mode = HttpClientIo::http_client_bool_option("ssl_verify_cert", opts.ssl_verify_cert)
+                ? SSL_VERIFY_PEER
+                : SSL_VERIFY_NONE;
         }
         # the certificate pinned for the server, in PEM or DER format (qore#8723)
         if (exists opts.ssl_pinned_cert) {

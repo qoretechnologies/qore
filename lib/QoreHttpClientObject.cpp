@@ -4027,6 +4027,29 @@ const QoreEncoding* QoreHttpClientObject::getEncoding() const {
     return http_priv->getEncoding();
 }
 
+// gets the value of a boolean HTTPClient option: a string is converted strictly, so that an empty or unrecognised
+// string raises an error instead of being taken as a boolean value, which, for ssl_verify_cert, set the TLS
+// verification of the server (qore#8875); a value of another type is converted as before
+static int qore_http_client_get_bool_option(QoreValue n, const char* key, bool& rv, ExceptionSink* xsink) {
+    assert(!n.isNothing());
+    if (n.getType() != NT_STRING) {
+        rv = n.getAsBool();
+        return 0;
+    }
+    // in UTF-8, which is ASCII-compatible, for the parser and the message
+    QoreStringValueHelper str(n, QCS_UTF8, xsink);
+    if (*xsink) {
+        return -1;
+    }
+    if (qore_string_parse_bool_strict(str->c_str(), str->size(), rv)) {
+        xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "the \"%s\" option was passed the string \"%s\", which "
+            "is not a boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or "
+            "\"0\"", key, str->c_str());
+        return -1;
+    }
+    return 0;
+}
+
 int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xsink) {
     // process new protocols
     QoreValue n = opts->getKeyValue("protocols");
@@ -4383,9 +4406,16 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
 
     // ssl_verify_cert: True = verify the server, False = do not verify it; without it, the connections follow the
     // process-wide TLS verification mode (qore#8721)
+    // a string must be a boolean value (qore#8875)
+    bool have_verify_cert = false;
+    bool verify_cert = false;
     n = opts->getKeyValue("ssl_verify_cert");
     if (!n.isNothing()) {
-        priv->socket->setSslVerifyMode(n.getAsBool() ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+        if (qore_http_client_get_bool_option(n, "ssl_verify_cert", verify_cert, xsink)) {
+            return -1;
+        }
+        have_verify_cert = true;
+        priv->socket->setSslVerifyMode(verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
     }
 
     // ssl_pinned_cert: the certificate pinned for the server, as an SSLCertificate object, in PEM format or as DER
@@ -4482,8 +4512,7 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         ts->deref();
         // the trust store verifies the server's certificate: it implies verification unless ssl_verify_cert is given
         // as False, so that it is not ignored
-        QoreValue vc = opts->getKeyValue("ssl_verify_cert");
-        if (vc.isNothing() || vc.getAsBool()) {
+        if (!have_verify_cert || verify_cert) {
             priv->socket->setSslVerifyMode(SSL_VERIFY_PEER);
         }
     }
