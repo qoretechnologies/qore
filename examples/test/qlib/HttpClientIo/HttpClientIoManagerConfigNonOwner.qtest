@@ -201,6 +201,57 @@ string sub control(HttpClientConnectionManager m, string runtime_url, string url
 }
 ";
 
+#! the code of a borrower that is restricted from the FILESYSTEM functional domain only, which no sandbox governs
+const FilesystemBorrowerCode = "%modern
+%requires HttpClientIo
+#! creates a manager with CA locations and the proof of the host, which binds it to the host's target, and copies it;
+#! returns what happened
+string sub copyBound(HttpClientCreatorProof proof, string ca_file) {
+    HttpClientConnectionManager m;
+    try {
+        m = new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{\"ssl_ca_file\": ca_file,
+            \"proxy_url\": \"http://user:secret@127.0.0.1:1\"}, proof);
+    } catch (hash<ExceptionInfo> ex) {
+        return \"not created: \" + ex.err + \": \" + ex.desc;
+    }
+    on_exit m.closeAll();
+    try {
+        HttpClientConnectionManager copy = m.copyWithTlsOptions({});
+        copy.closeAll();
+        return \"copied\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+";
+
+#! the code of a sandboxed Program that owns a manager, and that a copy of a manager is lent to
+const OwnerBorrowerCode = "%modern
+%requires HttpClientIo
+#! returns a new manager of this Program
+HttpClientConnectionManager sub newManager() {
+    return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{\"protocol\": \"h1\"});
+}
+#! closes the connections of a manager; returns what happened
+string sub closeIt(HttpClientConnectionManager m) {
+    try {
+        m.closeAll();
+        return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+#! makes a request with a manager; returns what happened
+string sub requestWith(HttpClientConnectionManager m, string url) {
+    try {
+        m.requestAsync(url, \"GET\", \"/ok\").get(20s);
+        return \"done\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+";
+
 #! answers each request with 200; a request for /hold waits until the test releases it
 class HoldHandler inherits AbstractHttpRequestHandler {
     public {
@@ -224,6 +275,9 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         addTestCase("the code that owns the manager uses them", \ownerTest());
         addTestCase("connections that the host lends give the borrower an async object", \connectionProviderTest());
         addTestCase("a borrower does not reach other targets with a pinned client's manager", \pinnedRouteTest());
+        addTestCase("a manager bound to its target is not copied by the code that it was lent to",
+            \boundCopyTest());
+        addTestCase("a copy keeps the owner and the binding of the manager", \copyOwnerBindingTest());
         set_return_value(main());
     }
 
@@ -314,6 +368,55 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         HttpClientConnectionManager copy = cast<HttpClientConnectionManager>(m).copyWithTlsOptions({});
         on_exit copy.closeAll();
         assertTrue(copy != m, "the host's copy");
+    }
+
+    boundCopyTest() {
+        # the host's proof for its target, with the CA locations that it gives
+        string ca_file = "/nonexistent-test-ca/ca.pem";
+        HttpClientCreatorProof proof = HttpClientCreatorProof::get("https://localhost:1", {"ssl_ca_file": ca_file});
+        # a borrower that is restricted from FILESYSTEM only: no sandbox governs it, and it may create a manager without
+        # CA locations itself; with the host's CA locations, its manager is bound to the host's target, and it may not
+        # copy that manager, which would not be bound
+        Program p(PO_NO_FILESYSTEM | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(FilesystemBorrowerCode, "filesystem-borrower");
+        string result = p.callFunction("copyBound", proof, ca_file);
+        assertRegex("^PERMISSION-DENIED: .*cannot be copied by the code that it was lent to", result,
+            "the bound manager is not copied");
+    }
+
+    copyOwnerBindingTest() {
+        hash<auto> srv = startServer();
+        on_exit srv.server.stop();
+        hash<auto> srv2 = startServer();
+        on_exit srv2.server.stop();
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        sm.addNetworkAllowedPort(srv.port);
+        sm.addNetworkAllowedPort(srv2.port);
+        p.setSandboxManager(sm);
+        p.parse(OwnerBorrowerCode, "owner-borrower");
+
+        # the owner: a copy that the host makes of a manager of the sandboxed Program is that Program's
+        HttpClientConnectionManager owned = p.callFunction("newManager");
+        HttpClientConnectionManager owned_copy = owned.copyWithTlsOptions({});
+        on_exit owned_copy.closeAll();
+        assertEq("done", p.callFunction("closeIt", owned_copy), "the owner may close the connections of the copy");
+        assertEq("done", p.callFunction("closeIt", owned), "the owner's manager");
+
+        # the binding: a copy that the host makes of the manager of its connection is bound to the connection's
+        # target for the code that it is lent to, as the manager is
+        ConnectionProvider::HttpConnection http("http-conn-copy", "", srv.url);
+        HttpClientConnectionManager m = http.getAsync(False);
+        on_exit m.closeAll();
+        HttpClientConnectionManager copy = m.copyWithTlsOptions({});
+        on_exit copy.closeAll();
+        assertEq("done", p.callFunction("requestWith", copy, srv.url), "the copy reaches the connection's target");
+        assertRegex("^PERMISSION-DENIED: .*does not create connections to", p.callFunction("requestWith", copy,
+            srv2.url), "the copy does not reach another target for the borrower");
+        # the host itself is not bound
+        assertEq(200, copy.requestAsync(srv2.url, "GET", "/ok").get(HangGuard).status_code, "the host's request");
     }
 
     refusedTest() {
