@@ -1,0 +1,145 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# The port of an HTTPClient URL is from 1 to 65535: a URL host that is only a number is the port on localhost, and a
+# number out of range, a sign or space in it, or an explicit port 0 is refused with HTTP-CLIENT-URL-ERROR by setURL(),
+# setProxyURL() and the "url" and "proxy" constructor options; before, such a port was accepted, cut to an int or read
+# as no port at all (a UNIX domain socket for host "0"), and the error came only with a request (issue #8710)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class HttpClientUrlPortTest
+
+class HttpClientUrlPortTest inherits QUnit::Test {
+    public {
+        #! URLs whose port is not from 1 to 65535
+        const BadUrls = (
+            # a host that is only a number is the port
+            "0",
+            "-1",
+            "+80",
+            "65536",
+            "70000",
+            # cut to 80 as an int before
+            "4294967376",
+            # too large for a long
+            "99999999999999999999",
+            " 80",
+            "80 ",
+            "http://0",
+            "http://70000/path",
+            "https://-443",
+            # an explicit port 0 was read as no port
+            "http://host.example:0",
+            "host.example:0",
+            "http://[::1]:0/path",
+            "https://user:pass@host.example:0",
+        );
+
+        #! URL -> getURL() for the ends of the port range and hosts that are not ports
+        const GoodUrls = {
+            "1": "http://localhost:1",
+            "65535": "http://localhost:65535",
+            "080": "http://localhost",
+            "08080": "http://localhost:8080",
+            "http://8080/path": "http://localhost:8080/path",
+            "http://1": "http://localhost:1",
+            "http://host.example:1": "http://host.example:1",
+            "http://host.example:65535": "http://host.example:65535",
+            # not a number: a host name
+            "80x": "http://80x",
+            "http://8080x:81": "http://8080x:81",
+            # a numeric host with a port is a host name, as before
+            "http://8080:81": "http://8080:81",
+        };
+    }
+
+    constructor() : Test("HttpClientUrlPortTest", "1.0") {
+        addTestCase("setURL() refuses a port out of range", \setUrlBadTest());
+        addTestCase("setProxyURL() refuses a port out of range", \setProxyUrlBadTest());
+        addTestCase("constructor options refuse a port out of range", \constructorBadTest());
+        addTestCase("ports in range and hosts that are not ports", \goodTest());
+        addTestCase("the error does not give the password", \passwordTest());
+        set_return_value(main());
+    }
+
+    setUrlBadTest() {
+        foreach string url in (BadUrls) {
+            HTTPClient hc({"url": "http://host.example:8080/a"});
+            checkError(sub () { hc.setURL(url); }, url);
+            # the client keeps its URL
+            assertEq("http://host.example:8080/a", hc.getURL(), url);
+        }
+    }
+
+    setProxyUrlBadTest() {
+        # a proxy URL refused for another reason does not change the proxy URL either
+        foreach list<string> c in ((("http://user@proxy2.example:1", "HTTP-CLIENT-URL-ERROR"),
+                ("ftp://proxy2.example:1", "HTTP-CLIENT-PROXY-PROTOCOL-ERROR"))) {
+            HTTPClient hc({"url": "http://host.example:8080/a", "proxy": "http://proxy.example:3128"});
+            try {
+                hc.setProxyURL(c[0]);
+                assertTrue(False, "accepted " + c[0]);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(c[1], ex.err, c[0]);
+            }
+            assertEq("http://proxy.example:3128", hc.getProxyURL(), c[0]);
+        }
+        foreach string url in (BadUrls) {
+            HTTPClient hc({"url": "http://host.example:8080/a", "proxy": "http://proxy.example:3128"});
+            checkError(sub () { hc.setProxyURL(url); }, url);
+            # the client keeps its proxy URL
+            assertEq("http://proxy.example:3128", hc.getProxyURL(), url);
+        }
+    }
+
+    constructorBadTest() {
+        foreach string url in (BadUrls) {
+            checkError(sub () { HTTPClient hc({"url": url}); }, "url " + url);
+            checkError(sub () { HTTPClient hc({"url": "http://host.example", "proxy": url}); }, "proxy " + url);
+        }
+    }
+
+    goodTest() {
+        foreach hash<auto> i in (GoodUrls.pairIterator()) {
+            HTTPClient hc({"url": i.key});
+            assertEq(i.value, hc.getURL(), "url " + i.key);
+            hc = new HTTPClient();
+            hc.setURL(i.key);
+            assertEq(i.value, hc.getURL(), "setURL " + i.key);
+            hc.setProxyURL(i.key);
+            assertEq(i.value, hc.getProxyURL(), "setProxyURL " + i.key);
+            hc = new HTTPClient({"url": "http://host.example", "proxy": i.key});
+            assertEq(i.value, hc.getProxyURL(), "proxy " + i.key);
+        }
+    }
+
+    passwordTest() {
+        HTTPClient hc();
+        foreach string url in ("http://user:s3cr3t@0/", "http://user:s3cr3t@host.example:0/",
+                "http://user:s3cr3t@70000") {
+            try {
+                hc.setProxyURL(url);
+                assertTrue(False, "accepted " + url);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+                assertEq(-1, ex.desc.find("s3cr3t"), url);
+            }
+        }
+    }
+
+    private checkError(code c, string label) {
+        try {
+            c();
+            assertTrue(False, "accepted " + label);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, label);
+            assertRegex("1 to 65535", ex.desc, label);
+        }
+    }
+}

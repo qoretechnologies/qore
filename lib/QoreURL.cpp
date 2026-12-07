@@ -50,6 +50,8 @@ struct qore_url_private {
 public:
     QoreStringNode* protocol, *path, *username, *password, *host;
     int port;
+    //! true if the URL gives a port, also port 0, which is otherwise the same as no port (qore#8710)
+    bool port_given;
 
     DLLLOCAL qore_url_private() {
         zero();
@@ -62,6 +64,7 @@ public:
     DLLLOCAL void zero() {
         protocol = path = username = password = host = nullptr;
         port = 0;
+        port_given = false;
     }
 
     DLLLOCAL void reset() {
@@ -363,6 +366,7 @@ private:
 
                 sbuf = sbuf.substr(0, port_start);
                 has_port = true;
+                port_given = true;
                 printd(5, "QoreURL::parse_intern port: %d\n", port);
             }
         }
@@ -599,6 +603,10 @@ const QoreString* QoreURL::getHost() const {
 
 int QoreURL::getPort() const {
     return priv->port;
+}
+
+bool QoreURL::hasPort() const {
+    return priv->port_given;
 }
 
 // destructive

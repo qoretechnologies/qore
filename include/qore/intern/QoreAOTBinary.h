@@ -246,6 +246,22 @@ static inline uint64_t qore_aot_constant_owner_rank(uint64_t init_seq) {
 bool qore_aot_resolve_runtime_constant_path(const RuntimeConstantRefNode* node,
     const AOTConstantReverseMap* const_reverse_map, std::string& path);
 
+#ifdef DEBUG
+//! Reads a value of the constant \a base of the current Program through a constant path reference, as AOT code that
+//! was compiled with a reference into the value of a constant that was not initialized yet reads it (debug builds
+//! only: dbg_read_constant_path(), qore#8741)
+/** @param base the name of the constant
+    @param keys the path in its value: strings for hash keys, non-negative integers for list indexes
+*/
+DLLLOCAL QoreValue qore_dbg_read_constant_path(const char* base, const QoreListNode* keys, ExceptionSink* xsink);
+//! Converts a constant of the current Program to a string through a reference that AOT code holds to a constant that
+//! was not initialized yet, in the two ways that a value is converted (debug builds only:
+//! dbg_read_constant_as_strings(), qore#8741)
+/** @return a list of the two strings: the conversion that appends to a string, and the one that returns one
+*/
+DLLLOCAL QoreValue qore_dbg_read_constant_as_strings(const char* name, ExceptionSink* xsink);
+#endif
+
 //! Resolves a top-level or encoded nested AOT constant path to a runtime value.
 QoreValue qore_aot_resolve_constant_path_value(QoreProgram* pgm, const char* path,
     bool defer_if_pending, bool wrap_top_level_if_ready = false, bool* resolved = nullptr);

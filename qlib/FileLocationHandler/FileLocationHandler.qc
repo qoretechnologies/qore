@@ -1508,6 +1508,7 @@ getHandlerNames
         };
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the location handler registered for the given scheme
     /** @param scheme the scheme to return the handler for
 
@@ -1661,6 +1662,7 @@ getHandlerNames
         remove env_allowed_connections;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the current connection filter, if any
     /** @return the current connection filter, if any; for the \c QORE_FILE_LOCATION_CONNECTIONS environment
         variable, a new filter that allows the connections it lists; @ref nothing for code that a sandbox governs,

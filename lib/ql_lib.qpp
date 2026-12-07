@@ -2360,7 +2360,7 @@ if (get_global_tls_verify_mode() == TlsVerifyMode::Strict) {
 
     @since %Qore 3.0
 */
-enum<TlsVerifyMode> get_global_tls_verify_mode() [flags=CONSTANT] {
+enum<TlsVerifyMode> get_global_tls_verify_mode() {
     int mode = qore_global_tls_verify_mode.load(std::memory_order_relaxed);
     assert(mode == QORE_TLS_VERIFY_STRICT || mode == QORE_TLS_VERIFY_TOLERANT);
     // the member of the enum that the function declares, not its integer value (qore#8529)

@@ -26,13 +26,15 @@
 
     The cases run in child processes whose standard descriptors are /dev/null and whose native code closes some of them
     after the library was initialized, in each execution mode: the backquote operator and backquote() capture the whole
-    output and the exit code.
+    output and the exit code.  With a debug library, a child also holds a command at its pipe (dbg_backquote_hold())
+    and reports the numbers of the pipe's own descriptors, which must be above the standard descriptors: an end left on
+    0 or 2 does not change the command's output, but it is a standard descriptor of the process while the pipe exists.
 */
 class BackquoteClosedStdDescriptorsTest inherits QUnit::Test {
     public {
         #! the descriptors that the children close: "1" makes the pipe's read end 1, "0,1" and "all" make its ends 0
-        #! and 1; "0" and "2" take one end each
-        const Closed = ("0", "1", "2", "0,1", "all");
+        #! and 1, "0,2" makes them 0 and 2; "0" and "2" take one end each
+        const Closed = ("0", "1", "2", "0,1", "0,2", "all");
 
         #! the execution modes of the children
         const Modes = ("ast", "ir", "jit", "tiered");
@@ -55,6 +57,15 @@ class BackquoteClosedStdDescriptorsTest inherits QUnit::Test {
             assertEq("\"function-output\"", r.func, label + ": backquote() captures the output");
             assertEq("3", r.code, label + ": backquote() gives the exit code");
             assertEq("80000", r.size, label + ": the whole output is read");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertEq("\"held-output\"", r.held, label + ": the held command's output is captured");
+                *list<*string> ends = (r.pipe ?? "") =~ x/^"([0-9]+),([0-9]+)"$/;
+                assertEq(2, ends.size(), sprintf("%s: the pipe's descriptors are reported: %y", label, r.pipe));
+                foreach *string end in (ends) {
+                    assertGt(2, end.toInt(), sprintf("%s: the pipe's descriptor %s is not a standard descriptor",
+                        label, end));
+                }
+            }
         }
     }
 

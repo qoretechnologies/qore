@@ -6,7 +6,8 @@
 # reference creation and call on a thread with a restricted Program in the process and no attestation: such a thread
 # is not known to be clean, so the closures and references that host code creates there are tagged), cla (as clb with
 # an attestation created first: the thread is clean); ts and tsa (a ThreadPool task submitted and run, without and
-# with an attestation); tm and tma (an asynchronous I/O timer added and run); N iterations
+# with an attestation); tm and tma (an asynchronous I/O timer added and run); cra (as crn with an attestation created
+# first: each call through the reference tests its flag of an unclean origin); N iterations
 int sub f(int a) { return a + 1; }
 int sub run_cl(int n) {
     int t = 0;
@@ -76,4 +77,5 @@ switch (ENV.L) {
     case "tsa": attest(); run_ts(n); break;
     case "tm": run_tm(n); break;
     case "tma": attest(); run_tm(n); break;
+    case "cra": attest(); run_cr(n); break;
 }
