@@ -58,8 +58,8 @@ manager does not report it.
   ignores leases.
 - **Revocation.** `revoke()` sets the flag with acquire-release ordering; it applies at the next check of every holder
   of the state, as the state is shared, not copied, by the copies of the set and of the manager.  The lease object
-  then removes its grant with a `change()`, a cleanup only, as a revoked grant allows nothing; a change drops the
-  grants of ended leases as well.
+  then removes its grant with a `change()`, a cleanup only, as a revoked grant allows nothing; the next grant drops
+  the grants of ended leases as well.
 - **Owner rule.** A manager made with `copy()` (`copyFrom()`) shares the grants of the other manager.  The grants that a
   manager revokes are only its own (`owner` is the manager's `QoreNetworkSecurityManager`): `revokeNetworkLeases()`,
   `reset()` and `copyFrom()` (which replaces the rules) revoke the grants that the manager granted and drop the others

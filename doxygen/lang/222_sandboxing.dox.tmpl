@@ -3575,17 +3575,20 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     its @ref Qore::SandboxNetworkLease "SandboxNetworkLease" object is destroyed; it always has a timeout.  A copy of
     the manager made while the lease is active shares it, so the lease ends in the copy too; the manager that granted it
     is the only one that revokes it: \c reset() and \c copyFrom() of the C++ API revoke the leases that the manager
-    granted, and leave those of a manager that it was copied from to that manager.  A lease is never inherited by a
+    granted, and leave those of a manager that it was copied from to that manager; only when the memory for its new
+    rules cannot be allocated does
+    @ref Qore::SandboxManager::revokeNetworkLeases() "SandboxManager::revokeNetworkLeases()" of a copy revoke them as
+    well, so that no lease that should end stays honored.  A lease is never inherited by a
     forked process, and its manager's configuration (@ref Qore::SandboxManager::getConfiguration()
     "SandboxManager::getConfiguration()") does not report it.
 
     Only trusted code can grant, inspect, use or revoke a lease.  As for the configuration methods of a manager, a call
     reference or closure that trusted code creates for a method of a lease or of its manager (such as
-    <tt>\lease.revoke()</tt> or <tt>\sm.leaseNetworkFixture()</tt>) runs as the code that created it, so it works also
-    when sandboxed code calls it: such a reference is a capability, which the host gives only to code that may use it.
-    A lease object that reaches sandboxed code can be kept there, which keeps the lease active until its timeout
-    expires even after the host has dropped its own reference: a host that hands the object to any other code revokes
-    the lease explicitly when it no longer needs it.
+    <tt>\\lease.revoke()</tt> or <tt>\\sm.leaseNetworkFixture()</tt>) runs as the code that created it, so it works
+    also when sandboxed code calls it: such a reference is a capability, which the host gives only to code that may
+    use it.  A lease object that reaches sandboxed code can be kept there, which keeps the lease active until its
+    timeout expires even after the host has dropped its own reference: a host that hands the object to any other code
+    revokes the lease explicitly when it no longer needs it.
 
     @subsection sandbox_net_cached_data Data Cached from a Network Destination
     Code that is shared by several sandboxes, such as a library module, and that serves data it obtained from a network

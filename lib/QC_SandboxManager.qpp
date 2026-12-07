@@ -4752,13 +4752,14 @@ static list<hash<SandboxConfigInfo>> SandboxManager::getGoverningPolicies() [dom
     (\c SANDBOX-OBJECT-ACCESS-ERROR: its sandbox did not create it).  The object has no accessor for its fixture, and
     cannot be copied (\c SANDBOX-ERROR) or serialized.
 
-    A call reference or closure that trusted code creates for a method of a lease (such as <tt>\lease.revoke()</tt>),
-    or of its manager, runs as the code that created it, as for the configuration methods of a manager, so it works
-    also when sandboxed code calls it: such a reference is a capability that the host gives only to code that may use
-    it.  Other code that a lease object reaches can keep it, which keeps the lease active until its timeout expires
-    even after the host has dropped its own reference: a host that hands the object to any other code revokes the lease
-    explicitly (revoke() or @ref Qore::SandboxManager::revokeNetworkLeases() "SandboxManager::revokeNetworkLeases()")
-    when it no longer needs it.
+    A call reference or closure that trusted code creates for a method of a lease
+    (such as <tt>\\lease.revoke()</tt>), or of its manager, runs as the code that created it, as for the configuration
+    methods of a manager, so it works also when sandboxed code calls it: such a reference is a capability that the host
+    gives only to code that may use it.  Other code that a lease object reaches can keep it, which keeps the lease
+    active until its timeout expires even after the host has dropped its own reference: a host that hands the object
+    to any other code revokes the lease explicitly (revoke() or
+    @ref Qore::SandboxManager::revokeNetworkLeases() "SandboxManager::revokeNetworkLeases()") when it no longer needs
+    it.
 
     @since %Qore 3.0 (qore#8854)
 */

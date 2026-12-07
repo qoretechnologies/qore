@@ -1094,15 +1094,18 @@ bool sub active() {
             SandboxManager sm = denyLocalhost();
             Program p = getProgram(sm);
             SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture(address, port), 1h);
-            Counter start(1);
+            # both sides wait until the other is ready, so that the expiry and revoke() start together
+            Counter ready(2);
             Counter done(1);
             background sub () {
                 on_exit done.dec();
-                if (!start.waitForZero(Timeout)) {
+                ready.dec();
+                if (!ready.waitForZero(Timeout)) {
                     advanceClock(2h);
                 }
             }();
-            start.dec();
+            ready.dec();
+            assertEq(0, ready.waitForZero(Timeout));
             # revoke() returns True only if the lease was still active when it revoked it: either outcome is valid
             lease.revoke();
             assertEq(0, done.waitForZero(Timeout));
