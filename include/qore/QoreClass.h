@@ -729,6 +729,34 @@ public:
     */
     DLLEXPORT void setDestructor(const void* ptr, q_external_destructor_t m);
 
+    //! keeps the private data of the class with an object until all the destructors of the object have run
+    /** By default, the private data of a builtin class without a destructor of its own is released when the turn of
+        the class comes in the destruction of an object (as the most derived class, or as a base class of the
+        object's class); the destructors of the classes that run after it, such as the destructors of the base classes
+        of the class, then cannot call the methods of the class that need its private data: such a call raises an
+        \c OBJECT-ALREADY-DELETED exception.
+
+        With this flag, the private data of the class is not released then: it stays with the object while every
+        destructor of the object runs, so that the destructor of a base class can call a method of the class (for
+        example a method of the class that overrides a method of the base class), and is released with the rest of the
+        object's private data once all the destructors have run (and the object has been marked deleted), by the
+        thread that destroys the object and into the same ExceptionSink, also when a destructor raises an exception.
+        As before, a method of the class called on the object after it has been deleted raises an
+        \c OBJECT-ALREADY-DELETED exception.
+
+        @note
+        - the flag applies only to a class without a destructor of its own: a destructor (setDestructor()) receives
+          the class's private data and releases it; a debug build asserts that the class has none, also if
+          setDestructor() is called after this method
+        - call it when the class is created, before it is used, as for the other properties of a class
+        - copies of the class (in other Programs) keep the flag
+
+        @see the feature macro \c _QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT void setReleasePrivateDataAfterDestructors();
+
     //! adds a constructor method variant with the access specifier, additional functional domain info, and parameter type info
     DLLEXPORT void addConstructor(q_constructor_t meth, ClassAccess access = Public, int64 n_flags = QCF_NO_FLAGS, int64 n_domain = QDOM_DEFAULT, unsigned num_params = 0, ...);
 

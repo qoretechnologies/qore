@@ -647,10 +647,33 @@ if (CMAKE_HOST_APPLE)
     target_link_options(quiescentwaitprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module whose builtin class keeps its private data until the destructors of the object have run -----------
+# (see private-data-dtor/privdtorprobe-module.cpp and private-data-dtor/private-data-dtor.qtest; qore#8753)
+
+add_library(privdtorprobe MODULE private-data-dtor/privdtorprobe-module.cpp)
+add_dependencies(privdtorprobe libqore)
+target_include_directories(privdtorprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(privdtorprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(privdtorprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/privdtorprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(privdtorprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())
 foreach(_cppapi_test_module cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe dsoptprobe dbitargetprobe
         restrictedbuiltinprobe callsiteprobe
         tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
-        ancestryprobe aotparentprobe pendingprobe quiescentwaitprobe moddepbase moddepuser ${_isomod_modules})
+        ancestryprobe aotparentprobe pendingprobe quiescentwaitprobe privdtorprobe moddepbase moddepuser
+        ${_isomod_modules})
     qore_remove_stale_module_api_files(${_cppapi_test_module})
 endforeach()

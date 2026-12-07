@@ -1741,6 +1741,12 @@
     that it creates for any %Program an owner of its own, so that compiled modules refer to them independently of the
     order in which modules are loaded (<a href="https://github.com/qoretechnologies/qore/issues/7858">issue 7858</a>).
 
+    @par The Destructors of Base Classes Can Call the Methods of a Builtin Subclass
+    \c QoreClass::setReleasePrivateDataAfterDestructors() (C++ API, \c _QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS)
+    keeps the private data of a builtin class without a destructor until all the destructors of an object have run,
+    so that the destructor of a base class can call the class's methods instead of getting \c OBJECT-ALREADY-DELETED
+    (see @ref destructor_methods; <a href="https://github.com/qoretechnologies/qore/issues/8753">issue 8753</a>).
+
     @par DBI Drivers Check Their Own Reconnects Against the Sandbox
     \c qore_dbi_check_reconnect() (C++ API, \c QORE_HAS_DBI_CHECK_RECONNECT) lets a DBI driver check a reconnect that it
     makes on its own with the sandbox policies in force then, as an open of the connection is checked (see

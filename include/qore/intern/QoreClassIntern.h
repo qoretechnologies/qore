@@ -4741,6 +4741,13 @@ public:
     /** Also set when a module adds a public member to a published class (module-jni)
     */
     std::atomic<bool> has_public_memdecl{false};
+    //! keeps the private data of the class with an object until all the destructors of the object have run
+    /** For a class without a destructor of its own: its default destructor does not release its private data, which
+        qore_object_private::cleanup() releases after the destructors
+        (QoreClass::setReleasePrivateDataAfterDestructors(), qore#8753); an atomic of its own, as a module can set it
+        on a class that other threads can already find
+    */
+    std::atomic<bool> release_private_data_after_dtors{false};
     //! does the class have code affecting the signature to be processed?
     /** Also set when a module adds a member or a static variable to a published class (module-jni)
     */
@@ -8432,6 +8439,15 @@ public:
             ExceptionSink* xsink) const;
 
     DLLLOCAL void execDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink) const;
+
+    //! returns true if the default destructor of the class releases its private data when the class's turn comes
+    /** False for a class with a destructor of its own, and for a class whose private data is released after all the
+        destructors of the object (QoreClass::setReleasePrivateDataAfterDestructors(), qore#8753)
+    */
+    DLLLOCAL bool defaultDestructorReleasesPrivateData() const {
+        assert(!destructor || !release_private_data_after_dtors.load(std::memory_order_relaxed));
+        return !destructor && !release_private_data_after_dtors.load(std::memory_order_relaxed);
+    }
 
     DLLLOCAL void execBaseClassDestructor(QoreObject* self, RuntimeConfig& rc, ExceptionSink* xsink) const;
 
