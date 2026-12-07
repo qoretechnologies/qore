@@ -61,8 +61,10 @@ walk cannot deadlock on it.
 - The creation (`qore_create_host_attestation_object()` in `lib/QC_HostAttestation.qpp`) reserves the index, makes the
   lookup of call references count the flag of an unclean origin (below), sets the bits of the allowed Programs,
   publishes the index's owner in `qore_host_attestation_owner`, and only then sets `qore_host_attestation_used`, so
-  that a capture that sees the flag sees the masks, and a creation that sees it sees the owner of every index whose
-  creation got that far.  If the allocation of the object then fails, the index attests nothing, but it still attests
+  that a capture that sees the flag sees the masks of the first attestation, and a creation that sees it sees the
+  owner of the first index.  Only the first creation sets the flag, so a later index's owner (or the count that
+  includes it) can still read as 0 (or too small) in another thread for a moment; the creator check then refuses,
+  which fails closed.  If the allocation of the object then fails, the index attests nothing, but it still attests
   a later creation by its owner, so that a failed first creation does not leave the process without a creator that is
   attested (and a concurrent creation by the owner is not refused for want of the owner).  The creator must be
   host code on a known chain free of untrusted code; once an attestation exists, it must also be attested by an

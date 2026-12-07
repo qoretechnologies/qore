@@ -50573,13 +50573,15 @@ static QoreValue f_dbg_attest_mark_library_thread_clean(const QoreListNode* para
     the signal that ended it, or -1 if it ended otherwise; raises DBG-WAITPID-ERROR if it cannot be waited for
 */
 static QoreValue f_dbg_waitpid(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    const pid_t pid = static_cast<pid_t>(get_param_value(params, 0).getAsBigInt());
-    // a child of this process only: no process group or any child
-    if (pid <= 0) {
-        xsink->raiseException("DBG-WAITPID-ERROR", "dbg_waitpid() takes the PID of a child process; got %d",
-            static_cast<int>(pid));
+    const int64 arg = get_param_value(params, 0).getAsBigInt();
+    // a child of this process only: no process group or any child, and no value that pid_t cannot hold (which the
+    // conversion would turn into another PID)
+    if (arg <= 0 || arg > static_cast<int64>(std::numeric_limits<pid_t>::max())) {
+        xsink->raiseException("DBG-WAITPID-ERROR", "dbg_waitpid() takes the PID of a child process; got " QLLD,
+            arg);
         return QoreValue();
     }
+    const pid_t pid = static_cast<pid_t>(arg);
     int status = 0;
     pid_t rc_pid;
     while ((rc_pid = ::waitpid(pid, &status, 0)) < 0 && errno == EINTR) {

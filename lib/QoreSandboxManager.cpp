@@ -4630,8 +4630,13 @@ namespace {
 bool QoreDetachedValueCheck::hostSkipsBoundObject(const QoreValue v, const ResolvedCallReferenceNode* ref,
         const QoreObject* obj) {
     if (QoreSandboxContext* creation = qore_get_call_reference_provenance(ref)) {
+        // the host attestation's tag alone is not a provenance for this check, as in checkCallReference() (qore#8257):
+        // the tests below still refuse a reference that restricted code authored
+        const bool tag_only = creation->isAttestTagOnly();
         creation->deref();
-        return false;
+        if (!tag_only) {
+            return false;
+        }
     }
     // a reference created in a detached call is not the host's own either
     if (qore_call_reference_created_detached(ref)) {

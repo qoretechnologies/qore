@@ -10040,7 +10040,9 @@ void ProgramThreadCountContextHelper::markCapability(const QoreObject* obj) {
     const QoreSandboxProvenanceHelper* frame = td->sandbox_provenance;
     const QoreSandboxContext* own = qore_object_private::get(*obj)->sandbox_provenance;
     // (the object's own frame can be applied more than once: again after a switch between Programs, qore#7302)
-    while (frame && own && frame->getContext() == own) {
+    // a frame of the host attestation's tag alone is no provenance for this decision either (qore#8257): it is not the
+    // frame of a reference that restricted code created, and it must not hide one below it
+    while (frame && ((own && frame->getContext() == own) || frame->getContext()->isAttestTagOnly())) {
         frame = frame->getPrevious();
     }
     if (frame) {
