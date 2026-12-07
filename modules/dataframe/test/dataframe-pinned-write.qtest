@@ -32,6 +32,10 @@ class DataFramePinnedWriteTest inherits QUnit::Test {
         #! the content of the file that exists before a write
         const Original = "orig\nkeep-1\nkeep-2\n";
 
+        #! the debug hook between the check of the target of a write and its open; called by name, as a module of a
+        #! release build does not have it, and a direct call would make this file fail to parse there
+        const OpenHook = "DataFrame::dbg_atomic_file_set_open_hook";
+
         #! the code of the sandboxed writers
         const WriterCode = "
 sub write_file(string fmt, string path) {
@@ -60,6 +64,7 @@ sub write_file(string fmt, string path) {
         }
         addTestCase("no descriptor of a write takes a closed standard descriptor number", \stdDescriptorTest());
         addTestCase("the open hook is not available under sandbox lockdown", \openHookLockdownTest());
+        addTestCase("the open hook is refused at run time under a SandboxManager", \openHookSandboxRuntimeTest());
         set_return_value(main());
     }
 
@@ -239,7 +244,7 @@ sub write_file(string fmt, string path) {
     #! link to a file outside: the file that replaced it is refused before anything changes it (it is opened without
     #! truncation), in and outside of a sandbox
     fifoReplacedTest(string fmt) {
-        if (!exists_function("DataFrame::dbg_atomic_file_set_open_hook")) {
+        if (!exists_function(OpenHook)) {
             testSkip("the replacement needs the debug hook DataFrame::dbg_atomic_file_set_open_hook()");
         }
         TmpDir tmp("dataframe-pinned-fifo-swap-" + fmt);
@@ -250,13 +255,13 @@ sub write_file(string fmt, string path) {
         string secret = writeOriginal(outside, "secret");
         string path = allowed + DirSep + "out." + fmt;
         Program sandbox = makeSandbox(allowed);
-        on_exit DataFrame::dbg_atomic_file_set_open_hook();
+        on_exit call_function(OpenHook);
         foreach bool sandboxed in (False, True) {
             string pfx = sprintf("%s (sandboxed: %y): ", fmt, sandboxed);
             # a file of the same directory renamed over the FIFO
             assertEq(0, mkfifo(path, 0600), pfx + "the FIFO is made");
             string other = writeOriginal(allowed, "other");
-            DataFrame::dbg_atomic_file_set_open_hook(sub () {
+            call_function(OpenHook, sub () {
                 rename(other, path);
             });
             assertThrows("FILESYSTEM-ACCESS-DENIED", "changed while it was checked", \writeAs(),
@@ -274,13 +279,14 @@ sub write_file(string fmt, string path) {
             if (system(sprintf("ln %s %s", quote(secret), quote(staged)))) {
                 testSkip("a hard link cannot be made here");
             }
-            DataFrame::dbg_atomic_file_set_open_hook(sub () {
+            call_function(OpenHook, sub () {
                 rename(staged, path);
             });
             assertThrows("FILESYSTEM-ACCESS-DENIED", "changed while it was checked", \writeAs(),
                 (sandbox, sandboxed, fmt, path), pfx + "hard link: the file that replaced the FIFO is refused");
             assertEq(2, hstat(secret).nlink, pfx + "hard link: the FIFO was replaced by a link of the file outside");
-            assertEq(Original, ReadOnlyFile::readTextFile(secret), pfx + "hard link: the file outside is not truncated");
+            assertEq(Original, ReadOnlyFile::readTextFile(secret),
+                pfx + "hard link: the file outside is not truncated");
             assertEq(("out." + fmt,), getEntries(allowed), pfx + "hard link: no temporary file is left");
             assertEq(("secret",), getEntries(outside), pfx + "hard link: nothing is created outside");
             unlink(path);
@@ -290,13 +296,13 @@ sub write_file(string fmt, string path) {
     #! an existing file replaced by a FIFO that no process reads after its type was read: the check of the existing
     #! file does not wait for a reader, and nothing is written
     fileReplacedByFifoTest(string fmt) {
-        if (!exists_function("DataFrame::dbg_atomic_file_set_open_hook")) {
+        if (!exists_function(OpenHook)) {
             testSkip("the replacement needs the debug hook DataFrame::dbg_atomic_file_set_open_hook()");
         }
         TmpDir tmp("dataframe-pinned-file-fifo-" + fmt);
         string path = writeOriginal(tmp.path, "out." + fmt);
-        on_exit DataFrame::dbg_atomic_file_set_open_hook();
-        DataFrame::dbg_atomic_file_set_open_hook(sub () {
+        on_exit call_function(OpenHook);
+        call_function(OpenHook, sub () {
             unlink(path);
             mkfifo(path, 0600);
         });
@@ -308,7 +314,7 @@ sub write_file(string fmt, string path) {
 
     #! the debug hook cannot be reached from a Program under sandbox lockdown
     openHookLockdownTest() {
-        if (!exists_function("DataFrame::dbg_atomic_file_set_open_hook")) {
+        if (!exists_function(OpenHook)) {
             testSkip("debug dataframe module required for DataFrame::dbg_atomic_file_set_open_hook()");
         }
         foreach int po in ((PO_NO_UNCONTROLLED_APIS, PO_NO_PROCESS_CONTROL, PO_LOCKDOWN & ~PO_NO_MODULES)) {
@@ -317,6 +323,31 @@ sub write_file(string fmt, string path) {
                 ("%requires dataframe\nsub call_hook() { DataFrame::dbg_atomic_file_set_open_hook(); }\n",
                     "lockdown-hook-test"), sprintf("the hook is not available with parse option 0x%x", po));
         }
+    }
+
+    #! the debug hook called by name at run time from a Program governed by a SandboxManager, which allows no
+    #! uncontrolled API, is refused, and no hook is set: a write made afterwards outside of the sandbox does not run it
+    openHookSandboxRuntimeTest() {
+        if (!exists_function(OpenHook)) {
+            testSkip("debug dataframe module required for DataFrame::dbg_atomic_file_set_open_hook()");
+        }
+        Program p(PO_MODERN);
+        SandboxManager sm();
+        p.setSandboxManager(sm);
+        p.parse("%modern\n%requires dataframe\nsub set_hook(code cb) { call_function(\"" + OpenHook + "\", cb); }\n",
+            "sandbox-runtime-hook-test");
+        bool ran = False;
+        on_exit call_function(OpenHook);
+        # libqore refuses the call of the uncontrolled API before the builtin runs, with the same sandbox check as the
+        # hook's own refusal (SANDBOX-ACCESS-ERROR), which no call from Qore code reaches while the hook is registered
+        # with QDOM_UNCONTROLLED_API
+        assertThrows("INVALID-FUNCTION-ACCESS", "dbg_atomic_file_set_open_hook", \p.callFunction(),
+            ("set_hook", sub () { ran = True; }), "the hook is refused at run time under the SandboxManager");
+        TmpDir tmp("dataframe-pinned-hook-sandbox");
+        string path = tmp.path + DirSep + "out.csv";
+        write("csv", path);
+        assertFalse(ran, "the refused call set no hook: the write did not run the callback");
+        assertEq("REGULAR", hlstat(path).type, "the write after the refusal wrote the file");
     }
 
     #! a policy that allows the file only, and no other file of its directory: the temporary file is denied before it
