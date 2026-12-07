@@ -159,6 +159,50 @@ The freeze applies to the value given. Trusted code that attaches a child to a p
 attach marks the child registered (existing #7882 marking), not shared. An automatic freeze would need the selected
 classes stored on the parent.
 
+## DataProvider's factories, types and type cache (qore#8245)
+
+`DataProvider::registerFactory()` publishes the factory with the factory, type and field classes, and the type cache
+publishes each type that an entry of the process-wide cache stores (`DataProviderTypeEntry::freezeShared()`, used by
+`setType()` and `setOrReplaceType()`, which also publishes the entry's free-form information) with the type and field
+classes; both go through `DataProviderSandboxState::publish()`, before the registry stores the value. The admission
+check before it, `DataProviderSandboxState::checkPublicationOf()`, is `checkRegistrationOf()` without its exception
+for a deferred initialization of trusted code: the publication decides with the admission of the calling code.
+
+- **No retry.** The registries publish a value before any other thread can reach it through them, and hold no lock
+  that the publication waits for, so `SANDBOX-REGISTRATION-BUSY` means that the value is in use elsewhere; it fails
+  the registration with `DATA-PROVIDER-REGISTRATION-DENIED` (whose message gives the cause), and nothing is stored.
+- **The type cache.** The process-wide `DataProviderTypeCache` and its `DataProviderTypeEntry` objects are not frozen:
+  trusted code keeps changing them. Trusted code marks them as shared objects (`SandboxManager::shareObject()`) when
+  it creates them (the cache's constructor, `markShared()`, `newChild()`, and the constructor of the entry of a field),
+  so that restricted code cannot change, delete, copy or serialize them, also through their own methods; whatever an
+  entry stores is published or marked at the store. The inventory class of these registries is
+  `shared-trusted-mutable`, which `test_process_wide_registry_inventory.py` enforces (`share` lines).
+- **Deferred registrations.** No registration of trusted code runs on the thread of a reader that a sandbox governs,
+  so dropping the exception for a deferred initialization from the factory and type checks needs no new capability:
+  - a deferred registration is stored only when the catalog has a worker and no sandbox governs the registrar
+    (`registerPendingApp()`, `registerPendingAppAction()`, `registerLazyAppActions()`); otherwise it runs when it is
+    registered, on the registrar's thread (`runInitNow()`: detached for a governed registrar, which is then admitted
+    by the governed rules), and a restricted registrar is refused by the value-aware check before anything runs;
+  - so every stored registration has `governed: False`, and `initPending()` runs only the governed ones
+    (`RunGoverned`) on a governed reader's own thread: none; the trusted ones go to a catalog worker
+    (`runOnWorker()`), a thread that no sandbox governs, where they are admitted as trusted code;
+  - `doInitIntern()` is reached only from `doInit()`, `doLazyInit()` and the registration-time `runInitNow()` paths,
+    and `doInit()` / `doLazyInit()` only from those paths and `runGated()`, which only `runPending()` calls (from
+    `initPending()` and from the worker).
+  Should a trusted registration still run on a restricted thread, its factories and types are refused, never
+  published as trusted.
+
+- **Modules that are not library code.** Such a module takes the restrictions of the code that loads it first, so
+  if restricted code loads it first, its classes are declared by restricted code: a sandboxed loader's module
+  initialization is refused by the admission check (as before), and one with a restricting parse option (such as
+  `PO_NO_TERMINAL_IO`) by the publication's check of the classes, which is new: `registerFactory()` stored such a
+  factory before.  Both refusals name the module, its file and the remedy (install the module in a directory of
+  library code, or load it first from code that is not restricted; `explainFactoryPublication()`).  A library module
+  that restricted code loads first is library code and registers its factories, as does a module outside of library
+  code that unrestricted code loads first (coordinator decision, option A).
+
+`examples/test/qlib/DataProvider/PublishedRegistries.qtest` tests each of these.
+
 ## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
 
 - `dbg_publication_busy_next(int n)`: the n-th try-lock of the next publication of the thread reports busy (counted in

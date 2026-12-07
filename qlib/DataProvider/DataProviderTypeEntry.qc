@@ -121,7 +121,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         @since DataProvider 3.0
     */
     markShared() {
-        shared = True;
+        shareEntry();
         # the entries of the fields of the type are entries of the process-wide cache as well (issue #7674)
         # both hashes, as a child can have the name of a field
         map $1.markShared(), type_children.iterator(), !$1.shared;
@@ -136,26 +136,43 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         }
     }
 
-    #! Freezes a type that code no sandbox governs places in the process-wide cache (qore#7728)
-    /** Every caller of the cache gets the type: freezing marks it, and the types and fields that it holds, as shared
-        objects (see AbstractDataProviderType::freeze()), so that sandboxed code that gets it from the cache cannot
-        change or delete it; the code that registered it still can
+    #! Marks the entry as an entry of the process-wide type cache
+    /** Trusted code (code that creates shared objects, see SandboxManager::createsSharedObjects()) also marks the
+        entry itself as a shared object (SandboxManager::shareObject()), so that restricted code cannot change, delete,
+        copy or serialize it, also through its own methods; trusted code changes it as before (qore#8245)
+    */
+    private:internal shareEntry() {
+        shared = True;
+        if (SandboxManager::createsSharedObjects() && !SandboxManager::isSharedObject(self)) {
+            SandboxManager::shareObject(self);
+        }
+    }
+
+    #! Publishes a type that trusted code places in the process-wide cache (qore#7728, qore#8245)
+    /** Every caller of the cache gets the type: it is frozen (see AbstractDataProviderType::freeze()) and published
+        (DataProviderSandboxState::publish()), which marks it, and every type and field that it reaches, as shared
+        objects, so that restricted code that gets it from the cache cannot change, delete, copy or serialize it; the
+        code that registered it still can.  It is published before the entry stores it, so that a publication that
+        fails stores nothing
     */
     private:internal freezeShared(AbstractDataProviderType type) {
         if (shared && SandboxManager::createsSharedObjects()) {
             # every type and field that it holds must be marked: one that sandboxed code created cannot be, and its
             # creator could delete it from the cache (qore#7740)
             Priv::freeze_for_shared(type);
-            # every caller of the cache gets the type: it is marked as registered with what it holds, once it is
-            # frozen (qore#7882)
-            SandboxManager::checkProcessWideRegistrationOf("register a data provider type", type);
+            # every caller of the cache gets the type: it is registered and frozen with every type and field that it
+            # reaches (qore#7882, qore#8245)
+            DataProviderSandboxState::publish("data provider type", path, type, DataProviderSandboxState::TypeClasses);
         }
     }
 
     #! Returns a new child entry, marked shared if this entry is
     private:internal DataProviderTypeEntry newChild(string child) {
         DataProviderTypeEntry rv(path, child);
-        rv.shared = shared;
+        if (shared) {
+            # the child is an entry of the process-wide cache before this entry stores it (qore#8245)
+            rv.shareEntry();
+        }
         return rv;
     }
 
@@ -325,6 +342,11 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         }
         *AbstractDataProviderType rv = self.type;
         freezeShared(type);
+        if (info && shared && SandboxManager::createsSharedObjects()) {
+            # every caller of the cache gets the information too: published before it is stored (qore#8245)
+            DataProviderSandboxState::publish("data provider type information", path, info,
+                DataProviderSandboxState::TypeClasses);
+        }
         self.type = type;
         if (!rv || type != rv) {
             epheremal_type_id = id ?? (neg ? -seq.next() : seq.next());
@@ -576,7 +598,11 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         }
         self.name = name;
         self.type = type;
-        self.shared = shared;
+        if (shared) {
+            # the entry of a field of a type of the process-wide cache, which its parent stores once it is created
+            # (qore#7674, qore#8245); the type was published with the parent's type
+            shareEntry();
+        }
         epheremal_type_id = neg ? -seq.next() : seq.next();
         setTypeChildren();
     }

@@ -947,28 +947,80 @@ printf(\"%s\\n\", make_json({
             ProviderIndexUtil::readSerializedDataProviderIndex(single_dir).index.factoryinfomap."qoretest-worker");
     }
 
+    #! A library module that restricted code loads first is attributed to the caller in the log (qore#6438)
+    /** The fixture is in a directory of library code (in the module path when the library is initialized), so it runs
+        in a child process: a factory module that is not library code and that restricted code loads first declares its
+        classes as restricted code, and its factories cannot be registered (qore#8245)
+    */
     restrictedBuildLogTest() {
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
-        on_exit restoreEnv();
         string mod = "ProviderIndexDiagnosticFixture";
         string factory = "qoretest-diagnostic";
-        setEnv("QORE_DATA_PROVIDERS", writeFactoryFixture(dir, mod, factory));
+        string registration = writeFactoryFixture(dir, mod, factory);
+        string script = dir + DirSep + "restricted-build.q";
+        writeFile(script, "%modern
+%requires DataProvider
+%requires ProviderIndex
+%requires Logger
+%requires json
+class LogCapture inherits LoggerAppenderWithLayout {
+    private {
+        list<string> messages = ();
+        Mutex mtx();
+    }
+    constructor() : LoggerAppenderWithLayout(\"capture\", new LoggerLayoutPattern(\"%m\")) {
+        open();
+    }
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            AutoLock al(mtx);
+            push messages, params.toString();
+        }
+    }
+    list<string> getMessages(string pattern) {
+        AutoLock al(mtx);
+        return (map $1, messages, regex($1, pattern)) ?? ();
+    }
+}
+LogCapture capture();
+Logger logger(\"provider-index-test\", LoggerLevel::LevelAll);
+logger.addAppender(capture);
+ProviderIndexUtil::setGlobalLogger(logger);
+Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+p.loadModule(\"ProviderIndex\");
+p.parse(\"hash<auto> sub build_index(string dir, hash<ProviderIndexCreateOptions> opts) { \"
+    \"return ProviderIndex::createDataProviderIndex(NOTHING, dir, opts); }\", \"index-build\");
+hash<auto> info = p.callFunction(\"build_index\", ARGV[0], <ProviderIndexCreateOptions>{
+    \"load_known_factories\": False,
+    \"load_typescript_actions\": False,
+    \"workers\": 0,
+});
+printf(\"%s\\n\", make_json({
+    \"complete\": info.summary.qualification.complete,
+    \"program\": p.getProgramId(),
+    \"library\": get_module_hash(){ARGV[2]}.library ?? False,
+    \"messages\": capture.getMessages(\"Registered factory.*\" + ARGV[1]),
+}));
+");
         string index_dir = dir + DirSep + "index";
-        setEnv(ProviderIndexEnvVar, index_dir);
-        *LoggerInterface previous = ProviderIndexUtil::getGlobalLogger();
-        LogCapture capture = captureLog();
-        on_exit ProviderIndexUtil::setGlobalLogger(previous);
-
-        Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
-        p.loadModule("ProviderIndex");
-        p.parse("hash<auto> sub build_index(string dir, hash<ProviderIndexCreateOptions> opts) { "
-            "return ProviderIndex::createDataProviderIndex(NOTHING, dir, opts); }", "index-build");
-        hash<auto> info = p.callFunction("build_index", index_dir, getBuildOptions());
-        assertTrue(info.summary.qualification.complete);
-        string expected = sprintf("[caller Program %d] [module %y] Registered factory %y",
-            p.getProgramId(), mod, factory);
-        assertEq((expected,), capture.getMessages("Registered factory.*qoretest-diagnostic"));
+        TmpFile err("provider-index-restricted-", ".err");
+        string cmd = sprintf("env QORE_MODULE_DIR=%s QORE_DATA_PROVIDERS=%s %s=%s %s %s %s %s %s 2>%s",
+            quote(dir + PathSep + qlib_dir + (ENV.QORE_MODULE_DIR ? PathSep + ENV.QORE_MODULE_DIR : "")),
+            quote(registration), ProviderIndexEnvVar, quote(index_dir), quote(qore_bin), quote(script),
+            quote(index_dir), quote(factory), quote(mod), quote(err.path));
+        string out = backquote(cmd);
+        hash<auto> result;
+        try {
+            result = parse_json(out);
+        } catch (hash<ExceptionInfo> ex) {
+            throw "RESTRICTED-BUILD-ERROR", out + (ReadOnlyFile::readTextFile(err.path) ?? "");
+        }
+        assertTrue(result.library, "the fixture is library code");
+        assertTrue(result.complete);
+        string expected = sprintf("[caller Program %d] [module %y] Registered factory %y", result.program, mod,
+            factory);
+        assertEq((expected,), result.messages);
     }
 
     buildTest() {

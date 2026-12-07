@@ -1889,6 +1889,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       into an action registered again meanwhile; the options built for code that a sandbox governs are no longer
       published
       (<a href="https://github.com/qoretechnologies/qore/issues/8803">issue 8803</a>)
+    - registered factories and the types of the process-wide type cache are published to every %Program, and the
+      type cache and its entries are shared objects, so that restricted code cannot change, delete, copy or serialize
+      them (see @ref sandbox_published_objects); the scheme lookup and generic API call callbacks follow the rule of
+      the other process-wide registrations for the values that they set
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13
     - @ref DataProvider::AbstractDataProvider::doRequestObserved() "doRequestObserved()" reports the effective

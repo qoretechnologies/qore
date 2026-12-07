@@ -1308,8 +1308,10 @@ AbstractDataProviderType output_type = action.output_type;
     when it is made, on the registering thread, as before registrations were
     deferred, and so do the callbacks of an action that it registers (\c get_output_type, \c get_dynamic_options):
     no code registered under a sandbox runs later on another thread, where it could block other tenants or trusted
-    code.  For the same reason, sandboxed code cannot add a catalog change listener or set a process-wide callback
-    (setSchemeLookupCallback(), setGenericApiCallActionBuilder()), and the listeners, which belong to trusted code,
+    code.  For the same reason, sandboxed code cannot add a catalog change listener, restricted code cannot set a
+    process-wide callback (setSchemeLookupCallback(), setGenericApiCallActionBuilder()), and code that a trusted
+    (governed) sandbox governs sets only one that records no sandbox (one that it created in
+    Qore::SandboxManager::callDetached()), and the listeners, which belong to trusted code,
     never run on a sandboxed thread: a worker delivers the changes that it makes, and those made on a sandboxed
     thread. When the pool has capacity, a busy worker's next reader can start another worker. If that
     start fails, the reader gets \c DATA-PROVIDER-LAZY-INIT-ERROR and can retry the pending registration.
@@ -3829,14 +3831,16 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @return @ref True if the builder was successfully set (first call) or if the same builder is being
         re-registered; @ref False if a different builder is already registered
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller (see @ref dataprovider_lazy_actions)
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
+        it and the callback records the provenance of a sandbox (see @ref dataprovider_lazy_actions): the callback
+        would run on the threads of other tenants and of trusted code
 
         @since DataProvider 3.5
     */
     static bool setGenericApiCallActionBuilder(
             code<hash<DataProviderActionInfo>(hash<DataProviderAppInfo>)> builder) [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("set the generic API call action builder");
+        DataProviderActionCatalog::checkProcessWideCallback("set the generic API call action builder", builder);
         list<hash<DataProviderAppInfo>> to_register;
         {
             bool needs_lock = !lck.lockOwner();
@@ -3872,13 +3876,14 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     #! Clears the registered generic API call action builder
     /** This method is primarily for testing purposes.
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller (see @ref dataprovider_lazy_actions)
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code (see
+        @ref dataprovider_lazy_actions)
 
         @since DataProvider 3.5
     */
     static clearGenericApiCallActionBuilder() [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("clear the generic API call action builder");
+        DataProviderActionCatalog::checkProcessWideCallback("clear the generic API call action builder", NOTHING);
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -3916,13 +3921,15 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @return @ref True if the callback was successfully set (first call) or if the same callback
         is being re-registered; @ref False if a different callback is already registered
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller (see @ref dataprovider_lazy_actions)
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
+        it and the callback records the provenance of a sandbox (see @ref dataprovider_lazy_actions): the callback
+        would run on the threads of other tenants and of trusted code
 
         @since DataProvider 3.5
     */
     static bool setSchemeLookupCallback(code<*hash<auto>(string)> cb) [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("set the scheme lookup callback");
+        DataProviderActionCatalog::checkProcessWideCallback("set the scheme lookup callback", cb);
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -3941,13 +3948,14 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     #! Clears the registered scheme-lookup callback
     /** This method is primarily for testing purposes.
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller (see @ref dataprovider_lazy_actions)
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code (see
+        @ref dataprovider_lazy_actions)
 
         @since DataProvider 3.5
     */
     static clearSchemeLookupCallback() [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("clear the scheme lookup callback");
+        DataProviderActionCatalog::checkProcessWideCallback("clear the scheme lookup callback", NOTHING);
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -3959,15 +3967,23 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         delete cb_lookup_scheme;
     }
 
-    #! Throws \c DATA-PROVIDER-CALLBACK-ERROR if a sandbox governs the caller, who cannot change a process-wide callback
-    /** Such a callback runs on the threads of every caller of the catalog, of other tenants and of trusted code; a
-        module that sandboxed code loads by path cannot set it either (a module from the module path is initialized
-        with no sandbox provenance, and can)
+    #! Throws \c DATA-PROVIDER-CALLBACK-ERROR if the caller cannot change a process-wide callback with the given value
+    /** Such a callback runs on the threads of every caller of the catalog, of other tenants and of trusted code: code
+        that is restricted or acts for restricted code cannot change it, also under a policy barrier, and code that a
+        trusted (governed) sandbox governs cannot set a callback that records the provenance of a sandbox or runs the
+        code of a sandboxed Program (Qore::SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7939,
+        qore#8245), so a module that sandboxed code loads by path cannot set it (a module from the module path is
+        initialized with no sandbox provenance, and can).  Fails closed.
+
+        @param what what the caller tried to do, for the error
+        @param value the callback set; @ref nothing for a removal
     */
-    private:internal static checkNotGoverned(string what) {
-        if (DataProviderActionCatalog::isGoverned()) {
-            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that a sandbox governs cannot %s: it would run on the "
-                "threads of other tenants and of trusted code", what);
+    private:internal static checkProcessWideCallback(string what, auto value) {
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
+            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that is restricted or acts for restricted code cannot "
+                "%s, nor code that a sandbox governs with a callback that records the provenance of a sandbox or runs "
+                "the code of a sandboxed Program: it would run on the threads of other tenants and of trusted code",
+                what);
         }
     }
 
