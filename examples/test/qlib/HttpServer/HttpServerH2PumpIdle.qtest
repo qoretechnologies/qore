@@ -5,8 +5,8 @@
 # An HTTP/2 connection whose response body the I/O thread sends from an InputStream, and whose stream cannot send
 # because the client grants no flow-control credit, waits without using the CPU (qoretechnologies/qore#7435).  The
 # client's withheld credit is simulated by holding the stream's data; the CPU time of the process is measured with
-# TestCpuTime (which excludes the JIT background compile thread qore-jit-bg on Linux, qoretechnologies/qore#8734; on
-# non-Linux platforms such as macOS, TestCpuTime falls back to ps(1), which still includes qore-jit-bg compile time).
+# TestCpuTime (which excludes the JIT background compile thread qore-jit-bg on Linux and macOS via
+# get_process_thread_cpu_times(), qoretechnologies/qore#8734, #8776; on other platforms it falls back to ps(1)).
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
