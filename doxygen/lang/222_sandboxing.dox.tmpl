@@ -2622,13 +2622,26 @@ pgm.setTempDir(tmp);
     borrower calls it through the %Program object (or through a call reference to it, also one that carries the record
     of the call, described below) or the lent %Program's own code calls it during the call; the lent %Program's own
     code still answers as the borrower before and after it.  A host that lends a %Program is responsible for what it
-    imported into it, as for what its code returns (qore#8782).  Module code acts for its caller, also when the
-    %Program imported it from a module's %Program: in such a call it answers as any module code that the %Program's
-    code calls (see above: @ref Qore::SandboxManager::callerMayReadExternalInfo()
-    "SandboxManager::callerMayReadExternalInfo()" returns @ref False "False" there, while the functions of the
-    external-information domain that it uses itself are not refused).  When the record of the call cannot be made
-    (out of memory), all code that runs in the call, imported functions and classes included, answers as the borrower
-    (fails closed).
+    imported into it, as for what its code returns (qore#8782).
+
+    Module code acts for its caller, also when the %Program imported it from a module's %Program: in such a call it
+    answers as any module code that the %Program's code calls (see above:
+    @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()" returns
+    @ref False "False" there, while the functions of the external-information domain that it uses itself are not
+    refused).  When the record of the call cannot be made (out of memory), all code that runs in the call, imported
+    functions and classes included, answers as the borrower (fails closed).
+
+    An import is the act of the %Program that it is made from, so it cannot be made in such a call: an import from the
+    lent %Program into another %Program (@ref Qore::Program::importFunction() "Program::importFunction()",
+    @ref Qore::Program::importClass() "Program::importClass()",
+    @ref Qore::Program::importGlobalVariable() "Program::importGlobalVariable()",
+    @ref Qore::Program::importHashDecl() "Program::importHashDecl()"), made by a builtin that a method of its
+    %Program object runs in it (<tt>hp.callFunction("call_object_method", x, "importFunction", ...)</tt>, also
+    through @ref call_function_args() or a call reference) or by its own code during the call, raises the error of
+    the import (\c FUNCTION-IMPORT-ERROR, \c CLASS-IMPORT-ERROR, \c PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION,
+    \c HASHDECL-IMPORT-ERROR): the borrower would otherwise get the lent %Program's own code or data in a %Program of
+    its own, where it would answer for the host outside of the call.  It is also refused while the record of the call
+    cannot be made (fails closed).  The imports of the borrower's own code and of module code are not affected.
 
     @anchor sandbox_lent_program_callables
     A callable that a builtin makes from a name in such a call is part of the call, not a hand-out: a call reference

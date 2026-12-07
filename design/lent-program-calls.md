@@ -38,6 +38,19 @@ of the walk.
   decided as the target's code.  `Program::callStaticMethod()` of a builtin class does not make the target current:
   the method runs as the caller's own call (a timer that `AsyncIoController::addTimer()` adds then is the caller's).
 
+- Imports (qore#8782, decision C): a function, a class, a global variable or a hashdecl that a Program imported
+  from a Program that is not a module's (`Program::importFunction()`, `importClass()`, `importGlobalVariable()`,
+  `importHashDecl()`) is a grant of the Program that it is imported from: its code runs there and answers for it,
+  also in a lent call, as an import is that Program's explicit act.  Imported module code acts for its caller, as
+  all module code does.
+- An import cannot be made from the target of a lent call during the call, as it would not be the target's act
+  (`qore_lent_call_check_import()`, called by the import builtins before the source's export): its source is the
+  thread's current Program (`getProgram()`), which is the target while a method of its Program object runs a builtin
+  in it and while its own code runs, and the imported code or data would then answer for the target in a Program of
+  the borrower, outside of the call.  It is refused if the record of `qore_lent_program_record()` names the source,
+  or while a record could not be pushed (fails closed); an import of module code, whose Program is not the record's
+  target, is not affected.
+
 ## Work and callables
 
 - Work that the code starts in a lent call runs as part of it: a thread, a `ThreadPool` task, an operation or task

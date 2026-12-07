@@ -1750,6 +1750,19 @@ DLLLOCAL bool qore_lent_program_call_borrower(const QoreProgram*& borrower);
 //! (qore#8690); 0 if it may
 DLLLOCAL int qore_lent_call_check_object_by_name(const QoreClass& cls, ExceptionSink* xsink);
 
+//! returns -1 with an exception (\a err) raised if the calling code may not import the \a kind \a name from
+//! \a source into another Program: \a source is the target of the lent Program call that the calling code runs in
+//! (qore#8782); 0 if it may
+/** An import from a Program is a grant of the Program that makes it: what it imports answers for \a source also in a
+    lent call.  In a lent call of \a source, its code acts for the borrower, so an import made then, by a method of
+    the Program object that runs a builtin in \a source or by the code of \a source, would give the borrower the code
+    or the data of \a source outside of the call; it is refused (fails closed), also while a record could not be
+    pushed.  The import of module code, which acts for its caller, and of a Program that is not the call's target
+    are not affected.
+*/
+DLLLOCAL int qore_lent_call_check_import(const QoreProgram* source, const char* err, const char* kind,
+        const char* name, ExceptionSink* xsink);
+
 //! The record of a lent Program call (see QoreLentProgramInfoHelper) that a call reference carries (qore#8690)
 /** A call reference that a builtin makes from a name in a lent call of the Program that it resolves the name in
     (get_call_reference() called through Program::callFunction(), for example), or that a Program object gives to

@@ -2684,6 +2684,9 @@ pgm.importFunction("log");
 
     @throw FUNCTION-IMPORT-ERROR Cannot import a function into the same Program object; function with this name already exists
     @throw PROGRAM-IMPORTFUNCTION-NO-FUNCTION The function does not exist, or the function name contains a NUL character (since %Qore 3.0)
+    @throw FUNCTION-IMPORT-ERROR the call is made in a lent call of the Program that the function is imported from:
+    an import from it must be that Program's act, not made for the borrower of the call (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
     @throw ENCODING-CONVERSION-ERROR the function name could not be converted to the @ref default_encoding "default character encoding"
 
     @note The imported function runs in the Program that it is imported from, with that Program's options and
@@ -2694,7 +2697,8 @@ pgm.importFunction("log");
     it in any case.  A call after the Program it is imported from has been deleted raises \c PROGRAM-ERROR.  An
     imported function is a host grant: it answers for the Program it is imported from also inside a lent call, when
     code restricted from external information calls the importing Program through its Program object, unless it is
-    module code, which acts for that caller there as any module code does (see @ref sandbox_lent_program_information)
+    module code, which acts for that caller there as any module code does (see @ref sandbox_lent_program_information);
+    an import from a Program in a lent call of that Program raises \c FUNCTION-IMPORT-ERROR (qore#8782)
 
     @since %Qore 0.8.4 the function name can include a namespace path (ex \c "Namespace::func")
  */
@@ -2710,7 +2714,12 @@ nothing Program::importFunction(string function_name) [flags=NAMED_ARGS] {
     TempEncodingHelper tmp(function_name, QCS_DEFAULT, xsink);
     if (!tmp)
         return QoreValue();
-    qore_program_private::exportFunction(getProgram(), xsink, p, tmp->c_str());
+    // not from the Program of a lent call (qore#8782)
+    QoreProgram* source = getProgram();
+    if (qore_lent_call_check_import(source, "FUNCTION-IMPORT-ERROR", "function", tmp->c_str(), xsink)) {
+        return QoreValue();
+    }
+    qore_program_private::exportFunction(source, xsink, p, tmp->c_str());
 }
 
 //! Imports a function into the program object's space and gives it a new name; any calls to the imported function will run with the parent Program object's permissions
@@ -2734,6 +2743,9 @@ pgm.importFunction("service_log", "log");
     @throw FUNCTION-IMPORT-ERROR Cannot import a function into the same Program object; function with this name
     already exists; target namespace does not exist; injection indicated but @ref Qore::PO_ALLOW_INJECTION not set
     @throw PROGRAM-IMPORTFUNCTION-NO-FUNCTION The function does not exist, or the function name or the name to import it as contains a NUL character (since %Qore 3.0)
+    @throw FUNCTION-IMPORT-ERROR the call is made in a lent call of the Program that the function is imported from:
+    an import from it must be that Program's act, not made for the borrower of the call (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
     @throw ENCODING-CONVERSION-ERROR the function name could not be converted to the
     @ref default_encoding "default character encoding"
 
@@ -2745,7 +2757,8 @@ pgm.importFunction("service_log", "log");
     it in any case.  A call after the Program it is imported from has been deleted raises \c PROGRAM-ERROR.  An
     imported function is a host grant: it answers for the Program it is imported from also inside a lent call, when
     code restricted from external information calls the importing Program through its Program object, unless it is
-    module code, which acts for that caller there as any module code does (see @ref sandbox_lent_program_information)
+    module code, which acts for that caller there as any module code does (see @ref sandbox_lent_program_information);
+    an import from a Program in a lent call of that Program raises \c FUNCTION-IMPORT-ERROR (qore#8782)
 
     @since
     - %Qore 0.8.4 the function name can include a namespace path (ex \c "Namespace::func")
@@ -2776,7 +2789,12 @@ nothing Program::importFunction(string function_name, string import_as, *softboo
         return QoreValue();
     }
 
-    qore_program_private::exportFunction(getProgram(), xsink, p, tfunc->c_str(), timport_as->c_str(), inject);
+    // not from the Program of a lent call (qore#8782)
+    QoreProgram* source = getProgram();
+    if (qore_lent_call_check_import(source, "FUNCTION-IMPORT-ERROR", "function", tfunc->c_str(), xsink)) {
+        return QoreValue();
+    }
+    qore_program_private::exportFunction(source, xsink, p, tfunc->c_str(), timport_as->c_str(), inject);
 }
 
 //! Imports a global variable into the program object's space
@@ -2793,6 +2811,9 @@ pgm.importGlobalVariable("var");
 
     @throw PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION The global variable does not exist in the source program, or the
     target variable already exists, or the variable name contains a NUL character (since %Qore 3.0)
+    @throw PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION the call is made in a lent call of the Program that the global
+    variable is imported from: an import from it must be that Program's act, not made for the borrower of the call
+    (see @ref sandbox_lent_program_information; since %Qore 3.0)
     @throw ENCODING-CONVERSION-ERROR the global variablt name could not be converted to the
     @ref default_encoding "default character encoding"
  */
@@ -2807,6 +2828,11 @@ nothing Program::importGlobalVariable(string variable_name, bool readonly = Fals
     }
     TempEncodingHelper tmp(variable_name, QCS_DEFAULT, xsink);
     if (!tmp) {
+        return QoreValue();
+    }
+    // not from the Program of a lent call (qore#8782)
+    if (qore_lent_call_check_import(getProgram(), "PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION", "global variable",
+            tmp->c_str(), xsink)) {
         return QoreValue();
     }
     qore_program_private::get(*getProgram())->exportGlobalVariable(xsink, tmp->c_str(), readonly,
@@ -2828,6 +2854,9 @@ pgm.importGlobalVariable("var", "another_var");
 
     @throw PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION The global variable does not exist in the source program, or the
     target variable already exists
+    @throw PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION the call is made in a lent call of the Program that the global
+    variable is imported from: an import from it must be that Program's act, not made for the borrower of the call
+    (see @ref sandbox_lent_program_information; since %Qore 3.0)
     @throw ENCODING-CONVERSION-ERROR the global variablt name could not be converted to the
     @ref default_encoding "default character encoding"
  */
@@ -2843,6 +2872,11 @@ nothing Program::importGlobalVariable(
     }
     TempEncodingHelper target(import_as, QCS_DEFAULT, xsink);
     if (!target) {
+        return QoreValue();
+    }
+    // not from the Program of a lent call (qore#8782)
+    if (qore_lent_call_check_import(getProgram(), "PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION", "global variable",
+            tmp->c_str(), xsink)) {
         return QoreValue();
     }
     qore_program_private::get(*getProgram())->exportGlobalVariable(xsink, tmp->c_str(), readonly,
@@ -2878,6 +2912,9 @@ pgm.importClass("MyNamespace::MyClass");
     @throw CLASS-IMPORT-ERROR Cannot import a class into the same Program object; class or namespace with this name already exists or the source class does not exist; injection indicated but @ref Qore::PO_ALLOW_INJECTION not set, or the class name or the name to import it as contains a NUL character (since %Qore 3.0)
     @throw CLASS-IMPORT-ERROR \a reexport is @ref True "True" and the caller is governed by a restricting sandbox (see @ref sandbox_manager_classes) or has parse options that restrict a functional domain; such code cannot re-export classes to the modules that a Program loads (see @ref sandbox_module_init); a policy barrier (@ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()", @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()") does not hide a restricted caller, a trusted build (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") does
     @throw CLASS-IMPORT-ERROR injection relates classes that the calling %Program did not both declare, and the calling code is restricted: a sandbox that refuses uncontrolled APIs governs it (a sandbox that allows them does not restrict it; see @ref sandbox_manager_classes) or it has parse options that restrict a functional domain; a policy barrier (@ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()", @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()") does not hide a restricted caller, a trusted build (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") does
+    @throw CLASS-IMPORT-ERROR the call is made in a lent call of the Program that the class is imported from: an
+    import from it must be that Program's act, not made for the borrower of the call (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
     @throw ENCODING-CONVERSION-ERROR the class name could not be converted to the @ref default_encoding "default character encoding"
 
     @note The methods of the imported class run in the Program that it is imported from, with that Program's options
@@ -2932,6 +2969,10 @@ nothing Program::importClass(string class_name, *string import_as, *softbool inj
             "restricting sandbox governs or whose functional domains are restricted cannot re-export classes to the "
             "modules that a Program loads", tmp->c_str());
     }
+    // not from the Program of a lent call (qore#8782)
+    if (qore_lent_call_check_import(getProgram(), "CLASS-IMPORT-ERROR", "class", tmp->c_str(), xsink)) {
+        return QoreValue();
+    }
     qore_program_private::get(*p)->importClass(xsink, *qore_program_private::get(*getProgram()), tmp->c_str(),
         import_as ? nn->c_str() : nullptr, inject, static_cast<q_setpub_t>(module_visibility), reexport);
 }
@@ -2949,6 +2990,9 @@ pgm.importHashDecl("MyNamespace::MyHash");
 
     @throw HASHDECL-IMPORT-ERROR Cannot import a hashdecl into the same Program object; conflict with an existing definition, or the hashdecl name or the name to import it as contains a NUL character (since %Qore 3.0)
     @throw HASHDECL-IMPORT-ERROR \a reexport is @ref True "True" and the caller is governed by a restricting sandbox (see @ref sandbox_manager_classes) or has parse options that restrict a functional domain; such code cannot re-export hashdecls to the modules that a Program loads (see @ref sandbox_module_init); a policy barrier (@ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()", @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()") does not hide a restricted caller, a trusted build (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") does
+    @throw HASHDECL-IMPORT-ERROR the call is made in a lent call of the Program that the hashdecl is imported from:
+    an import from it must be that Program's act, not made for the borrower of the call (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
     @throw ENCODING-CONVERSION-ERROR the hashdecl name could not be converted to the @ref default_encoding "default character encoding"
 
     @param reexport if @ref True "True", the imported hashdecl is marked for re-export to child Programs created when modules are required transitively from this Program — i.e. when this Program is the parent in a module-loader child-Program creation, qore_program_private::inheritParseImports() will propagate the imported hashdecl so the child's parse can resolve unqualified references to it (closest-to-root match algorithm).  Default is @ref False "False" (no re-export), which preserves the historical "imports stay local" semantic.
@@ -2992,6 +3036,10 @@ nothing Program::importHashDecl(string hashdecl_name, *string import_as, bool re
         return xsink->raiseException("HASHDECL-IMPORT-ERROR", "cannot import hashdecl '%s' for re-export: code that "
             "a restricting sandbox governs or whose functional domains are restricted cannot re-export hashdecls to "
             "the modules that a Program loads", tmp->c_str());
+    }
+    // not from the Program of a lent call (qore#8782)
+    if (qore_lent_call_check_import(getProgram(), "HASHDECL-IMPORT-ERROR", "hashdecl", tmp->c_str(), xsink)) {
+        return QoreValue();
     }
     qore_program_private::get(*p)->importHashDecl(xsink, *qore_program_private::get(*getProgram()),
         tmp->c_str(), import_as ? nn->c_str() : nullptr, CSP_UNCHANGED, reexport);

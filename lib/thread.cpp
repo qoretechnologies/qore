@@ -13435,6 +13435,26 @@ bool qore_lent_program_call_borrower(const QoreProgram*& borrower) {
     return true;
 }
 
+int qore_lent_call_check_import(const QoreProgram* source, const char* err, const char* kind, const char* name,
+        ExceptionSink* xsink) {
+    if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
+        return 0;
+    }
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
+    }
+    const ThreadData::LentProgramInfo* lpi = qore_lent_program_record(td);
+    // a record that could not be pushed has no target: the import is refused, as for any target (fails closed)
+    if (!lpi || (lpi->target && lpi->target != source)) {
+        return 0;
+    }
+    xsink->raiseException(err, "cannot import %s '%s' from a Program in a call of that Program for code restricted "
+        "from external information (see Program::callFunction()): the import would give the %s of that Program to "
+        "the code of the call outside of it", kind, name, kind);
+    return -1;
+}
+
 bool qore_lent_program_refuses_external_info() {
     if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
         return false;
