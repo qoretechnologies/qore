@@ -621,6 +621,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         if (self.opts.ssl_trust_store && !exists self.opts.ssl_verify_mode) {
             self.opts.ssl_verify_mode = SSL_VERIFY_PEER;
         }
+        # the pinned certificate is given as an SSLCertificate object or in PEM format, as it is passed in option
+        # hashes, also from other processes; it is kept as an object (qore#8723)
+        if (exists self.opts.ssl_pinned_cert) {
+            self.opts.ssl_pinned_cert = http_client_ssl_pinned_cert(self.opts.ssl_pinned_cert);
+        }
         if (self.opts.logger) {
             log_masker.setLoggerIntern(log_masker_key, self.opts.logger);
             self.logger = log_masker;
@@ -862,6 +867,18 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     *SSLTrustStore getSslTrustStore() {
         return opts.ssl_trust_store;
+    }
+
+    #! Returns the certificate pinned for the servers, if any
+    /** @return the certificate given with the
+        @ref HttpClientIo::HttpClientConnectionManagerOptions::ssl_pinned_cert "ssl_pinned_cert" option, or
+        @ref nothing if no certificate is pinned; a client that shares the manager and gives a pin of its own checks
+        that it is this one, as the connections check the servers with the pin of the manager
+
+        @since %HttpClientIo 1.0 (qore#8723)
+    */
+    *SSLCertificate getSslPinnedCertificate() {
+        return opts.ssl_pinned_cert;
     }
 
     #! Returns the cookie jar (NOTHING if cookies are disabled)
@@ -3829,7 +3846,8 @@ printf("%d connection(s) migrated\n", migrated);
         HttpClientCallerExemption exemption = getExemption(url_info, proxy_info);
         return new Http1ClientConnection(target, opts.connect_timeout, logger, 1, opts.ssl_verify_mode,
             opts.accept_all_certs, proxy_info, origin_tls_credentials.cert ?? opts.client_cert,
-            origin_tls_credentials.key ?? opts.client_pk, opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store);
+            origin_tls_credentials.key ?? opts.client_pk, opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store,
+            opts.ssl_pinned_cert);
     }
 
     #! Internal: creates an HTTP/2 connection with the exemption of the manager's own creations (qore#6981)
@@ -3842,7 +3860,7 @@ printf("%d connection(s) migrated\n", migrated);
         return new Http2ClientConnection(target, opts.connect_timeout, logger,
             opts.max_streams_per_connection, opts.ssl_verify_mode, opts.accept_all_certs, proxy_info,
             origin_tls_credentials.cert ?? opts.client_cert, origin_tls_credentials.key ?? opts.client_pk,
-            opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, offer_http11);
+            opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, offer_http11, opts.ssl_pinned_cert);
     }
 
     #! Internal: creates an HTTP/3 connection with the exemption of the manager's own creations (qore#6981)
@@ -3854,7 +3872,7 @@ printf("%d connection(s) migrated\n", migrated);
         return new Http3ClientConnection(target, opts.connect_timeout, logger,
             opts.max_streams_per_connection, opts.ssl_verify_mode, opts.accept_all_certs,
             origin_tls_credentials.cert ?? opts.client_cert, origin_tls_credentials.key ?? opts.client_pk,
-            opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, NOTHING, avoid_families);
+            opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, NOTHING, avoid_families, opts.ssl_pinned_cert);
     }
 
     #! Internal: creates a connection for an explicitly selected or cached protocol

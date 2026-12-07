@@ -35,7 +35,18 @@ public namespace ConnectionProvider {
     segments and a trailing \c "/" are ignored) and gives no user name or password other than the connection's, a
     \c "username" or \c "password" constructor option only if it is the connection's, and any other value raises
     \c DATA-PROVIDER-ERROR; a caller that needs to poll another server or directory, or with another login, uses a
-    connection to that target
+    connection to that target; likewise an \c ssl_verify_cert constructor option is accepted only if it is the
+    connection's (a string is converted as that of a bool connection option is, see
+    @ref connectionprovider_bool_options; a string that is not a boolean value raises \c CONNECTION-OPTION-ERROR)
+
+    The \c ssl_verify_cert connection option sets the verification of the server in \c ftps connections:
+    @ref True "True": the certificate chain and the host name of the server are verified; @ref False "False": the
+    server is not verified; if it is not set, the process-wide TLS verification mode applies (see
+    @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server by default.
+    It applies to the clients of get() and getAsync(), to the \c ftps file locations of the connection, and to its
+    \c "ftppoller" data provider (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>);
+    neither a data provider option nor a \c ssl_verify_cert option of a \c conn:// file location can set another
+    verification than the connection's
 */
 public class FtpConnection inherits AbstractConnectionWithInfo {
     #! The connection's clients connect to a network host (qore#6981)
@@ -195,7 +206,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         lent the connection (see AbstractConnection::checkCallerClientDomains(); qore#6954)
         @throw DATA-PROVIDER-ERROR this object does not support the data provider API or the given subtype is not
         valid; the \c "url", \c "username" or \c "password" constructor option names another server, directory or
-        login than the connection's
+        login than the connection's; the \c "ssl_verify_cert" constructor option is not the connection's
+        @throw CONNECTION-OPTION-ERROR the \c "ssl_verify_cert" constructor option is a string that is not a boolean
+        value (see @ref connectionprovider_bool_options)
 
         @see
         - hasDataProvider()
@@ -216,8 +229,10 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         # and is told so rather than having its option replaced, as the poller deletes or moves the files that it
         # finds (qore#7874)
         checkSubtypeTarget(subtype, constructor_options);
+        # the subtype takes the connection's TLS verification, which a caller's ssl_verify_cert option can only
+        # repeat (qore#8744)
         return create_object(conf."class", getSubtypeOptions(subtype_info{subtype},
-            constructor_options - SubtypeTargetOptions) + {"url": url});
+            constructor_options - SubtypeTargetOptions - "ssl_verify_cert") + {"url": url});
     }
 
     #! Refuses data provider subtype options that name another server, directory or login (qore#7874)
@@ -232,6 +247,26 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
             if (exists v && v !== "" && !isSubtypeTargetValue(v, key == "username" ? users : passwords)) {
                 throwSubtypeTargetError(subtype, key);
             }
+        }
+
+        # the TLS verification of the poller is the connection's (qore#8744): a caller cannot set another one; a
+        # string is converted as that of a bool connection option is, and one that is not a boolean value, including
+        # an empty string, raises the error of a bool connection option (qore#8857)
+        auto sv = constructor_options.ssl_verify_cert;
+        if (sv.typeCode() == NT_STRING) {
+            *bool b = parse_boolean_strict(sv);
+            if (!exists b) {
+                throw "CONNECTION-OPTION-ERROR", sprintf("Connection %y (type %y) data provider %y option "
+                    "\"ssl_verify_cert\" was passed with string %y, which is not a boolean value; expecting for "
+                    "example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", name,
+                    getConnectionSchemeInfo().display_name, subtype, sv);
+            }
+            sv = b;
+        }
+        if (exists sv && (sv.typeCode() != NT_BOOLEAN || sv !== ropts.ssl_verify_cert)) {
+            throw "DATA-PROVIDER-ERROR", sprintf("ftp connection %y: the %y data provider uses the TLS verification of "
+                "the connection; the \"ssl_verify_cert\" option cannot set another one; use a connection with that "
+                "setting instead", name, subtype);
         }
 
         auto v = constructor_options.url;
@@ -361,6 +396,10 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
 
         # create the object and perform post processing if necessary
         FtpClient fc(url);
+        # only when set: without it, the process-wide TLS verification mode applies (qore#8744)
+        if (exists opts.ssl_verify_cert) {
+            fc.setSslVerifyCert(opts.ssl_verify_cert);
+        }
         if (connect) {
             fc.connect();
             if (rtpath.val()) {
@@ -404,15 +443,18 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         }
 
         bool secure = urlh.protocol == "ftps";
+        # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8744)
         return new FtpClientIo::FtpClientPollOperation(urlh.host, urlh.port ?? 21, secure, secure,
-            username, password, rtpath);
+            username, password, rtpath, opts.ssl_verify_cert);
     }
 
     #! Returns an \c "ftp" or \c "ftps" scheme redirect for the given path
     /** @param path the path relative to any path in the connection URL
         @param write @ref True if the location will be written to
 
-        @return a @ref FileLocationRedirect hash for the connection's FTP scheme
+        @return a @ref FileLocationRedirect hash for the connection's FTP scheme; its \c fixed_opts names
+        \c ssl_verify_cert, so that the options of a \c conn:// location cannot set another TLS verification than the
+        connection's
 
         @throw LOCATION-ERROR empty path; path resolves outside the connection's base path
 
@@ -439,9 +481,13 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
             authority += sprintf(":%d", urlh.port);
         }
 
+        # the connection's TLS verification setting, only when set: without it, the process-wide TLS verification
+        # mode applies (qore#8744); a location option cannot set another one, as for the ftppoller data provider
         return <FileLocationRedirect>{
             "scheme": urlh.protocol.val() ? urlh.protocol : "ftp",
             "location": authority + file_path,
+            "opts": exists opts.ssl_verify_cert ? {"ssl_verify_cert": opts.ssl_verify_cert} : NOTHING,
+            "fixed_opts": ("ssl_verify_cert",),
         };
     }
 
