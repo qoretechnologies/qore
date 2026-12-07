@@ -2065,6 +2065,11 @@ public class Lookup {
       are not restored
     - get_module_parse_option_mask() returns the mask of the process or of a loaded module
 
+    A library module that declares the \c EXTERNAL_INFO @ref function_domains "functional domain" reads the
+    process's environment and arguments (\c Qore::ENV, \c Qore::ARGV, \c Qore::QORE_ARGV) also when a mask adds
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" to it, already in its initialization; one that does not
+    declare it reads them empty (see @ref sandbox_program_process_information).
+
     Only restrictions can be masked: a mask cannot grant explicitly-allowed options such as
     @ref Qore::PO_ALLOW_INJECTION "PO_ALLOW_INJECTION" to modules.  The functions change what modules may do in the
     whole process, so code with @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL" cannot call them, and
