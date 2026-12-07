@@ -61,13 +61,22 @@ class FileLocationHandlerBoolOptionStringsTest inherits QUnit::Test {
         assertEq(False, opts.ssl_verify_cert);
 
         foreach string str in (BadStrings) {
-            assertThrows("LOCATION-ERROR", "option \"ssl_verify_cert\" was passed with string .*not a boolean value",
-                \FileLocationHandler::checkOptions(), (loc, https, {"ssl_verify_cert": str}, True), sprintf("%y", str));
+            # the error does not give the value (qore#8897)
+            assertThrows("LOCATION-ERROR", "option \"ssl_verify_cert\" was passed with a string that is not a boolean "
+                "value; expecting", \FileLocationHandler::checkOptions(), (loc, https, {"ssl_verify_cert": str}, True),
+                sprintf("%y", str));
+            *hash<ExceptionInfo> ex;
+            try {
+                FileLocationHandler::checkOptions(loc, https, {"ssl_verify_cert": str + "-secret"}, True);
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq(-1, (ex.desc ?? "").find("-secret"), sprintf("%y: the value is not given", str));
         }
 
         # an option with a default value refuses an empty string too
         AbstractFileLocationHandler file = FileLocationHandler::getHandler("file");
-        assertThrows("LOCATION-ERROR", "option \"stream_nonblock_open\" was passed with string \"\"",
+        assertThrows("LOCATION-ERROR", "option \"stream_nonblock_open\" was passed with a string that",
             \FileLocationHandler::checkOptions(), ("file:///x", file, {"stream_nonblock_open": ""}, True));
         opts = FileLocationHandler::checkOptions("file:///x", file, {}, True);
         assertEq(False, opts.stream_nonblock_open);
@@ -77,11 +86,11 @@ class FileLocationHandlerBoolOptionStringsTest inherits QUnit::Test {
 
     locationString() {
         # the value is refused before any connection is made
-        assertThrows("LOCATION-ERROR", "option \"ssl_verify_cert\" was passed with string \"maybe\"", sub () {
+        assertThrows("LOCATION-ERROR", "option \"ssl_verify_cert\" was passed with a string that", sub () {
             FileLocationHandler::getTextFileFromLocation("https://127.0.0.1:1/x{ssl_verify_cert=maybe}");
         });
         # any other string in the location string is refused too
-        assertThrows("LOCATION-ERROR", "option \"ssl_verify_cert\" was passed with string \"verify\"", sub () {
+        assertThrows("LOCATION-ERROR", "option \"ssl_verify_cert\" was passed with a string that", sub () {
             FileLocationHandler::getTextFileFromLocation("https://127.0.0.1:1/x{ssl_verify_cert=verify}");
         });
     }

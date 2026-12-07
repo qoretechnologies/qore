@@ -331,6 +331,24 @@ public:
     bool type_owner_group_live = false;
     //! true if the declaration holds a reference to itself for its group
     bool type_owner_group_hold = false;
+    //! the members of its group that the declaration holds without a reference while it is a member (qore#8817)
+    /** The references that it holds on other members beyond its names (getTypeOwnerHeldRefs(): its base classes, for
+        example) are released when the group is made, as the group keeps what its live and referenced members hold
+        (type_owner_group_reach()); otherwise a member that names a subclass that holds it would keep the subclass
+        for the group, and the subclass would keep it, forever.  They are taken again when the declaration leaves the
+        group, and before it is destroyed (qore_type_owner_destroying()); a retired member keeps them as it keeps the
+        others that it holds (type_owner_retired_held)
+    */
+    std::vector<QoreTypeOwner*> type_owner_group_held;
+    //! the declarations that the declaration holds without a reference since it was retired (qore#8817)
+    /** A retired declaration keeps the mortal declarations that it holds beyond its names (getTypeOwnerHeldRefs(): its
+        base classes, for example), whose data its type checks read, as a retired hashdecl keeps its members: they are
+        retired, not freed, while it exists (their type_owner_kept_by counts it), so that a base class that only a
+        retired subclass held is retired with it instead of being kept by it, and a derived type that the base class
+        names (a list of the subclass in a signature) does not keep the subclass retired and both alive.  The
+        references are taken again before it is destroyed (qore_type_owner_destroying())
+    */
+    std::vector<QoreTypeOwner*> type_owner_retired_held;
     //! true if a retired hashdecl names it: it is retired, not freed, until no such hashdecl is left
     /** see type_owner_kept_by
     */
@@ -586,6 +604,10 @@ DLLLOCAL int64 qore_dbg_program_local_derived_type_scans();
 //! are deleted, where the Programs that their owners keep are cleared (qore#7540)
 DLLLOCAL void qore_dbg_release_cleanup_holder();
 #endif
+
+//! Called by the destructor of a declaration before it releases the references that it holds beyond its names
+//! (getTypeOwnerHeldRefs()): takes again the ones that it held without a reference as a member of a group (qore#8817)
+DLLLOCAL void qore_type_owner_destroying(QoreTypeOwner* owner);
 
 //! Called by the destructor of a declaration: releases the names that it counted, which can free retired ones
 DLLLOCAL void qore_type_owner_destroyed(QoreTypeOwner* owner);

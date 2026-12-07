@@ -463,6 +463,7 @@ gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionMana
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkLeaseCaller
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkPinCaller
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkStateCaller
+entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetAsyncRaceStepHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetAttemptFailedHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetBeforeAcquireHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetCreationClaimedHook
@@ -641,7 +642,13 @@ getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getTypeForReference rest-schema-types
 entry never-handed-out+code qlib/SGLangDataProvider/SGLangDataProvider.qc SGLangDataProvider::registerChild
 entry never-handed-out+code qlib/SalesforceRestDataProvider/SalesforceRestDataProvider.qc SalesforceRestDataProvider::registerChild
+gate - qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgCheckProcessControl
+entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetConnectHook
+entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetEventHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetLoopHook
+entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetReconnectHook
+entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetConnectHook
+entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetReopenHook
 entry never-handed-out+code qlib/SharePointDataProvider/SharePointDataProvider.qc SharePointDataProvider::registerChild
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::clear
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::get

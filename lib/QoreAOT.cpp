@@ -7233,7 +7233,9 @@ static void buildConstantReverseMapImpl(qore_ns_private* ns, AOTConstantReverseM
         if (!qc) {
             continue;
         }
-        std::string class_prefix = std::string(qc->getPath() + 2) + "::";  // strip leading "::"
+        // the location of the class: the path of the namespace that holds it in the Program, as for the namespace's
+        // own constants, not the path that a builtin class was created with (qore#8665)
+        std::string class_prefix = ns_path + qc->getName() + "::";
         ConstConstantListIterator cci(qore_class_private::get(*qc)->constlist);
         while (cci.next()) {
             const ConstantEntry* ce = cci.getEntry();
@@ -7413,7 +7415,8 @@ static void buildPendingSafeConstantReverseMapImpl(qore_ns_private* ns,
         if (!qc) {
             continue;
         }
-        std::string class_prefix = std::string(qc->getPath() + 2) + "::";
+        // the location of the class, as above (qore#8665)
+        std::string class_prefix = ns_path + qc->getName() + "::";
         ConstConstantListIterator cci(qore_class_private::get(*qc)->constlist);
         while (cci.next()) {
             std::string fqn = class_prefix + cci.getName();

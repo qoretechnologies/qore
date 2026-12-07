@@ -145,6 +145,8 @@ class ProducerCloseTest inherits QUnit::Test {
         addTestCase("a close during a callback completes after it returns", \inFlightTest());
         addTestCase("a close from inside a callback completes when it returns", \closeFromCallbackTest());
         addTestCase("a thread of the run delays completion until it ends", \threadTest());
+        addTestCase("a hold delays completion until it is released, by any thread", \holdTest());
+        addTestCase("a run that is closing or closed takes no hold", \holdRefusedTest());
         addTestCase("a host that is closing refuses the run with its own error", \hostClosingTest());
         addTestCase("waitClosed() refuses a thread of the run and a callback", \waitRefusedTest());
         addTestCase("waitClosed() with a timeout keeps the registration open", \waitTimeoutTest());
@@ -246,6 +248,7 @@ class ProducerCloseTest inherits QUnit::Test {
             "closed": True,
             "in_flight": 0,
             "threads": 0,
+            "holds": 0,
         }, run.getInfo());
     }
 
@@ -320,6 +323,68 @@ class ProducerCloseTest inherits QUnit::Test {
         host.closeAll();
         assertEq("close returned", host.log.get());
         assertEq(0, st.signals.size());
+    }
+
+    holdTest() {
+        TestHost host();
+        ProducerCloseControl ctl = makeControl(host);
+        TestState st();
+        ProducerCloseRun run = openRun(ctl, st);
+        assertEq("registered 1", host.log.get());
+        assertTrue(run.addHold());
+        assertTrue(run.addHold());
+        assertEq(2, run.getInfo().holds);
+        assertEq(0, run.getInfo().threads, "a hold is not a thread");
+        host.request(1);
+        assertEq("signal", st.signals.get(), "the request signals the run while it has holds");
+        assertTrue(run.isClosing());
+        assertFalse(run.isClosed());
+        run.releaseHold();
+        assertEq(0, host.completed(1), "a hold is still counted");
+        # the last hold is released by another thread, which is not a thread of the run
+        Queue done();
+        background sub () {
+            try {
+                run.releaseHold();
+                done.push(run.inRun());
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        }();
+        assertFalse(done.get(), "the releasing thread is not in the run");
+        assertEq("completed 1", host.log.get(), "the run completes when its last hold is released");
+        assertEq(1, host.completed(1));
+        assertEq(0, run.getInfo().holds);
+        assertTrue(run.isClosed());
+        assertThrows("PRODUCER-CLOSE-ERROR", \run.releaseHold(), NOTHING, "no hold is left");
+        assertEq(1, host.completed(1));
+    }
+
+    holdRefusedTest() {
+        TestHost host();
+        ProducerCloseControl ctl = makeControl(host);
+        TestState st();
+        ProducerCloseRun run = openRun(ctl, st);
+        assertEq("registered 1", host.log.get());
+        # a hold of a run that finished but is not closing is counted: the run completes when it is released
+        assertTrue(run.addHold());
+        run.finish();
+        assertEq(0, host.completed(1), "a finished run still has its hold");
+        run.releaseHold();
+        assertEq("completed 1", host.log.get());
+        assertFalse(run.addHold(), "a closed run takes no hold");
+        assertEq(0, run.getInfo().holds);
+
+        ProducerCloseRun run2 = openRun(ctl, st);
+        assertEq("registered 2", host.log.get());
+        assertTrue(run2.threadStarted());
+        host.request(2);
+        assertEq("signal", st.signals.get());
+        assertTrue(run2.isClosing());
+        assertFalse(run2.addHold(), "a closing run takes no hold");
+        assertEq(0, run2.getInfo().holds);
+        run2.threadNotStarted();
+        assertEq("completed 2", host.log.get());
     }
 
     private static threadBody(ProducerCloseRun run, Queue running, Queue release) {
@@ -697,6 +762,7 @@ hash<auto> sub try_register(*ProducerClose::ProducerCloseControl given) {
         ProducerCloseRun run = openRun(ctl, st);
         assertThrows("PRODUCER-CLOSE-ERROR", \run.leave());
         assertThrows("PRODUCER-CLOSE-ERROR", \run.threadEnded());
+        assertThrows("PRODUCER-CLOSE-ERROR", "releaseHold\\(\\) called without addHold", \run.releaseHold());
         # a callback that throws is still released
         assertThrows("CB-ERROR", \run.call(), auto sub () { throw "CB-ERROR"; });
         assertEq(0, run.getInfo().in_flight);

@@ -228,10 +228,17 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
     Any other string, including an empty string and a string that contains only whitespace, is never taken as
     @ref False "False", which, for an option such as \c ssl_verify_cert, would turn TLS verification off: for an
     option, it raises \c CONNECTION-OPTION-ERROR, which names the option and, unless the option is \c sensitive, the
-    value, and for an attribute, \c OPTION-ARG-ERROR, which names the attribute and the value.  To leave an option
+    value, and for an attribute, \c OPTION-ARG-ERROR, which names the attribute but not the value.  To leave an option
     or attribute without a value, so that it takes its default value or, for \c ssl_verify_cert, the process-wide
     TLS verification mode (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), leave it out
     or give it no value (@ref nothing).
+
+    A \c bool connection option given a value of another type than \c bool or a string, including an \c int and
+    @ref NULL, raises \c CONNECTION-OPTION-ERROR; a value read with
+    @ref ConnectionProvider::OptionHelper::getBool() "OptionHelper::getBool()" raises \c OPTION-ARG-ERROR for an
+    \c int too, but takes @ref NULL as a missing value.  A \c bool option of a file location, by contrast, accepts an
+    \c int, which the options of a location string are parsed to, and raises an error for @ref NULL (see
+    \c FileLocationHandler::checkOptions() in the FileLocationHandler module).
 
     @subsection connectionprovider_presentation Connection Form Translations
 

@@ -3672,6 +3672,11 @@ set(_qcc_format_sources
     # change in how they are computed would leave a module's classes incompatible with, or wrongly compatible with,
     # those that the runtime computes (qore#7397)
     ${CMAKE_SOURCE_DIR}/lib/QoreClass.cpp
+    # the location of a namespace that a binary module creates (qore_ns_private::getPathString(), inline in
+    # QoreNamespaceIntern.h) and the path that a builtin class is signed with (QoreNamespace::addSystemClass()) decide
+    # the class paths and identities that images record (qore#8665)
+    ${CMAKE_SOURCE_DIR}/lib/QoreNamespace.cpp
+    ${CMAKE_SOURCE_DIR}/include/qore/intern/QoreNamespaceIntern.h
     ${CMAKE_SOURCE_DIR}/lib/QoreAOT.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreAOTBinary.cpp
     ${CMAKE_SOURCE_DIR}/lib/QoreAOTExprHandlers.cpp

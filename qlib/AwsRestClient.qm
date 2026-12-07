@@ -108,7 +108,10 @@ printf("%Y\n", ans.body);
     and \c SSL_CERT_DIR environment variables.
 
     The STS \c AssumeRole exchange verifies the STS endpoint with the client's trust options; the opt-out of the
-    client does not apply to it.  The instance and container metadata endpoints are reached with plain HTTP.
+    client does not apply to it, while its \c ssl_verify_cert @ref True "True" (or an \c ssl_verify_mode other
+    than \c SSL_VERIFY_NONE) does, so that the exchange is verified also under the
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode.  The instance and container metadata
+    endpoints are reached with plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
 
@@ -560,8 +563,11 @@ public class AwsRestClientBase {
         if (opts.aws_token.val()) {
             sts_opts.aws_token = opts.aws_token;
         }
-        # STS verifies its TLS peer with the caller's trust options, if any
-        sts_opts = RestClient::rest_service_tls_options(sts_opts, opts);
+        # STS verifies its TLS peer with the caller's trust options, if any, and a setting of the caller that turns
+        # verification on, while an opt-out, the pinned certificate and the client certificate, which are those of
+        # the client's own server, are never taken (qore#8723, qore#8724)
+        sts_opts += RestClient::rest_credential_tls_options(opts);
+        sts_opts = RestClient::rest_service_tls_options(sts_opts);
         hash<auto> resp;
         try {
             AwsRestClientIo sts(sts_opts);

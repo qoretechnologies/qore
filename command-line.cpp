@@ -1259,7 +1259,7 @@ static void set_opt_level(const char* arg) {
         return;
     }
     int level = atoi(arg);
-    if (level < 0 || level > 3 || (strlen(arg) != 1) || !isdigit(arg[0])) {
+    if (level < 0 || level > 3 || (strlen(arg) != 1) || !qore_isdigit(arg[0])) {
         printe("error: invalid --opt-level value '%s' (use 0, 1, 2, or 3)\n", arg);
         opt_errors++;
         return;
@@ -1497,7 +1497,7 @@ static const char* get_arg(char* argv[], unsigned *i, unsigned *j, unsigned argc
 
 // skips the blanks at *j in the argument *i
 static void skip_blanks(char* argv[], unsigned i, unsigned* j) {
-   while (isblank(static_cast<unsigned char>(argv[i][*j])))
+   while (qore_isblank(argv[i][*j]))
       ++(*j);
 }
 
@@ -1511,7 +1511,7 @@ static void skip_blanks(char* argv[], unsigned i, unsigned* j) {
 static int process_grouped_str_opt(char* argv[], unsigned *i, unsigned *j, unsigned argc) {
    const char* str = argv[*i];
    unsigned end = *j;
-   while (str[end] && !is_assign_char(str[end]) && !isblank(static_cast<unsigned char>(str[end])))
+   while (str[end] && !is_assign_char(str[end]) && !qore_isblank(str[end]))
       ++end;
    std::string opt(&str[*j], end - *j);
 
@@ -1571,7 +1571,7 @@ static int process_char_opt(char* argv[], unsigned *i, unsigned *j, unsigned arg
    unsigned x;
 
    // blanks in an argument of short options separate further options, as when a #! line gives them (qore#8557)
-   if (isblank(static_cast<unsigned char>(argv[*i][*j]))) {
+   if (qore_isblank(argv[*i][*j])) {
       skip_blanks(argv, *i, j);
       // trailing blanks
       if (!argv[*i][*j])
@@ -1589,7 +1589,7 @@ static int process_char_opt(char* argv[], unsigned *i, unsigned *j, unsigned arg
       }
       (*j)++;
       // a '-' that is not followed by an option character
-      if (!argv[*i][*j] || isblank(static_cast<unsigned char>(argv[*i][*j]))) {
+      if (!argv[*i][*j] || qore_isblank(argv[*i][*j])) {
          invalid_option('\0');
          return 1;
       }
@@ -1598,7 +1598,7 @@ static int process_char_opt(char* argv[], unsigned *i, unsigned *j, unsigned arg
    char c = argv[*i][*j];
 
    // the options with no short form have '\0' as their short option, which is not an option character
-   if (c && !isblank(static_cast<unsigned char>(c))) {
+   if (c && !qore_isblank(c)) {
       for (x = 0; x < NUM_OPTS; x++)
          if (options[x].short_opt == c) {
             //printf("found '%c' %s (%d)\n", c, options[x].long_opt, options[x].arg);

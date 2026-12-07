@@ -86,11 +86,11 @@ static bool avro_valid_name(const char* name) {
     if (!name || !*name) {
         return false;
     }
-    if (!isalpha((unsigned char)*name) && *name != '_') {
+    if (!qore_isalpha(*name) && *name != '_') {
         return false;
     }
     for (const char* p = name + 1; *p; ++p) {
-        if (!isalnum((unsigned char)*p) && *p != '_') {
+        if (!qore_isalnum(*p) && *p != '_') {
             return false;
         }
     }

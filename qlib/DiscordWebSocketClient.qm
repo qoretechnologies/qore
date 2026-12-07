@@ -79,9 +79,27 @@ module DiscordWebSocketClient {
       provides a WEBSOCKET connection object to Discord cloud services (based on the
       @ref connectionproviderintro "ConnectionProvider" module)
 
+    @section discordwebsocketclientclose Closing a Client from a Host
+
+    A client keeps the close contract of its base class (see @ref websocketclient_close): a host that offers the
+    \c "register_producer_close" capability when the client is created closes the client's gateway connection with
+    its close request, and the run completes once the connection has been reported closed.  The client stops its
+    heartbeat and its watchdogs in \c closingConnection(), which runs before the run completes, so the heartbeat
+    thread has ended when the host is told that the run completed; a subclass's \c closingConnection() also runs
+    before then.
+
+    The heartbeat thread is not a thread of the run: when the client reconnects on the heartbeat thread itself (the
+    zombie-connection fallback), the close of the old connection there tells the thread to stop without waiting for
+    it, and a run that ends then can complete while the thread returns to its loop.  This does not happen on the
+    host's close, which makes no reconnect.
+
     @section discordwebsocketclientrelnotes Release Notes
 
     @subsection discordwebsocketclientv1_2 DiscordWebSocketClient v1.2
+    - a host can close a client and know when its gateway connection is closed and its heartbeat has ended: the client
+      keeps the close contract of @ref websocketclient_close "WebSocketClient", and \c closingConnection(), also a
+      subclass's, runs before the run completes (see @ref discordwebsocketclientclose;
+      <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
     - the debug log of the client no longer shows its token: the \c IDENTIFY and \c RESUME messages are logged with
       the token masked (<a href="https://github.com/qoretechnologies/qore/issues/7887">issue 7887</a>)
     - declares the \c THREAD_CONTROL domain in its module header, so that its threads start for a caller restricted with

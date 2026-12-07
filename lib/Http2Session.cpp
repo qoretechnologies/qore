@@ -4401,7 +4401,7 @@ int Http2Session::submitConnectResponse(int32_t stream_id, int status_code,
             continue;
         }
         // Store lowercase name
-        lowered_names.push_back(lname);
+        lowered_names.push_back(std::move(lname));
         nghttp2_nv nv = {
             reinterpret_cast<uint8_t*>(const_cast<char*>(lowered_names.back().c_str())),
             reinterpret_cast<uint8_t*>(const_cast<char*>(h.second.c_str())),

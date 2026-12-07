@@ -386,9 +386,9 @@ bool CSTSearcher::matchesQuery(const std::string& name, const std::string& query
     std::string nameLower = name;
     std::string queryLower = query;
     std::transform(nameLower.begin(), nameLower.end(), nameLower.begin(),
-                   [](unsigned char c) { return std::tolower(c); });
+                   [](unsigned char c) { return qore_tolower(c); });
     std::transform(queryLower.begin(), queryLower.end(), queryLower.begin(),
-                   [](unsigned char c) { return std::tolower(c); });
+                   [](unsigned char c) { return qore_tolower(c); });
     return nameLower.find(queryLower) != std::string::npos;
 }
 

@@ -214,11 +214,13 @@ x=null@endverbatim
     values as before: \c NOTHING where the type allows it, and the values of an equal declaration (from another
     Program parsed from the same source, for example); assigning \c NOTHING to an element of a \c list<*Foo> works,
     and assigning an object of another class raises the usual type error.  A class
-    or hashdecl imported from the Program keeps its source declaration; declarations of the deleted Program that
-    only each other keep (classes that name or inherit each other, after the last value that referenced them was
-    released) are freed when the library is cleaned up, with the Program's data; the methods of an imported class are
-    code of the deleted Program, so calling them or creating an object of the class raises a \c PROGRAM-ERROR
-    exception.
+    or hashdecl imported from the Program keeps its source declaration.  The declarations of the deleted Program that
+    only each other keep after the last value that referenced them was released (classes that name each other, or a
+    class and its subclass that it names in a signature, a member or a static variable) are freed then, and the
+    Program's data with them; declarations of different deleted Programs that only each other keep (classes that name
+    or inherit each other's) are freed when the library is cleaned up, with the Programs' data.  The methods of an
+    imported class are code of the deleted Program, so calling them or creating an object of the class raises a
+    \c PROGRAM-ERROR exception.
 
     @section thread_synchronization Thread Management and Inter-Thread Communication
 

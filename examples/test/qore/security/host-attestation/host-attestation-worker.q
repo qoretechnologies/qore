@@ -37,6 +37,8 @@ sub t_throw() { throw \"TENANT-ERROR\", \"tenant\", \\svc(); }
 class TenantDtor { private { Queue q; } constructor(Queue q) { self.q = q; } destructor() { q.push(svc()); } }
 sub t_destruct(Queue q) { TenantDtor t(q); }
 sub t_delete(object o) { delete o; }
+class TenantObj {}
+object sub t_new_obj() { return new TenantObj(); }
 ";
 
 #! the attestation of the host, created on the main thread
@@ -606,6 +608,30 @@ results."foreign-runtime-frame-unknown" = call_function("dbg_attest_call_with_fo
     results."class-unlisted" = call_function("dbg_call_in_class_context", p, "TenantDtor", \A.checkReason());
 }
 results."class-host" = call_function("dbg_call_in_class_context", NOTHING, "HostJob", \A.checkReason());
+# the code of a class whose source Program released it, deleted while an object of the class lives on: the
+# released-class branch of the class block counts the mask that the Program has by its ID, which is 0 for a Program
+# that is gone (a Program outside the allowed set, here a restricted one: without that branch the call is attested), and
+# the permanent mark of the class that restricted code committed in a sandboxed Program (sandbox_ctx) refuses the class
+# of a sandboxed Program (qore_calling_class_is_restricted(), which only that leg refuses with UNTRUSTED-FRAME: the
+# class block would refuse it with another reason)
+{
+    object o;
+    {
+        Program p = tenant(PO_NO_NETWORK, NOTHING, mode);
+        o = p.callFunction("t_new_obj");
+    }
+    hash<auto> h = call_function("dbg_call_in_object_class_context", o, \A.checkReason());
+    results."class-released-restricted" = sprintf("released=%y %s", h.released, h.result);
+}
+{
+    object o;
+    {
+        Program p = tenant(0, new SandboxManager(), mode);
+        o = p.callFunction("t_new_obj");
+    }
+    hash<auto> h = call_function("dbg_call_in_object_class_context", o, \A.checkReason());
+    results."class-released-sandboxed" = sprintf("released=%y %s", h.released, h.result);
+}
 # the governed host closure made before the attestation: refused, and its provenance entry is tagged
 results."governed-closure-tagged" = sprintf("%s,tagged:%y", governed_closure(),
     call_function("dbg_attest_publication_state", governed_closure).tagged);

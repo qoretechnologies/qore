@@ -12919,13 +12919,17 @@ static void buildProgramConstantReverseMapImpl(qore_ns_private* ns,
     }
 
     // Add class constants within this namespace
+    std::string class_ns_prefix;
+    ns->getPath(class_ns_prefix, false, true);
     ClassListIterator cli(ns->classList);
     while (cli.next()) {
         QoreClass* qc = cli.get();
         if (!qc) {
             continue;
         }
-        std::string class_prefix = std::string(qc->getPath() + 2) + "::";  // strip leading "::"
+        // the location of the class: the path of the namespace that holds it in the Program, as for the namespace's
+        // own constants, not the path that a builtin class was created with (qore#8665)
+        std::string class_prefix = class_ns_prefix + qc->getName() + "::";
         ConstConstantListIterator cci(qore_class_private::get(*qc)->constlist);
         while (cci.next()) {
             const ConstantEntry* ce = cci.getEntry();

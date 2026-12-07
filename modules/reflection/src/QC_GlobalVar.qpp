@@ -315,7 +315,7 @@ auto GlobalVar::getValue() [flags=RET_VALUE_ONLY] {
     }
     // hold the Program without entering it: the checks below read its declarations, which it frees when it is
     // deleted, and decide as the calling code, in its context (qore#8856)
-    QoreExternalProgramHold hold(xsink, v->pgm);
+    ReflectionProgramHold hold(xsink, v->pgm);
     if (*xsink) {
         return QoreValue();
     }
@@ -365,7 +365,7 @@ nothing GlobalVar::setValue(auto val) {
     }
     // hold the Program without entering it: the checks below read its declarations, which it frees when it is
     // deleted, and decide as the calling code, in its context (qore#8856)
-    QoreExternalProgramHold hold(xsink, v->pgm);
+    ReflectionProgramHold hold(xsink, v->pgm);
     if (*xsink) {
         return QoreValue();
     }
