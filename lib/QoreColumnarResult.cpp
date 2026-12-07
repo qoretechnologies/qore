@@ -122,15 +122,15 @@ static void columnar_shape_set_temporal(ColumnarShape& shape, QoreColumnarTypeKi
 
 static std::string columnar_lower_type(std::string value) {
     std::transform(value.begin(), value.end(), value.begin(),
-        [](unsigned char c) -> char { return static_cast<char>(std::tolower(c)); });
+        [](unsigned char c) -> char { return static_cast<char>(qore_tolower(c)); });
 
     size_t begin = 0;
-    while (begin < value.size() && std::isspace(static_cast<unsigned char>(value[begin]))) {
+    while (begin < value.size() && qore_isspace(value[begin])) {
         ++begin;
     }
 
     size_t end = value.size();
-    while (end > begin && std::isspace(static_cast<unsigned char>(value[end - 1]))) {
+    while (end > begin && qore_isspace(value[end - 1])) {
         --end;
     }
 
@@ -138,7 +138,7 @@ static std::string columnar_lower_type(std::string value) {
     size_t paren = value.find('(');
     if (paren != std::string::npos) {
         value.resize(paren);
-        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) {
+        while (!value.empty() && qore_isspace(value.back())) {
             value.pop_back();
         }
     }
@@ -506,7 +506,7 @@ static bool columnar_string_is_integer(const QoreString& str) {
             return false;
         }
         const char* e = p + len;
-        while (end < e && std::isspace(static_cast<unsigned char>(*end))) {
+        while (end < e && qore_isspace(*end)) {
             ++end;
         }
         // a NUL character before the end of the string stops the scan, and it is not whitespace

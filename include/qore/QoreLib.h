@@ -524,10 +524,26 @@ static inline char* strnchr(const char* str, int len, char c) {
    return 0;
 }
 
+//! Safe ctype wrappers taking unsigned char to avoid UB on negative plain char values (qore#8767)
+//! Note: qore_isblank(a) is already defined in <qore/support.h>.
+static inline bool qore_isalnum(unsigned char c) { return std::isalnum(c) != 0; }
+static inline bool qore_isalpha(unsigned char c) { return std::isalpha(c) != 0; }
+static inline bool qore_iscntrl(unsigned char c) { return std::iscntrl(c) != 0; }
+static inline bool qore_isdigit(unsigned char c) { return std::isdigit(c) != 0; }
+static inline bool qore_isgraph(unsigned char c) { return std::isgraph(c) != 0; }
+static inline bool qore_islower(unsigned char c) { return std::islower(c) != 0; }
+static inline bool qore_isprint(unsigned char c) { return std::isprint(c) != 0; }
+static inline bool qore_ispunct(unsigned char c) { return std::ispunct(c) != 0; }
+static inline bool qore_isspace(unsigned char c) { return std::isspace(c) != 0; }
+static inline bool qore_isupper(unsigned char c) { return std::isupper(c) != 0; }
+static inline bool qore_isxdigit(unsigned char c) { return std::isxdigit(c) != 0; }
+static inline char qore_tolower(unsigned char c) { return static_cast<char>(std::tolower(c)); }
+static inline char qore_toupper(unsigned char c) { return static_cast<char>(std::toupper(c)); }
+
 //! convert a string to lower-case in place
 static inline void strtolower(char* str) {
    while (*(str)) {
-      (*str) = tolower(*str);
+      (*str) = qore_tolower(*str);
       str++;
    }
 }
@@ -536,7 +552,7 @@ static inline void strtolower(char* str) {
 static inline char* strtoupper(char* str) {
    char* p = str;
    while (*(p)) {
-      *p = toupper(*p);
+      *p = qore_toupper(*p);
       p++;
    }
    return str;

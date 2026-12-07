@@ -1150,7 +1150,7 @@ struct QoreNetworkRules : public QoreSandboxRulesBase {
             host.pop_back();
         }
         for (char& c : host) {
-            c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+            c = static_cast<char>(qore_tolower(c));
         }
         return host;
     }
@@ -8033,10 +8033,10 @@ static bool q_is_literal_descriptor_alias(const char* name) {
     while (*p == '/') {
         ++p;
     }
-    if (!isdigit((unsigned char)*p)) {
+    if (!qore_isdigit(*p)) {
         return false;
     }
-    while (isdigit((unsigned char)*p)) {
+    while (qore_isdigit(*p)) {
         ++p;
     }
     return !*p;

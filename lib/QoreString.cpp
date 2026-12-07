@@ -3534,8 +3534,8 @@ void QoreString::concatDecodeUrl(const char* url) {
         return;
 
     while (*url) {
-        if (*url == '%' && isxdigit(static_cast<unsigned char>(*(url + 1)))
-                && isxdigit(static_cast<unsigned char>(*(url + 2)))) {
+        if (*url == '%' && qore_isxdigit(*(url + 1))
+                && qore_isxdigit(*(url + 2))) {
             char x[3] = { *(url + 1), *(url + 2), '\0' };
             char code = strtol(x, 0, 16);
             concat(code);
