@@ -69,6 +69,9 @@ class SseIoRunState {
         #! The reader of the run's open event stream; the close request cancels it
         *HttpClientStreamingIo::SseStreamReader reader;
 
+        #! The cancellation scope of an open of the run's event stream in progress; the close request cancels it
+        *CancellationScope scope;
+
         #! True from just before the event thread is started until it terminates
         /** Set by ServerSentEventClientIo::connect() before the thread is started and cleared by the thread itself
             when it terminates, so a thread that terminates before the call that started it returns cannot leave a
@@ -77,6 +80,22 @@ class SseIoRunState {
             thread is refused): the destructor waits for it (qore#7509)
         */
         bool thread_active = False;
+    }
+
+    #! The close request of the run: stops its event thread and ends an open of its event stream in progress at once;
+    #! must be called with the client's lock held
+    signalUnlocked() {
+        stop = True;
+        if (reader) {
+            reader.cancel();
+        }
+        if (scope) {
+            try {
+                scope.cancel("the client was closed by its host");
+            } catch (hash<ExceptionInfo> ex) {
+                # the scope was released meanwhile: its open has ended
+            }
+        }
     }
 }
 
@@ -136,6 +155,9 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         #! The current run of the producer close contract, if any
         *ProducerClose::ProducerCloseRun close_run;
 
+        #! The state of the current run, set with \c close_run before its event stream is opened (qore#8815)
+        *SseIoRunState close_state;
+
         #! TID of the event thread; set and cleared by the event thread itself
         *int tid;
 
@@ -184,6 +206,10 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
 
         #! Connection sequence
         static Sequence seq();
+
+        #! the test hook that the event thread calls after a reopen, before its connected event (see
+        #! dbgSetReopenHook())
+        static *code<nothing()> dbg_reopen_hook;
     }
 
     public {
@@ -318,6 +344,34 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         rest = new RestClientIo::RestClientIo(rest_opts);
     }
 
+%ifdef QoreDebug
+    #! @cond nodoc
+    #! Sets the test hook that the event thread calls after it reopened the event stream and before it raises the
+    #! connected event; a debug build of the library only
+    /** For tests of the close contract (qore#8815): a close request made in the hook arrives between a reopen and its
+        connected event.  The hook is process-wide (it is called by the event threads of every client in the process),
+        so only trusted code with process control can set it, and the method exists only in a debug build of the
+        library
+
+        @param hook the hook, called in the event thread, or @ref nothing to remove it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetReopenHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the reopen hook of server-sent event clients", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the reopen hook of server-sent event clients from a context with "
+                "restricted process control";
+        }
+        dbg_reopen_hook = hook;
+    }
+    #! @endcond
+%endif
+
     #! Destroys the client
     destructor() {
         disconnect();
@@ -346,7 +400,8 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
 
         @throw SSE-ERROR the server returned an error response or a response that is not an event stream; the method
         was called from an event callback of the client (it would wait for its own event thread), or the client was
-        closed while it was connecting
+        closed while it was connecting: the host's close request or disconnect() was made before or during the open
+        of the event stream, which it ends at once (the error of the ended open is the exception's argument)
         @throw HTTPCLIENT-CONNECT-ERROR the connection cannot be established
         @throw LOCK-ERROR (with Qorus; any exception of the host's registration) the host is closing and refuses the
         run
@@ -384,8 +439,15 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         if (!counted) {
             throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", getSafeUrl());
         }
+        # the run is the client's run before the stream is opened: a disconnect() made during the open closes it,
+        # which ends the open at once instead of waiting for the server
+        {
+            AutoLock al1(m);
+            close_run = run;
+            close_state = state;
+        }
 
-        HttpClientStreamingIo::SseStreamReader reader = openStream();
+        HttpClientStreamingIo::SseStreamReader reader = openStreamInRun(state, False);
         on_error reader.cancel();
 
         {
@@ -395,7 +457,6 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
                 throw "SSE-ERROR", sprintf("the client for %y was closed while it was connecting", getSafeUrl());
             }
             run_state = state;
-            close_run = run;
             setConnectedUnlocked(reader);
             # the event thread is accounted for before it is started: it can run to completion before the call
             # that starts it returns, so it cannot be recorded afterwards
@@ -450,6 +511,12 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             AutoLock al(m);
             reconnect_flag = False;
             run = close_run;
+            # the run's state: an open of its event stream in progress (a connect() in another thread) ends at once,
+            # so that the wait for the connect below does not wait for the server
+            if (close_state) {
+                close_state.signalUnlocked();
+                stop_cond.broadcast();
+            }
             if ((tid && tid == gettid()) || (run && run.inRun())) {
                 requestStopUnlocked();
                 in_run = True;
@@ -631,11 +698,9 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             return sub () {
                 run.requestClose(sub () {
                     AutoLock al(m);
-                    # the run's own state: a run started after this one is not stopped
-                    state.stop = True;
-                    if (state.reader) {
-                        state.reader.cancel();
-                    }
+                    # the run's own state: a run started after this one is not stopped; an open of the event stream
+                    # in progress ends at once
+                    state.signalUnlocked();
                     stop_cond.broadcast();
                 });
             };
@@ -648,6 +713,48 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         connected = True;
         ++num_connects;
         cid = seq.next();
+    }
+
+    #! Opens the event stream for a run: the run's close request ends the open at once (qore#8815)
+    /** @param state the run's state
+        @param reconnecting True for a reopen of the event thread
+
+        @throw SSE-ERROR the run is closing (also when its close request ended the open), or an error of the open
+    */
+    private HttpClientStreamingIo::SseStreamReader openStreamInRun(SseIoRunState state, bool reconnecting) {
+        string closed_desc = sprintf("the client for %y was closed while it was %s", getSafeUrl(),
+            reconnecting ? "reconnecting" : "connecting");
+        CancellationScope scope();
+        # released before anything else is done, m included: its request is raised at every cancellation point (a
+        # lock too) until then; a close request made after the release finds it released
+        on_exit {
+            scope.release();
+            AutoLock al(m);
+            if (state.scope == scope) {
+                remove state.scope;
+            }
+        }
+        {
+            AutoLock al(m);
+            if (state.stop) {
+                throw "SSE-ERROR", closed_desc;
+            }
+            state.scope = scope;
+        }
+        try {
+            return openStream();
+        } catch (hash<ExceptionInfo> ex) {
+            scope.release();
+            bool closing;
+            {
+                AutoLock al(m);
+                closing = state.stop;
+            }
+            if (closing) {
+                throw "SSE-ERROR", closed_desc, ex;
+            }
+            rethrow;
+        }
     }
 
     #! Opens the event stream
@@ -773,7 +880,19 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
                 return;
             }
             reader = new_reader;
+            # test hook (a debug build of the library only): after a reopen, before its connected event (see
+            # dbgSetReopenHook())
+            if (Option::HAVE_LIBRARY_DEBUGGING && dbg_reopen_hook) {
+                call_function(dbg_reopen_hook);
+            }
+            # a callback of the run, as the connected event of connect(): not raised once the run is closing; the
+            # canceled stream then ends at once
+            if (!ref.run.enter()) {
+                reader.cancel();
+                continue;
+            }
             try {
+                on_exit ref.run.leave();
                 ServerSentEventClientIo c = ref.client;
                 c.notifyObservers(EVENT_SSE_CONNECTED, {});
             } catch (hash<ExceptionInfo> ex) {
@@ -869,7 +988,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             *hash<auto> rv;
             try {
                 ServerSentEventClientIo c = ref.client;
-                rv = c.reopenStep();
+                rv = c.reopenStep(ref.state);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "OBJECT-ALREADY-DELETED") {
                     return;
@@ -1005,17 +1124,19 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
     /** @return \c reader: the reader of the new stream; or an empty hash to retry; or @ref nothing if the thread
         terminates
     */
-    private *hash<auto> reopenStep() {
+    private *hash<auto> reopenStep(SseIoRunState state) {
         HttpClientStreamingIo::SseStreamReader reader;
         try {
-            reader = openStream();
+            reader = openStreamInRun(state, True);
         } catch (hash<ExceptionInfo> ex) {
             logInfo("SSE reconnect failed: %s: %s", ex.err, ex.desc);
-            return {};
+            # the run is closing: the thread terminates
+            AutoLock al(m);
+            return state.stop ? NOTHING : {};
         }
 
         AutoLock al(m);
-        if (run_state.stop) {
+        if (state.stop) {
             reader.cancel();
             return;
         }

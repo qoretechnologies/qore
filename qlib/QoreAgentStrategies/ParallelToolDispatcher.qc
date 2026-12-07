@@ -78,8 +78,6 @@ class PtdRunState {
         Mutex m();
         #! signaled when a tool of the run returns and when the run is asked to close
         Condition cond();
-        #! the number of tools of the current batch in progress
-        int pending = 0;
         #! set by the close request
         bool closing = False;
     }
@@ -97,6 +95,11 @@ class PtdRunState {
 */
 class PtdBatchResults {
     public {
+        #! the number of the batch's tools in progress; protected by the run state's lock
+        /** Per batch: a tool given up after the timeout keeps only its own batch's count, so that it does not hold the
+            wait of a later batch (its thread still holds the run)
+        */
+        int pending = 0;
         list<hash<auto>> results = ();
         #! set when the caller has taken the results
         bool collected = False;
@@ -228,7 +231,7 @@ public class ParallelToolDispatcher {
                 }
                 {
                     AutoLock al(state.m);
-                    ++state.pending;
+                    ++batch_results.pending;
                 }
                 code<nothing()> worker = ParallelToolDispatcher::makeWorker(run, state, batch_results, i, batch[i],
                     tool_dispatch);
@@ -241,7 +244,7 @@ public class ParallelToolDispatcher {
                 } catch (hash<ExceptionInfo> ex) {
                     run.threadNotStarted();
                     AutoLock al(state.m);
-                    --state.pending;
+                    --batch_results.pending;
                     rethrow;
                 }
             }
@@ -254,7 +257,7 @@ public class ParallelToolDispatcher {
             int end_us = clock_get_monotonic_us() + wait_ms * 1000;
             {
                 AutoLock al(state.m);
-                while (state.pending && !state.closing) {
+                while (batch_results.pending && !state.closing) {
                     int left_ms = (end_us - clock_get_monotonic_us()) / 1000;
                     if (left_ms <= 0) {
                         break;
@@ -380,7 +383,7 @@ public class ParallelToolDispatcher {
             run.threadRunning();
             on_exit {
                 AutoLock al(state.m);
-                --state.pending;
+                --batch_results.pending;
                 state.cond.broadcast();
             }
             if (!run.enter()) {

@@ -153,8 +153,14 @@ sse.observersReady();
       gives up
     - a host that is closing refuses the registration, and the connect raises the host's error unchanged
     - the host's close request stops the client without waiting: it can be made from any thread, also from an event
-      callback of the client; the event stream is closed and no reconnect is made; a request for a run that has
-      ended stops nothing, also not a later run of the client
+      callback of the client; no reconnect is made; a request for a run that has ended stops nothing, also not a
+      later run of the client
+    - a connect or reconnect of the run whose HTTP request is in progress ends at once: \c connect() then raises
+      \c SSE-ERROR (the client was closed while it was connecting); \c disconnect() does the same
+    - @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo" cancels the read of the event
+      stream at once; the event thread of @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient"
+      sees the request when it next polls for data (every 50 ms), or, while it reads an event that has begun to
+      arrive, when that read returns (at the latest after the client's I/O timeout), and then closes the stream
     - once the request is made, no data event (@ref ServerSentEventClient::EVENT_SSE_DATA "EVENT_SSE_DATA") is
       raised; the end of the stream is still reported (@ref ServerSentEventClient::EVENT_SSE_CLOSED
       "EVENT_SSE_CLOSED")

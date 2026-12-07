@@ -165,15 +165,19 @@ class ExtractionPipelineCloseTest inherits QUnit::Test {
         addTestCase("close() waits for the extractions in progress", \closeWaitsTest());
         addTestCase("a closed pipeline refuses a batch", \closedRefusesTest());
         addTestCase("each batch is a run: a late request of a run does not stop the next one", \restartTest());
+        addTestCase("a host's request before the extraction threads run: no extraction is made; the run waits for "
+            "the threads", \requestBeforeThreadsRunTest());
         set_return_value(main());
     }
 
-    private ExtractionPipeline makePipeline(TestHost host, GateLlmBackend backend, int parallel = 2) {
+    private ExtractionPipeline makePipeline(TestHost host, GateLlmBackend backend, int parallel = 2,
+            *code<int(code<nothing()>)> start_thread) {
         ThreadCapabilityScope scope(host.caps());
         return new ExtractionPipeline(backend, Schema, <ExtractionPipelineOptions>{
             "batch_parallel": parallel,
             "user_prompt_template": "{text}",
             "max_retries": 0,
+            "start_thread": start_thread,
         });
     }
 
@@ -246,7 +250,14 @@ class ExtractionPipelineCloseTest inherits QUnit::Test {
         TestHost host();
         GateLlmBackend backend(host);
         ExtractionPipeline pipeline = makePipeline(host, backend);
-        assertThrows("TEST-ERROR", "bad1", \pipeline.extractBatch(), (("t0", "bad1", "t2"),));
+        try {
+            pipeline.extractBatch(("t0", "bad1", "t2"));
+            fail("the batch raised no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEST-ERROR", ex.err);
+            # the location of the error in the extraction thread is kept
+            assertRegex("^bad1 \\(raised at .*:[0-9]+ in an extraction thread\\)$", ex.desc);
+        }
         assertEq("registered 1", host.log.get(HangGuard));
         assertEq(("extract bad1", "extract t0", "returned bad1", "returned t0"), getSorted(host, 4));
         assertEq("completed 1", host.log.get(HangGuard));
@@ -322,5 +333,40 @@ class ExtractionPipelineCloseTest inherits QUnit::Test {
         assertEq(("extract t2", "extract t3", "returned t2", "returned t3"), getSorted(host, 4));
         assertEq("completed 2", host.log.get(HangGuard));
         assertEq(0, host.log.size());
+    }
+
+    #! starts each thread held before it runs, until the gate is opened; each held thread is pushed to the queue
+    static code<int(code<nothing()>)> heldStart(Queue held, Counter go) {
+        return int sub (code<nothing()> fn) {
+            return background ExtractionPipelineCloseTest::runHeld(held, go, fn);
+        };
+    }
+
+    static runHeld(Queue held, Counter go, code<nothing()> fn) {
+        held.push(True);
+        go.waitForZero(GateHangGuard);
+        fn();
+    }
+
+    #! the extraction threads are started (counted in the run) and held before they run; the host's request ends the
+    #! batch; released, they make no extraction, and the run completes only then
+    requestBeforeThreadsRunTest() {
+        TestHost host();
+        GateLlmBackend backend(host);
+        Queue held();
+        Counter go(1);
+        on_exit ExtractionPipelineCloseTest::openGate(go);
+        ExtractionPipeline pipeline = makePipeline(host, backend, 2, ExtractionPipelineCloseTest::heldStart(held, go));
+        Counter done = batchInBackground(host, pipeline, ("t0", "t1"));
+        on_exit done.waitForZero(HangGuard);
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertTrue(held.get(HangGuard));
+        assertTrue(held.get(HangGuard));
+        host.closeAll();
+        assertEq(("batch raised EXTRACTION-PIPELINE-CLOSED", "close returned"), getSorted(host, 2));
+        assertEq(0, host.completed(1), "the threads that have not run hold the run");
+        ExtractionPipelineCloseTest::openGate(go);
+        assertEq("completed 1", host.log.get(HangGuard), "the run completes when the threads have ended");
+        assertEq(0, host.log.size(), "no extraction was made");
     }
 }

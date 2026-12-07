@@ -147,6 +147,10 @@ class ParallelToolDispatcherCloseTest inherits QUnit::Test {
         addTestCase("tools that do not return within tool_timeout_ms get an error; the run waits for them",
             \toolTimeoutTest());
         addTestCase("each dispatch is a run: a late request of a run does not stop the next one", \restartTest());
+        addTestCase("a tool given up after tool_timeout_ms does not hold the wait of a later batch",
+            \batchPendingTest());
+        addTestCase("a host's request before the tool threads run: no tool is called; the run waits for the threads",
+            \requestBeforeThreadsRunTest());
         set_return_value(main());
     }
 
@@ -336,5 +340,91 @@ class ParallelToolDispatcherCloseTest inherits QUnit::Test {
         assertEq("completed 2", host.log.get(HangGuard));
         assertEq(1, host.completed(1));
         assertEq(0, host.log.size());
+    }
+
+    #! starts each thread held before it runs, until the gate is opened; each held thread is pushed to the queue
+    static code<int(code<nothing()>)> heldStart(Queue held, Counter go) {
+        return int sub (code<nothing()> fn) {
+            return background ParallelToolDispatcherCloseTest::runHeld(held, go, fn);
+        };
+    }
+
+    static runHeld(Queue held, Counter go, code<nothing()> fn) {
+        held.push(True);
+        go.waitForZero(GateHangGuard);
+        fn();
+    }
+
+    #! tool a of batch 1 is held for the whole dispatch and given up after tool_timeout_ms; the tools of batch 2 return
+    #! at once
+    /** The wait of batch 1 lasts tool_timeout_ms: a tool is given up only then.  The wait of batch 2 ends when its own
+        tools have returned: a wait that counted tool a would last tool_timeout_ms again (at least, the deadline being
+        fixed), so the bound below, half of it, is a margin of tool_timeout_ms / 2 for the return of the dispatch
+    */
+    batchPendingTest() {
+        TestHost host();
+        Counter hold(1);
+        on_exit ParallelToolDispatcherCloseTest::openGate(hold);
+        TestTools tools(host);
+        Queue c_started();
+        tools.hook = sub (string name) {
+            if (name == "a") {
+                hold.waitForZero(GateHangGuard);
+            } else if (name == "c") {
+                c_started.push(clock_get_monotonic_us());
+            }
+        };
+        const int ToolTimeoutMs = 3000;
+        ParallelToolDispatcher dispatcher = makeDispatcher(host, {"tool_timeout_ms": ToolTimeoutMs});
+        Queue returned();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                list<hash<auto>> results = dispatcher.dispatchToolsParallel(({"name": "a"}, {"name": "b"},
+                    {"name": "c"}, {"name": "d"}), tools.dispatch());
+                returned.push(clock_get_monotonic_us());
+                host.log.push("dispatch returned " + (map $1.error ? "error" : $1.result, results).join(","));
+            } catch (hash<ExceptionInfo> ex) {
+                returned.push(clock_get_monotonic_us());
+                host.log.push("dispatch raised " + ex.err);
+            }
+        }();
+        on_exit done.waitForZero(HangGuard);
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq(("dispatch returned error,b,c,d", "returned b", "returned c", "returned d", "tool a", "tool b",
+            "tool c", "tool d"), getSorted(host, 8));
+        int batch2_us = returned.get(HangGuard) - c_started.get(HangGuard);
+        assertLt(ToolTimeoutMs * 1000 / 2, batch2_us, sprintf("batch 2 returned %d us after its tool c started: it "
+            "did not wait for tool a of batch 1", batch2_us));
+        assertEq(0, host.completed(1), "the tool given up holds the run");
+        ParallelToolDispatcherCloseTest::openGate(hold);
+        assertEq("returned a", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard));
+        assertEq(0, host.log.size());
+    }
+
+    #! the tool threads are started (counted in the run) and held before they run; the host's request ends the
+    #! dispatch; released, they call no tool, and the run completes only then
+    requestBeforeThreadsRunTest() {
+        TestHost host();
+        TestTools tools(host);
+        Queue held();
+        Counter go(1);
+        on_exit ParallelToolDispatcherCloseTest::openGate(go);
+        ParallelToolDispatcher dispatcher = makeDispatcher(host, {
+            "start_thread": ParallelToolDispatcherCloseTest::heldStart(held, go),
+        });
+        Counter done = dispatchInBackground(host, dispatcher, ({"name": "t0"}, {"name": "t1"}), tools.dispatch());
+        on_exit done.waitForZero(HangGuard);
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertTrue(held.get(HangGuard));
+        assertTrue(held.get(HangGuard));
+        host.closeAll();
+        assertEq(("close returned", "dispatch raised PARALLEL-DISPATCH-CLOSED"), getSorted(host, 2));
+        assertEq(0, host.completed(1), "the threads that have not run hold the run");
+        ParallelToolDispatcherCloseTest::openGate(go);
+        assertEq("completed 1", host.log.get(HangGuard), "the run completes when the threads have ended");
+        assertEq(0, host.log.size(), "no tool was called");
     }
 }

@@ -365,7 +365,9 @@ public class ExtractionPipeline {
                 }
                 if (batch_results.error) {
                     hash<ExceptionInfo> ex = batch_results.error;
-                    throw ex.err, ex.desc, ex.arg;
+                    # raised in the caller's thread: the location of the extraction's error is kept in the description
+                    throw ex.err, sprintf("%s (raised at %s:%d in an extraction thread)", ex.desc, ex.file, ex.line),
+                        ex.arg;
                 }
             }
             offset = batch_end;
@@ -378,7 +380,8 @@ public class ExtractionPipeline {
     /** No extraction of extractBatch() is started after this call: a call of extractBatch() in progress raises
         \c EXTRACTION-PIPELINE-CLOSED, and later calls raise it at once; waits until the extractions in progress have
         ended, except for the calls of extractBatch() that the calling thread is in (a progress callback that closes
-        its pipeline)
+        its pipeline); a sequential batch whose progress callback closes the pipeline after the last text returns its
+        results, as all its extractions have been made
 
         @since QoreStructuredExtraction 1.0 (qore#8815)
     */
