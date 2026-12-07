@@ -7829,7 +7829,7 @@ QoreValue qore_parse_get_define_value(const QoreProgramLocation* loc, const char
         ++q;
     }
     bool digits = false;
-    while (isdigit(static_cast<unsigned char>(*q))) {
+    while (qore_isdigit(*q)) {
         ++q;
         digits = true;
     }
@@ -7837,14 +7837,14 @@ QoreValue qore_parse_get_define_value(const QoreProgramLocation* loc, const char
     if (*q == '.') {
         flt = true;
         ++q;
-        while (isdigit(static_cast<unsigned char>(*q))) {
+        while (qore_isdigit(*q)) {
             ++q;
             digits = true;
         }
     }
     if (*q || !digits) {
         for (const char* a = p; *a; ++a) {
-            if (isalpha(static_cast<unsigned char>(*a))) {
+            if (qore_isalpha(*a)) {
                 parse_error(*loc, "'%s' has unquoted alphabetic characters in the value; use quotes (\" or ') to "
                     "define strings", str);
                 ok = false;

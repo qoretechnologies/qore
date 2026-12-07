@@ -1,0 +1,156 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-platform: macos - cancellation scopes ending the TLS connect waits of HttpClientIo and RestClientIo
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AsyncSocketIo
+%requires ConnectionProvider
+%requires HttpClientIo
+%requires RestClientIo
+
+%exec-class PollingConnectionMonitorClientStartCancelTest
+
+#! A monitor whose ping start makes a real request with an async HTTP client, which waits for its connection
+class ClientStartMonitor inherits ConnectionProvider::PollingConnectionMonitor {
+    public {
+        #! one event for each ping start that began
+        Queue entered();
+        #! one event for each ping start that ended
+        Queue ended();
+        #! one event for each ping that could not be started
+        Queue results();
+    }
+
+    private {
+        #! the client that makes the request: "HttpClientIo" or "RestClientIo"
+        string client;
+        #! the URL of the server
+        string url;
+    }
+
+    constructor(string client, string url) : PollingConnectionMonitor(getGlobalAsyncIoController()) {
+        self.client = client;
+        self.url = url;
+        # the ping timeout does not end the start while the test runs: only the monitor's cancellation can
+        ping_timeout = 1D;
+    }
+
+    private AbstractPollOperation startPollConnect(string name, AbstractConnection conn,
+            hash<PollingConnectionMonitorPingStartInfo> info) {
+        entered.push(name);
+        try {
+            # the request waits for its TLS connection, whose handshake the server never answers; the timeouts of the
+            # client do not end the wait while the test runs
+            switch (client) {
+                case "HttpClientIo": {
+                    HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                        "connect_timeout": 1h,
+                        "request_timeout": 1h,
+                    });
+                    on_exit defer_thread_cancel(\mgr.closeAll());
+                    mgr.request(url, "GET", "/ping", NOTHING, NOTHING, 1h);
+                    break;
+                }
+                case "HttpClientIo stream": {
+                    HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                        "connect_timeout": 1h,
+                        "request_timeout": 1h,
+                    });
+                    on_exit defer_thread_cancel(\mgr.closeAll());
+                    # the acquisition of the stream waits for its connection to become ready
+                    HttpClientStreamHandle stream = mgr.acquireStream(url);
+                    stream.submitAsync("GET", "/ping");
+                    break;
+                }
+                case "RestClientIo": {
+                    RestClientIo rest({
+                        "url": url,
+                        "connect_timeout": 3600000,
+                        "timeout": 3600000,
+                    });
+                    on_exit defer_thread_cancel(\rest.close());
+                    rest.restDoRequest("GET", "/ping", NOTHING);
+                    break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            ended.push({
+                "name": name,
+                "err": ex.err,
+                "desc": ex.desc,
+                "own": info.scope.isOwn(ex),
+                "expired": info.scope.isExpired(),
+            });
+            rethrow;
+        }
+        ended.push({"name": name, "err": "RETURNED"});
+        throw "TEST-UNEXPECTED", "the request returned";
+    }
+
+    private failedToStartPing(string name, hash<ExceptionInfo> ex) {
+        PollingConnectionMonitor::failedToStartPing(name, ex);
+        results.push({"name": name, "ex": ex});
+    }
+}
+
+class PollingConnectionMonitorClientStartCancelTest inherits QUnit::Test {
+    public {
+        #! the time limit of the waits of the test for events that must come
+        const EventWait = 60s;
+    }
+
+    constructor() : Test("PollingConnectionMonitorClientStartCancelTest", "1.0", \ARGV) {
+        addTestCase("a stop cancels an HttpClientIo request of a ping start waiting for its connection",
+            \testStopCancelsClientStart(), ("HttpClientIo", False));
+        addTestCase("a stop cancels the HttpClientIo stream acquisition of a ping start waiting for its connection",
+            \testStopCancelsClientStart(), ("HttpClientIo stream", False));
+        addTestCase("a stop cancels a RestClientIo request of a ping start waiting for its connection",
+            \testStopCancelsClientStart(), ("RestClientIo", False));
+        addTestCase("removing the connection cancels an HttpClientIo request of a ping start waiting for its "
+            "connection", \testStopCancelsClientStart(), ("HttpClientIo", True));
+        addTestCase("removing the connection cancels a RestClientIo request of a ping start waiting for its "
+            "connection", \testStopCancelsClientStart(), ("RestClientIo", True));
+        set_return_value(main());
+    }
+
+    #! A ping start whose real client request waits for its TLS connection is cancelled by the monitor
+    /** The server accepts the TCP connection and reads the client's TLS hello but never answers it, so the request
+        waits for the connection to become ready until the monitor cancels the start through its cancellation scope
+    */
+    testStopCancelsClientStart(string client, bool by_removal) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+        string url = sprintf("https://127.0.0.1:%d", listener.getSocketInfo().port);
+
+        ClientStartMonitor m(client, url);
+        on_exit m.stop();
+        m.add(new HttpConnection("pcm-client", "test", url));
+        assertEq("pcm-client", m.entered.get(EventWait));
+
+        # the client connected and sent its TLS hello: its request waits for the connection to become ready
+        Socket s = listener.accept(EventWait);
+        on_exit s.close();
+        assertGt(0, s.recv(1, EventWait).size());
+
+        if (by_removal) {
+            assertTrue(m.removeConnection("pcm-client"));
+        } else {
+            # a stop with a timeout returns as soon as the cancelled start has ended
+            hash<PollingConnectionMonitorStopInfo> r = m.stop(EventWait);
+            assertTrue(r.complete, sprintf("tasks still running: %y", r.tasks));
+            assertEq((), r.tasks);
+        }
+        hash<auto> e = m.ended.get(EventWait);
+        assertEq("THREAD-CANCELLED", e.err, e.desc);
+        assertTrue(e.own, "the request was ended by the scope of the start");
+        assertFalse(e.expired, "the scope was requested by the monitor, not by its deadline");
+        # every ping task has ended once the stop without a timeout returns
+        m.stop();
+        assertEq(0, m.results.size(), "a cancelled start is not a failed ping");
+    }
+}

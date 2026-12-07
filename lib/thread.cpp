@@ -901,7 +901,7 @@ static size_t q_linux_stack_guard_gap_from_cmdline(const char* cmdline, size_t p
     size_t pages = QORE_LINUX_DEFAULT_STACK_GUARD_GAP_PAGES;
     const char* p = cmdline;
     while (*p) {
-        while (*p && isspace(static_cast<unsigned char>(*p))) {
+        while (*p && qore_isspace(*p)) {
             ++p;
         }
         if (!*p) {
@@ -910,7 +910,7 @@ static size_t q_linux_stack_guard_gap_from_cmdline(const char* cmdline, size_t p
         // one argument: up to a space outside double quotes, the quotes removed, as the kernel parses it
         std::string arg;
         bool in_quote = false;
-        while (*p && (in_quote || !isspace(static_cast<unsigned char>(*p)))) {
+        while (*p && (in_quote || !qore_isspace(*p))) {
             if (*p == '"') {
                 in_quote = !in_quote;
             } else {
@@ -971,7 +971,7 @@ static size_t q_linux_stack_guard_gap(size_t page_size, bool& known) {
     known = false;
     for (char c : cmdline) {
         // the whitespace of the command line's parser (q_linux_stack_guard_gap_from_cmdline())
-        if (!isspace(static_cast<unsigned char>(c))) {
+        if (!qore_isspace(c)) {
             known = true;
             break;
         }

@@ -829,7 +829,7 @@ static char* check_datasource_chars(char* str, const char* chars) {
             break;
         }
         // rule out invalid matches with a ':' with non-digits following
-        if ((*p == ':') && !isdigit(*(p + 1))) {
+        if ((*p == ':') && !qore_isdigit(*(p + 1))) {
             str0 = p + 1;
             continue;
         }
@@ -1821,7 +1821,7 @@ QoreHashNode* parseDatasource(const char* ds, ExceptionSink* xsink) {
             // a port is a number from 1 to 65535: a port that is 0 (which the Datasource API takes as the default
             // port), larger, negative or not a number is an error (issue #6997)
             char* pstr = str;
-            while (isdigit(*pstr)) {
+            while (qore_isdigit(*pstr)) {
                 ++pstr;
             }
             if (*pstr) {

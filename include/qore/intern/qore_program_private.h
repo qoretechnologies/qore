@@ -7192,15 +7192,15 @@ public:
 
     DLLLOCAL int checkDefine(const QoreProgramLocation* loc, const char* str, ExceptionSink* xsink) {
         const char* p = str;
-        if (!isalpha(static_cast<unsigned char>(*p))) {
+        if (!qore_isalpha(*p)) {
             xsink->raiseException(*loc, "PARSE-EXCEPTION", 0, "illegal define variable '%s'; does not begin with an alphabetic character", p);
             return -1;
         }
 
         while (*(++p)) {
             unsigned char c = static_cast<unsigned char>(*p);
-            if (!isalnum(c) && c != '_') {
-                if (c < 0x80 && isprint(c)) {
+            if (!qore_isalnum(c) && c != '_') {
+                if (c < 0x80 && qore_isprint(c)) {
                     xsink->raiseException(*loc, "PARSE-EXCEPTION", 0,
                         "illegal character '%c' in define variable '%s'", c, str);
                 } else {

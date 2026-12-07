@@ -186,11 +186,11 @@ static int qore_buffer_decimal_value_string(QoreValue value, std::string& str, c
 static int qore_buffer_parse_decimal_string(const std::string& input, qore_buffer_decimal_parse_result_t& out,
         const char* context, ExceptionSink* xsink) {
     size_t begin = 0;
-    while (begin < input.size() && std::isspace(static_cast<unsigned char>(input[begin]))) {
+    while (begin < input.size() && qore_isspace(input[begin])) {
         ++begin;
     }
     size_t end = input.size();
-    while (end > begin && std::isspace(static_cast<unsigned char>(input[end - 1]))) {
+    while (end > begin && qore_isspace(input[end - 1])) {
         --end;
     }
     if (begin == end) {
@@ -212,7 +212,7 @@ static int qore_buffer_parse_decimal_string(const std::string& input, qore_buffe
     std::string digits;
     for (; pos < end; ++pos) {
         unsigned char c = static_cast<unsigned char>(input[pos]);
-        if (std::isdigit(c)) {
+        if (qore_isdigit(c)) {
             seen_digit = true;
             digits.push_back(static_cast<char>(c));
             if (seen_dot) {
@@ -241,12 +241,12 @@ static int qore_buffer_parse_decimal_string(const std::string& input, qore_buffe
             exponent_negative = input[pos] == '-';
             ++pos;
         }
-        if (pos == end || !std::isdigit(static_cast<unsigned char>(input[pos]))) {
+        if (pos == end || !qore_isdigit(input[pos])) {
             xsink->raiseException("BUFFER-TYPE-ERROR", "cannot assign decimal value '%s' to buffer<decimal128> %s; "
                 "invalid exponent", input.c_str(), context);
             return -1;
         }
-        while (pos < end && std::isdigit(static_cast<unsigned char>(input[pos]))) {
+        while (pos < end && qore_isdigit(input[pos])) {
             exponent = (exponent * 10) + (input[pos] - '0');
             if (exponent > QORE_BUFFER_DECIMAL128_DEFAULT_PRECISION * 2) {
                 xsink->raiseException("BUFFER-RANGE-ERROR", "cannot assign decimal value '%s' to "

@@ -589,7 +589,7 @@ bool q_get_option_constant_value(const char* opt) {
 // reads a field width or a precision; a number larger than INT_MAX is INT_MAX
 static int get_number(char** param) {
     int num = 0;
-    while (isdigit(**param)) {
+    while (qore_isdigit(**param)) {
         int digit = **param - '0';
         num = num > (INT_MAX - digit) / 10 ? INT_MAX : num * 10 + digit;
         ++(*param);
@@ -967,7 +967,7 @@ static int process_opt(QoreString *cstr, char* param, QoreValue qv, int type, bo
         case ' ': opts |= P_SPACE_FILL; opts &= ~P_ZERO_FILL; goto loop;
         case '0': opts |= P_ZERO_FILL; opts &= ~P_SPACE_FILL; goto loop;
     }
-    if (isdigit(*param)) {
+    if (qore_isdigit(*param)) {
         width = get_number(&param);
     }
     if ((*param) == '.') {
@@ -1624,7 +1624,7 @@ static QoreStringNode* qore_sprintf_bounded_intern(ExceptionSink* xsink, const Q
 
         // find the conversion character; flags, the field width, and the precision precede it
         size_t j = i + 1;
-        while (j < len && pstr[j] != '%' && !isalpha(static_cast<unsigned char>(pstr[j]))) {
+        while (j < len && pstr[j] != '%' && !qore_isalpha(pstr[j])) {
             ++j;
         }
         if (j == len) {
@@ -1645,7 +1645,7 @@ static QoreStringNode* qore_sprintf_bounded_intern(ExceptionSink* xsink, const Q
             // the value is rendered here in the format given by the conversion and subject to the bounds; the
             // conversion is replaced by "%s" taking the string rendered
             const char* wstr = &pstr[i + 1];
-            int width = isdigit(static_cast<unsigned char>(*wstr))
+            int width = qore_isdigit(*wstr)
                 ? get_number(const_cast<char**>(&wstr))
                 : -1;
             SimpleRefHolder<QoreStringNode> val(q_format_bounded(args->retrieveEntry(arg_offset++),
@@ -2073,7 +2073,7 @@ BinaryNode* parseBase64(const char* buf, int len, ExceptionSink* xsink) {
 }
 
 int get_nibble(char c, ExceptionSink* xsink) {
-    if (isdigit(c)) {
+    if (qore_isdigit(c)) {
         return c - 48;
     }
     if (c >= 'A' && c <= 'F') {
@@ -2120,7 +2120,7 @@ BinaryNode* parseHex(const char* buf, int len, ExceptionSink* xsink) {
 }
 
 static int parse_get_nibble(const QoreProgramLocation* loc, char c) {
-    if (isdigit(c)) {
+    if (qore_isdigit(c)) {
         return c - 48;
     }
     if (c >= 'A' && c <= 'F') {
@@ -3866,7 +3866,7 @@ bool q_absolute_path_windows(const char* path) {
     // note that '\' and '/' are both accepted as path separator characters on Windows
     if (path[0] == '\\' || path[0] == '/')
         return true;
-    if (isalpha(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
+    if (qore_isalpha(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
         return true;
     return false;
 }
@@ -3894,7 +3894,7 @@ int q_get_root_path(QoreString& root, const char* cwd = 0) {
         return -1;
 
     // see if we have a drive letter + ':'
-    if (isalpha(Cwd[0])) {
+    if (qore_isalpha(Cwd[0])) {
         root.concat(Cwd[0]);
         root.concat(':');
         return 0;
@@ -4835,7 +4835,7 @@ int q_env_subst(QoreString& str) {
                 return -1;
             continue;
         }
-        while (*ep && (*ep == '_' || isalnum(*ep)))
+        while (*ep && (*ep == '_' || qore_isalnum(*ep)))
             ++ep;
         do_subst(str, i, ep, 0);
     }

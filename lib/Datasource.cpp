@@ -89,15 +89,15 @@ struct DbiTypedShape {
 
 static std::string dbi_lower_type(std::string value) {
     std::transform(value.begin(), value.end(), value.begin(),
-        [](unsigned char c) -> char { return static_cast<char>(std::tolower(c)); });
+        [](unsigned char c) -> char { return static_cast<char>(qore_tolower(c)); });
 
     size_t begin = 0;
-    while (begin < value.size() && std::isspace(static_cast<unsigned char>(value[begin]))) {
+    while (begin < value.size() && qore_isspace(value[begin])) {
         ++begin;
     }
 
     size_t end = value.size();
-    while (end > begin && std::isspace(static_cast<unsigned char>(value[end - 1]))) {
+    while (end > begin && qore_isspace(value[end - 1])) {
         --end;
     }
 
@@ -105,7 +105,7 @@ static std::string dbi_lower_type(std::string value) {
     size_t paren = value.find('(');
     if (paren != std::string::npos) {
         value.resize(paren);
-        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) {
+        while (!value.empty() && qore_isspace(value.back())) {
             value.pop_back();
         }
     }
@@ -508,7 +508,7 @@ const TypedHashDecl* qore_ds_private::getTypedResultHashDecl(const char* driver_
     if (driver_name) {
         for (const char* p = driver_name; *p; ++p) {
             unsigned char c = static_cast<unsigned char>(*p);
-            safe_driver += std::isalnum(c) ? static_cast<char>(c) : '_';
+            safe_driver += qore_isalnum(c) ? static_cast<char>(c) : '_';
         }
     }
     if (safe_driver.empty()) {
