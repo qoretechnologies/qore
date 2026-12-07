@@ -600,6 +600,10 @@ public class HttpClientRedirectTest inherits QUnit::Test {
         peer_a.setRedirect("/nohost2", 302, "http:x");
         peer_a.setRedirect("/userinfo-only", 302, "http://user@/x");
         peer_a.setRedirect("/badport", 302, "http://127.0.0.1:99999/x");
+        # a port 0 and a numeric host that is not a port are refused, not read as no port or as a port on localhost
+        # (issue #8710)
+        peer_a.setRedirect("/port0", 302, "http://127.0.0.1:0/x");
+        peer_a.setRedirect("/numhost", 302, "http://70000/x");
         peer_a.setRedirect("/unix", 302, "http://socket=%2Ftmp%2Fqore-redirect-test.sock/x");
         peer_a.setRedirect("/badhost-space", 302, "http://a b/x");
         peer_a.setRedirect("/badhost-pct", 302, "http://a%zzb/x");
@@ -613,6 +617,8 @@ public class HttpClientRedirectTest inherits QUnit::Test {
             ("/nohost2", "HTTP-CLIENT-REDIRECT-ERROR", "has no host"),
             ("/userinfo-only", "HTTP-CLIENT-REDIRECT-ERROR", "has no host"),
             ("/badport", "PARSE-URL-ERROR|HTTP-CLIENT-URL-ERROR", "port"),
+            ("/port0", "HTTP-CLIENT-URL-ERROR", "1 to 65535"),
+            ("/numhost", "HTTP-CLIENT-URL-ERROR", "1 to 65535"),
             # a server can never send a request to a local UNIX domain socket
             ("/unix", "HTTP-CLIENT-REDIRECT-ERROR", "names a UNIX domain socket"),
             # a host that could inject data into a request

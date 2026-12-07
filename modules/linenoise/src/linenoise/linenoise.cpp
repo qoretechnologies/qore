@@ -2396,7 +2396,7 @@ static void filenameCompletionCallback(const char* input, linenoiseCompletions* 
       matches = (name.length() >= prefix.length());
       if (matches) {
         for (size_t i = 0; i < prefix.length(); ++i) {
-          if (tolower(name[i]) != tolower(prefix[i])) {
+          if (tolower(static_cast<unsigned char>(name[i])) != tolower(static_cast<unsigned char>(prefix[i]))) {
             matches = false;
             break;
           }
@@ -4591,7 +4591,7 @@ void linenoisePrintKeyCodes(void) {
     quit[sizeof(quit) - 1] = c; /* Insert current char on the right. */
     if (memcmp(quit, "quit", sizeof(quit)) == 0) break;
 
-    printf("'%c' %02x (%d) (type quit to exit)\n", isprint(c) ? c : '?', (int)c,
+    printf("'%c' %02x (%d) (type quit to exit)\n", isprint(static_cast<unsigned char>(c)) ? c : '?', (int)c,
            (int)c);
     printf("\r"); /* Go left edge manually, we are in raw mode. */
     fflush(stdout);

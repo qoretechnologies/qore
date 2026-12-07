@@ -819,7 +819,7 @@ static bool isAOTScopedTypeBuiltin(const std::string& token) {
 
 static bool isAOTIdentifierChar(char c) {
     unsigned char uc = static_cast<unsigned char>(c);
-    return std::isalnum(uc) || c == '_';
+    return qore_isalnum(uc) || c == '_';
 }
 
 static std::string getAOTEnclosingNamespacePath(const std::string& path) {
@@ -849,7 +849,7 @@ static std::string qualifyAOTTypePathInScope(const std::string& path, const std:
     out.reserve(path.size() + ns_path.size());
     for (size_t i = 0; i < path.size();) {
         char c = path[i];
-        if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
+        if (qore_isalpha(c) || c == '_') {
             size_t start = i;
             ++i;
             while (i < path.size() && isAOTIdentifierChar(path[i])) {
@@ -2229,7 +2229,7 @@ static AOTClassRef decodeAOTClassRef(const char* class_ref) {
 }
 
 static bool isAOTBareClassIdentifier(const char* class_path) {
-    if (!class_path || !*class_path || !std::isalpha(static_cast<unsigned char>(*class_path))
+    if (!class_path || !*class_path || !qore_isalpha(*class_path)
             && *class_path != '_') {
         return false;
     }
@@ -2359,13 +2359,20 @@ static const QoreClass* resolveAOTClassRefInProgram(QoreProgram* pgm,
         if (req_path[0] == ':' && req_path[1] == ':') {
             req_path += 2;
         }
+        // the class that the path names has the last component of the path as its name: the path given to the
+        // constructor of a builtin class can be the path of its namespace or of another class, which does not name
+        // it (qore#8648)
+        const char* class_name = req_path;
+        for (const char* p = strstr(req_path, "::"); p; p = strstr(p + 2, "::")) {
+            class_name = p + 2;
+        }
         QorePrivateNamespaceIterator nsi(qore_ns_private::get(*pp->RootNS));
         while (nsi.next()) {
             ConstClassListIterator cli(nsi.get()->classList);
             while (cli.next()) {
                 const QoreClass* c = cli.get();
                 const char* cpath = c ? c->getPath() : nullptr;
-                if (!cpath || !*cpath) {
+                if (!cpath || !*cpath || strcmp(c->getName(), class_name)) {
                     continue;
                 }
                 if (!strcmp(cpath, class_path)) {

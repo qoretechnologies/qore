@@ -1346,7 +1346,7 @@ int qore_poll_pipeline_ops::handleImapResponseImpl(PollPipelinePriv* b, Exceptio
         const size_t scan_floor = digits_end > MaxImapLiteralDigits
             ? digits_end - MaxImapLiteralDigits
             : 0;
-        while (p > scan_floor && isdigit((unsigned char)line[p - 1])) {
+        while (p > scan_floor && qore_isdigit(line[p - 1])) {
             --p;
         }
         const size_t ndigits = digits_end - p;

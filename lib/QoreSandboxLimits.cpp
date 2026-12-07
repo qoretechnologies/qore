@@ -47,10 +47,20 @@
 #include <new>
 #include <pthread.h>
 #include <unistd.h>
+#include <vector>
 
 #ifdef DARWIN
 #include <mach/mach.h>
+#include <libproc.h>
 #endif
+
+#ifdef __linux__
+#include <dirent.h>
+#include <cstdio>
+#include <cstdlib>
+#endif
+
+#include "qore/intern/ql_thread.h"
 
 //! the shortest interval between two checks of the CPU time of a call, in microseconds
 /** Close to the end of a CPU budget, the earliest point it could run out comes ever sooner; the floor bounds the
@@ -80,22 +90,49 @@ int QoreThreadCpuClock::init() {
 #endif
 }
 
-int64 QoreThreadCpuClock::read() const {
-#if defined(HAVE_PTHREAD_GETCPUCLOCKID)
+namespace {
+#if defined(HAVE_PTHREAD_GETCPUCLOCKID) || defined(CLOCK_THREAD_CPUTIME_ID)
+int64 read_clock_ns(clockid_t cid) {
     struct timespec ts;
-    if (clock_gettime(static_cast<clockid_t>(handle), &ts)) {
+    if (clock_gettime(cid, &ts)) {
         return -1;
     }
     return static_cast<int64>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
-#elif defined(DARWIN)
+}
+#endif
+
+#ifdef DARWIN
+int64 read_mach_thread_cpu_ns(mach_port_t port) {
     thread_basic_info_data_t info;
     mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
-    if (thread_info(static_cast<mach_port_t>(handle), THREAD_BASIC_INFO, reinterpret_cast<thread_info_t>(&info),
-            &count) != KERN_SUCCESS) {
+    if (thread_info(port, THREAD_BASIC_INFO, reinterpret_cast<thread_info_t>(&info), &count) != KERN_SUCCESS) {
         return -1;
     }
     return (static_cast<int64>(info.user_time.seconds) + info.system_time.seconds) * 1000000000LL
         + (static_cast<int64>(info.user_time.microseconds) + info.system_time.microseconds) * 1000LL;
+}
+#endif
+}
+
+int64 QoreThreadCpuClock::read() const {
+#if defined(HAVE_PTHREAD_GETCPUCLOCKID)
+    return read_clock_ns(static_cast<clockid_t>(handle));
+#elif defined(DARWIN)
+    return read_mach_thread_cpu_ns(static_cast<mach_port_t>(handle));
+#else
+    return -1;
+#endif
+}
+
+int64 QoreThreadCpuClock::readCurrentThreadNs() {
+#if defined(CLOCK_THREAD_CPUTIME_ID)
+    return read_clock_ns(CLOCK_THREAD_CPUTIME_ID);
+#elif defined(HAVE_PTHREAD_GETCPUCLOCKID)
+    clockid_t cid;
+    if (pthread_getcpuclockid(pthread_self(), &cid)) {
+        return -1;
+    }
+    return read_clock_ns(cid);
 #else
     return -1;
 #endif
@@ -107,6 +144,184 @@ void QoreThreadCpuClock::release() {
         mach_port_deallocate(mach_task_self(), static_cast<mach_port_t>(handle));
         handle = 0;
     }
+#endif
+}
+
+int qore_get_process_thread_cpu_times(QoreListNode* out, ExceptionSink* xsink) {
+    assert(out);
+    assert(hashdeclThreadCpuTimeInfo);
+#if defined(DARWIN)
+    thread_act_array_t threads = nullptr;
+    mach_msg_type_number_t thread_count = 0;
+    kern_return_t kr = task_threads(mach_task_self(), &threads, &thread_count);
+    if (kr != KERN_SUCCESS) {
+        xsink->raiseException("CPU-TIME-ERROR", "task_threads() failed (kern_return_t=%d)", static_cast<int>(kr));
+        return -1;
+    }
+    struct MachThreadListGuard {
+        thread_act_array_t list;
+        mach_msg_type_number_t count;
+        ~MachThreadListGuard() {
+            if (list) {
+                for (mach_msg_type_number_t i = 0; i < count; ++i) {
+                    mach_port_deallocate(mach_task_self(), list[i]);
+                }
+                vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(list),
+                    static_cast<vm_size_t>(count) * sizeof(thread_act_t));
+            }
+        }
+    } guard{threads, thread_count};
+
+    pid_t pid = getpid();
+    for (mach_msg_type_number_t i = 0; i < thread_count; ++i) {
+        thread_identifier_info_data_t id_info;
+        mach_msg_type_number_t id_count = THREAD_IDENTIFIER_INFO_COUNT;
+        if (thread_info(threads[i], THREAD_IDENTIFIER_INFO,
+                reinterpret_cast<thread_info_t>(&id_info), &id_count) != KERN_SUCCESS) {
+            // thread exited
+            continue;
+        }
+        struct proc_threadinfo ti;
+        int got = proc_pidinfo(pid, PROC_PIDTHREADID64INFO, id_info.thread_id, &ti, static_cast<int>(sizeof(ti)));
+        if (got != static_cast<int>(sizeof(ti))) {
+            // thread exited
+            continue;
+        }
+        // pth_user_time and pth_system_time in struct proc_threadinfo are already in nanoseconds
+        int64 cpu_ns = static_cast<int64>(ti.pth_user_time + ti.pth_system_time);
+        size_t name_len = strnlen(ti.pth_name, sizeof(ti.pth_name));
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclThreadCpuTimeInfo, xsink), xsink);
+        if (*xsink) {
+            return -1;
+        }
+        h->setKeyValue("tid", static_cast<int64>(id_info.thread_id), xsink);
+        h->setKeyValue("name", new QoreStringNode(ti.pth_name, name_len, QCS_UTF8), xsink);
+        h->setKeyValue("cpu_ns", cpu_ns, xsink);
+        if (*xsink) {
+            return -1;
+        }
+        out->push(h.release(), xsink);
+        if (*xsink) {
+            return -1;
+        }
+    }
+    return 0;
+#elif defined(__linux__)
+    struct DirCloser {
+        DIR* d;
+        ~DirCloser() {
+            if (d) {
+                closedir(d);
+            }
+        }
+    } dir{opendir("/proc/self/task")};
+    if (!dir.d) {
+        xsink->raiseException("CPU-TIME-ERROR", "cannot open /proc/self/task: %s", strerror(errno));
+        return -1;
+    }
+    long clk_tck = sysconf(_SC_CLK_TCK);
+    if (clk_tck <= 0) {
+        clk_tck = 100;
+    }
+    int64 ns_per_tick = 1000000000LL / clk_tck;
+    auto read_small_file = [](const char* path, char* buf, size_t cap) -> ssize_t {
+        FILE* f = fopen(path, "re");
+        if (!f) {
+            return -1;
+        }
+        size_t n = fread(buf, 1, cap - 1, f);
+        fclose(f);
+        buf[n] = '\0';
+        return static_cast<ssize_t>(n);
+    };
+    struct dirent* ent;
+    while ((ent = readdir(dir.d)) != nullptr) {
+        if (ent->d_name[0] < '0' || ent->d_name[0] > '9') {
+            continue;
+        }
+        char* endp = nullptr;
+        long long tid = strtoll(ent->d_name, &endp, 10);
+        if (!endp || *endp != '\0') {
+            continue;
+        }
+        char path[128];
+        char buf[512];
+        // Read CPU time: prefer schedstat (nanoseconds), fall back to stat (utime + stime in clock ticks)
+        int64 cpu_ns = -1;
+        snprintf(path, sizeof(path), "/proc/self/task/%lld/schedstat", tid);
+        if (read_small_file(path, buf, sizeof(buf)) > 0) {
+            char* s_end = nullptr;
+            unsigned long long ns = strtoull(buf, &s_end, 10);
+            if (s_end != buf) {
+                cpu_ns = static_cast<int64>(ns);
+            }
+        }
+        if (cpu_ns < 0) {
+            snprintf(path, sizeof(path), "/proc/self/task/%lld/stat", tid);
+            if (read_small_file(path, buf, sizeof(buf)) > 0) {
+                char* rparen = strrchr(buf, ')');
+                if (rparen) {
+                    // Fields after ')': 1=state, 2=ppid, ..., 12=utime, 13=stime
+                    const char* p = rparen + 1;
+                    unsigned long long utime = 0;
+                    unsigned long long stime = 0;
+                    int field = 0;
+                    while (*p) {
+                        while (*p == ' ') {
+                            ++p;
+                        }
+                        if (!*p) {
+                            break;
+                        }
+                        ++field;
+                        const char* start = p;
+                        while (*p && *p != ' ' && *p != '\n') {
+                            ++p;
+                        }
+                        if (field == 12) {
+                            utime = strtoull(start, nullptr, 10);
+                        } else if (field == 13) {
+                            stime = strtoull(start, nullptr, 10);
+                            cpu_ns = static_cast<int64>(utime + stime) * ns_per_tick;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (cpu_ns < 0) {
+            // thread exited
+            continue;
+        }
+        snprintf(path, sizeof(path), "/proc/self/task/%lld/comm", tid);
+        ssize_t nlen = read_small_file(path, buf, sizeof(buf));
+        if (nlen < 0) {
+            // thread exited
+            continue;
+        }
+        while (nlen > 0 && (buf[nlen - 1] == '\n' || buf[nlen - 1] == '\r')) {
+            --nlen;
+        }
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclThreadCpuTimeInfo, xsink), xsink);
+        if (*xsink) {
+            return -1;
+        }
+        h->setKeyValue("tid", static_cast<int64>(tid), xsink);
+        h->setKeyValue("name", new QoreStringNode(buf, static_cast<size_t>(nlen), QCS_UTF8), xsink);
+        h->setKeyValue("cpu_ns", cpu_ns, xsink);
+        if (*xsink) {
+            return -1;
+        }
+        out->push(h.release(), xsink);
+        if (*xsink) {
+            return -1;
+        }
+    }
+    return 0;
+#else
+    xsink->raiseException("UNSUPPORTED-OPERATION-ERROR",
+        "get_process_thread_cpu_times() is not supported on this platform");
+    return -1;
 #endif
 }
 

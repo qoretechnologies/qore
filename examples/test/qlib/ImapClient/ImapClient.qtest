@@ -614,6 +614,8 @@ public class ImapClientTest inherits QUnit::Test {
         return new ImapClient(server.getUrl(), {
             "username": "user@test.com",
             "token": "test-token",
+            # the mock server's certificate is not verified: the test is not about peer verification (qore#8721)
+            "ssl_verify_cert": False,
         } + extra);
     }
 

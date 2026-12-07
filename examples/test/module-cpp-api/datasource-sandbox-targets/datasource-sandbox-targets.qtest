@@ -91,6 +91,7 @@ auto sub open_pool(string host) {
         addTestCase("each open is checked with the current policy", \testReopen());
         addTestCase("a driver checks an address that its connection reached", \testConnectAddress());
         addTestCase("a driver opens a local path pinned against a concurrent change", \testPinnedPath());
+        addTestCase("the rules of the DBI form of a pinned path", \testPinnedPathDbiRules());
         set_return_value(main());
     }
 
@@ -307,6 +308,30 @@ auto sub open_pool(string host) {
         assertEq("journal\n", ReadOnlyFile::readTextFile(real + "/test.new-journal"), "the journal is inside");
         assertFalse(exists hlstat(outside + "/test.new"), "nothing is created outside");
         assertFalse(exists hlstat(outside + "/test.new-journal"), "no journal is created outside");
+    }
+
+    #! the rules of the DBI form of a pinned path, which the module API for pinned paths does not share (qore#8548)
+    testPinnedPathDbiRules() {
+        TmpDir dir("dbi-sandbox-pin-rules");
+        string allowed = dir.path + "/allowed";
+        mkdir(allowed);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.setFilesystemDefaultPolicy(False);
+        sm.addFilesystemAllowedPath(allowed, QSEC_READ | QSEC_WRITE | QSEC_CREATE);
+        Program p = sandboxed(sm);
+        # a path pinned for writing and creating is also opened for reading, the files that belong to it are named by
+        # suffixes, one is removed with write access, and a link is not followed
+        assertEq("created|rdonly|suffix|unlink|link|access", call(p, "open_select", "dbipinprobe", "", 0, "content",
+            allowed + "/test.dbireg"));
+        assertEq("REGULAR", hlstat(allowed + "/test.dbireg").type);
+        assertFalse(exists hlstat(allowed + "/test.dbireg-wal"), "the file that belongs to it was removed");
+        # a path that names a directory is refused: the name of the file in the pinned directory would have more than
+        # one component, and a link that replaced its first component would be followed
+        mkdir(allowed + "/sub");
+        assertEq("DATASOURCE-PATH-ERROR", call(p, "open_select", "dbipinprobe", "", 0, "content", allowed + "/sub/"));
+        assertEq("DATASOURCE-PATH-ERROR", call(p, "open_select", "dbipinprobe", "", 0, "content",
+            allowed + "/sub/."));
     }
 
     private static writeFile(string path, string data) {

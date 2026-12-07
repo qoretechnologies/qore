@@ -6,7 +6,9 @@
 # QoreMacros.cmake).  qcc gets none of the settings of the qmod build cache (QORE_QMOD_CACHE_*), as when the cache
 # runs it (design/qmod-build-cache.md).  A qmod that cannot be checked fails the build.
 #
-# -DQCC=<qcc> -DLIST=<file with one qmod per line> -DENV=<'|'-separated NAME=VALUE entries of the compile>
+# -DQCC=<qcc> -DLIST=<file with one qmod per line> -DENV=<'|'-separated NAME=VALUE entries of the compile>, or
+# -DENV_FILE=<file with one entry per line> instead of ENV for the qmods with an environment of their own
+# (QORE_QMOD_COMPILE_ENV[_<name>], qore#8654)
 
 cmake_policy(SET CMP0007 NEW)
 
@@ -23,7 +25,12 @@ foreach (_name IN LISTS _names)
     list(APPEND _unset "--unset=${_name}")
 endforeach()
 
-string(REPLACE "|" ";" _env "${ENV}")
+if (DEFINED ENV_FILE AND NOT "${ENV_FILE}" STREQUAL "")
+    file(READ "${ENV_FILE}" _env)
+    string(REPLACE "\n" ";" _env "${_env}")
+else()
+    string(REPLACE "|" ";" _env "${ENV}")
+endif()
 execute_process(
     COMMAND "${CMAKE_COMMAND}" -E env ${_unset} ${_env} "${QCC}" --check-module-sources "@${LIST}"
     RESULT_VARIABLE _rc

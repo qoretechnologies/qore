@@ -109,7 +109,8 @@ class CloudClientTlsVerificationTest inherits QUnit::Test {
     }
 
     constructor() : Test("CloudClientTlsVerificationTest", "1.0", \ARGV) {
-        addTestCase("the clients verify by default", \defaultPolicyTest());
+        addTestCase("without a setting, the clients follow the process-wide TLS verification mode",
+            \defaultPolicyTest());
         addTestCase("an explicit opt-out of the caller is kept", \optOutPolicyTest());
         addTestCase("the client options are a fixed point of the policy", \idempotentTest());
         addTestCase("an unknown issuer is refused", \unknownIssuerTest());
@@ -117,7 +118,8 @@ class CloudClientTlsVerificationTest inherits QUnit::Test {
         addTestCase("the configured trust is accepted", \configuredTrustTest());
         addTestCase("the system trust is accepted", \systemTrustTest());
         addTestCase("the explicit opt-out disables verification", \optOutTest());
-        addTestCase("the family connection schemes verify by default", \connectionDefaultTest());
+        addTestCase("the family connection schemes follow the process-wide TLS verification mode by default",
+            \connectionDefaultTest());
         addTestCase("an explicit False in a connection is honored", \connectionOptOutTest());
         set_return_value(main());
     }
@@ -257,7 +259,9 @@ class CloudClientTlsVerificationTest inherits QUnit::Test {
         foreach hash<auto> r in (rows) {
             foreach string cls in (classes(r)) {
                 hash<auto> opts = clientOptions(r, cls);
-                assertEq(True, opts.ssl_verify_cert, cls);
+                # unset stays unset, so that the client follows the process-wide mode (qore#8721); a client whose
+                # verification is forced verifies
+                assertEq(r.forced ? True : NOTHING, opts.ssl_verify_cert, cls);
                 assertFalse(opts.hasKey("ssl_verify_mode"), cls + ": no verification mode is added");
                 assertFalse(opts.accept_all_certs.toBool(), cls);
             }
@@ -274,7 +278,8 @@ class CloudClientTlsVerificationTest inherits QUnit::Test {
                     assertEq(True, opts.ssl_verify_cert, cls + ": accept_all_certs True");
                     assertEq(False, opts.accept_all_certs, cls + ": accept_all_certs True");
                 } else {
-                    assertFalse(opts.hasKey("ssl_verify_cert"), cls + ": accept_all_certs True");
+                    # the opt-out of the synchronous client, which does not take accept_all_certs
+                    assertEq(False, opts.ssl_verify_cert, cls + ": accept_all_certs True");
                     assertEq(True, opts.accept_all_certs, cls + ": accept_all_certs True");
                 }
                 opts = clientOptions(r, cls, {"ssl_verify_mode": SSL_VERIFY_NONE});
@@ -282,7 +287,7 @@ class CloudClientTlsVerificationTest inherits QUnit::Test {
                 # trust options of the caller are kept
                 opts = clientOptions(r, cls, {"ssl_ca_file": "/nonexistent/ca.pem"});
                 assertEq("/nonexistent/ca.pem", opts.ssl_ca_file, cls);
-                assertEq(True, opts.ssl_verify_cert, cls);
+                assertEq(r.forced ? True : NOTHING, opts.ssl_verify_cert, cls);
             }
         }
     }
@@ -370,11 +375,12 @@ class CloudClientTlsVerificationTest inherits QUnit::Test {
         assertEq(FamilyModules.size(), (map {$1: True}, schemes.values()).size());
         foreach hash<auto> i in (schemes.pairIterator()) {
             hash<ConnectionSchemeInfo> si = ConnectionSchemeCache::getSchemeEx(i.key);
-            assertEq(True, si.options.ssl_verify_cert.default_value, i.key);
+            # no default: a connection that does not give the option follows the process-wide TLS verification mode
+            # (qore#8721)
+            assertEq(NOTHING, si.options.ssl_verify_cert.default_value, i.key);
             assertEq("bool", si.options.ssl_verify_cert.type, i.key);
-            assertEq(True, ConnectionSchemeCache::getDefaultOptionValues(i.key).ssl_verify_cert, i.key);
-            # the default is merged into the options of a connection that gives none
-            assertEq(True, ConnectionSchemeCache::validateConnectionOptions("c", i.key, {}, False).ssl_verify_cert,
+            assertEq(NOTHING, ConnectionSchemeCache::getDefaultOptionValues(i.key).ssl_verify_cert, i.key);
+            assertEq(NOTHING, ConnectionSchemeCache::validateConnectionOptions("c", i.key, {}, False).ssl_verify_cert,
                 i.key);
         }
         # the connection type of an OpenSearch connection is one of the schemes of its scheme
@@ -382,17 +388,18 @@ class CloudClientTlsVerificationTest inherits QUnit::Test {
         assertTrue(ConnectionSchemeCache::getSchemeEx("osrests").schemes{osconn.getType()}, osconn.getType());
         assertEq({"osrest": True, "osrests": True}, ConnectionSchemeCache::getSchemeEx("osrests").schemes);
         assertEq("OpenSearchRestConnection", ConnectionSchemeCache::getSchemeEx("osrest").cls.getName());
-        # the generic REST and HTTP connections keep their default
-        assertEq(False, ConnectionSchemeCache::getSchemeEx("rests").options.ssl_verify_cert.default_value);
-        assertEq(False, ConnectionSchemeCache::getSchemeEx("https").options.ssl_verify_cert.default_value);
+        # the generic REST and HTTP connections have no default either
+        assertEq(NOTHING, ConnectionSchemeCache::getSchemeEx("rests").options.ssl_verify_cert.default_value);
+        assertEq(NOTHING, ConnectionSchemeCache::getSchemeEx("https").options.ssl_verify_cert.default_value);
 
         if (!pki) {
             return;
         }
-        # a connection without the option verifies: its client refuses the unknown issuer
+        # a connection without the option verifies under the default TlsVerifyMode::Strict: its client refuses the
+        # unknown issuer
         foreach hash<auto> c in (connectionCases()) {
             AbstractConnection conn = c.make(ep.unknown.url, {});
-            assertEq(True, conn.getConnectionOptions().ssl_verify_cert, c.name);
+            assertEq(NOTHING, conn.getConnectionOptions().ssl_verify_cert, c.name);
             int before = ep.unknown.getHits();
             *hash<ExceptionInfo> ex;
             try {

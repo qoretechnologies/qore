@@ -89,15 +89,15 @@ struct DbiTypedShape {
 
 static std::string dbi_lower_type(std::string value) {
     std::transform(value.begin(), value.end(), value.begin(),
-        [](unsigned char c) -> char { return static_cast<char>(std::tolower(c)); });
+        [](unsigned char c) -> char { return static_cast<char>(qore_tolower(c)); });
 
     size_t begin = 0;
-    while (begin < value.size() && std::isspace(static_cast<unsigned char>(value[begin]))) {
+    while (begin < value.size() && qore_isspace(value[begin])) {
         ++begin;
     }
 
     size_t end = value.size();
-    while (end > begin && std::isspace(static_cast<unsigned char>(value[end - 1]))) {
+    while (end > begin && qore_isspace(value[end - 1])) {
         --end;
     }
 
@@ -105,7 +105,7 @@ static std::string dbi_lower_type(std::string value) {
     size_t paren = value.find('(');
     if (paren != std::string::npos) {
         value.resize(paren);
-        while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) {
+        while (!value.empty() && qore_isspace(value.back())) {
             value.pop_back();
         }
     }
@@ -508,7 +508,7 @@ const TypedHashDecl* qore_ds_private::getTypedResultHashDecl(const char* driver_
     if (driver_name) {
         for (const char* p = driver_name; *p; ++p) {
             unsigned char c = static_cast<unsigned char>(*p);
-            safe_driver += std::isalnum(c) ? static_cast<char>(c) : '_';
+            safe_driver += qore_isalnum(c) ? static_cast<char>(c) : '_';
         }
     }
     if (safe_driver.empty()) {
@@ -1170,6 +1170,11 @@ static int q_dbi_pinned_name(const QoreDbiPinnedPath* pin, const char* suffix, s
     if (suffix) {
         name += suffix;
     }
+    // a name relative to the pinned directory is a single component, which is opened without following a link
+    // (qore#8548)
+    if (pin->pin.dirfd >= 0 && q_pinned_name_check(name.c_str())) {
+        return -1;
+    }
     return 0;
 }
 
@@ -1178,6 +1183,17 @@ QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, i
     std::unique_ptr<QoreDbiPinnedPath> rv(new QoreDbiPinnedPath);
     rv->given = path;
     rv->mode = mode;
+    {
+        // the file of a connection is not a directory: a path that names one (it ends with '/', '.' or '..') is
+        // refused, as the name of the file in the pinned directory would have more than one component (qore#8548)
+        size_t len = strlen(path);
+        const char* leaf = strrchr(path, '/');
+        leaf = leaf ? leaf + 1 : path;
+        if (len && (path[len - 1] == '/' || !strcmp(leaf, ".") || !strcmp(leaf, ".."))) {
+            xsink->raiseErrnoException("DATASOURCE-PATH-ERROR", EISDIR, "cannot open '%s'", path);
+            return nullptr;
+        }
+    }
     QoreDsRestrictingManagers managers;
     if (qore_ds_private::get(*ds)->getRestrictingManagers(managers, xsink)) {
         return nullptr;
@@ -1190,10 +1206,9 @@ QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, i
     }
 #ifndef _Q_WINDOWS
     if (!managers.get().empty()) {
-        // the path is pinned with the first policy (the canonical path does not depend on the policy), and the
-        // canonical path pinned is checked with the others, so that every policy judges the path pinned (qore#7518)
+        // the path is pinned with the first policy and checked with the others (qore#7518)
         QoreSandboxPinnedPath& pin = rv->pin;
-        int rc = q_sandbox_pin_path(*managers.get()[0], path, mode, mode & QSEC_CREATE, pin, xsink);
+        int rc = q_sandbox_pin_path_managers(managers.get(), path, mode, mode & QSEC_CREATE, pin, xsink);
         if (rc == -1) {
             return nullptr;
         }
@@ -1206,12 +1221,6 @@ QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, i
             xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: a descriptor alias cannot be "
                 "the file of a connection", path);
             return nullptr;
-        }
-        for (size_t i = 1; i < managers.get().size(); ++i) {
-            if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*managers.get()[i], pin.canon.c_str(), path,
-                    mode, xsink)) {
-                return nullptr;
-            }
         }
 #ifdef __linux__
         // /proc/self and not /proc/thread-self, as the connection can outlive the thread that opens it
@@ -1246,7 +1255,8 @@ int qore_dbi_pinned_path_open(const QoreDbiPinnedPath* pin, const char* suffix, 
         do {
             fd = openat(pin->pin.dirfd, name.c_str(), flags | O_NOFOLLOW | O_CLOEXEC, mode);
         } while (fd < 0 && errno == EINTR);
-        return fd;
+        // the driver's own descriptor: never on a standard descriptor number (qore#8540)
+        return qore_move_internal_descriptor(fd);
     }
 #endif
 #ifdef O_CLOEXEC
@@ -1255,7 +1265,8 @@ int qore_dbi_pinned_path_open(const QoreDbiPinnedPath* pin, const char* suffix, 
     do {
         fd = ::open(name.c_str(), flags, mode);
     } while (fd < 0 && errno == EINTR);
-    return fd;
+    // the driver's own descriptor: never on a standard descriptor number (qore#8540)
+    return qore_move_internal_descriptor(fd);
 }
 
 int qore_dbi_pinned_path_unlink(const QoreDbiPinnedPath* pin, const char* suffix) {

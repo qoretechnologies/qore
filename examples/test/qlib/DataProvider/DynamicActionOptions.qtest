@@ -1,0 +1,264 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ConnectionProvider
+
+%exec-class DynamicActionOptionsTest
+
+#! The registered dynamic-options callbacks: what each call saw
+class Calls {
+    public {
+        #! Calls per app/action
+        static hash<string, int> count = {};
+
+        #! Whether a sandbox governed each call, per app/action, in call order
+        static hash<string, list<bool>> sandboxed = {};
+    }
+
+    #! Returns the dynamic-options callback of an action, which describes who ran it in the action's description
+    static code get(string app, string action) {
+        string key = app + "/" + action;
+        return sub (reference<hash<DataProviderActionInfo>> info) {
+            ++Calls::count{key};
+            bool sandboxed = SandboxManager::isSandboxed();
+            Calls::sandboxed{key} += sandboxed;
+            info.desc = sandboxed ? "options built for a sandbox" : "options built for trusted code";
+        };
+    }
+}
+
+#! A dynamic-options callback given as a call reference, which registers its application again the first time
+class Reregister {
+    public {
+        #! The application to register again, if any
+        static *string app;
+    }
+
+    #! Registers the application again with the same callback and another description, then completes the action
+    static run(reference<hash<DataProviderActionInfo>> info) {
+        if (*string app = remove Reregister::app) {
+            DataProviderActionCatalog::deregisterDynamicApp(app);
+            DynamicActionOptionsTest::registerApp(app);
+            DynamicActionOptionsTest::registerAction(app, \Reregister::run(), "replacement");
+        }
+        info.desc = "options of the replaced action";
+    }
+}
+
+#! Verifies that checkAppActionOptions() publishes the dynamic options of an action only for trusted callers
+/** The options that a callback builds for code that a sandbox governs belong to that code: the catalog is shared by
+    every caller of the process (qore#8803)
+*/
+public class DynamicActionOptionsTest inherits QUnit::Test {
+    private {
+        #! Distinguishes the fixtures of the test cases, which share the process-wide catalog
+        int fixture_id = 0;
+
+        #! The connection scheme of the fixture applications
+        const Scheme = "qore-test-dynamic-options";
+
+        #! The description of a registered action whose options have not been built
+        const Registered = "registered";
+    }
+
+    constructor() : Test("DataProvider dynamic action options", "1.0") {
+        ConnectionSchemeCache::registerScheme(Scheme, <ConnectionSchemeInfo>{
+            "display_name": "Dynamic Action Options",
+            "short_desc": "Dynamic action options test scheme",
+            "desc": "Dynamic action options test scheme",
+            "schemes": {
+                Scheme: True,
+            },
+            "base_scheme_map": {
+                Scheme: Scheme,
+            },
+            "cls": Class::forName("ConnectionProvider::HttpConnection"),
+            "options": {},
+        });
+
+        addTestCase("a trusted caller publishes the options in every view of the catalog", \trustedTest());
+        addTestCase("a sandboxed caller gets the options for itself", \sandboxedTest());
+        addTestCase("a trusted governed caller gets the options for itself", \trustedGovernedTest());
+        addTestCase("options are not published into an action replaced while they were built", \replacedTest());
+        addTestCase("options are not published into an action registered again with the same call reference",
+            \sameCallbackTest());
+        set_return_value(main());
+    }
+
+    trustedTest() {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+        assertEq("options built for trusted code", info.desc);
+        assertNothing(info.get_dynamic_options);
+        assertEq(1, Calls::count{app + "/act"});
+
+        # every getter returns the published options, also those reading the catalog's other maps
+        assertPublished(app, "options built for trusted code");
+
+        # the options are built once
+        info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+        assertEq("options built for trusted code", info.desc);
+        assertEq(1, Calls::count{app + "/act"});
+    }
+
+    sandboxedTest() {
+        governedTest(False);
+    }
+
+    trustedGovernedTest() {
+        governedTest(True);
+    }
+
+    replacedTest() {
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        # the callback registers the application again, with an action of the same name that has no callback
+        registerAction(app, sub (reference<hash<DataProviderActionInfo>> info) {
+            DataProviderActionCatalog::deregisterDynamicApp(app);
+            registerApp(app);
+            registerAction(app, NOTHING, "replacement");
+            info.desc = "options of the replaced action";
+        });
+
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+        assertEq("options of the replaced action", info.desc, "the caller gets the options it asked for");
+        # the action registered meanwhile is kept
+        assertPublished(app, "replacement");
+    }
+
+    sameCallbackTest() {
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerAction(app, \Reregister::run());
+        Reregister::app = app;
+
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+        assertEq("options of the replaced action", info.desc, "the caller gets the options it asked for");
+        # the action registered meanwhile is kept, with its callback, which the next caller runs
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "act");
+        assertEq("replacement", action.desc);
+        assertTrue(exists action.get_dynamic_options);
+        assertEq("replacement", getTopAction(app).desc);
+        info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+        assertEq("options of the replaced action", info.desc);
+        assertPublished(app, "options of the replaced action");
+    }
+
+    #! Checks that code that a sandbox governs gets the options and leaves the catalog unchanged
+    private governedTest(bool trusted) {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        tenant.parse("%requires DataProvider\n"
+            "hash<auto> sub get(string app) {\n"
+            "    hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, \"act\");\n"
+            "    return {\"desc\": info.desc, \"callback\": exists info.get_dynamic_options};\n"
+            "}\n", "tenant-dynamic-options");
+        SandboxManager sm();
+        if (trusted) {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        tenant.setSandboxManager(sm);
+
+        hash<auto> rv = tenant.callFunction("get", app);
+        assertEq("options built for a sandbox", rv.desc, "the tenant gets the options");
+        assertFalse(rv.callback);
+        assertEq((True,), Calls::sandboxed{app + "/act"});
+
+        # the catalog still has the action as it was registered
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "act");
+        assertEq(Registered, action.desc, "the options are not published");
+        assertTrue(exists action.get_dynamic_options, "the callback is kept for the next caller");
+        assertEq(Registered, getTopAction(app).desc);
+
+        # a trusted caller builds and publishes its own
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+        assertEq("options built for trusted code", info.desc);
+        assertEq((True, False), Calls::sandboxed{app + "/act"});
+        assertPublished(app, "options built for trusted code");
+
+        # a later tenant gets the published options, without calling the callback again
+        rv = tenant.callFunction("get", app);
+        assertEq("options built for trusted code", rv.desc);
+        assertEq(2, Calls::count{app + "/act"});
+    }
+
+    #! Checks that every view of the catalog has the given action description and no dynamic-options callback
+    private assertPublished(string app, string desc) {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "act");
+        assertEq(desc, action.desc, "the application's action");
+        assertNothing(action.get_dynamic_options, "the application's action");
+        hash<DataProviderActionInfo> top = getTopAction(app);
+        assertEq(desc, top.desc, "the action in the list of every action");
+        assertNothing(top.get_dynamic_options, "the action in the list of every action");
+        list<hash<DataProviderActionInfo>> by_scheme = map $1, DataProviderActionCatalog::getActionsForScheme(Scheme),
+            $1.app == app;
+        assertEq(1, by_scheme.size(), "the action of the scheme");
+        assertEq(desc, by_scheme[0].desc, "the action of the scheme");
+        assertNothing(by_scheme[0].get_dynamic_options, "the action of the scheme");
+    }
+
+    #! Returns the action of an application from the list of every action
+    private hash<DataProviderActionInfo> getTopAction(string app) {
+        list<hash<DataProviderActionInfo>> actions = map $1, DataProviderActionCatalog::getAllActions(),
+            $1.app == app && $1.action == "act";
+        assertEq(1, actions.size());
+        return actions[0];
+    }
+
+    #! Registers an application with one action, \c "act", that has a dynamic-options callback
+    /** @return the application name
+    */
+    private string registerFixture() {
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        registerAction(app, Calls::get(app, "act"));
+        return app;
+    }
+
+    #! Registers a dynamic application with the test scheme
+    static registerApp(string app) {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "Dynamic action options fixture",
+            "desc": "Dynamic action options fixture",
+            "groups": (AppGroup::DataTransformation,),
+            "scheme": Scheme,
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "dynamic-options.svg",
+            "dynamic": True,
+        });
+    }
+
+    #! Registers the action \c "act" of an application
+    static registerAction(string app, *code get_dynamic_options, string desc = Registered) {
+        hash<DataProviderActionInfo> action = <DataProviderActionInfo>{
+            "app": app,
+            "action": "act",
+            "path": "/act",
+            "display_name": "Action",
+            "short_desc": "Fixture action",
+            "desc": desc,
+            "action_code": DPAT_API,
+        };
+        if (get_dynamic_options) {
+            action.get_dynamic_options = get_dynamic_options;
+        }
+        DataProviderActionCatalog::registerAction(action);
+    }
+}

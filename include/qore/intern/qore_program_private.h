@@ -63,6 +63,7 @@ extern QoreHashNode* ENV;
 
 // Forward declaration to avoid circular includes
 class QoreSandboxManager;
+class ConstantReleaseList;
 
 // Update the process-wide fast path for prelinked AOT calls when a Program gains or loses its debugger.
 DLLLOCAL void qore_aot_debug_program_change(bool attached);
@@ -1083,6 +1084,11 @@ public:
     //! the objects of the Program's own classes that its cleared constants held, deleted while only the thread that
     //! deletes the Program can run code in it (see deleteOwnedConstantObjects(); #6791)
     std::vector<QoreObject*> owned_constant_objects;
+    //! the list that the teardown releases the constants with, while their values are released, else nullptr
+    /** Code compiled ahead of time that resolves a reference to a constant by name then finds its entry there
+        (ConstantReleaseList::findReleased(); qore#8590); set and read only by the thread that deletes the Program
+    */
+    ConstantReleaseList* const_release_list = nullptr;
     QoreNamespace* QoreNS = nullptr;
 
     //! returns true if the library can define \a name in this Program depending on where its code is loaded: the define
@@ -3025,6 +3031,12 @@ public:
     //! true once \c module_name is set
     std::atomic<bool> module_name_set{false};
 
+    //! bit k is set if the Program is in the allowed set of the host attestation with the index k (qore#8257)
+    /** Set once when an attestation is created and never cleared: the indices are never reused, so a bit of an
+        attestation that was destroyed is inert
+    */
+    std::atomic<uint64_t> attestation_mask{0};
+
     //! Returns the block of an AOT closure at the given location, which the debugger's events of the debug IR of the
     //! closure are given with, as the entry block of an AOT function (#5795)
     /** Made and registered once per location, and owned by the Program, as the closure functions of AOT code are made
@@ -3599,13 +3611,25 @@ public:
         on); with \a idle_only, also if a thread is counted in the Program: the rollback deletes code that such a
         thread could still run, so it is made once the threads of the Program have ended
     */
-    //! collects, with a reference, the objects of the Program's own classes that the values of its cleared constants
-    //! hold, if anything else holds them: they are deleted by deleteOwnedConstantObjects() (#6791)
-    DLLLOCAL void collectOwnedConstantObjects(const QoreListNode& l);
+    //! collects, with a reference, the objects of the Program's own classes that the values of its constants hold,
+    //! which are left intact: they are deleted by deleteOwnedConstantObjects() (#6791, qore#8590)
+    DLLLOCAL void collectOwnedConstantObjects();
 
     //! deletes the objects collected by collectOwnedConstantObjects(): their destructors must run while the Program
     //! can run code, and only the thread that deletes it can (#6791)
     DLLLOCAL void deleteOwnedConstantObjects(ExceptionSink* xsink);
+
+    //! deletes the objects that only the values of the constants hold, before the variables are released (qore#8590)
+    /** The constants are released after the variables, whose destructors can read them, but an object that only they
+        hold is destroyed while the global and static class variables still have their values, as when the constants
+        were released first: its destructor can read and assign them.  The constants keep the deleted objects until
+        they are released.  An object that the destructor of an object deleted before has stored elsewhere (its
+        reference count has risen since it was found) is not deleted: the next call looks at it again.
+
+        @return true if an object was deleted: an object that only a deleted object held besides the constants is
+        found by the next call
+    */
+    DLLLOCAL bool deleteConstantOnlyObjects(ExceptionSink* xsink);
 
     DLLLOCAL void discardPendingParse(ExceptionSink* xsink, bool idle_only);
 
@@ -6035,8 +6059,7 @@ public:
                     return;
                 }
             } else {
-                // close-on-exec where the C library supports it (qore#8641)
-                fp = fopen(open_path ? open_path : filename, "r" QORE_FOPEN_CLOEXEC);
+                fp = qore_fopen_internal(open_path ? open_path : filename, "r");
             }
         }
         if (!fp) {
@@ -7169,15 +7192,15 @@ public:
 
     DLLLOCAL int checkDefine(const QoreProgramLocation* loc, const char* str, ExceptionSink* xsink) {
         const char* p = str;
-        if (!isalpha(static_cast<unsigned char>(*p))) {
+        if (!qore_isalpha(*p)) {
             xsink->raiseException(*loc, "PARSE-EXCEPTION", 0, "illegal define variable '%s'; does not begin with an alphabetic character", p);
             return -1;
         }
 
         while (*(++p)) {
             unsigned char c = static_cast<unsigned char>(*p);
-            if (!isalnum(c) && c != '_') {
-                if (c < 0x80 && isprint(c)) {
+            if (!qore_isalnum(c) && c != '_') {
+                if (c < 0x80 && qore_isprint(c)) {
                     xsink->raiseException(*loc, "PARSE-EXCEPTION", 0,
                         "illegal character '%c' in define variable '%s'", c, str);
                 } else {
@@ -8579,6 +8602,23 @@ public:
         return pgm.priv->module_trusted_dom.load(std::memory_order_acquire);
     }
 
+    //! Returns the domains of getModuleTrustedDomains() with a relaxed load, for a decision taken on the value alone
+    /** For the capture of the code making a call (qore_caller_code_program(), qore#8634): it reads no data that the
+        store of the domains publishes, so the acquire of getModuleTrustedDomains() would order nothing, while it keeps
+        the compiler from reusing the Program's private data that the options of the call load next.
+
+        The decision and the relief that follows it (qore_relieve_module_declared_domains()) are separate loads of the
+        same variable, which only grows (setModuleOwnDomainsIntern()); they observe the same value unless the domains
+        are applied between them.  A module's own Program gets them while its header is parsed, before any of its
+        code, or code of another Program, can run in it, so the two loads cannot differ there.  A Program container
+        that trusted code loads a library module into (Program::loadApplyToUserModule()) can already run code: a call
+        made by code of another Program in it whose options are taken before the domains are applied and checked
+        after it is relieved by them; the container's own code gets them from then on in any case
+    */
+    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE int64 getModuleTrustedDomainsForDecision(const QoreProgram& pgm) {
+        return pgm.priv->module_trusted_dom.load(std::memory_order_relaxed);
+    }
+
     //! Returns the lock that serializes the changes to the parse options of the Program (issue #6078)
     /** Hold it across a read of the options and the change computed from them, so that no other change is lost
         between them; it is recursive, and the changes take it again.
@@ -9141,6 +9181,16 @@ public:
             programIdCounter = next;
         }
         return rv;
+    }
+
+    //! returns the host attestation mask of the registered Program with the given ID, or 0 (qore#8257)
+    /** A registered Program is alive while the registry lock is held (see unregisterLastReference())
+    */
+    DLLLOCAL static uint64_t getAttestationMaskById(qore_program_id_t programId) {
+        QoreAutoRWReadLocker al(&lck_programMap);
+        programid_to_program_map_t::iterator i = programid_to_program_map.find(programId);
+        return i == programid_to_program_map.end() ? 0
+            : get(*i->second)->attestation_mask.load(std::memory_order_acquire);
     }
 
     //! returns the registered Program with the given ID without a reference, or nullptr

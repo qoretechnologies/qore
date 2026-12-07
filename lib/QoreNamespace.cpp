@@ -85,6 +85,7 @@
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QC_FilePollOperation.h"
 #include "qore/intern/QC_SandboxManager.h"
+#include "qore/intern/QC_HostAttestation.h"
 #include "qore/intern/QC_QoreParseOptions.h"
 #include "qore/intern/QC_Channel.h"
 #include "qore/intern/QC_ChannelIterator.h"
@@ -280,6 +281,7 @@ const TypedHashDecl* hashdeclDataBreakpointHit = nullptr;
 const TypedHashDecl* hashdeclDataBreakpointInfo = nullptr;
 //! the cancellation request of a thread (THREAD-CANCELLED); see qore_make_thread_cancel_info()
 const TypedHashDecl* hashdeclThreadCancelInfo = nullptr;
+const TypedHashDecl* hashdeclThreadCpuTimeInfo = nullptr;
 // password hashing; see QorePasswordHash.h
 const TypedHashDecl* hashdeclPasswordHashOptions = nullptr;
 const TypedHashDecl* hashdeclPasswordHashInfo = nullptr;
@@ -342,6 +344,7 @@ const TypedHashDecl* hashdeclStatInfo,
 
 const QoreEnumDecl* enumHTTP2Mode;
 const QoreEnumDecl* enumHTTP3Mode;
+const QoreEnumDecl* enumTlsVerifyMode;
 const QoreEnumDecl* enumExecMode;
 const QoreEnumDecl* enumDateUnit;
 
@@ -349,6 +352,7 @@ DLLLOCAL void init_context_functions(QoreNamespace& ns);
 DLLLOCAL void init_RangeIterator_functions(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_HTTP2Mode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_HTTP3Mode(QoreNamespace& ns);
+DLLLOCAL QoreEnumDecl* init_enum_TlsVerifyMode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_ExecMode(QoreNamespace& ns);
 DLLLOCAL QoreEnumDecl* init_enum_DateUnit(QoreNamespace& ns);
 
@@ -1401,6 +1405,8 @@ void qore_ns_private::addNamespace(qore_ns_private* nns) {
     assert(nns != this);
     // set parent namespace unconditionally
     nns->parent = this;
+    // the namespace is at the location of its parent now, also if it was created with a short path (qore#8785)
+    nns->updatePathRecursive();
 
     QoreModuleContext* qmc = get_module_context();
     if (qmc) {
@@ -1421,6 +1427,27 @@ void qore_ns_private::updateDepthRecursive(unsigned ndepth) {
 
         for (nsmap_t::iterator i = nsl.nsmap.begin(), e = nsl.nsmap.end(); i != e; ++i)
             i->second->priv->updateDepthRecursive(ndepth + 1);
+    }
+}
+
+void qore_ns_private::updatePathRecursive() {
+    assert(parent);
+    assert(!root);
+    std::string npath = parent->path;
+    // the root namespace's path is "::"
+    if (!parent->root) {
+        npath.append("::");
+    }
+    npath.append(name);
+    if (npath != path) {
+        path = std::move(npath);
+    }
+    assert(path.rfind("::", 0) == 0);
+    assert(path.rfind("::::", 0) == std::string::npos);
+
+    for (auto& i : nsl.nsmap) {
+        assert(i.second->priv->parent == this);
+        i.second->priv->updatePathRecursive();
     }
 }
 
@@ -1572,6 +1599,9 @@ void QoreNamespaceList::parseAssimilate(QoreNamespaceList& n, qore_ns_private* p
             i.second->priv->parent = parent;
             assert(parent || i.second->priv->root);
             i.second->priv->updateDepthRecursive((parent ? parent->depth : 0) + 1);
+            if (parent) {
+                i.second->priv->updatePathRecursive();
+            }
             // track the new namespace name for rollback support
             if (pending_names) {
                 pending_names->push_back(i.first);
@@ -1608,6 +1638,9 @@ void QoreNamespaceList::runtimeAssimilate(QoreNamespaceList& n, qore_ns_private*
             i.second->priv->parent = parent;
             assert(parent || i.second->priv->root);
             i.second->priv->updateDepthRecursive((parent ? parent->depth : 0) + 1);
+            if (parent) {
+                i.second->priv->updatePathRecursive();
+            }
         }
     }
     n.nsmap.clear();
@@ -1641,6 +1674,7 @@ qore_ns_private* QoreNamespaceList::parseAdd(QoreNamespace* ns, qore_ns_private*
     ns->priv->parent = parent;
     assert(!ns->priv->root || !parent);
     ns->priv->updateDepthRecursive(parent->depth + 1);
+    ns->priv->updatePathRecursive();
     return ns->priv;
 }
 
@@ -1660,12 +1694,13 @@ qore_ns_private* QoreNamespaceList::runtimeAdd(QoreNamespace* ns, qore_ns_privat
     ns->priv->parent = parent;
     assert(!ns->priv->root || !parent);
     ns->priv->updateDepthRecursive(parent->depth + 1);
+    ns->priv->updatePathRecursive();
     return ns->priv;
 }
 
 void QoreNamespace::clear(ExceptionSink* xsink) {
-    ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
-    priv->clearConstants(**l);
+    ConstantReleaseList l(xsink);
+    priv->clearConstants(l);
     priv->clearData(xsink);
     priv->deleteData(xsink);
 }
@@ -1690,9 +1725,10 @@ void QoreNamespace::purge(ExceptionSink* xsink) {
 
 void qore_ns_private::purgeAll(ExceptionSink* xsink) {
     {
-        // the values of the constants are released when the list goes out of scope, while the classes still exist
-        ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), xsink);
-        clearConstants(**l);
+        // the values of the constants are released when the list goes out of scope, while the classes still exist,
+        // and then their entries are deleted (qore#8590)
+        ConstantReleaseList l(xsink);
+        clearConstants(l);
         clearData(xsink);
         deleteData(xsink);
     }
@@ -1777,9 +1813,15 @@ int QoreNamespaceList::parseInitGlobalVars() {
     return err;
 }
 
-void QoreNamespaceList::clearConstants(QoreListNode& l) {
+void QoreNamespaceList::clearConstants(ConstantReleaseList& l) {
     for (nsmap_t::iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i)
         i->second->priv->clearConstants(l);
+}
+
+void QoreNamespaceList::collectConstantValues(std::vector<QoreValue>& l) const {
+    for (auto& i : nsmap) {
+        i.second->priv->collectConstantValues(l);
+    }
 }
 
 void QoreNamespaceList::clearData(ExceptionSink* xsink) {
@@ -2331,6 +2373,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclIsoWeekInfo = init_hashdecl_IsoWeekInfo(qns);
     hashdeclCallStackInfo = init_hashdecl_CallStackInfo(qns);
     hashdeclThreadCancelInfo = init_hashdecl_ThreadCancelInfo(qns);
+    hashdeclThreadCpuTimeInfo = init_hashdecl_ThreadCpuTimeInfo(qns);
     hashdeclExceptionInfo = init_hashdecl_ExceptionInfo(qns);
     hashdeclStatementInfo = init_hashdecl_StatementInfo(qns);
     // DataBreakpointHit and DataBreakpointInfo have a DataBreakpointTarget member
@@ -2383,6 +2426,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
 
     enumHTTP2Mode = init_enum_HTTP2Mode(qns);
     enumHTTP3Mode = init_enum_HTTP3Mode(qns);
+    enumTlsVerifyMode = init_enum_TlsVerifyMode(qns);
     enumExecMode = init_enum_ExecMode(qns);
     enumDateUnit = init_enum_DateUnit(qns);
 
@@ -2511,6 +2555,9 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     // to resolve circular dependencies: Program/Expression class, and SandboxManager, whose callGoverned() takes a
     // Program
     preinitProgramClass();
+    // the host attestation classes (qore#8257): before SandboxManager, whose createHostAttestation() returns one
+    qns.addSystemClass(initHostAttestationSnapshotClass(qns));
+    qns.addSystemClass(initHostAttestationClass(qns));
     qns.addSystemClass(initSandboxManagerClass(qns));  // must be before Program class
     qns.addSystemClass(initParseOptionsClass(qns));  // must be before Program class
     qns.addSystemClass(initExpressionClass(qns));
@@ -4328,7 +4375,7 @@ int qore_ns_private::parseInitGlobalVars() {
     return err;
 }
 
-void qore_ns_private::clearConstants(QoreListNode& l) {
+void qore_ns_private::clearConstants(ConstantReleaseList& l) {
     // clear constants
     constant.clear(l);
     // clear/finalize class constants
@@ -4343,10 +4390,26 @@ void qore_ns_private::clearConstants(QoreListNode& l) {
     AutoLocker al(kvlck);
     for (auto& i : kvmap) {
         if (i.second.needsRef()) {
-            l.push(i.second, nullptr);
+            l.getValues().push(i.second, nullptr);
         }
     }
     kvmap.clear();
+}
+
+void qore_ns_private::collectConstantValues(std::vector<QoreValue>& l) const {
+    constant.collectValues(l);
+    classList.collectConstantValues(l);
+    nsl.collectConstantValues(l);
+    for (QoreNamespace* rns : retained_ns) {
+        rns->priv->collectConstantValues(l);
+    }
+    // namespace properties are cleared with the constants
+    AutoLocker al(kvlck);
+    for (auto& i : kvmap) {
+        if (i.second.needsRef()) {
+            l.push_back(i.second);
+        }
+    }
 }
 
 void qore_ns_private::clearData(ExceptionSink* xsink) {
@@ -6154,6 +6217,15 @@ void qore_ns_private::runtimeAssimilate(QoreNamespace* ans) {
         // this namespace owns it now: its parent namespace, if it was a subnamespace of a namespace that was added, is
         // deleted after the merge
         pns->parent = this;
+        // it is a namespace of the same name added at the location of this one, so it has the path of this one
+        // (qore#8785); its path was usually set from the same parent when it was added (qore_ns_private::addNamespace()
+        // or, for a namespace below it, the recursion of updatePathRecursive()), but not if it was added to a
+        // namespace in a module's namespace initialization and merged into another one added there with the same name
+        // before that one got its final parent; updatePathRecursive() cannot be used, as it is not a namespace below
+        // this one, and its namespaces were moved to this one above; it is not visible to other threads
+        if (pns->path != path) {
+            pns->path = path;
+        }
         retained_ns.push_back(ns_ptr.get());
         ns_ptr.release();
     }

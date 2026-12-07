@@ -1084,7 +1084,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
     }
 
     const char* p = offset + 1;
-    if (!isdigit(*p)) {
+    if (!qore_isdigit(*p)) {
         if (xsink) {
             xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a digit "
                 "after the offset sign character; %s", offset, fmt);
@@ -1093,7 +1093,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
     }
     int secs = (*p - '0') * SECS_PER_HOUR * 10;
     ++p;
-    if (!isdigit(*p)) {
+    if (!qore_isdigit(*p)) {
         if (xsink) {
             xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a 2 digit "
                 "value for the hours portion of the UTC offset; %s", offset, fmt);
@@ -1105,7 +1105,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
     if (*p) {
         if (*p == ':')
             ++p;
-        if (!isdigit(*p)) {
+        if (!qore_isdigit(*p)) {
             if (xsink) {
                 xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a digit "
                     "for the minutes portion of the UTC offset; %s", offset, fmt);
@@ -1114,7 +1114,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
         }
         secs += (*p - '0') * SECS_PER_MINUTE * 10;
         ++p;
-        if (!isdigit(*p)) {
+        if (!qore_isdigit(*p)) {
             if (xsink) {
                 xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a 2 "
                     "digit value for the minutes portion of the UTC offset; %s", offset, fmt);
@@ -1126,7 +1126,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
         if (*p) {
             if (*p == ':')
                 ++p;
-            if (!isdigit(*p)) {
+            if (!qore_isdigit(*p)) {
                 if (xsink) {
                     xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a "
                         "digit for the seconds portion of the UTC offset; %s", offset, fmt);
@@ -1135,7 +1135,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
             }
             secs += (*p - '0') * 10;
             ++p;
-            if (!isdigit(*p)) {
+            if (!qore_isdigit(*p)) {
                 if (xsink) {
                     xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a 2 "
                         "digit value for the seconds portion of the UTC offset; %s", offset, fmt);
@@ -1276,7 +1276,7 @@ int QoreTimeZoneManager::setLocalTZ(QoreString fname) {
     // a FIFO or a device does not block the open
     int fd;
     do {
-        fd = open(fnamestr.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        fd = qore_move_internal_descriptor(open(fnamestr.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
     } while (fd < 0 && errno == EINTR);
     if (fd < 0) {
         printd(0, "ERROR: cannot open localtime file %s: %s\n", fnamestr.c_str(), strerror(errno));
@@ -2516,7 +2516,7 @@ static bool dir_folds_case(int dirfd, const std::string& comp) {
 static bool find_stored_entry_name(int dirfd, const std::string& comp, std::string& name) {
     int fd;
     do {
-        fd = openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        fd = qore_move_internal_descriptor(openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     } while (fd < 0 && errno == EINTR);
     if (fd < 0) {
         return false;
@@ -2655,7 +2655,7 @@ static int open_region_file(const std::string& root, const char* region, std::st
     {
         int fd;
         do {
-            fd = open(real_root_str.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            fd = qore_move_internal_descriptor(open(real_root_str.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
         } while (fd < 0 && errno == EINTR);
         if (fd < 0) {
             return -1;
@@ -2711,7 +2711,7 @@ static int open_region_file(const std::string& root, const char* region, std::st
         int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | (last ? O_NONBLOCK : O_DIRECTORY);
         int fd;
         do {
-            fd = openat(dirs.top(), comp.c_str(), flags);
+            fd = qore_move_internal_descriptor(openat(dirs.top(), comp.c_str(), flags));
         } while (fd < 0 && errno == EINTR);
         if (fd >= 0) {
             // the descriptor is owned by dirs or returned before anything that can fail (std::bad_alloc) is done
@@ -3320,7 +3320,7 @@ const AbstractQoreZoneInfo* QoreTimeZoneManager::loadPath(const char* name, cons
     // device does not block the open
     int fd;
     do {
-        fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        fd = qore_move_internal_descriptor(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
     } while (fd < 0 && errno == EINTR);
     if (fd < 0) {
         if (charge) {
@@ -3751,7 +3751,7 @@ const AbstractQoreZoneInfo* find_create_timezone(const char* name, ExceptionSink
     assert(name);
     // see if it's a UTC offset
     if ((name[0] == '+' || name[0] == '-')
-            && isdigit(static_cast<unsigned char>(name[1])) && isdigit(static_cast<unsigned char>(name[2]))) {
+            && qore_isdigit(name[1]) && qore_isdigit(name[2])) {
         return QTZM.findCreateOffsetZone(name, xsink);
     }
 

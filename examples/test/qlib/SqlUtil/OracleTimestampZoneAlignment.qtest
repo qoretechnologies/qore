@@ -9,8 +9,8 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %prepend-module-path "${SCRIPT_DIR}"
 %requires QUnit
-%requires TestRunIsolation
-%requires OracleTestIsolation
+%requires ./TestRunIsolation.qm
+%requires ./OracleTestIsolation.qm
 %requires OracleSqlUtilBase
 %try-module oracle
 %define NoOracle

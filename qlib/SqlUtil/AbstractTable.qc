@@ -13148,6 +13148,11 @@ list<auto> l = table.getAlignSql(table2);
         @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
         @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
         @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
+        @throw TRIGGER-ERROR a partition template declares a trigger whose name matches a trigger cloned from its
+        partitioned parent with a conflicting definition (PostgreSQL 13+)
+        @throw TRIGGER-WHEN-NORMALIZATION-ERROR a trigger \c WHEN expression could not be deparsed on the server for
+        a reason other than an error in the expression itself (PostgreSQL: a role lacking \c TEMP privilege, a
+        read-only session, or another server error); the alignment also runs temporary DDL on the server
     */
     list<auto> getAlignSql(AbstractTable t, *hash<auto> opt) {
         return alignTable(t, opt);
@@ -13159,6 +13164,8 @@ list<auto> l = table.getAlignSql(table2);
         @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR a populated conversion requires a valid explicit zone
         @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a populated conversion requires a manual migration
         @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
+        @throw TRIGGER-ERROR as for getAlignSql(), raised when the returned code is run
+        @throw TRIGGER-WHEN-NORMALIZATION-ERROR as for getAlignSql(), raised when the returned code is run
     */
     *code<list<auto>()> prepareSchemaTableAlignment(AbstractTable t, *hash<auto> opt) {
         auto prepared = prepareTimestampAlignments(t, opt);
@@ -13759,10 +13766,15 @@ list<auto> l = table.getAlignSql(table2);
             # check for triggers in the template that are not present or different in the current table
             foreach AbstractTrigger trig in (t.triggers.iterator()) {
                 if (!triggers.hasKey(trig.name)) {
+                    if (hasClonedTriggerImpl(trig)) {
+                        AbstractDatabase::doOkCallback(opt, AbstractDatabase::AC_Unchanged, "trigger", trig.name,
+                            name);
+                        continue;
+                    }
                     # add trigger to table
                     l += AbstractDatabase::doCallback(opt, trig.getCreateSql(getSqlName(), opt), AbstractDatabase::AC_Add,
                         "trigger", trig.name, name);
-                } else if (!trig.equal(triggers{trig.name})) {
+                } else if (!triggersEqualImpl(trig, triggers{trig.name})) {
                     # drop current trigger
                     l += AbstractDatabase::doCallback(opt, triggers{trig.name}.getDropSql(getSqlName()),
                         AbstractDatabase::AC_Drop, "trigger", trig.name, name);
@@ -15927,6 +15939,15 @@ on_exit printf("SQL> %s\n", sql);
     private abstract ForeignConstraints getForeignConstraintsImpl(*hash<auto> opt);
     private abstract Constraints getConstraintsImpl();
     private abstract Triggers getTriggersImpl();
+    #! returns @ref True if a trigger inherited/cloned from a partitioned parent satisfies the template trigger \a trig
+    private bool hasClonedTriggerImpl(AbstractTrigger trig) {
+        return False;
+    }
+
+    #! compares a template trigger \a template_trig against an existing database trigger \a db_trig
+    private bool triggersEqualImpl(AbstractTrigger template_trig, AbstractTrigger db_trig) {
+        return template_trig.equal(db_trig);
+    }
 
     #! returns the leading clause of a \c CREATE TABLE statement (i.e. \c "create table <name>")
     /** Temporary-table-capable drivers reimplement this method to inject the driver-specific temporary-table

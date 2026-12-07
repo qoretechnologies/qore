@@ -107,6 +107,27 @@ module HttpServerAsyncIo {
     \c ServerSentEventHandler::sendAll() or an Observable streamed by \c SseObservableBridge) never raises an
     exception for the state of one of them.
 
+    @section httpserverasyncio_sse_encoding Character Encoding of Server-Sent Events Streams
+
+    An event stream is always UTF-8 (WHATWG HTML, "text/event-stream"): the SSE streams of all HTTP versions send the
+    UTF-8 bytes of their events, whatever the \c Accept-Charset of the request or the character encoding of the
+    connection's socket, and the HTTP server sends their \c Content-Type with \c charset=utf-8.  An event is
+    converted to UTF-8 when it is queued (see
+    @ref HttpServerAsyncIo::SseEventFormat::toUtf8() "SseEventFormat::toUtf8()"): an event whose text cannot be
+    converted raises \c SSE-EVENT-ERROR in the code that sends it, nothing is sent, and the stream stays open.  An
+    HTTP/1.x stream that ends because a send fails for any other reason than the end of the connection logs the
+    error through its warning callback, and keeps it in the \c error_info key of its output.
+
+    A response with an event stream \c Content-Type that is not a stream is sent as follows:
+    - the response of an event source that is not sent as a stream (for example an error response of
+      \c ServerSentEventHandler::sseObservableResponse()) is sent by its \c send_callback, which gives the UTF-8
+      bytes of the events, with \c charset=utf-8 in its \c Content-Type
+    - a text message body is sent in the \c charset of its \c Content-Type, or in UTF-8 with \c charset=utf-8 if it
+      has none
+    - the chunks of a handler's own \c send_callback are sent as they are: the bytes of a string in its own encoding,
+      which the server does not convert; a handler that sends event stream text with a \c send_callback gives UTF-8
+      text or bytes and declares \c charset=utf-8 itself (as \c A2aServerHandler does)
+
     @section httpserverasyncio_relnotes Release Notes
 
     @subsection httpserverasyncio_v1_0 Version 1.0

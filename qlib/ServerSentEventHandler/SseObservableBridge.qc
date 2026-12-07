@@ -382,6 +382,11 @@ public class SseObservableBridge inherits DataProvider::Observer, HttpServerAsyn
         to a caller that pushed to this stream directly (@p raise_overflow), never to an Observable's publisher.
     */
     private bool pushChunk(HttpServerAsyncIo::AbstractSseConnection s, string chunk, bool raise_overflow = False) {
+        # every chunk is made by encodeMessage(), which builds it in UTF-8 (a UTF-8 literal to which each field is
+        # appended, which converts the field, so that a field that cannot be converted raises an error there, before
+        # anything is queued): queueRawString() sends its bytes as they are and cannot raise SSE-EVENT-ERROR for it,
+        # which would be ignored below as for a stream that has ended (qore#8793)
+        @assert(chunk.encoding() == "UTF-8");
         try {
             s.queueRawString(chunk);
             return True;
@@ -580,8 +585,11 @@ public hash<HttpServer::HttpHandlerResponseInfo> sub sseObservableResponse(
         "code": opts.code ?? 200,
         "hdr": hdr,
         "sse_source": bridge,
-        "send_callback": *string sub () {
-            return bridge.nextChunk();
+        # an event stream is always UTF-8: the chunks are sent as their UTF-8 bytes, whatever the encoding of the
+        # socket (qore#8793)
+        "send_callback": *binary sub () {
+            *string chunk = bridge.nextChunk();
+            return exists chunk ? SseEventFormat::toUtf8(chunk) : NOTHING;
         },
     });
 }

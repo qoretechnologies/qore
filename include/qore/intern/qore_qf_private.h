@@ -271,6 +271,13 @@ struct qore_qf_private {
     //! if data should be included in file events
     bool event_data = false;
     bool in_non_block = false;
+    //! true once data has been read from the descriptor opened: the start of the text of a file that is not a
+    //! regular file is behind (see atTextStart())
+    /** Set by every read of the descriptor (noteReadResult()), also by the reads made without the lock
+        (ReadOnlyFile::read() through readData(), FileInputStream), so it is atomic; it guards no other data, so its
+        accesses are relaxed.  Cleared with the lock held when the descriptor changes (open(), redirect())
+    */
+    mutable std::atomic<bool> data_read{false};
     //! true once a read of the descriptor, a named pipe on Darwin, has returned the end of the pipe
     /** select(2), the wait that reports the end of a named pipe on Darwin (see QorePollCompat.h), reports it only
         until a read has returned it, while read(2) returns the end again as long as the pipe has no writer; while
@@ -302,7 +309,7 @@ struct qore_qf_private {
     //! keeps the shift state of text in a stateful encoding between reads of characters; protected by the lock
     QoreStatefulTextDecoder decoder;
     //! the encoding of the byte order given by a byte order mark at the start of the file in an encoding without a
-    //! byte order (ex: \c "UTF-16LE" for \c "UTF-16"), read by a line read, or nullptr (qore#8689)
+    //! byte order (ex: \c "UTF-16LE" for \c "UTF-16"), read by a line read or a read of text, or nullptr (qore#8689)
     /** Lines are read in it until the descriptor or the encoding of the file changes (see resetText()); protected by
         the lock
     */
@@ -359,6 +366,52 @@ struct qore_qf_private {
         struct stat sbuf;
         return fd >= 0 && !fstat(fd, &sbuf) && S_ISREG(sbuf.st_mode);
     }
+
+    //! returns true if the current position of the file is the start of its text; the lock must be held
+    /** The start is the offset 0 of a regular file, and for any other file (ex: a pipe, a FIFO or stdin), the point
+        before the first byte was read from the descriptor, by any read (qore#8686)
+    */
+    DLLLOCAL bool atTextStart() const {
+        return isRegularFile() ? !lseek(fd, 0, SEEK_CUR) : !data_read.load(std::memory_order_relaxed);
+    }
+
+    //! returns the encoding of text read at the current position of the file; the lock must be held
+    /** A byte order mark is resolved only at the start of a text: text in a generic Unicode encoding (ex:
+        \c "UTF-16") read after the start of the file is in the byte order given by a byte order mark at the start
+        (see line_bom_enc), else in the explicit big-endian encoding (ex: \c "UTF-16BE"), so that U+FEFF or U+FFFE
+        at its start is a character and not a byte order mark (qore#8686).  The start is the
+        offset 0 of a regular file, and for any other file (ex: a pipe), the point before its first byte was read.
+    */
+    DLLLOCAL const QoreEncoding* getTextEncoding() const {
+        const qore_encoding_private* ep = qore_encoding_private::get(*charset);
+        const QoreEncoding* frag = ep->getFragmentEncoding(charset);
+        if (frag == charset || atTextStart()) {
+            return charset;
+        }
+        // the byte order given by a byte order mark at the start of the file (qore#8689)
+        return line_bom_enc ? line_bom_enc : frag;
+    }
+
+    //! tags text read in its scope with the encoding of text at the position where the read started; the lock must
+    //! be held (see getTextEncoding())
+    class TextEncodingTag {
+    public:
+        DLLLOCAL TextEncodingTag(const qore_qf_private& file, QoreString& str) : str(str), charset(file.charset),
+                text_enc(file.getTextEncoding()) {
+        }
+
+        DLLLOCAL ~TextEncodingTag() {
+            // text tagged otherwise (ex: ISO-8859-1 for text that is not valid with encoding_errors "latin1") is left
+            if (text_enc != charset && str.getEncoding() == charset) {
+                str.setEncoding(text_enc);
+            }
+        }
+
+    private:
+        QoreString& str;
+        const QoreEncoding* charset;
+        const QoreEncoding* text_enc;
+    };
 
     //! sets what text read that is not valid in the encoding of the file gives (the encoding_errors option)
     DLLLOCAL void setEncodingErrors(qore_encoding_errors_t mode) {
@@ -618,7 +671,9 @@ struct qore_qf_private {
         unnamed = file.unnamed;
         unnamed_policy = file.unnamed_policy;
         unnamed_dir = file.unnamed_dir;
-        // text from the new target starts in the initial shift state, and in the byte order of its start
+        // text from the new target starts in the initial shift state, and in the byte order of its start, which a
+        // read of the new target then finds again (see atTextStart())
+        data_read.store(false, std::memory_order_relaxed);
         resetText();
 
         // the file now shares the open file description of the target; when a standard stream is on either side (also a
@@ -667,6 +722,7 @@ struct qore_qf_private {
         if (cs)
             charset = cs;
         is_open = true;
+        data_read.store(false, std::memory_order_relaxed);
         resetText();
         // takes a new, unique sequence number for the descriptor (fifo_since; see qore_fifo_seq_set()): this File
         // takes only an end of a named pipe whose read in another File returned after this point, or returned just
@@ -1198,8 +1254,9 @@ struct qore_qf_private {
         }
         noteReadResult(rc, bs, seq);
 
-        if (rc > 0)
+        if (rc > 0) {
             do_read_event_unlocked(rc, rc, bs);
+        }
 
         return rc;
     }
@@ -1221,6 +1278,10 @@ struct qore_qf_private {
         forgets (see clearFifoEndRead())
     */
     DLLLOCAL void noteReadResult(ssize_t rc, size_t limit, uint64_t seq) const {
+        if (rc > 0) {
+            // the start of the text of a file that is not a regular file is behind (see atTextStart())
+            data_read.store(true, std::memory_order_relaxed);
+        }
 #ifdef DARWIN
         if (rc > 0) {
             clearFifoEndRead(seq);
@@ -1667,6 +1728,9 @@ struct qore_qf_private {
         const QoreEncoding* enc;
         qore_encoding_errors_t mode;
         bool regular;
+        bool at_start;
+        // the encoding of the byte order of the text read at the start of the file
+        const QoreEncoding* text_enc = nullptr;
         {
             AutoLocker al(m);
             // characters of text in a stateful encoding are read in the shift state left by the text read before
@@ -1675,15 +1739,28 @@ struct qore_qf_private {
                 return decoder.readChars(charset, size, my_read, encoding_errors,
                     {"ReadOnlyFile", mname, "text read", 0}, xsink);
             }
-            enc = charset;
+            // text read after the start of the file is not the start of a text, which can start with a byte order
+            // mark (qore#8686)
+            enc = getTextEncoding();
+            // a byte order mark is removed only at the start of the text, in every encoding that has one
+            at_start = !q_get_bom_max_len(charset) || atTextStart();
             mode = encoding_errors;
             regular = isRegularFile();
         }
         // in a regular file, the bytes read after the characters returned are given back with lseek(); otherwise
         // they stay with the text returned
         std::string leftover;
-        QoreStringNode* rv = q_read_string(xsink, size, enc, my_read, mode, "ReadOnlyFile", mname, nullptr, true,
+        QoreStringNode* rv = q_read_string(xsink, size, enc, my_read, mode, "ReadOnlyFile", mname, &text_enc, at_start,
             regular ? &leftover : nullptr);
+        if (at_start && text_enc && text_enc != enc
+                && !qore_encoding_private::get(*enc)->iconv_source_code.empty()) {
+            // a byte order mark at the start of the file gives the byte order of the text read after it, as with
+            // the lines (see getLineEncoding()); the encoding is checked as the lock was released
+            AutoLocker al(m);
+            if (is_open && charset == enc) {
+                line_bom_enc = text_enc;
+            }
+        }
         if (!leftover.empty()) {
             // the lock is held, so that a concurrent close() cannot make it seek a descriptor reused by then
             AutoLocker al(m);
@@ -2018,6 +2095,7 @@ struct qore_qf_private {
                 xsink->raiseException("FILE-READLINE-ERROR", "file has not been opened");
                 return nullptr;
             }
+            TextEncodingTag tag(*this, **str);
             if (useDecoder(false)) {
                 TempEncodingHelper eol_utf8(eol, QCS_UTF8, xsink);
                 if (!eol_utf8) {
@@ -2063,6 +2141,7 @@ struct qore_qf_private {
         if (!is_open)
             return -2;
 
+        TextEncodingTag tag(*this, str);
         int rc = readLineIntern(str, incl_eol, xsink);
         if (xsink && !rc && !*xsink && !useDecoder(false)
             && q_check_read_text(str, encoding_errors, "ReadOnlyFile", "readLine", "line read", xsink)) {
@@ -2161,6 +2240,7 @@ struct qore_qf_private {
         if (!is_open)
             return -2;
 
+        TextEncodingTag tag(*this, str);
         int ch, rc = -1;
         int char_count = 0;
         const int check_interval = 100;  // Check cancel/interrupt every 100 characters
@@ -2221,6 +2301,7 @@ struct qore_qf_private {
         if (!is_open)
             return -2;
 
+        TextEncodingTag tag(*this, str);
         // offset in bytes
         unsigned pos = 0;
 
@@ -2342,7 +2423,9 @@ struct qore_qf_private {
     }
 
     DLLLOCAL QoreHashNode* getEvent(int event, int source = QORE_SOURCE_FILE) const {
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        // held until it is returned: memory that cannot be allocated for a member (std::bad_alloc) frees it
+        // (qore#8743)
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
         if (event_arg) {
             h->setKeyValue("arg", event_arg.refSelf(), nullptr);
         }
@@ -2351,7 +2434,7 @@ struct qore_qf_private {
         h->setKeyValue("source", source, nullptr);
         h->setKeyValue("id", (int64)this, nullptr);
 
-        return h;
+        return h.release();
     }
 
     //! Sets the event queue and its argument (\a q and \a arg referenced, taken over)
@@ -2413,25 +2496,25 @@ struct qore_qf_private {
 
     DLLLOCAL void do_open_event_unlocked(const char* fn, int flags, int mode, const QoreEncoding* enc) const {
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_OPEN_FILE);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_OPEN_FILE), nullptr);
             h->setKeyValue("filename", new QoreStringNode(fn), nullptr);
             h->setKeyValue("flags", flags, nullptr);
             h->setKeyValue("mode", mode, nullptr);
             h->setKeyValue("encoding", new QoreStringNode(enc->getCode()), nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
     DLLLOCAL void do_opened_event_unlocked(const char* fn, int flags, int mode, const QoreEncoding* enc) const {
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_FILE_OPENED);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_FILE_OPENED), nullptr);
             h->setKeyValue("source", QORE_SOURCE_FILE, nullptr);
             h->setKeyValue("id", (int64)this, nullptr);
             h->setKeyValue("filename", new QoreStringNode(fn), nullptr);
             h->setKeyValue("flags", flags, nullptr);
             h->setKeyValue("mode", mode, nullptr);
             h->setKeyValue("encoding", new QoreStringNode(enc->getCode()), nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
@@ -2444,22 +2527,22 @@ struct qore_qf_private {
     DLLLOCAL void do_read_event_unlocked(int64 bytes_read, int64 total_read, int64 bufsize) const {
         // post bytes read on event queue, if any
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_DATA_READ);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_DATA_READ), nullptr);
             h->setKeyValue("read", bytes_read, nullptr);
             h->setKeyValue("total_read", total_read, nullptr);
             h->setKeyValue("total_to_read", bufsize, nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 
     DLLLOCAL void do_write_event_unlocked(int64 bytes_written, int64 total_written, int64 bufsize) const {
         // post bytes sent on event queue, if any
         if (event_queue) {
-            QoreHashNode* h = getEvent(QORE_EVENT_DATA_WRITTEN);
+            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_DATA_WRITTEN), nullptr);
             h->setKeyValue("written", bytes_written, nullptr);
             h->setKeyValue("total_written", total_written, nullptr);
             h->setKeyValue("total_to_write", bufsize, nullptr);
-            event_queue->pushAndTakeRef(h);
+            event_queue->pushAndTakeRef(h.release());
         }
     }
 

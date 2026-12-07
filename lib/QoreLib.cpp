@@ -589,7 +589,7 @@ bool q_get_option_constant_value(const char* opt) {
 // reads a field width or a precision; a number larger than INT_MAX is INT_MAX
 static int get_number(char** param) {
     int num = 0;
-    while (isdigit(**param)) {
+    while (qore_isdigit(**param)) {
         int digit = **param - '0';
         num = num > (INT_MAX - digit) / 10 ? INT_MAX : num * 10 + digit;
         ++(*param);
@@ -967,7 +967,7 @@ static int process_opt(QoreString *cstr, char* param, QoreValue qv, int type, bo
         case ' ': opts |= P_SPACE_FILL; opts &= ~P_ZERO_FILL; goto loop;
         case '0': opts |= P_ZERO_FILL; opts &= ~P_SPACE_FILL; goto loop;
     }
-    if (isdigit(*param)) {
+    if (qore_isdigit(*param)) {
         width = get_number(&param);
     }
     if ((*param) == '.') {
@@ -1624,7 +1624,7 @@ static QoreStringNode* qore_sprintf_bounded_intern(ExceptionSink* xsink, const Q
 
         // find the conversion character; flags, the field width, and the precision precede it
         size_t j = i + 1;
-        while (j < len && pstr[j] != '%' && !isalpha(static_cast<unsigned char>(pstr[j]))) {
+        while (j < len && pstr[j] != '%' && !qore_isalpha(pstr[j])) {
             ++j;
         }
         if (j == len) {
@@ -1645,7 +1645,7 @@ static QoreStringNode* qore_sprintf_bounded_intern(ExceptionSink* xsink, const Q
             // the value is rendered here in the format given by the conversion and subject to the bounds; the
             // conversion is replaced by "%s" taking the string rendered
             const char* wstr = &pstr[i + 1];
-            int width = isdigit(static_cast<unsigned char>(*wstr))
+            int width = qore_isdigit(*wstr)
                 ? get_number(const_cast<char**>(&wstr))
                 : -1;
             SimpleRefHolder<QoreStringNode> val(q_format_bounded(args->retrieveEntry(arg_offset++),
@@ -2073,7 +2073,7 @@ BinaryNode* parseBase64(const char* buf, int len, ExceptionSink* xsink) {
 }
 
 int get_nibble(char c, ExceptionSink* xsink) {
-    if (isdigit(c)) {
+    if (qore_isdigit(c)) {
         return c - 48;
     }
     if (c >= 'A' && c <= 'F') {
@@ -2120,7 +2120,7 @@ BinaryNode* parseHex(const char* buf, int len, ExceptionSink* xsink) {
 }
 
 static int parse_get_nibble(const QoreProgramLocation* loc, char c) {
-    if (isdigit(c)) {
+    if (qore_isdigit(c)) {
         return c - 48;
     }
     if (c >= 'A' && c <= 'F') {
@@ -3623,8 +3623,9 @@ bool q_path_is_readable(const char* path) {
     if ((rc = stat(path, &sbuf)))
         return false;
 
+    // the descriptors of the checks never take a standard descriptor number (qore#8540)
     if (S_ISDIR(sbuf.st_mode)) { // If path is a directory.
-        DIR* dp = opendir(path);
+        DIR* dp = qore_opendir_internal(path);
         if (dp != NULL) {
             closedir(dp);
             return true;
@@ -3632,8 +3633,7 @@ bool q_path_is_readable(const char* path) {
         return false;
     }
 
-    // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641)
-    rc = open(path, O_RDONLY | O_CLOEXEC);
+    rc = qore_move_internal_descriptor(open(path, O_RDONLY | O_CLOEXEC));
     if (rc != -1) {
         close(rc);
         return true;
@@ -3655,8 +3655,9 @@ bool q_path_is_readable(const char* path) {
         return true;
 
     // otherwise try to open file, if successful, then the file is readable
-    // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641)
-    rc = open(path, O_RDONLY | O_CLOEXEC);
+    // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641); never on
+    // a standard descriptor number (qore#8540)
+    rc = qore_move_internal_descriptor(open(path, O_RDONLY | O_CLOEXEC));
     if (rc != -1) {
         close(rc);
         return true;
@@ -3865,7 +3866,7 @@ bool q_absolute_path_windows(const char* path) {
     // note that '\' and '/' are both accepted as path separator characters on Windows
     if (path[0] == '\\' || path[0] == '/')
         return true;
-    if (isalpha(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
+    if (qore_isalpha(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/'))
         return true;
     return false;
 }
@@ -3893,7 +3894,7 @@ int q_get_root_path(QoreString& root, const char* cwd = 0) {
         return -1;
 
     // see if we have a drive letter + ':'
-    if (isalpha(Cwd[0])) {
+    if (qore_isalpha(Cwd[0])) {
         root.concat(Cwd[0]);
         root.concat(':');
         return 0;
@@ -4369,59 +4370,6 @@ int q_fstatvfs(const char* filepath, struct statvfs* buf) {
 }
 #endif
 
-#ifndef _Q_WINDOWS
-#ifdef DEBUG
-std::atomic<bool> qore_dbg_pipe2_fallback{false};
-#endif
-
-//! creates the pipe with pipe2() if the running system has it; returns 1 if it has not (nothing is created then), else
-//! 0 or -1 (errno set) as pipe2() does
-static int q_pipe2_cloexec(int fds[2]) {
-#ifdef DEBUG
-    if (qore_dbg_pipe2_fallback.load(std::memory_order_relaxed)) {
-        return 1;
-    }
-#endif
-#ifdef HAVE_PIPE2
-#ifdef DARWIN
-#ifdef __clang__
-    // pipe2() is weakly linked when the deployment target is below macOS 27 (see the declaration of q_pipe_cloexec())
-    if (__builtin_available(macOS 27.0, *)) {
-        return pipe2(fds, O_CLOEXEC) ? -1 : 0;
-    }
-#endif
-    return 1;
-#else
-    return pipe2(fds, O_CLOEXEC) ? -1 : 0;
-#endif
-#else
-    return 1;
-#endif
-}
-
-int q_pipe_cloexec(int fds[2]) {
-    int rc = q_pipe2_cloexec(fds);
-    if (rc <= 0) {
-        return rc;
-    }
-    // not atomic: a program that another thread starts before the flag is set inherits the ends (see the declaration)
-    if (pipe(fds)) {
-        return -1;
-    }
-    for (int i = 0; i < 2; ++i) {
-        int flags = fcntl(fds[i], F_GETFD);
-        if (flags < 0 || fcntl(fds[i], F_SETFD, flags | FD_CLOEXEC) < 0) {
-            int err = errno;
-            close(fds[0]);
-            close(fds[1]);
-            errno = err;
-            return -1;
-        }
-    }
-    return 0;
-}
-#endif
-
 // call to get a node with reference count 1 (copy on write)
 void ensure_unique(AbstractQoreNode* *v, ExceptionSink* xsink) {
     assert(*v);
@@ -4887,7 +4835,7 @@ int q_env_subst(QoreString& str) {
                 return -1;
             continue;
         }
-        while (*ep && (*ep == '_' || isalnum(*ep)))
+        while (*ep && (*ep == '_' || qore_isalnum(*ep)))
             ++ep;
         do_subst(str, i, ep, 0);
     }
@@ -6160,6 +6108,7 @@ static void qore_set_module_option_intern(std::string mod, std::string opt, Qore
     }
 }
 
+// process-wide registry getter (qore#8245)
 QoreValue qore_get_module_option(std::string mod, std::string opt) {
     AutoLocker al(mod_opt_lock);
     mod_opt_map_t::const_iterator i = mod_opt_map.find(mod);
@@ -6194,6 +6143,7 @@ void qore_set_app_registry(std::string key, QoreValue val) {
     old.discard(&xsink);
 }
 
+// process-wide registry getter (qore#8245)
 QoreValue qore_get_app_registry(std::string key) {
     AutoLocker al(app_reg_lock);
     app_reg_map_t::const_iterator i = app_reg_map.find(key);

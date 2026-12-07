@@ -139,6 +139,34 @@ function under API 2.4 (#8669): a DBI driver checks a reconnect that it makes on
 declaration or layout changes, and a driver built with the previous headers does not use it (it reconnects to the
 checked addresses without checking them again).
 
+`enumTlsVerifyMode` (qore/QoreEnumDecl.h), `QoreFtpClient::setSslVerifyMode()` and
+`QoreFtpClient::getSslVerifyMode()` add exported symbols, and `QORE_SSL_VERIFY_MODE_UNSET` (qore/common.h) a macro,
+under API 2.4 (#8721); the default of `HttpClientConnectionManagerBase::Options::ssl_verify_mode` changes from
+`SSL_VERIFY_NONE` to `QORE_SSL_VERIFY_MODE_UNSET` (the connections follow the process-wide TLS verification mode), with
+no layout change: a module built with the previous headers sets an explicit `SSL_VERIFY_NONE`, which turns
+verification off as before.
+
+`qore_pin_path()`, the `qore_pinned_path_*()` functions, the opaque type `QorePinnedPath`, the flag
+`QORE_PIN_RESOLVE_LEAF_LINK` and the inline holder `QorePinnedPathHolder` (feature macro `_QORE_HAS_PINNED_PATH`,
+qore/QoreSandboxManager.h) are added under API 2.4 (#8548): exported functions and a type that a module built with the
+previous headers does not use; the holder's inline code only calls the new functions, and no existing declaration or
+layout changes.
+
+`QoreURL::hasPort()` adds a nonvirtual exported member function under API 2.4 (#8710): whether a URL gives a port,
+also port 0, which `getPort()` returns as for no port; the layout of the class is unchanged, and a module built with the
+previous headers does not use it.
+
+`QoreFdStreambuf`, `QoreFdIStream`, and `QoreFdOStream` (`qore/QoreFdStreambuf.h`, feature macro
+`_QORE_HAS_FD_STREAMBUF`) add exported descriptor-backed C++ stream classes under API 2.4 (#8639) with out-of-line
+implementations in `libqore`; no existing declaration or layout changes.
+
+`QoreQuiescentWaitHelper` (with the feature macro `_QORE_HAS_QUIESCENT_WAIT_HELPER`, qore/qore_thread.h) adds an
+exported class under API 2.4 (#8758): a binary module makes its blocking waits quiescent points of the retirement of
+types with it (see derived-type-retirement.md "Quiescent waits (1c)"); its deleted `operator new` (it is stack-only) adds
+no symbol, and a module built with the previous headers does not use it (its waits hold back the free of retired
+declarations, as before).  As with every additive 2.4 export, a module built with the macro loads into an earlier 2.4
+library (modules are opened with lazy binding) and fails with a symbol lookup error at its first wait.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

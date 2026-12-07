@@ -1300,6 +1300,25 @@ static std::string qoreAOTDescribeClassRef(const char* class_ref) {
     return rv;
 }
 
+//! Returns the last component of a path ("C" for "::A::B::C")
+static const char* qoreAOTLastPathComponent(const char* path) {
+    assert(path);
+    const char* last = path;
+    for (const char* p = strstr(path, "::"); p; p = strstr(p + 2, "::")) {
+        last = p + 2;
+    }
+    return last;
+}
+
+//! Returns true if the last component of the path of a class reference is the name of the class (qore#8648)
+/** A path that the loader resolves to a class of another name does not name that class: it is the path of a
+    namespace or of another class, which a binary module gave to the constructor of the class
+*/
+static bool qoreAOTClassRefNamesClass(const char* class_ref, const QoreClass& qc) {
+    const char* path = qoreAOTClassRefPath(class_ref);
+    return path && !strcmp(qoreAOTLastPathComponent(path), qc.getName());
+}
+
 static const QoreClass* qoreAOTFindClassInMap(
         const std::unordered_map<std::string, QoreClass*>* class_map,
         const char* class_ref) {
@@ -2389,8 +2408,15 @@ private:
     size_t tail_pos;
 
     DLLLOCAL QoreValue resolvePath(ExceptionSink* xsink) const {
+        assertLive();
         ConstantEntry* ce = getConstantEntry();
         if (!ce->checkRuntimeDomain(xsink)) {
+            return QoreValue();
+        }
+        // the values of the constants of a Program at its teardown were released: a destructor run then that reads
+        // the constant gets no value, and the initializer of a constant that was never read does not run, as for a
+        // reference to the constant itself (RuntimeConstantRefNode::evalImpl(), qore#8590, qore#8741)
+        if (ce->released) {
             return QoreValue();
         }
         if (!ce->hasValue()) {
@@ -2485,6 +2511,69 @@ public:
         return "AOT constant path reference";
     }
 };
+
+#ifdef DEBUG
+static ConstantEntry* aot_resolve_constant_by_fqn(QoreProgram* pgm, const char* fqn);
+
+QoreValue qore_dbg_read_constant_path(const char* base, const QoreListNode* keys, ExceptionSink* xsink) {
+    QoreProgram* pgm = getProgram();
+    ConstantEntry* ce = aot_resolve_constant_by_fqn(pgm, base);
+    if (!ce) {
+        xsink->raiseException("DBG-CONSTANT-PATH-ERROR", "constant '%s' not found in the current Program", base);
+        return QoreValue();
+    }
+    std::string path = aot_encode_constant_path_root(base);
+    size_t tail_pos = path.size();
+    ConstListIterator li(keys);
+    while (li.next()) {
+        QoreValue key = li.getValue();
+        QoreStringDataHelper key_str(key);
+        if (key_str) {
+            path = aot_append_constant_hash_key_path(path, key_str.c_str());
+        } else if (key.getType() == NT_INT && key.getAsBigInt() >= 0) {
+            path = aot_append_constant_list_index_path(path, (size_t)key.getAsBigInt());
+        } else {
+            xsink->raiseException("DBG-CONSTANT-PATH-ERROR", "the keys of the path are strings (hash keys) or "
+                "non-negative integers (list indexes); got type '%s'", key.getFullTypeName());
+            return QoreValue();
+        }
+    }
+    ReferenceHolder<RuntimeConstantPathRefNode> node(new RuntimeConstantPathRefNode(&loc_builtin, ce, path,
+        tail_pos), xsink);
+    return node->eval(xsink);
+}
+
+QoreValue qore_dbg_read_constant_as_strings(const char* name, ExceptionSink* xsink) {
+    ConstantEntry* ce = aot_resolve_constant_by_fqn(getProgram(), name);
+    if (!ce) {
+        xsink->raiseException("DBG-CONSTANT-PATH-ERROR", "constant '%s' not found in the current Program", name);
+        return QoreValue();
+    }
+    ReferenceHolder<RuntimeConstantRefNode> node(new RuntimeConstantRefNode(&loc_builtin, ce, true), xsink);
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
+    // the conversion that appends to a string
+    {
+        QoreStringNode* str = new QoreStringNode;
+        SimpleRefHolder<QoreStringNode> holder(str);
+        if (node->getAsString(static_cast<QoreString&>(*str), 0, xsink)) {
+            return QoreValue();
+        }
+        rv->push(holder.release(), xsink);
+    }
+    // the conversion that returns a string
+    {
+        bool del = false;
+        QoreString* str = node->getAsString(del, 0, xsink);
+        // frees an owned result on every path, also when the conversion raised an exception
+        TempString holder(del ? str : nullptr);
+        if (*xsink) {
+            return QoreValue();
+        }
+        rv->push(new QoreStringNode(str ? str->c_str() : ""), xsink);
+    }
+    return rv.release();
+}
+#endif
 
 static void aot_add_constant_value_reverse_mappings_impl(AOTConstantReverseMap& crm,
         const QoreValue& v, const std::string& path, uint64_t init_seq,
@@ -2907,6 +2996,13 @@ static ConstantEntry* aot_resolve_constant_by_fqn(QoreProgram* pgm, const char* 
             if (ce) {
                 return ce;
             }
+            // a constant that the teardown of the Program released, while it releases the values (qore#8590)
+            if (pp->const_release_list) {
+                ce = pp->const_release_list->findReleased(&ns->constant, pending_scope.getIdentifier());
+                if (ce) {
+                    return ce;
+                }
+            }
         }
     }
 
@@ -2936,8 +3032,13 @@ static ConstantEntry* aot_resolve_constant_by_fqn(QoreProgram* pgm, const char* 
     if (!qc) {
         return nullptr;
     }
-    return const_cast<ConstantEntry*>(
-        qore_class_private::get(*qc)->constlist.findEntry(const_name.c_str()));
+    const ConstantList& constlist = qore_class_private::get(*qc)->constlist;
+    ce = const_cast<ConstantEntry*>(constlist.findEntry(const_name.c_str()));
+    if (!ce && pp->const_release_list) {
+        // a class constant that the teardown of the Program released, while it releases the values (qore#8590)
+        ce = pp->const_release_list->findReleased(&constlist, const_name.c_str());
+    }
+    return ce;
 }
 
 QoreValue qore_aot_resolve_constant_path_value(QoreProgram* pgm, const char* path,
@@ -7572,6 +7673,22 @@ struct AOTSerializeState {
     };
     std::vector<MethodInfo> methods;
 
+    //! where each class of the Program's namespaces is, by class ID and name (see qoreAOTClassLocationPath();
+    //! qore#8648)
+    /** The path from the root namespace through the parents of the namespace that holds the class, and its name; an
+        empty string for a class found in more than one namespace; built when first needed
+
+        @note The table and its flag are \c mutable so that functions that take a const reference to the state can
+        build them on first use.  This is safe only because exactly one thread serializes an image: the state is a
+        local of the serialization of one image (see serializeSymbolIndex() and serializeNamespaceTree()), and
+        concurrent serializations of other images each have their own state.  If an image is ever serialized by
+        more than one thread at a time, the table must be built eagerly before the threads start, or its lazy build
+        must be guarded (for example with \c std::call_once), since readers would otherwise race the build.
+    */
+    mutable std::unordered_map<std::string, std::string> class_locations;
+    //! true once class_locations has been built
+    mutable bool class_locations_built = false;
+
     std::unordered_set<std::string> class_keys;
     std::unordered_set<std::string> hashdecl_keys;
     std::unordered_set<std::string> enum_keys;
@@ -7591,6 +7708,114 @@ static std::string makeNamespaceItemKey(const qore_ns_private* ns, const char* n
     }
     return key;
 }
+
+//! Returns the path of a namespace of a Program from the names of the namespace and its parents (qore#8648)
+/** The path that a namespace stores (qore_ns_private::path) is the one that it was created with: a namespace that a
+    binary module creates and adds to another one keeps it.  Returns false if the namespace is not under \a root.
+*/
+static bool qoreAOTAttachedNamespacePath(const qore_ns_private* ns, const qore_ns_private* root, std::string& path) {
+    std::vector<const std::string*> names;
+    for (; ns != root; ns = ns->parent) {
+        if (!ns || ns->root) {
+            return false;
+        }
+        names.push_back(&ns->name);
+    }
+    path.clear();
+    for (auto i = names.rbegin(), e = names.rend(); i != e; ++i) {
+        path += "::";
+        path += **i;
+    }
+    return true;
+}
+
+//! Returns the key of a class in AOTSerializeState::class_locations: copies of a class have its ID, also those
+//! imported under another name
+static std::string qoreAOTClassLocationKey(qore_classid_t id, const char* name) {
+    std::string key = std::to_string(id);
+    key += ':';
+    key += name;
+    return key;
+}
+
+//! Returns the path by which an AOT image records a base class or the class that a class is injected in place of
+/** The path of a class (qore_class_private::path) is, for a builtin class, the one that its module gave to the
+    QoreClass constructor, which can be the path of the class's namespace, or of another class, and the namespace that a
+    builtin class refers to (qore_class_private::getDeclaringNamespace()) is the one that its module created, whose path
+    is the one that it was created with, not where it was added (copies of a class share it).  Either path can name
+    another class where the module is loaded, as a class of the same name in a namespace at that path.  The class is
+    therefore recorded at the path where it is in the Program that is compiled: the names of the namespace that holds it
+    and of its parents, and its name, which no other class has.  A class that is not found in the Program's namespaces,
+    or is found in more than one, keeps its path if it ends in its name, and otherwise is recorded at the path of its
+    namespace (qore#8648).
+*/
+static std::string qoreAOTClassLocationPath(const AOTSerializeState& state, const qore_class_private& priv) {
+    if (state.root_ns) {
+        if (!state.class_locations_built) {
+            QorePrivateNamespaceIterator nsi(state.root_ns);
+            std::string ns_path;
+            while (nsi.next()) {
+                const qore_ns_private* ns = nsi.get();
+                if (!qoreAOTAttachedNamespacePath(ns, state.root_ns, ns_path)) {
+                    continue;
+                }
+                ConstClassListIterator cli(ns->classList);
+                while (cli.next()) {
+                    const QoreClass* qc = cli.get();
+                    if (!qc) {
+                        continue;
+                    }
+                    std::string location = ns_path + "::" + qc->getName();
+                    auto i = state.class_locations.emplace(qoreAOTClassLocationKey(qc->getID(), qc->getName()),
+                        location);
+                    // a class held by more than one namespace has no single location
+                    if (!i.second && i.first->second != location) {
+                        i.first->second.clear();
+                    }
+                }
+            }
+            // set once the map is complete: an exception while it is built leaves it to be built again
+            state.class_locations_built = true;
+        }
+        auto i = state.class_locations.find(qoreAOTClassLocationKey(priv.classID, priv.name.c_str()));
+        if (i != state.class_locations.end() && !i->second.empty()) {
+            return i->second;
+        }
+    }
+    // only whether the class has a declaring namespace matters here; it is not dereferenced (qore#8155)
+    if (!priv.hasNamespace() || !priv.cls
+        || !strcmp(qoreAOTLastPathComponent(priv.path.c_str()), priv.name.c_str())) {
+        return priv.path;
+    }
+    return priv.cls->getNamespacePath(true);
+}
+
+#ifdef DEBUG
+//! Test hook: "<path>=<new path>[,...]" writes each class path given in the CLASSES record (the path of a class and
+//! of a base class) as the new path, as a damaged or crafted image can, so that a test checks what the loader refuses
+//! (qore#8648)
+static void qoreAOTTestRewriteClassPath(std::string& path) {
+    QoreEnvironmentValue holder("QORE_AOT_TEST_CLASS_PATH");
+    if (!holder.c_str()) {
+        return;
+    }
+    std::string spec = holder.c_str();
+    size_t start = 0;
+    while (start <= spec.size()) {
+        size_t end = spec.find(',', start);
+        if (end == std::string::npos) {
+            end = spec.size();
+        }
+        std::string entry = spec.substr(start, end - start);
+        size_t eq = entry.find('=');
+        if (eq != std::string::npos && !entry.compare(0, eq, path)) {
+            path = entry.substr(eq + 1);
+            return;
+        }
+        start = end + 1;
+    }
+}
+#endif
 
 //! Helper to check if an item should be skipped (from a different module than the one being compiled)
 /** @param item_module the module name of the item (from getModuleName())
@@ -8540,7 +8765,7 @@ static std::string aotMethodVariantDeclHash(const std::string& key, const std::s
     return aotHashParts(parts);
 }
 
-static std::string aotClassDeclHash(const AOTSerializeState::ClassInfo& ci) {
+static std::string aotClassDeclHash(const AOTSerializeState& state, const AOTSerializeState::ClassInfo& ci) {
     const qore_class_private* priv = ci.priv;
     // The resolved class hash includes inherited members and other ambient
     // program state.  It therefore differs when the same source is projected
@@ -8556,8 +8781,10 @@ static std::string aotClassDeclHash(const AOTSerializeState::ClassInfo& ci) {
     };
     if (priv && priv->scl) {
         for (auto* base : *priv->scl) {
+            // the base class as the CLASSES record names it (qore#8648)
             parts.push_back(base && base->sclass
-                ? aotStripLeadingColons(qore_class_private::get(*base->sclass)->path) : "");
+                ? aotStripLeadingColons(qoreAOTClassLocationPath(state, *qore_class_private::get(*base->sclass)))
+                : "");
             parts.push_back(base ? aotVisibility(base->access) : "");
             parts.push_back(base && base->is_virtual ? "virtual" : "non-virtual");
         }
@@ -9961,7 +10188,7 @@ bool serializeSymbolIndex(QoreAOTBinaryWriter& writer, qore_ns_private* root_ns,
         rec.qore_path = aotStripLeadingColons(ci.priv->path);
         rec.source_file = aotLocationFile(ci.priv->loc);
         rec.visibility = aotVisibility(ci.priv->pub);
-        rec.declaration_hash = aotClassDeclHash(ci);
+        rec.declaration_hash = aotClassDeclHash(state, ci);
         defined.push_back(std::move(rec));
         if (!aotAppendClassMemberRecords(ci, static_cast<uint32_t>(i), defined, error)) {
             return false;
@@ -11961,7 +12188,13 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
         // name and path
         writer.writeStringRef(priv->name.c_str());
         std::string class_path = priv->cls ? priv->cls->getNamespacePath(true) : std::string();
-        writer.writeStringRef(class_path.empty() ? priv->path.c_str() : class_path.c_str());
+        if (class_path.empty()) {
+            class_path = priv->path;
+        }
+#ifdef DEBUG
+        qoreAOTTestRewriteClassPath(class_path);
+#endif
+        writer.writeStringRef(class_path.c_str());
         writer.writeU32(ci.ns_idx);
 
         // flags: bit 0 = pub, bit 1 = final, bit 2 = injected import,
@@ -12019,7 +12252,9 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
             writer.writeBytes(empty_hash, SH_SIZE);
         }
         if ((writer.feature_flags & QORE_AOT_FEAT_CLASS_INJECTION) != 0) {
-            std::string injected_path = priv->injectedClass ? priv->injectedClass->path : std::string();
+            // the class at the path where it is, as for a base class (qore#8648)
+            std::string injected_path = priv->injectedClass ? qoreAOTClassLocationPath(state, *priv->injectedClass)
+                : std::string();
 #ifdef DEBUG
             // test hook: "<class>=<path>[,<class>=<path>...]" writes each named class as injected in place of the
             // class at the path given, as a damaged or crafted image can, so that a test checks what the loader
@@ -12075,10 +12310,14 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
             uint32_t num_bases = static_cast<uint32_t>(priv->scl->size());
             writer.writeU32(num_bases);
             for (auto* bcn : *priv->scl) {
-                // base class path
+                // base class path: where the class is, not the path that a builtin class was given (qore#8648)
                 if (bcn->sclass) {
                     const qore_class_private* bp = qore_class_private::get(*bcn->sclass);
-                    writer.writeStringRef(bp->path.c_str());
+                    std::string base_path = qoreAOTClassLocationPath(state, *bp);
+#ifdef DEBUG
+                    qoreAOTTestRewriteClassPath(base_path);
+#endif
+                    writer.writeStringRef(base_path.c_str());
                 } else {
                     writer.writeStringRef("");
                 }
@@ -18686,7 +18925,7 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
             // Link the class back to its owning namespace. `classList.add`
             // only puts the pointer in the map — it does NOT update the
             // class's own ns pointer. Without this, QoreClass::getNamespacePath
-            // returns an empty string (priv->ns is null), breaking
+            // returns an empty string (no declaring namespace), breaking
             // Serializable::serialize (it writes "" as _class, then
             // deserialize fails with "Cannot find class ''").
             qore_class_private::get(*qc)->setNamespaceConditional(ns_list[ns_idx]);
@@ -19081,6 +19320,17 @@ bool QoreAOTBinaryDeserializer::resolveClassBases(std::string& error) {
 
         for (auto& pbc : pending_bases[idx]) {
             const QoreClass* base = resolveClassRefForSession(pbc.base_path.c_str());
+            // a path that names a namespace or another class does not name the class that it was resolved to
+            // (qore#8648); the lookup in the Program already skips such a class, while the lookup in the classes of
+            // the images loaded together (the script objects of an executable) returns one for an image whose class
+            // paths do not name its classes (the DEBUG-build test hook QORE_AOT_TEST_CLASS_PATH writes one)
+            if (base && !qoreAOTClassRefNamesClass(pbc.base_path.c_str(), *base)) {
+                error = "cannot resolve base class '" + std::string(pbc.base_path.c_str()) + "' for class '"
+                    + std::string(qc->getName()) + "': the path names the class '" + base->getNamespacePath(true)
+                    + "'";
+                pending_bases.clear();
+                return false;
+            }
             if (base) {
                 // Add base class to this class with proper access level
                 qc->addBaseClass(const_cast<QoreClass*>(base),

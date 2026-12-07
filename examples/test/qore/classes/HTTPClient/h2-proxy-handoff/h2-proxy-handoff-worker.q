@@ -226,6 +226,7 @@ on_exit proxy.shutdown();
 for (int i = 0; i < 3; ++i) {
     HTTPClient hc({
         "url": sprintf("https://localhost:%d", tls_port),
+        "ssl_verify_cert": False,
         "proxy": sprintf("http://127.0.0.1:%d", proxy.getPort()),
         "http_version": "2",
         "timeout": 20s,

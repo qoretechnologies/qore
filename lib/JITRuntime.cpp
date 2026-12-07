@@ -15331,7 +15331,13 @@ extern "C" DLLEXPORT uint64_t qore_fast_abs(uint64_t arg_bits, ExceptionSink* xs
 
 //! \a SmallArgs: the call has 1 to LIST_PAD arguments, which its code knows (the _small helpers): it takes one of the
 //! thread's spare implicit argument lists without testing their number (qore#8056)
-template <bool SmallArgs = false>
+/** \a InlineStore: the arguments are stored with qore_list_private::pushInternInline(), which inlines the store
+    explicitly; for the small call that gives its temporaries to the call, which GCC stopped inlining it into when the
+    unit grew elsewhere (qore#8717: +20 instructions per iteration of the cfa jit row; tools/hot-inlining.txt).  The
+    other instances call pushIntern(), which GCC inlines on its own there, and better: forced into the small call
+    without temporaries, the store kept the value in the frame (+3 instructions per iteration of the cf jit row)
+*/
+template <bool SmallArgs = false, bool InlineStore = false>
 static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, QoreProgram* pgm,
         uint64_t* args, uint64_t** arg_cleanups, int nargs,
@@ -15367,7 +15373,11 @@ static uint64_t qore_rt_call_function_direct_impl(const QoreFunction* func,
             if (val.needsRef()) {
                 val.refSelf();
             }
-            priv->pushIntern(val);
+            if constexpr (InlineStore) {
+                priv->pushInternInline(val);
+            } else {
+                priv->pushIntern(val);
+            }
         }
     }
     if (clearConsumedArgCleanups(arg_cleanups, nargs, xsink) < 0) {
@@ -15436,7 +15446,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_call_function_direct_small_consume_args(co
     if (!arg_cleanups) {
         return qore_rt_call_function_direct_small(func, variant, pgm, args, nargs, xsink);
     }
-    return qore_rt_call_function_direct_impl<true>(func, variant, pgm, args, arg_cleanups, nargs, xsink);
+    return qore_rt_call_function_direct_impl<true, true>(func, variant, pgm, args, arg_cleanups, nargs, xsink);
 }
 
 //! qore_rt_call_function_direct_with_inst() for a call that gives the references of its temporary arguments to the
@@ -18570,9 +18580,12 @@ static QORE_INTERN_ALWAYS_INLINE QoreCallRefOutcome qore_rt_call_ref_t(uint64_t 
     uint64_t raw_args[QORE_AOT_CALLREF_MAX_PARAMS];
     fill(raw_args, *entry);
     // the reference's sandbox provenance is not applied (QoreSandboxProvenanceHelper): the admission found none
-    // recorded for it (creatorContextIsCurrent(), which looks it up in the same registry; a reference has it from its
-    // construction on, or never), so the helper would apply nothing
-    assert(!qore_call_reference_has_provenance(admitted.ref));
+    // recorded for it (creatorContextIsCurrent(), which looks it up in the same registry; a reference has a recorded
+    // context from its construction on, or never), so the helper would apply nothing.  A reference flagged with an
+    // unclean origin gains the host attestation's tag when the first attestation exists (qore#8257): a call admitted
+    // just before that runs without the tag, the residual of a call that started before the first attestation
+    // (design/host-attestation.md), so only the recorded context is asserted
+    assert(!qore_call_reference_has_recorded_provenance(admitted.ref));
     // the frame is named by the function, at the caller's current location, as AOT code names the frame of a direct
     // call
     // the function runs in another Program than the caller's (admitted.cross_pgm), tested on the Programs themselves
@@ -31656,7 +31669,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_pseudo_string_intp_noguard(uint64_t val_bi
     if (c == '-') {
         c = data[1];
     }
-    return toBits(QoreValue(isdigit(static_cast<unsigned char>(c)) ? true : false));
+    return toBits(QoreValue(qore_isdigit(c) ? true : false));
 }
 
 //! Fast no-guard pseudo-method: <string>::strp() for bases known as string/NOTHING/NULL.

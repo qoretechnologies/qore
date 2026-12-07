@@ -161,6 +161,8 @@ l50Xb2GWQesIt9k5jF5IOw==
             HttpClientIo::HttpClientConnectionManager mgr(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
                     "protocol": "h3",
+                    # the server certificate is self-signed; the test is not about its verification
+                    "ssl_verify_mode": SSL_VERIFY_NONE,
                     "logger": mLogger,
                     "request_timeout": 15s,
                     "connect_timeout": 10s,
@@ -182,6 +184,8 @@ l50Xb2GWQesIt9k5jF5IOw==
             HttpClientIo::HttpClientConnectionManager mgr2(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
                     "protocol": "h3",
+                    # the server certificate is self-signed; the test is not about its verification
+                    "ssl_verify_mode": SSL_VERIFY_NONE,
                     "logger": mLogger,
                     "request_timeout": 15s,
                     "connect_timeout": 10s,
@@ -225,6 +229,8 @@ l50Xb2GWQesIt9k5jF5IOw==
             HttpClientIo::HttpClientConnectionManager mgr1(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
                     "protocol": "h3",
+                    # the server certificate is self-signed; the test is not about its verification
+                    "ssl_verify_mode": SSL_VERIFY_NONE,
                     "logger": mLogger,
                     "request_timeout": 15s,
                     "connect_timeout": 10s,
@@ -263,6 +269,8 @@ l50Xb2GWQesIt9k5jF5IOw==
             HttpClientIo::HttpClientConnectionManager mgr2(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
                     "protocol": "h3",
+                    # the server certificate is self-signed; the test is not about its verification
+                    "ssl_verify_mode": SSL_VERIFY_NONE,
                     "logger": mLogger,
                     "request_timeout": 15s,
                     "connect_timeout": 10s,
@@ -297,6 +305,8 @@ l50Xb2GWQesIt9k5jF5IOw==
         HttpClientIo::HttpClientConnectionManager mgr(
             <HttpClientIo::HttpClientConnectionManagerOptions>{
                 "protocol": "h3",
+                # the server certificate is self-signed; the test is not about its verification
+                "ssl_verify_mode": SSL_VERIFY_NONE,
                 "logger": mLogger,
                 "request_timeout": 15s,
                 "connect_timeout": 10s,
@@ -347,6 +357,8 @@ l50Xb2GWQesIt9k5jF5IOw==
         HttpClientIo::HttpClientConnectionManager mgr(
             <HttpClientIo::HttpClientConnectionManagerOptions>{
                 "protocol": "h3",
+                # the server certificate is self-signed; the test is not about its verification
+                "ssl_verify_mode": SSL_VERIFY_NONE,
                 "logger": mLogger,
                 "request_timeout": 15s,
                 "connect_timeout": 10s,
@@ -392,6 +404,8 @@ l50Xb2GWQesIt9k5jF5IOw==
             HttpClientIo::HttpClientConnectionManager mgr_init(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
                     "protocol": "h3",
+                    # the server certificate is self-signed; the test is not about its verification
+                    "ssl_verify_mode": SSL_VERIFY_NONE,
                     "logger": mLogger,
                     "request_timeout": 15s,
                     "connect_timeout": 10s,
@@ -416,6 +430,8 @@ l50Xb2GWQesIt9k5jF5IOw==
                     HttpClientIo::HttpClientConnectionManager mgr(
                         <HttpClientIo::HttpClientConnectionManagerOptions>{
                             "protocol": "h3",
+                            # the server certificate is self-signed; the test is not about its verification
+                            "ssl_verify_mode": SSL_VERIFY_NONE,
                             "logger": mLogger,
                             "request_timeout": 15s,
                             "connect_timeout": 10s,

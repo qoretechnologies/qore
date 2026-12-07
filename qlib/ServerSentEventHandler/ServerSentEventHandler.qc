@@ -129,6 +129,12 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         @param opts options for the object with the following optional keys:
         - \c heartbeat: a non-negative integer value giving seconds for the heartbeat interval for the server
           connection; \c 0 disables heartbeats (default: 20 seconds)
+        - \c heartbeat_msg: a string giving the event stream text sent as a heartbeat: one or more comment lines
+          (lines that start with \c ":") followed by an empty line that ends the heartbeat, with any line ending of an
+          event stream (<tt>"\n"</tt>, <tt>"\r"</tt> or <tt>"\r\n"</tt>), ex: <tt>":hb\n\n"</tt> (the default) or
+          <tt>":one\n:two\n\n"</tt>; a heartbeat is a comment so that it is never dispatched as an event to a client
+          and does not join the field lines of the next event; it is converted to UTF-8, the encoding of an event
+          stream, when the handler is created (since %ServerSentEventHandler 1.2)
         - \c logger: a LoggerInterface object for logging
         - \c asyncapi: a string URL or file path to an AsyncAPI schema to load for automatic message validation
           on all new connections
@@ -141,7 +147,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         - \c sse_max_buffer_size: the bound in bytes of the data held for the client of each stream of this handler;
           overrides the \c sse_max_buffer_size option of the listener (see @ref setSseMaxBufferSize())
 
-        @throw SERVERSENTEVENTHANDLER-OPTION-ERROR unknown or invalid option
+        @throw SERVERSENTEVENTHANDLER-OPTION-ERROR unknown or invalid option, or a \c heartbeat_msg that cannot be
+        converted to UTF-8 or is not one or more comment lines followed by an empty line (an empty string, a line
+        that is not a comment, or a message without the empty line that ends it)
     */
     constructor(*HttpServer::AbstractAuthenticator auth, *hash<auto> opts)
             : HttpServer::AbstractHttpSocketHandler(auth) {
@@ -807,6 +815,36 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
                             "to an integer giving the number of seconds in the heartbeat interval", h.key, h.value);
                     }
                     setHeartbeat(h.value);
+                    break;
+                }
+                case "heartbeat_msg": {
+                    if (h.value.typeCode() != NT_STRING) {
+                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y has type %y; expecting "
+                            "\"string\"", h.key, h.value.fullType());
+                    }
+                    # an event stream is always UTF-8: the message is converted here, so that one that cannot be
+                    # converted is an error of the handler, not of each stream that sends it (qore#8793)
+                    string hb_msg;
+                    try {
+                        hb_msg = h.value.encoding() == "UTF-8"
+                            ? h.value
+                            : convert_encoding(h.value, "UTF-8");
+                    } catch (hash<ExceptionInfo> ex) {
+                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value in encoding %y cannot "
+                            "be converted to UTF-8, the encoding of an event stream: %s: %s", h.key,
+                            h.value.encoding(), ex.err, ex.desc);
+                    }
+                    # the message is sent as it is between the events of the stream, so it must not be able to change
+                    # them: one or more comment lines and the empty line that ends them; text without the empty line
+                    # makes a comment of the first line of the next event, and a line that is not a comment is
+                    # dispatched to the clients as an event with every heartbeat (qore#8793). A line ends with LF, CR
+                    # or CRLF, the last of which is one line end
+                    if (!(hb_msg =~ /\A(?::[^\r\n]*(?>\r\n|\r|\n))+(?>\r\n|\r|\n)\z/)) {
+                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value %y is not one or more "
+                            "event stream comment lines (lines that start with \":\") followed by an empty line that "
+                            "ends the message, ex: \":hb\\n\\n\"", h.key, hb_msg);
+                    }
+                    heartbeat_msg = hb_msg;
                     break;
                 }
                 case "logger": {

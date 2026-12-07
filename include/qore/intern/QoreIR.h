@@ -6155,14 +6155,6 @@ public:
     */
     void releasePlainLocalReadsBeforeWrites(bool top_level = false);
 
-    //! returns true if the statement of temp scope \a scope can write \a local after instruction \a start of
-    //! \a block, in that block or in a block that the statement continues in (see releasePlainLocalReadsBeforeWrites())
-    /** @param in_place only a write that can change the local's value in place
-        (qore_ir_get_local_changed_in_place()) counts
-    */
-    bool statementWritesLocalAfter(const QoreIRBasicBlock* block, size_t start, const LocalVar* local,
-        uint32_t scope, bool in_place = false) const;
-
     //! Derives the handler's own closure-bound parent-slot locals from its IR, for an artifact without them
     /** These are the closure-bound parent-slot locals that the handler instantiates or uninstantiates itself.  This is
         only an approximation of the set that the lowering gives (handler_own_locals): a catch variable of a catch
