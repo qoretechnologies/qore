@@ -99,6 +99,17 @@ class SseClientThreadEnd {
     }
 }
 
+#! The state of a run of a client that its close request sets (qore#8815)
+/** Each connect() makes a run with a state of its own, so that the close request of a run stops only that run, also
+    when the host makes it after the run has ended and a new run has been started
+*/
+class SseClientRunState {
+    public {
+        #! set by the close request of the run: its event and reconnect threads stop, and no reconnect is made
+        bool stop = False;
+    }
+}
+
 public class ServerSentEventClient inherits Logger::LoggerWrapper, ConnectionProvider::OptionHelper,
         DataProvider::DelayedObservable {
     public {
@@ -199,6 +210,15 @@ public class ServerSentEventClient inherits Logger::LoggerWrapper, ConnectionPro
         #! The options the object was created with
         hash<auto> saved_opts;
 
+        #! The producer close contract of the client (qore#8815)
+        ProducerClose::ProducerCloseControl close_ctl;
+
+        #! The current run of the producer close contract, if any
+        *ProducerClose::ProducerCloseRun close_run;
+
+        #! The state of the current run
+        SseClientRunState run_state();
+
         #! Event disposition code: continue processing event loop
         const SSEEDC_CONTINUE = 1;
 
@@ -277,6 +297,7 @@ ServerSentEventClient sse(\event(), {
         if (reconnect) {
             reconnect = False;
         }
+        requestCloseRun();
         disconnectIntern(True);
     }
 
@@ -384,6 +405,10 @@ sse.connect();
         If this method is called while a connection is already in progress, then the existing connection is first
         implicitly disconnected.
 
+        Each connect is a run of the producer close contract (see @ref serversenteventclient_close): it is registered
+        with the host, if any, before the connection is made; the client's automatic reconnects belong to the same
+        run
+
         @param opts a hash with the following keys:
         - \c hdr: (optional) a @ref hash_type "hash" giving header values for the connection request to the SSE
           server
@@ -392,7 +417,11 @@ sse.connect();
         @return a hash with information about the HTTP response from the HTTP server corresponding to the
         return value of @ref Qore::Socket::readHTTPHeader()
 
-        @throw SSE-ERROR the option hash is missing either the 'url' key or there is type error in the option hash
+        @throw SSE-ERROR the option hash is missing either the 'url' key or there is type error in the option hash;
+        the method was called from an event callback of the client (it would make a connection while the event thread
+        reads the current one), or the client was closed while it was connecting
+        @throw LOCK-ERROR (with Qorus; any exception of the host's registration) the host is closing and refuses the
+        run
     */
     hash<auto> connect(*hash<auto> opts, *reference<hash<auto>> info) {
         return connectIntern(opts, \info);
@@ -415,6 +444,9 @@ sse.connect();
         if (!tid) {
             return False;
         }
+        # called from the event thread or from an event callback of the client, the reconnect is only requested: the
+        # caller would wait for itself
+        bool in_run = (tid == gettid()) || (close_run && close_run.inRun());
 
         if (!reconnect) {
             reconnect = True;
@@ -427,18 +459,27 @@ sse.connect();
             sleep_cond.broadcast();
         }
         # wait for the event thread to terminate
-        waitTidCleared(tid);
+        if (!in_run) {
+            waitTidCleared(tid);
+        }
 
         return True;
     }
 
     #! Disconnects the event stream
+    /** Stops the event thread and waits for it to terminate, and stops a reconnect in progress; called from the event
+        thread or from an event callback of the client, the client is only told to stop.
+
+        The current run of the producer close contract is closed (see @ref serversenteventclient_close): no data
+        event is raised after this call, and no reconnect is made
+    */
     disconnect() {
         # do not reconnect if an explicit disconnect is called
         if (reconnect) {
             reconnect = False;
         }
 
+        requestCloseRun();
         disconnectIntern();
     }
 
@@ -505,6 +546,46 @@ sse.connect();
                 "received: %y", opts.hdr.fullType());
         }
 
+        # the run of the connection (qore#8815): a connect made by the caller opens a run, a reconnect belongs to the
+        # current run
+        ProducerClose::ProducerCloseRun run;
+        SseClientRunState state;
+        if (!reconnect) {
+            {
+                AutoLock al(m);
+                if ((tid && tid == gettid()) || (close_run && close_run.inRun())) {
+                    raiseError("%s::connect() cannot be called from an event callback of the client", self.className());
+                }
+            }
+            # the previous run is closed: its reconnect thread, if any, stops
+            requestCloseRun();
+            state = new SseClientRunState();
+            # registered with the host before the connection is made, so that a host that is closing refuses it with
+            # its own error, and nothing is connected
+            run = close_ctl.open(ServerSentEventClient::closeRequestFactory(state, m, sleep_cond));
+            # the run's event thread is counted before it is started; nothing but its threads keeps the run open, so
+            # it completes when the last of its event and reconnect threads has ended
+            bool counted = run.threadStarted();
+            run.finish();
+            if (!counted) {
+                raiseError("the client for %y was closed while it was connecting", hc.getSafeURL());
+            }
+        } else {
+            AutoLock al(m);
+            run = close_run;
+            state = run_state;
+            if (!run.threadStarted()) {
+                raiseError("the client for %y was closed while it was reconnecting", hc.getSafeURL());
+            }
+        }
+        # the counted event thread was not started
+        bool thread_started;
+        on_error {
+            if (!thread_started) {
+                run.threadNotStarted();
+            }
+        }
+
         hash<auto> h;
         # the event thread raises the stream's events only once the connected event has been raised below, on every
         # exit path; otherwise the connected event could follow the first data event
@@ -517,6 +598,13 @@ sse.connect();
             if (hc.isOpen()) {
                 disconnectUnlocked();
             }
+
+            # the host's request made meanwhile stops the connect
+            if (state.stop) {
+                raiseError("the client for %y was closed while it was connecting", hc.getSafeURL());
+            }
+            run_state = state;
+            close_run = run;
 
             h = connectUnlocked(opts.hdr, opts.method ?? method,
                 exists opts.body ? opts.body : request_body, \info, reconnect);
@@ -537,15 +625,56 @@ sse.connect();
             # return from @ref start until the strong→weak conversion is
             # complete.
             Counter started(1);
-            code<nothing()> fn = ServerSentEventClient::makeEventLoopClosure(self, started, connected, thread_end);
+            code<nothing()> fn = ServerSentEventClient::makeEventLoopClosure(self, started, connected, thread_end,
+                run);
             updateTid(start_thread ? start_thread(fn) : background fn());
+            thread_started = True;
             started.waitForZero();
         }
 
         logDebug("Connected; SSE I/O thread TID %d; raising connected event: %y", tid,
             map {$1.key: $1.value.observer.className()}, observer_map.pairIterator());
-        notifyObservers(EVENT_SSE_CONNECTED, {});
+        # a callback of the run, so that disconnect() called from it does not wait for the event thread, which waits
+        # for this event; not raised once the run is closing
+        if (run.enter()) {
+            on_exit run.leave();
+            notifyObservers(EVENT_SSE_CONNECTED, {});
+        }
         return h;
+    }
+
+    #! Asks the current run to close and stops its threads without waiting (qore#8815)
+    private requestCloseRun() {
+        *ProducerClose::ProducerCloseRun run;
+        {
+            AutoLock al(m);
+            run_state.stop = True;
+            sleep_cond.broadcast();
+            run = close_run;
+        }
+        # the close request runs outside of the lock: the run's completion can call the host, which can release the
+        # client
+        if (run) {
+            run.requestClose();
+        }
+    }
+
+    #! Returns the code that makes the close request of a run (qore#8815)
+    /** The request is the client's code, which the host calls: it stops the run's event and reconnect threads without
+        waiting, and refers to the run's state only, never to the client
+    */
+    private static code<code<nothing()>(ProducerClose::ProducerCloseRun)> closeRequestFactory(SseClientRunState state,
+            Mutex m, Condition sleep_cond) {
+        return code<nothing()> sub (ProducerClose::ProducerCloseRun run) {
+            return sub () {
+                run.requestClose(sub () {
+                    AutoLock al(m);
+                    # the run's own state: a run started after this one is not stopped
+                    state.stop = True;
+                    sleep_cond.broadcast();
+                });
+            };
+        };
     }
 
     #! Disconnects the event stream
@@ -560,6 +689,14 @@ sse.connect();
     */
     private disconnectIntern(*bool destroy) {
         AutoLock al(m);
+
+        # called from an event callback of the client in a thread that is not the event thread (the connected event
+        # raised by connect()), the event thread is only told to stop: it waits for the callback to return
+        if (tid && tid != gettid() && close_run && close_run.inRun()) {
+            stop = True;
+            sleep_cond.broadcast();
+            return;
+        }
 
         if (hc.isOpen()) {
             disconnectUnlocked();
@@ -753,6 +890,8 @@ sse.setEventQueue();
             # the capability of the code that the host runs (qorus#867)
             start_thread = cap;
         }
+        # the host's registration of producers, if any, as for the start_thread capability (qore#8815)
+        close_ctl = new ProducerClose::ProducerCloseControl();
 
         # set serialization option, if any
         serialization = getString(opts, "data", True, DataSerializationSupport.firstKey());
@@ -830,6 +969,14 @@ sse.setEventQueue();
 
     #! Handles messages
     private int handleEvent(hash<SseMessageInfo> event) {
+        # the event is not raised once the run is closing (qore#8815)
+        *ProducerClose::ProducerCloseRun run = close_run;
+        if (run && !run.enter()) {
+            return SSEEDC_BREAK;
+        }
+        on_exit if (run) {
+            run.leave();
+        }
         try {
             if (event."data".val()) {
                 event."data" = deserializeData(event."data");
@@ -977,7 +1124,7 @@ sse.setEventQueue();
         to fire between iterations.
     */
     private int eventLoopOnce() {
-        if (stop) {
+        if (stop || run_state.stop) {
             logInfo("SSE I/O thread stopping on user request");
             return 1;
         }
@@ -1023,9 +1170,9 @@ sse.setEventQueue();
         @since ServerSentEventClient 1.1
     */
     private static code<nothing()> makeEventLoopClosure(ServerSentEventClient w,
-            Counter started, Counter connected, SseClientThreadEnd thread_end) {
+            Counter started, Counter connected, SseClientThreadEnd thread_end, ProducerClose::ProducerCloseRun run) {
         return sub () {
-            ServerSentEventClient::runEventLoop(remove w, started, connected, thread_end);
+            ServerSentEventClient::runEventLoop(remove w, started, connected, thread_end, run);
         };
     }
 
@@ -1057,11 +1204,15 @@ sse.setEventQueue();
             machinery's transient ref as the only one alive.
 
         @param connected gates event delivery until the connected notification has been sent
+        @param run the run of the producer close contract that the thread belongs to (qore#8815)
 
         @since ServerSentEventClient 1.1
     */
     private static runEventLoop(ServerSentEventClient client0, Counter started, Counter connected,
-            SseClientThreadEnd thread_end) {
+            SseClientThreadEnd thread_end, ProducerClose::ProducerCloseRun run) {
+        # the thread is a thread of its run until it ends; a reconnect thread that it starts is counted before
+        on_exit run.threadEnded();
+        run.threadRunning();
         ServerSentEventClient client := remove client0;
         # Background thread now holds only a weak reference; signal the
         # caller that it is safe to return from start().
@@ -1151,10 +1302,10 @@ sse.setEventQueue();
             logDebug("SSE I/O thread with TID %d terminating", gettid());
         }
 
-        if (reconnect && !stop) {
+        if (reconnect && !stop && !run_state.stop) {
             startReconnect();
         } else {
-            if (stop) {
+            if (stop || run_state.stop) {
                 logInfo("Disconnected sse connection on external request");
             } else {
                 logInfo("Disconnected sse connection; reconnect flag not set");
@@ -1170,9 +1321,21 @@ sse.setEventQueue();
         does not keep this client alive on its own.
     */
     private startReconnect() {
-        code<nothing()> fn = ServerSentEventClient::makeReconnectClosure(self);
+        # the reconnect thread is a thread of the current run, counted before it is started, so that the run does
+        # not complete between the end of the event thread and the reconnect (qore#8815)
+        *ProducerClose::ProducerCloseRun run = close_run;
+        if (!run || !run.threadStarted()) {
+            logInfo("Disconnected sse connection; the client was closed: no reconnect");
+            return;
+        }
+        code<nothing()> fn = ServerSentEventClient::makeReconnectClosure(self, run);
         int tid;
-        tid = start_thread ? start_thread(fn) : background fn();
+        try {
+            tid = start_thread ? start_thread(fn) : background fn();
+        } catch (hash<ExceptionInfo> ex) {
+            run.threadNotStarted();
+            rethrow;
+        }
         logInfo("Disconnected sse connection; starting reconnect in TID %d", tid);
     }
 
@@ -1183,9 +1346,9 @@ sse.setEventQueue();
 
         @since ServerSentEventClient 1.1
     */
-    private static code<nothing()> makeReconnectClosure(ServerSentEventClient w) {
+    private static code<nothing()> makeReconnectClosure(ServerSentEventClient w, ProducerClose::ProducerCloseRun run) {
         return sub () {
-            ServerSentEventClient::runReconnect(remove w);
+            ServerSentEventClient::runReconnect(remove w, run);
         };
     }
 
@@ -1197,7 +1360,10 @@ sse.setEventQueue();
 
         @since ServerSentEventClient 1.1
     */
-    private static runReconnect(ServerSentEventClient client0) {
+    private static runReconnect(ServerSentEventClient client0, ProducerClose::ProducerCloseRun run) {
+        # the thread is a thread of its run until it ends; the event thread of the new connection is counted before
+        on_exit run.threadEnded();
+        run.threadRunning();
         ServerSentEventClient client := remove client0;
         try {
             if (client) {
@@ -1218,7 +1384,7 @@ sse.setEventQueue();
 
             # connect to the new gateway
             int retries = 0;
-            while (!stop) {
+            while (!stop && !run_state.stop) {
                 hash<auto> info;
                 try {
                     reestablishConnection(\info);
@@ -1235,10 +1401,13 @@ sse.setEventQueue();
                     # Use the Mutex and Condition variable to delay, because sleep() is protected with
                     # PO_NO_PROCESS_CONTROL
                     AutoLock al(m);
-                    sleep_cond.wait(m, ReconnectDelay);
+                    # the close request made before the wait is not lost (qore#8815)
+                    if (!stop && !run_state.stop) {
+                        sleep_cond.wait(m, ReconnectDelay);
+                    }
                 }
             }
-            if (stop) {
+            if (stop || run_state.stop) {
                 logInfo("Reconnect %d: interrupted by disconnect request", retries);
             }
 

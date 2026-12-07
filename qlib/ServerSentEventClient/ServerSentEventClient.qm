@@ -45,6 +45,7 @@
 %requires HttpClientIo
 %requires RestClientIo
 %requires HttpClientStreamingIo
+%requires ProducerClose
 %requires AsyncApi >= 1.0
 
 %requires json
