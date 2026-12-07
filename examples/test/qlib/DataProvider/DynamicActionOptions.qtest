@@ -8,6 +8,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
 %requires DataProvider
 %requires ConnectionProvider
 
@@ -21,6 +22,9 @@ class Calls {
 
         #! Whether a sandbox governed each call, per app/action, in call order
         static hash<string, list<bool>> sandboxed = {};
+
+        #! The thread of each call, per app/action, in call order
+        static hash<string, list<int>> tids = {};
     }
 
     #! Returns the dynamic-options callback of an action, which describes who ran it in the action's description
@@ -30,6 +34,7 @@ class Calls {
             ++Calls::count{key};
             bool sandboxed = SandboxManager::isSandboxed();
             Calls::sandboxed{key} += sandboxed;
+            Calls::tids{key} += gettid();
             info.desc = sandboxed ? "options built for a sandbox" : "options built for trusted code";
         };
     }
@@ -53,9 +58,10 @@ class Reregister {
     }
 }
 
-#! Verifies that checkAppActionOptions() publishes the dynamic options of an action only for trusted callers
-/** The options that a callback builds for code that a sandbox governs belong to that code: the catalog is shared by
-    every caller of the process (qore#8803)
+#! Verifies that checkAppActionOptions() publishes the dynamic options of an action only when trusted code built them
+/** The catalog is shared by every caller of the process (qore#8803): the catalog worker builds and publishes the
+    options for code that may not publish what it builds, as code that a sandbox governs or code restricted with
+    PO_NO_UNCONTROLLED_APIS (qore#8804)
 */
 public class DynamicActionOptionsTest inherits QUnit::Test {
     private {
@@ -85,8 +91,12 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         });
 
         addTestCase("a trusted caller publishes the options in every view of the catalog", \trustedTest());
-        addTestCase("a sandboxed caller gets the options for itself", \sandboxedTest());
-        addTestCase("a trusted governed caller gets the options for itself", \trustedGovernedTest());
+        addTestCase("a sandboxed caller gets the options that the catalog worker built", \sandboxedTest());
+        addTestCase("a trusted governed caller gets the options that the catalog worker built",
+            \trustedGovernedTest());
+        addTestCase("a caller restricted with PO_NO_UNCONTROLLED_APIS gets the options that the catalog worker built",
+            \restrictedTest());
+        addTestCase("a sandboxed caller that is loading a module is refused", \moduleLoadTest());
         addTestCase("options are not published into an action replaced while they were built", \replacedTest());
         addTestCase("options are not published into an action registered again with the same call reference",
             \sameCallbackTest());
@@ -113,11 +123,66 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
     }
 
     sandboxedTest() {
-        governedTest(False);
+        Program tenant = getReader();
+        tenant.setSandboxManager(new SandboxManager());
+        workerTest(tenant);
     }
 
     trustedGovernedTest() {
-        governedTest(True);
+        Program tenant = getReader();
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        tenant.setSandboxManager(sm);
+        workerTest(tenant);
+    }
+
+    restrictedTest() {
+        workerTest(getReader(PO_NO_UNCONTROLLED_APIS));
+    }
+
+    #! Checks that a sandboxed caller that is loading a module is refused, and that nothing is built
+    /** The catalog worker could need the module that the caller is loading, so the caller cannot wait for it
+    */
+    moduleLoadTest() {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string mod = join_paths(dir, "DynamicOptionsReader.qm");
+        File f();
+        f.open2(mod, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%requires DataProvider\n"
+            "module DynamicOptionsReader {\n"
+            "    version = \"1.0\"; desc = \"test\"; author = \"test\"; url = \"test\"; license = \"MIT\";\n"
+            "    init = sub () {\n"
+            "        try {\n"
+            "            DataProviderActionCatalog::checkAppActionOptions(\"" + app + "\", \"act\");\n"
+            "            DynamicOptionsReader::result = \"built\";\n"
+            "        } catch (hash<ExceptionInfo> ex) {\n"
+            "            DynamicOptionsReader::result = ex.err;\n"
+            "        }\n"
+            "    };\n"
+            "}\n"
+            "public namespace DynamicOptionsReader {\n"
+            "    public our string result;\n"
+            "}\n");
+        f.close();
+
+        Program loader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        SandboxManager sm();
+        # the sandboxed code may read the module file
+        sm.setFilesystemDefaultPolicy(True);
+        loader.setSandboxManager(sm);
+        loader.parse("%requires " + mod + "\n"
+            "string sub get_result() { return DynamicOptionsReader::result; }\n", "loader-dynamic-options");
+        assertEq("DATA-PROVIDER-LAZY-INIT-ERROR", loader.callFunction("get_result"));
+        assertEq(NOTHING, Calls::count{app + "/act"}, "no callback ran");
+
+        # the action is kept as it was registered for the next caller
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "act");
+        assertEq(Registered, action.desc);
+        assertTrue(exists action.get_dynamic_options);
     }
 
     replacedTest() {
@@ -184,8 +249,9 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         assertFalse(allowed);
         assertEq("options built for trusted code", info.desc, "the caller gets the options");
         assertEq(1, Calls::count{app + "/act"});
+        assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the caller");
 
-        # the catalog still has the action as it was registered
+        # the worker cannot determine its own sandbox either: the catalog still has the action as it was registered
         hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "act");
         assertEq(Registered, action.desc, "the options are not published");
         assertTrue(exists action.get_dynamic_options, "the callback is kept for the next caller");
@@ -197,44 +263,40 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         assertPublished(app, "options built for trusted code");
     }
 
-    #! Checks that code that a sandbox governs gets the options and leaves the catalog unchanged
-    private governedTest(bool trusted) {
+    #! Checks that a caller that may not publish what it builds gets the options that the catalog worker built
+    /** The callback runs on the worker, where no sandbox governs it and no restriction of the caller applies, and the
+        worker publishes the options for every caller (qore#8804)
+    */
+    private workerTest(Program reader) {
         string app = registerFixture();
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string key = app + "/act";
 
-        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
-        tenant.parse("%requires DataProvider\n"
+        hash<auto> rv = reader.callFunction("get", app);
+        assertEq("options built for trusted code", rv.desc, "the caller gets the options");
+        assertFalse(rv.callback);
+        assertEq((False,), Calls::sandboxed{key}, "the callback ran where no sandbox governs");
+        assertEq(1, Calls::tids{key}.size());
+        assertTrue(Calls::tids{key}[0] != gettid(), "the catalog worker ran the callback, not the caller");
+        assertPublished(app, "options built for trusted code");
+
+        # a later caller gets the published options, without calling the callback again
+        rv = reader.callFunction("get", app);
+        assertEq("options built for trusted code", rv.desc);
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+        assertEq("options built for trusted code", info.desc);
+        assertEq(1, Calls::count{key});
+    }
+
+    #! Returns a Program that reads the dynamic options of an action
+    private Program getReader(int po = 0) {
+        Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | po, True);
+        reader.parse("%requires DataProvider\n"
             "hash<auto> sub get(string app) {\n"
             "    hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, \"act\");\n"
             "    return {\"desc\": info.desc, \"callback\": exists info.get_dynamic_options};\n"
-            "}\n", "tenant-dynamic-options");
-        SandboxManager sm();
-        if (trusted) {
-            sm.setUncontrolledApiPolicy(True);
-        }
-        tenant.setSandboxManager(sm);
-
-        hash<auto> rv = tenant.callFunction("get", app);
-        assertEq("options built for a sandbox", rv.desc, "the tenant gets the options");
-        assertFalse(rv.callback);
-        assertEq((True,), Calls::sandboxed{app + "/act"});
-
-        # the catalog still has the action as it was registered
-        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "act");
-        assertEq(Registered, action.desc, "the options are not published");
-        assertTrue(exists action.get_dynamic_options, "the callback is kept for the next caller");
-        assertEq(Registered, getTopAction(app).desc);
-
-        # a trusted caller builds and publishes its own
-        hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
-        assertEq("options built for trusted code", info.desc);
-        assertEq((True, False), Calls::sandboxed{app + "/act"});
-        assertPublished(app, "options built for trusted code");
-
-        # a later tenant gets the published options, without calling the callback again
-        rv = tenant.callFunction("get", app);
-        assertEq("options built for trusted code", rv.desc);
-        assertEq(2, Calls::count{app + "/act"});
+            "}\n", "reader-dynamic-options");
+        return reader;
     }
 
     #! Checks that every view of the catalog has the given action description and no dynamic-options callback

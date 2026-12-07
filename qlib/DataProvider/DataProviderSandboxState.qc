@@ -117,6 +117,29 @@ class DataProviderSandboxState {
             || DataProviderSandboxState::inCheckedRegistration();
     }
 
+    #! Returns True if the calling code may publish what it builds for every caller of the process
+    /** Code that may publish what it builds runs the callbacks that trusted code registered in a process-wide
+        registry (ex: the deferred output types and options of actions), and publishes what they build for every
+        caller.  It may not if:
+        - a sandbox governs it, also through a policy barrier (Qore::SandboxManager::isSandboxed())
+        - it may not change a process-wide registry (mayRegisterShared())
+        - it is restricted with @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS", or acts for code that is
+          (Qore::SandboxManager::isCallerRestricted()), with or without a sandbox: what it builds would record its
+          restrictions, and could not be registered for every caller
+          (Qore::SandboxManager::isProcessWideRegistrationAllowedFor()) (qore#8804)
+        - the process-wide registration of a value is refused to it
+          (Qore::SandboxManager::isProcessWideRegistrationAllowedFor())
+
+        Its callbacks run on a thread that it does not govern instead, as the catalog worker
+        (see @ref dataprovider_deferred_output_types)
+    */
+    static bool mayPublishShared() {
+        return !SandboxManager::isSandboxed() && DataProviderSandboxState::mayRegisterShared()
+            && !(Program::getCallerCapabilityMask() & PO_NO_UNCONTROLLED_APIS)
+            && !SandboxManager::isCallerRestricted(DOM_UNCONTROLLED_API)
+            && SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING);
+    }
+
     #! Returns True if the calling code may register the given value in a process-wide registry or cache (qore#7745)
     /** As mayRegisterShared(), with the value-aware rule of checkRegistrationOf(); @ref nothing for a removal or a
         setting that stores no code or object

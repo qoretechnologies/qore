@@ -94,6 +94,8 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         addTestCase("a sandboxed reader in the child of a fork() while the parent's worker runs the callback",
             \forkTest());
         addTestCase("a reader whose sandbox cannot be determined", \failClosedTest());
+        addTestCase("a reader restricted with PO_NO_UNCONTROLLED_APIS and no sandbox", \restrictedReaderTest());
+        addTestCase("library module code that reads for a restricted Program", \restrictedCallerTest());
         set_return_value(main());
     }
 
@@ -408,6 +410,65 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertEq(1, Calls::tids{app + "/act"}.size());
         assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
         assertPublishedByHost(app);
+    }
+
+    #! Checks that a reader restricted with PO_NO_UNCONTROLLED_APIS has the worker resolve the output type
+    /** No sandbox governs it, but the type that the callback would build on its thread would record its restrictions,
+        and could not be registered for every reader (SandboxManager::isProcessWideRegistrationAllowedFor())
+        (qore#8804)
+    */
+    restrictedReaderTest() {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Program reader = getRestrictedReader();
+        hash<auto> rv = reader.callFunction("get_action", app);
+        assertTrue(rv.resolved, "the restricted reader gets the output type");
+        assertFalse(rv.callback, "the restricted reader gets no callback");
+        # the published type records no restriction of the reader
+        assertPublishedByHost(app);
+        assertEq(1, Calls::tids{app + "/act"}.size());
+        assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
+
+        # a later read gets the published type, without calling the callback again
+        rv = reader.callFunction("get_action", app);
+        assertTrue(rv.resolved);
+        assertEq(1, Calls::count{app + "/act"});
+    }
+
+    #! Checks that library module code that serves a restricted Program has the worker resolve the output type
+    /** The module code acts for the restricted Program (SandboxManager::isCallerRestricted()), so what it builds would
+        record the Program's restrictions as well (qore#8804)
+    */
+    restrictedCallerTest() {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Program reader = getRestrictedReader();
+        assertTrue(reader.callFunction("read_via_module", app), "the module code gets the output type");
+        # the published type records no restriction of the reader
+        assertPublishedByHost(app);
+        assertEq(1, Calls::tids{app + "/act"}.size());
+        assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
+    }
+
+    #! Returns a Program restricted with PO_NO_UNCONTROLLED_APIS, which no sandbox governs, that reads the catalog
+    /** It reads the catalog itself, and through the library module DeferredOutputTypeModuleReader, which trusted code
+        loaded
+    */
+    private Program getRestrictedReader() {
+        string mod = normalize_dir(get_script_dir()) + "/DeferredOutputTypeModuleReader.qm";
+        load_module(mod);
+        Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_UNCONTROLLED_APIS, True);
+        reader.loadModule(mod);
+        reader.parse("%requires DataProvider\n"
+            "hash<auto> sub get_action(string app) {\n"
+            "    hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx(app, \"act\");\n"
+            "    return {\"resolved\": exists info.output_type, \"callback\": exists info.get_output_type};\n"
+            "}\n"
+            "bool sub read_via_module(string app) { return DeferredOutputTypeModuleReader::read(app); }\n",
+            "restricted-deferred-output-type");
+        return reader;
     }
 
     #! Two sandboxed readers of an action whose callback blocks: the second waits for the job of the first
