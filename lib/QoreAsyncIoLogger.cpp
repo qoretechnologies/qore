@@ -34,12 +34,17 @@
 #include "qore/intern/QoreLoggerBridge.h"
 #include "qore/intern/QoreAsyncIoLogger.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreObjectIntern.h"
+#include "qore/intern/ModuleInfo.h"
+#include "qore/intern/qore_thread_intern.h"
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/syscall.h>
 #endif
 #include <pthread.h>
 #include <cstring>
+#include <vector>
 
 std::atomic<int> qore_async_io_logger_count{0};
 
@@ -50,6 +55,69 @@ static QoreLoggerBridge* async_io_logger = nullptr;
 // the logger can be set in a child process created with fork() (see QoreForkHandlers.h)
 static QoreNeverDestroyed<QoreForkThreadLock> async_io_logger_fork_handler(async_io_logger_lock, QFLR_LEAF,
     "async_io_logger");
+
+//! the classes of the logger module (logger_bin) whose objects a published logger reaches and that are frozen with it,
+//! by their names in the module's own namespace (Qore::Logger)
+static constexpr const char* qore_logger_module_classes[] = {
+    "LoggerAppender",
+    "LoggerLayout",
+    "LoggerFilter",
+};
+
+int qore_publish_async_io_logger(const char* what, QoreObject* logger_obj, ExceptionSink* xsink) {
+    assert(xsink);
+    QoreValue registered(logger_obj);
+    // a logger that a setter published before for code that no sandbox governs is not published again: what it
+    // reached then stays frozen (the marks are never cleared), and a server that restores it on its cleanup path
+    // cannot fail as busy (qore#8245); the caller is checked, and what was attached to the logger since is registered,
+    // as for any registration (qore#7745)
+    if (!logger_obj || qore_object_private::get(*logger_obj)->isLoggerPublished()) {
+        return qore_check_process_wide_registration_of(what, &registered, 1, xsink);
+    }
+    std::vector<qore_classid_t> cids;
+    try {
+        cids.reserve(1 + sizeof(qore_logger_module_classes) / sizeof(qore_logger_module_classes[0]));
+        cids.push_back(CID_LOGGERINTERFACEBASE);
+        // the classes of the logger module are found by name in the module's own namespace, the static namespace
+        // that it registered (QoreModuleInfo::ns), from which each Program gets copies with the same class IDs: not in
+        // a Program's namespace, where code with a namespace of its own could shadow them and so change what is
+        // frozen.  If the module is not loaded, no object of its classes exists, and only the logger is frozen
+        // the binary module's own name (QoreModuleInfo::name), which the Logger user module reexports
+        QoreAbstractModule* mod = QMM.findModule("logger_bin");
+        if (mod) {
+            // a module of that name whose classes cannot be found (one that trusted code injected in its place) fails
+            // closed: the logger is not set, rather than set with what it reaches left unfrozen
+            const QoreNamespace* ns = mod->isBuiltin() ? static_cast<QoreBuiltinModule*>(mod)->getModuleNamespace()
+                : nullptr;
+            for (const char* name : qore_logger_module_classes) {
+                const QoreClass* cls = ns ? ns->findLocalClass(name) : nullptr;
+                if (!cls) {
+                    xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "%s: the logger cannot be published: class "
+                        "'%s' of module 'logger_bin' cannot be found in the module's namespace", what, name);
+                    return -1;
+                }
+                cids.push_back(cls->getID());
+            }
+        }
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return -1;
+    }
+    // only a publication of code that no sandbox governs freezes the objects of the host that the logger reaches: one
+    // of code that a sandbox governs freezes only what its own sandbox created detached (qore#8574), so the logger is
+    // recorded as published only by the former, and is published in full when such code sets it (qore#8245)
+    bool governed = qore_caller_is_sandboxed();
+    // the publication makes the admission of the caller (qore#7745), checks the logger's graph before it marks
+    // anything, and marks nothing as shared if it is refused
+    if (qore_freeze_published_objects_intern(registered, cids.data(), cids.size(), false, false, nullptr, xsink,
+            what)) {
+        return -1;
+    }
+    if (!governed) {
+        qore_object_private::get(*logger_obj)->setLoggerPublished();
+    }
+    return 0;
+}
 
 void qore_set_async_io_logger(QoreObject* logger_obj, ExceptionSink* xsink) {
     // Type safety is enforced at the Qore level via *LoggerInterfaceBase parameter type

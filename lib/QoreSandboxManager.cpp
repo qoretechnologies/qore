@@ -7244,8 +7244,10 @@ struct DbgPublicationScope {
 #endif
 
 int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
-        bool trusted_build, bool governed_creator, const QoreSandboxContext* creator, ExceptionSink* xsink) {
+        bool trusted_build, bool governed_creator, const QoreSandboxContext* creator, ExceptionSink* xsink,
+        const char* what) {
     assert(xsink);
+    assert(what);
     assert(cids || !count);
 #ifdef DEBUG
     DbgPublicationScope dbg_scope;
@@ -7253,7 +7255,7 @@ int qore_freeze_published_objects_intern(const QoreValue value, const qore_class
     // code that a sandbox governs, unless this is the trusted commit of a lazy value, whose creator decides
     QorePublication pub(cids, count, trusted_build, trusted_build ? governed_creator : qore_caller_is_sandboxed(),
         trusted_build ? creator : nullptr);
-    if (qore_process_wide_registration_of_intern("publish a value", &value, 1, xsink, &pub)) {
+    if (qore_process_wide_registration_of_intern(what, &value, 1, xsink, &pub)) {
         return -1;
     }
     // everything succeeded: the shared marks are set last, so that a refused publication marks nothing as shared
