@@ -20,7 +20,7 @@
     interrupts their logic.  Also:
     - a logger whose isEnabledFor() raises does not cut off the routing of a request to a persistent session, nor,
       at the info level, a request or the stop of a listener (the server's logger, a listener's own logger, and a
-      subclass whose isLogInfoEnabled() raises)
+      subclass whose isLogInfoEnabled() raises), nor the response to a request that no handler matches
     - a subclass whose log() or logError() raises does not keep a listener that could not be added registered and
       counted, nor fail the add of a listener whose start notification failed, nor keep the listeners that a failed
       add started running
@@ -385,6 +385,8 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
             "the stop of the listener", \listenerInfoLevelTest());
         addTestCase("a subclass whose isLogInfoEnabled() fails does not cut off a request or the stop of a listener",
             \serverInfoEnabledTest());
+        addTestCase("a subclass whose isLogInfoEnabled() or log() fails does not change the response to a request "
+            "that no handler matches", \noHandlerTest());
         set_return_value(main());
     }
 
@@ -1024,6 +1026,30 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
 
         srv.fail_info_enabled = True;
         checkInfoLevelListener(srv, h);
+    }
+
+    #! a request that no handler matches, with a subclass whose isLogInfoEnabled() raises, then whose log() raises on
+    #! the message of the request: the request is answered with 501 (Not Implemented), not with an error of the
+    #! server (qore#8731)
+    noHandlerTest() {
+        RaisingLogServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        on_exit {
+            srv.fail_info_enabled = False;
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        assertEq("HTTP/1.1 501 No", get(h.port), "a request that no handler matches is answered with 501");
+
+        srv.fail_info_enabled = True;
+        assertEq("HTTP/1.1 501 No", get(h.port), "the request is answered with 501 when isLogInfoEnabled() fails");
+
+        srv.fail_info_enabled = False;
+        srv.raise_pattern = "^no handler for ";
+        assertEq("HTTP/1.1 501 No", get(h.port), "the request is answered with 501 when log() fails");
+        assertEq(1, srv.raised.size(), "log() was called on the message of the request, and raised");
     }
 
     #! checks that a request to the given listener is answered and that its stop returns, with the listener removed

@@ -495,7 +495,11 @@ log("started listener on %s", lh.desc);
       listener was removed is no longer reported as an error of the removal; the checks of the log level
       (@ref HttpServer::HttpServer::isLogInfoEnabled() "HttpServer::isLogInfoEnabled()" and those of the listeners)
       drop the logger's errors too, so that a logger whose \c isEnabledFor() raises no longer cuts off a request,
-      whose connection was closed without a response, or the stop of a listener
+      whose connection was closed without a response, or the stop of a listener; a subclass whose \c log(),
+      \c logError() or \c isLogInfoEnabled() raises no longer keeps a listener that could not be started registered
+      and counted, nor the listeners that a failed add of several addresses started running, nor fails the add of a
+      listener whose start notification raised, nor cuts off a request or the stop of a listener, nor changes the
+      response to a request that no handler matches (501) into an error (500)
       (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
     - fixed a race where deleting an @ref HttpServer::HttpServer "HttpServer", @ref HttpServer::HttpListener "HttpListener",
       or internal helper object while another thread held a member lock or waited on a member \c Condition or \c WaitGroup
@@ -6673,8 +6677,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         else
             str += ", <no content-type>";
 
-        if (isLogInfoEnabled()) {
-            log("no handler for %s (from %s) hdr: %y", str, cx."peer-info".address_desc, maskLogValue(hdr));
+        # isLogInfoEnabled() and log() drop the logger's errors; for a subclass that reimplements them and lets an
+        # error escape, the error does not replace the response (qore#8731): if the level cannot be checked, the
+        # message is prepared, and log() decides
+        bool log_info = True;
+        try {
+            log_info = isLogInfoEnabled();
+        } catch () {
+        }
+        if (log_info) {
+            try {
+                log("no handler for %s (from %s) hdr: %y", str, cx."peer-info".address_desc, maskLogValue(hdr));
+            } catch () {
+            }
         }
         return new hash<HttpResponseInfo>({
             "code" : 501,

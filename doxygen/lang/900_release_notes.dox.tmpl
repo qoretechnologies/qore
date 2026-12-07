@@ -2940,9 +2940,11 @@
         session, nor, at the info level, a request (whose connection was closed without a response) or the stop of a
         listener (which raised the logger's error), and
         @ref HttpServer::HttpServer::isLogInfoEnabled() "HttpServer::isLogInfoEnabled()" no longer raises it; a
-        subclass whose \c isLogInfoEnabled() raises no longer cuts them off either, and a subclass whose \c log() or \c logError() raises no longer keeps a listener that could not be
-        added registered and counted, nor the listeners that a failed add started running, nor fails the add of a
-        listener whose start notification raised
+        subclass whose \c isLogInfoEnabled() raises no longer cuts them off either, nor, with one whose \c log()
+        raises, changes the response to a request that no handler matches (501) into an error (500); and a subclass
+        whose \c log() or \c logError() raises no longer keeps a listener that could not be added registered and
+        counted, nor the listeners that a failed add started running, nor fails the add of a listener whose start
+        notification raised
         (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
       - see @ref http1_7 for all changes
 
