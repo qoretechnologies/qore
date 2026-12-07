@@ -2300,6 +2300,16 @@ struct IRCallFrame {
     std::vector<const LocalVar*> handler_own_slot_lvar;
     std::vector<bool> parent_slot_dirty;
 
+    //! makes the parent slots ready for a call with \a count of them: none of them a handler's own or dirty, no
+    //! local for any of them; parent_slot_dirty is empty only if all of them are, so that a call without parent slots
+    //! after one without them skips this
+    DLLLOCAL QORE_INTERN_NOINLINE void resetParentSlots(size_t count) {
+        parent_slot_to_lvar.clear();
+        handler_own_slot.assign(count, false);
+        handler_own_slot_lvar.clear();
+        parent_slot_dirty.assign(count, false);
+    }
+
     DLLLOCAL IRCallFrame() {
         cleanup.setMarks(&temp_cleanup_marks);
     }
@@ -6390,10 +6400,7 @@ struct IRConsumedCallArgs {
     //! Returns true if the call has a temporary argument to give to the callee now (see give()); a call that has none
     //! (a value that holds no reference, such as an int) is made with the code of a call that gives nothing
     //! (IRNoGivenCallArgs)
-    /** Out of line, with the state of execute() given in this object for the call only: a lambda of execute() that
-        held it would keep its closure in the frame of execute() on every call (qore#8725)
-    */
-    DLLLOCAL QORE_INTERN_NOINLINE bool has(const QoreIRInstruction* call_inst) const {
+    DLLLOCAL bool has(const QoreIRInstruction* call_inst) const {
         int arg_start = qore_ir_call_arg_start(call_inst);
         if (arg_start < 0) {
             return false;
@@ -6415,6 +6422,20 @@ private:
             && !(id < borrowed_temp_remaining.size() && borrowed_temp_remaining[id] > 0);
     }
 };
+
+#ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
+//! Returns true if the call has a temporary argument to give to the callee now (see IRConsumedCallArgs::has())
+/** Out of line, with the frame and the function's table of consumed arguments, which hold all of its state: a lambda
+    of QoreIRInterpreter::execute() that held that state would keep its closure in the frame of execute() on every
+    call, and an object made of it would be stored for each call (qore#8725)
+*/
+static QORE_INTERN_NOINLINE bool qore_ir_has_consumed_call_args(IRCallFrame& frame,
+        const std::vector<uint8_t>& consumed_call_args, const QoreIRInstruction* call_inst) {
+    IRValueSlots values{frame.values};
+    return IRConsumedCallArgs{values, frame.cleanup, consumed_call_args, frame.weak_load_temp_slots,
+        frame.borrowed_temp_remaining}.has(call_inst);
+}
+#endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
 //! Uninstantiates the first \a count parameters of an inlined call, last first, after MEMORY-ALLOCATION-ERROR for the
 //! parameter that could not be instantiated (qore#8470)
@@ -13632,17 +13653,19 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // Dirty parent-slot writeback uses this to read the authoritative runtime
     // local value instead of an invalidated cache entry.
     auto& parent_slot_to_lvar = frame.parent_slot_to_lvar;
-    parent_slot_to_lvar.clear();
     // the parent slots of the locals that this handler declares itself (see the handler's own locals in
     // buildInterpreterAnalysis()): they do not hold the parent's values, so they are neither read from nor written
     // back to the parent; written back, a closure-bound variable, uninstantiated by then, raised an LVALUE-ERROR
     // after the handler, which was chained to the exception that ran it (qore#5653), and the value of another one was
     // kept by the function until its end (#6002)
     auto& handler_own_slot = frame.handler_own_slot;
-    handler_own_slot.assign(func.parent_slot_count, false);
     // the locals of those slots, which the handler releases at its exit (#6002)
     auto& handler_own_slot_lvar = frame.handler_own_slot_lvar;
-    handler_own_slot_lvar.clear();
+    auto& parent_slot_dirty = frame.parent_slot_dirty;
+    // a frame whose last call had no parent slots has none to clear, as a call without them does not set them
+    if (func.parent_slot_count > 0 || !parent_slot_dirty.empty()) [[unlikely]] {
+        frame.resetParentSlots(func.parent_slot_count);
+    }
     if (func.parent_slot_count > 0) {
         parent_slot_to_lvar.resize(func.parent_slot_count, nullptr);
         for (auto& [lvar, slot_id] : func.local_var_slots) {
@@ -13659,8 +13682,6 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             }
         }
     }
-    auto& parent_slot_dirty = frame.parent_slot_dirty;
-    parent_slot_dirty.assign(func.parent_slot_count, false);
     std::vector<bool>* parent_slot_cache_dirty = nullptr;
     if (parent_slot_cache) {
         void** dirty_ptr = qore_rt_get_ir_slot_cache_dirty_ptr();
@@ -14035,17 +14056,11 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // Used when the frame is left without a handler in it (unwindForException(), which releases the temps of the
     // statements of each scope before its handlers run, and the scope exit guard) after the exception is raised on
     // xsink, ensuring on_error handlers see the active exception.
-    // the members of the frame are reached through the frame, and the variables that do not change are copied, so
-    // that the closure, which unwindForException() refers to and so is in the frame of execute(), has six pointers,
-    // not twelve (qore#8725)
-    auto fireScopeExits = [&frame, &preserveParentSlotForWriteback, &debug_active, xsink, statements, pgm](
-            size_t target_depth = 0) {
-        auto& scope_stack = frame.scopes;
-        auto& catch_exception_stack = frame.catches;
-        auto& on_block_exit_handlers = frame.on_block_exit_handlers;
-        auto& locals_slot_cache = frame.locals_slot_cache;
-        auto& locals_ir_only = frame.locals_ir_only;
-        auto& locals_lvar_cache = frame.locals_lvar_cache;
+    // Its closure is in the frame of execute(), as unwindForException() refers to it; capturing the members of the
+    // frame through the frame in this and in cleanupLocalCaches() instead would save 48 bytes each there, but it made
+    // the calls of the interpreter's functions slower (qore#8725: Release rows fc and mp, x86_64: +11 and +56
+    // instructions with both, -62 and -189 with neither)
+    auto fireScopeExits = [&](size_t target_depth = 0) {
         while (scope_stack.size() > target_depth) {
             size_t scope_start = scope_stack.back().handler_start;
             qore_ir_close_catch_scopes(catch_exception_stack, scope_stack.size(), xsink);
@@ -14126,16 +14141,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // Also re-instantiates pre-instantiated closure vars that were popped mid-execution
     // (e.g. loop-body closure-capture vars whose CVV was popped by UninstantiateLocal) so that
     // evalTiered's cleanup can pop exactly one CVV per ast_visible_body_locals var.
-    // as fireScopeExits(): five pointers in its closure, not twelve (qore#8725)
-    auto cleanupLocalCaches = [&frame, &func, &preserveParentSlotForWriteback, pre_instantiated, xsink](
-            bool preserve_ir_only = true) {
-        auto& handler_own_slot_lvar = frame.handler_own_slot_lvar;
-        auto& locals_slot_cache = frame.locals_slot_cache;
-        auto& locals_lvar_cache = frame.locals_lvar_cache;
-        auto& instantiated_locals = frame.instantiated_locals;
-        auto& locally_uninstantiated = frame.locally_uninstantiated;
-        auto& locals_ir_only = frame.locals_ir_only;
-        auto& active_iterators = frame.active_iterators;
+    // [&], as fireScopeExits() (qore#8725)
+    auto cleanupLocalCaches = [&](bool preserve_ir_only = true) {
         // Re-instantiate pre-instantiated closure vars still in locally_uninstantiated.
         // evalTiered pushes exactly one CVV per ast_visible_body_locals var and pops exactly
         // one on cleanup — we must leave one CVV on the cvstack at execute() exit.
@@ -14927,9 +14934,9 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // argument to give to the callee now (see IRConsumedCallArgs::give()), with the test of releaseConsumedCallArgs():
     // a call that has none (a value that holds no reference, such as an int) is made with the code of a call that
     // gives nothing (IRNoGivenCallArgs)
-    auto hasConsumedCallArgs = [&](const QoreIRInstruction* call_inst) QORE_IR_LAMBDA_INLINE -> bool {
-        return IRConsumedCallArgs{values, cleanup, consumed_call_args, weak_load_temp_slots, borrowed_temp_remaining}
-            .has(call_inst);
+    auto hasConsumedCallArgs = [&frame, &consumed_call_args](const QoreIRInstruction* call_inst)
+            QORE_IR_LAMBDA_INLINE -> bool {
+        return qore_ir_has_consumed_call_args(frame, consumed_call_args, call_inst);
     };
 
     // Sets the slot of a Phi to the value of its incoming operand: a temporary used by the Phi only gives the Phi its
