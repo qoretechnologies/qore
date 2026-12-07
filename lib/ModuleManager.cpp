@@ -2602,7 +2602,7 @@ void UniqueDirectoryList::addDirList(const char* str) {
     while (char* p = (char*)strchrs(str, sep_chars)) {
 #ifdef _Q_WINDOWS
         // don't match ':' as the second character in a path as a path separator
-        if (*p == ':' && isalpha(*str) && (p == (str + 1))) {
+        if (*p == ':' && qore_isalpha(*str) && (p == (str + 1))) {
             p = (char*)strchrs(p + 1, sep_chars);
             if (!p) {
                 break;
@@ -3975,7 +3975,7 @@ static void qore_append_unsupported_api_modules(QoreString& desc, const std::vec
                 auto parse_num = [] (const char*& p, unsigned& n) -> bool {
                     n = 0;
                     const char* start = p;
-                    while (isdigit(static_cast<unsigned char>(*p))) {
+                    while (qore_isdigit(*p)) {
                         if (p - start == 9) {
                             return false;
                         }
@@ -10111,7 +10111,7 @@ char version_list_t::set(const char* v) {
             //printd(5, "this=%p a=%s\n", this, a);
             *p = save;
             a = p + 1;
-        } else if (!isdigit(*p))
+        } else if (!qore_isdigit(*p))
             return *p;
         ++p;
     }

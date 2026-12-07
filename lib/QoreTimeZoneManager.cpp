@@ -1084,7 +1084,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
     }
 
     const char* p = offset + 1;
-    if (!isdigit(*p)) {
+    if (!qore_isdigit(*p)) {
         if (xsink) {
             xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a digit "
                 "after the offset sign character; %s", offset, fmt);
@@ -1093,7 +1093,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
     }
     int secs = (*p - '0') * SECS_PER_HOUR * 10;
     ++p;
-    if (!isdigit(*p)) {
+    if (!qore_isdigit(*p)) {
         if (xsink) {
             xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a 2 digit "
                 "value for the hours portion of the UTC offset; %s", offset, fmt);
@@ -1105,7 +1105,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
     if (*p) {
         if (*p == ':')
             ++p;
-        if (!isdigit(*p)) {
+        if (!qore_isdigit(*p)) {
             if (xsink) {
                 xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a digit "
                     "for the minutes portion of the UTC offset; %s", offset, fmt);
@@ -1114,7 +1114,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
         }
         secs += (*p - '0') * SECS_PER_MINUTE * 10;
         ++p;
-        if (!isdigit(*p)) {
+        if (!qore_isdigit(*p)) {
             if (xsink) {
                 xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a 2 "
                     "digit value for the minutes portion of the UTC offset; %s", offset, fmt);
@@ -1126,7 +1126,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
         if (*p) {
             if (*p == ':')
                 ++p;
-            if (!isdigit(*p)) {
+            if (!qore_isdigit(*p)) {
                 if (xsink) {
                     xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a "
                         "digit for the seconds portion of the UTC offset; %s", offset, fmt);
@@ -1135,7 +1135,7 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(const char* 
             }
             secs += (*p - '0') * 10;
             ++p;
-            if (!isdigit(*p)) {
+            if (!qore_isdigit(*p)) {
                 if (xsink) {
                     xsink->raiseException("PARSE-SET-TIME-ZONE-ERROR", "error setting UTC offset '%s': expecting a 2 "
                         "digit value for the seconds portion of the UTC offset; %s", offset, fmt);
@@ -3751,7 +3751,7 @@ const AbstractQoreZoneInfo* find_create_timezone(const char* name, ExceptionSink
     assert(name);
     // see if it's a UTC offset
     if ((name[0] == '+' || name[0] == '-')
-            && isdigit(static_cast<unsigned char>(name[1])) && isdigit(static_cast<unsigned char>(name[2]))) {
+            && qore_isdigit(name[1]) && qore_isdigit(name[2])) {
         return QTZM.findCreateOffsetZone(name, xsink);
     }
 

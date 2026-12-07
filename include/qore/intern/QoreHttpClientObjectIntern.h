@@ -117,10 +117,10 @@ struct con_info {
     DLLLOCAL static bool host_is_number(const std::string& h) {
         size_t start = 0;
         size_t end = h.size();
-        while (start < end && isspace(static_cast<unsigned char>(h[start]))) {
+        while (start < end && qore_isspace(h[start])) {
             ++start;
         }
-        while (end > start && isspace(static_cast<unsigned char>(h[end - 1]))) {
+        while (end > start && qore_isspace(h[end - 1])) {
             --end;
         }
         if (start < end && (h[start] == '+' || h[start] == '-')) {

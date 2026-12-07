@@ -819,7 +819,7 @@ static bool isAOTScopedTypeBuiltin(const std::string& token) {
 
 static bool isAOTIdentifierChar(char c) {
     unsigned char uc = static_cast<unsigned char>(c);
-    return std::isalnum(uc) || c == '_';
+    return qore_isalnum(uc) || c == '_';
 }
 
 static std::string getAOTEnclosingNamespacePath(const std::string& path) {
@@ -849,7 +849,7 @@ static std::string qualifyAOTTypePathInScope(const std::string& path, const std:
     out.reserve(path.size() + ns_path.size());
     for (size_t i = 0; i < path.size();) {
         char c = path[i];
-        if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
+        if (qore_isalpha(c) || c == '_') {
             size_t start = i;
             ++i;
             while (i < path.size() && isAOTIdentifierChar(path[i])) {
@@ -2229,7 +2229,7 @@ static AOTClassRef decodeAOTClassRef(const char* class_ref) {
 }
 
 static bool isAOTBareClassIdentifier(const char* class_path) {
-    if (!class_path || !*class_path || !std::isalpha(static_cast<unsigned char>(*class_path))
+    if (!class_path || !*class_path || !qore_isalpha(*class_path)
             && *class_path != '_') {
         return false;
     }
