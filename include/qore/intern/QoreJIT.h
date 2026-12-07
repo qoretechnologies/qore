@@ -981,7 +981,7 @@ public:
         when it calls \c exit() without qore_cleanup() while a test holds a compile in LLVM (qore_cleanup() lets a held
         compile go: see dbgReleaseBgCompileHolds()), so that a test of that path fails at once instead of hanging.
     */
-    void dbgExitIfAbandonedCompileHeld() noexcept;
+    DLLLOCAL void dbgExitIfAbandonedCompileHeld() noexcept;
 #endif
 
     //! Waits for a detached compile that stopBackgroundCompiler() left running, if any (issue #6296)
@@ -1151,7 +1151,7 @@ public:
 
 #ifdef DEBUG
     //! For tests: the number of code units in the JIT, once the pending releases are processed
-    size_t dbgGetCodeUnitCount();
+    DLLLOCAL size_t dbgGetCodeUnitCount();
 
     //! For tests: makes the record of the next code unit that \a owner (a Program) owns fail with std::bad_alloc
     //! after the unit took the types that its code embeds and referenced the units that it links to (nullptr: off);
@@ -1162,10 +1162,10 @@ public:
     /** Each linked object of the JIT is registered there while the debugger support is enabled, and unregistered when
         its code is removed (see QoreGdbJitDeregistrationPlugin in QoreJIT.cpp)
     */
-    size_t dbgGetDebuggerEntryCount();
+    DLLLOCAL size_t dbgGetDebuggerEntryCount();
 
     //! For tests: the number of compiled functions that can be looked up
-    size_t dbgGetCompiledFunctionCount() const;
+    DLLLOCAL size_t dbgGetCompiledFunctionCount() const;
 #endif
 
     //! Returns true in a child process created with fork() while another thread of the parent was compiling
@@ -1215,56 +1215,56 @@ public:
 
         @return false if a hold is already armed at this point
     */
-    bool dbgHoldBgCompile(BgCompileHoldPoint point, const std::string& func, const QoreProgram* owner);
+    DLLLOCAL bool dbgHoldBgCompile(BgCompileHoldPoint point, const std::string& func, const QoreProgram* owner);
 
     //! For tests: disarms every hold that has not fired and lets a held compile go without waiting for it
     /** @return true if a hold was armed or a compile was held (and not let go already)
     */
-    bool dbgCancelBgCompileHolds();
+    DLLLOCAL bool dbgCancelBgCompileHolds();
 
     //! For tests: the next background compile of the function named that is accepted arms an epoch hold of type
     //! retirement, as the compile of a specialization does (see enqueueBgCompile(); qore#7549)
     /** @param func the name of the root function of the compile (the name of its IR function up to the \c "@")
     */
-    void dbgForceBgCompileEpochHold(const std::string& func);
+    DLLLOCAL void dbgForceBgCompileEpochHold(const std::string& func);
 
     //! For tests: waits until the background compile thread is stopped at the given hold point
     /** @return false if it was not stopped there within \a timeout_ms milliseconds
     */
-    bool dbgWaitBgCompileHeld(BgCompileHoldPoint point, int64_t timeout_ms);
+    DLLLOCAL bool dbgWaitBgCompileHeld(BgCompileHoldPoint point, int64_t timeout_ms);
 
     //! For tests: returns true if the background compile thread is stopped at a hold point
-    bool dbgBgCompileHeld();
+    DLLLOCAL bool dbgBgCompileHeld();
 
     //! For tests: returns true if the background compiler is idle as waitForBgCompileQueue() waits for it: no work
     //! queued and none in progress (qore#7831)
-    bool dbgBgCompileIdle();
+    DLLLOCAL bool dbgBgCompileIdle();
 
     //! For tests: takes the compilation mutex as a synchronous compile does (see lockForSyncCompile())
     /** @return false if the JIT refused, as for a synchronous compile; else the mutex is held: release it with
         releaseCompileLock()
     */
-    bool lockForSyncCompileForTest();
+    DLLLOCAL bool lockForSyncCompileForTest();
 
     //! For tests: the number of synchronous compiles that wait for the compilation mutex
-    int syncCompileWaitersForTest();
+    DLLLOCAL int syncCompileWaitersForTest();
 
     //! For tests: waits until a synchronous compile waits for the compilation mutex (see sync_compile_waiters)
     /** @return false if no synchronous compile waited within \a timeout_ms milliseconds
     */
-    bool dbgWaitSyncCompileWaiting(int64_t timeout_ms);
+    DLLLOCAL bool dbgWaitSyncCompileWaiting(int64_t timeout_ms);
 
     //! For tests: lets the held background compile continue and waits until it has left the hold point
     /** @return -1 if no compile is held, 0 if it did not leave the hold point within \a timeout_ms milliseconds,
         1 if it did
     */
-    int dbgContinueBgCompile(int64_t timeout_ms);
+    DLLLOCAL int dbgContinueBgCompile(int64_t timeout_ms);
 
     //! Lets a compile held at a debug hold point go and disarms the hold points; called by shutdown() before it waits
     //! for the compile thread, as stopping the compiler is a point where a compile ends (issue #6296)
     /** @return true if a hold was armed or a compile was held (and not let go already)
     */
-    bool dbgReleaseBgCompileHolds();
+    DLLLOCAL bool dbgReleaseBgCompileHolds();
 
     //! For tests: waits until a Program teardown waits for the in-progress background compile
     /** Only a teardown that has to wait counts: one that finds the compile in the LLVM phase detaches it and does
@@ -1272,7 +1272,7 @@ public:
 
         @return false if no teardown waited within \a timeout_ms milliseconds
     */
-    bool dbgWaitBgCompileTeardownWaiting(int64_t timeout_ms);
+    DLLLOCAL bool dbgWaitBgCompileTeardownWaiting(int64_t timeout_ms);
 #endif
 
     //! Compile an IR function to native code, assuming compile_mutex is already held.
@@ -1651,7 +1651,7 @@ private:
         never fired cannot stop a later compile for good, and a compile held at one is let go by the next wait for it
         (qore#8597).  The waiters are woken when a compile is orphaned, so that one that waits already lets it go.
     */
-    void dbgTeardownBgCompileHolds(const QoreProgram* pgm);
+    DLLLOCAL void dbgTeardownBgCompileHolds(const QoreProgram* pgm);
 
     //! Lets a held compile go if nothing else can: bg_queue_mutex is held
     /** Called by a wait for the in-progress compile (a Program teardown, waitForBgCompileQueue(),
@@ -1662,14 +1662,14 @@ private:
         go again when the wait would wait again.  A thread that waits for the compile lock, which the held compile
         keeps, does not let it go.
     */
-    void dbgReleaseOrphanedBgCompileHold(bool stopping);
+    DLLLOCAL void dbgReleaseOrphanedBgCompileHold(bool stopping);
 
     //! Stops the compile thread at \a point if a test armed a hold there; bg_queue_mutex is held
-    void dbgBgHoldLocked(std::unique_lock<std::mutex>& lock, BgCompileHoldPoint point);
+    DLLLOCAL void dbgBgHoldLocked(std::unique_lock<std::mutex>& lock, BgCompileHoldPoint point);
 #endif
 
     //! Stops the compile thread at \a point if a test armed a hold there (debug builds only); no lock is held
-    void dbgBgHold(BgCompileHoldPoint point);
+    DLLLOCAL void dbgBgHold(BgCompileHoldPoint point);
 
     //! Ends the lowering phase of the background compile in progress, if any; compile_mutex is held
     /** Called by compileFunctionInternal() and compileFunctionBatchInternal() once the LLVM module is complete and

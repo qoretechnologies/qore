@@ -756,7 +756,7 @@ DLLLOCAL extern std::atomic<int> qore_dbg_cares_lost_query_count;
 DLLLOCAL std::string qore_dbg_cares_set_servers(const std::string& servers);
 
 //! The query options of the c-ares channels that ask the DNS servers of qore_dbg_cares_set_servers()
-struct QoreDbgCaresQueryOptions {
+struct DLLLOCAL QoreDbgCaresQueryOptions {
     //! the timeout of the first try of a query; c-ares (1.32 and later) caps it with its maximum timeout, which the
     //! channels are given as the greater of this timeout and c-ares's default maximum (5 s), and it takes a timeout
     //! from the latency of a server once it has a few answers from it (five times the average latency, at least

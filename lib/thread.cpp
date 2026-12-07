@@ -199,7 +199,7 @@ void qore_program_private::dbgNoteLockedEntry() {
 
 //! The state of the debug hold of a finishing background thread (issue #6405); never freed, so that it outlives the
 //! static objects that exit() destroys
-struct QoreDbgFinishHold {
+struct DLLLOCAL QoreDbgFinishHold {
     std::mutex m;
     std::condition_variable cv;
     //! the time the next finishing thread is held, if positive
@@ -224,7 +224,7 @@ static QoreNeverDestroyed<QoreForkStdMutex> dbg_finish_hold_fork_handler(dbg_fin
     the destroyed counter, as it did when exit() ran the static destructors under it.  It waits a moment for the
     released thread, which aborts the process on the destroyed counter's lock in a debug build.
 */
-struct QoreDbgFinishHoldReleaser {
+struct DLLLOCAL QoreDbgFinishHoldReleaser {
     ~QoreDbgFinishHoldReleaser() {
         std::unique_lock<std::mutex> l(dbg_finish_hold->m);
         if (!dbg_finish_hold->held) {
@@ -232,13 +232,20 @@ struct QoreDbgFinishHoldReleaser {
         }
         dbg_finish_hold->released = true;
         dbg_finish_hold->cv.notify_all();
-        dbg_finish_hold->cv.wait_for(l, std::chrono::seconds(5), [] () { return !dbg_finish_hold->held; });
+        // a loop, not wait_for() with a predicate: a lambda as a template argument of wait_for() makes libqore export
+        // that instance (qore#8563)
+        const std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (dbg_finish_hold->held) {
+            if (dbg_finish_hold->cv.wait_until(l, end) == std::cv_status::timeout) {
+                break;
+            }
+        }
     }
 };
 static QoreDbgFinishHoldReleaser dbg_finish_hold_releaser;
 
 //! The state of the debug hold of a starting thread before it registers (qore#6469); never freed, as dbg_finish_hold
-struct QoreDbgStartHold {
+struct DLLLOCAL QoreDbgStartHold {
     std::mutex m;
     std::condition_variable cv;
     //! the time the next starting thread is held, if positive

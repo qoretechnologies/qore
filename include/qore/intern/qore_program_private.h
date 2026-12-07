@@ -227,6 +227,9 @@ public:
 
     DLLLOCAL ~ThreadLocalProgramData() {
         printd(5, "ThreadLocalProgramData::~ThreadLocalProgramData() this: %p, rs: %d\n", this, runState);
+        if (dbg_attach_frames_registered) {
+            dbgReleaseAttachFrames();
+        }
         assert(lvstack.empty());
         assert(cvstack.empty());
     }
@@ -418,24 +421,22 @@ public:
             ExceptionSink* xsink);
 
 private:
-    //! A frame of the Program's code that was running when the debugger attached (issue #6602)
+    //! The frames of the Program's code that were running when the debugger attached (issue #6602)
     /** Native code makes no function exit event: the frame makes it when it returns normally into the C++ code that
         called it (dbgNativeFrameReturn()), and, when it ends with an exception, with no value at the next event of
         the debugger in the thread (dbgCheckAttachFrames()), as the interpreters make it when the exception leaves the
         frame.  A frame of the AST or IR interpreter makes its own exit event, and its record is removed then
         (dbgFunctionExit()).
+
+        The records (the outermost frame first) are kept in lib/QoreProgram.cpp, in a table and in a type that have
+        internal linkage: a std::vector of a debug-only type held here made libqore export every instance of the
+        vector that the debug code uses, and hiding the type made GCC warn (-Wattributes) for this struct and for each
+        type that holds it (qore#8604).  Only the thread that runs with this data reads and writes the records.
     */
-    struct DbgAttachFrame {
-        //! the frame's call stack location
-        const QoreStackLocation* loc;
-        //! the frame's block, if known (a location of native code: a native entry or a direct native call)
-        const StatementBlock* block;
-        //! true for a location of native code, which is tagged (qore_rt_native_frame_tagged()), else the location of
-        //! a call (CodeEvaluationHelper)
-        bool native_loc;
-    };
-    //! the frames of the Program's code that were running when the debugger attached, the outermost first
-    std::vector<DbgAttachFrame> dbg_attach_frames;
+    //! the count of the recorded frames (dbgRecordAttachFrames(), dbgDropAttachFrames())
+    size_t dbg_attach_frame_count = 0;
+    //! true if the table of the records has an entry for this data, to be removed by dbgReleaseAttachFrames()
+    bool dbg_attach_frames_registered = false;
     //! the count of the records of all Programs in the thread (qore_jit_debug_frame_count()), set when frames are
     //! recorded; the native returns keep the exit events requested while it is not zero
     std::atomic<int>* dbg_frame_count = nullptr;
@@ -445,21 +446,35 @@ private:
 
     //! makes the exit events of the frames that were running when the debugger attached and have left the call stack
     DLLLOCAL void dbgCheckAttachFrames(ExceptionSink* xsink) {
-        if (!dbg_attach_frames.empty()) {
+        if (dbg_attach_frame_count) {
             dbgFlushReturnedFrames(xsink);
         }
     }
 
+    //! the result of dbgFlushReturnedFrames()
+    struct DbgAttachFlushResult {
+        //! the number of the recorded frames that are still on the call stack
+        size_t live = 0;
+        //! true if the innermost of them is the location asked about
+        bool top_matches = false;
+        //! the block of the innermost of them, if known, when it is the location asked about
+        const StatementBlock* top_block = nullptr;
+    };
+
     //! makes the exit events of the recorded frames that are no longer on the call stack, innermost first
-    /** @return the number of the recorded frames that are still on the call stack
+    /** The innermost frame that is left is compared with \a match while the records are at hand, so that the caller
+        does not take the table of the records again
+
+        @param match the location that the innermost recorded frame that is left is compared with, if any
     */
-    DLLLOCAL size_t dbgFlushReturnedFrames(ExceptionSink* xsink);
+    DLLLOCAL DbgAttachFlushResult dbgFlushReturnedFrames(ExceptionSink* xsink,
+            const QoreStackLocation* match = nullptr);
 
     //! removes the records after the first \a keep ones and updates the thread's count
     DLLLOCAL void dbgDropAttachFrames(size_t keep);
 
-    //! returns true if a recorded frame is the location \a loc
-    DLLLOCAL static bool dbgIsAttachFrame(const DbgAttachFrame& frame, const QoreStackLocation* loc);
+    //! removes the records, and the entry of this data in the table of the records
+    DLLLOCAL void dbgReleaseAttachFrames();
 
     //! the function exit event, without the check of the frames that were running when the debugger attached
     DLLLOCAL void dbgFunctionExitIntern(const StatementBlock* statement, QoreValue& returnValue,
