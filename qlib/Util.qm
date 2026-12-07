@@ -2356,21 +2356,23 @@ const string RE_FLOAT = '^\s*[-+]?('
     ')\s*$'; #';
 
 #! Parses a string as a boolean value, refusing a string that is not one
-/** Reads the string forms of a boolean value that @ref Qore::parse_boolean() "parse_boolean()" gives a definite
-    meaning to, and returns @ref nothing for any other string, which @ref Qore::parse_boolean() "parse_boolean()"
-    would read as @ref False "False".  Code that converts option values given as strings (in URLs, forms,
-    configuration files and so on) uses it so that an empty or misspelled value is not taken as
-    @ref False "False", which, for an option such as \c ssl_verify_cert, turns a security feature off.
+/** Reads only the listed spellings of a boolean value and returns @ref nothing for any other string, most of which
+    @ref Qore::parse_boolean() "parse_boolean()" reads as @ref False "False".  Code that converts option values given
+    as strings (in URLs, forms, configuration files and so on) uses it so that an empty or misspelled value is not
+    taken as @ref False "False", which, for an option such as \c ssl_verify_cert, turns a security feature off.
 
     @param str the string to parse; letters are compared without regard to case, and the string is not trimmed: a
     string with leading or trailing whitespace is not a boolean value
 
     @return
-    - @ref True "True" for \c "true", \c "on", \c "yes", \c "y", a string beginning with \c "enable", or a decimal
-      integer (with an optional sign) other than zero
-    - @ref False "False" for \c "false", \c "off", \c "no", \c "n", a string beginning with \c "disable", or a
-      decimal integer (with an optional sign) equal to zero
+    - @ref True "True" for \c "true", \c "on", \c "yes", \c "y", \c "enable" followed by letters only (ex:
+      \c "enabled"), or a decimal integer (with an optional sign and of any size) other than zero
+    - @ref False "False" for \c "false", \c "off", \c "no", \c "n", \c "disable" followed by letters only (ex:
+      \c "disabled"), or a decimal integer (with an optional sign) equal to zero
     - @ref nothing for any other string, including an empty string
+
+    @note unlike @ref Qore::parse_boolean() "parse_boolean()", which converts a number with the C library's
+    \c atoi(), a decimal integer of any size other than zero is @ref True "True"
 
     @par Example:
     @code{.py}
@@ -2384,10 +2386,10 @@ b = parse_boolean_strict("");               # NOTHING
 */
 public *bool sub parse_boolean_strict(string str) {
     # \z and not $, which also matches before a newline at the end of the string
-    if (str =~ /^(true|on|yes|y)\z/i || str =~ /^enable/i) {
+    if (str =~ /^(true|on|yes|y|enable[a-z]*)\z/i) {
         return True;
     }
-    if (str =~ /^(false|off|no|n)\z/i || str =~ /^disable/i) {
+    if (str =~ /^(false|off|no|n|disable[a-z]*)\z/i) {
         return False;
     }
     if (str =~ /^[-+]?[0-9]+\z/) {

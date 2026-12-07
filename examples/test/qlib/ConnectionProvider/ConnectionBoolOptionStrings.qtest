@@ -50,6 +50,7 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
         addTestCase("Pop3Connection ssl_verify_cert", \pop3Connection());
         addTestCase("bool options with default values", \defaultValues());
         addTestCase("invalid strings for any bool option", \anyBoolOption());
+        addTestCase("connection attributes", \connectionAttributes());
         addTestCase("scheme validation", \schemeValidation());
         addTestCase("sensitive bool options", \sensitiveOption());
         set_return_value(main());
@@ -121,6 +122,31 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
                     {"error_passthru": str});
             }, NOTHING, sprintf("%y", str));
         }
+    }
+
+    #! the bool attributes of a connection given as strings: monitor, enabled, locked and debug_data
+    connectionAttributes() {
+        foreach string attr in (("monitor", "enabled", "locked", "debug_data")) {
+            foreach hash<auto> i in (BoolStrings.pairIterator()) {
+                # monitor is False unless it is the attribute tested; a connection is not checked when it is created
+                hash<auto> attrs = {"monitor": False} + {attr: i.key};
+                HttpConnection conn("http-8857", "test", "https://127.0.0.1:1", attrs, {});
+                auto v = conn.getInfo(){attr};
+                assertEq("bool", v.type(), sprintf("%s %y type", attr, i.key));
+                assertEq(i.value, v, sprintf("%s %y", attr, i.key));
+            }
+            foreach string str in (("", " ", "ture", "verify", " true", "true\n")) {
+                assertThrows("OPTION-ARG-ERROR", sprintf("^option %y was passed with string %s, which is not a boolean "
+                    "value", attr, regex_escape(sprintf("%y", str))), sub () {
+                    new HttpConnection("http-8857", "test", "https://127.0.0.1:1", {"monitor": False} + {attr: str},
+                        {});
+                }, NOTHING, sprintf("%s %y", attr, str));
+            }
+        }
+        # the defaults of absent attributes
+        HttpConnection conn("http-8857", "test", "https://127.0.0.1:1", {"monitor": False}, {});
+        assertEq({"monitor": False, "enabled": True, "locked": False, "debug_data": False},
+            conn.getInfo(){"monitor", "enabled", "locked", "debug_data"});
     }
 
     schemeValidation() {
