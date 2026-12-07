@@ -195,7 +195,8 @@ class Http3StreamErrorEndsDispatchTest inherits QUnit::Test {
             testSkip("debug build required for dbg_http_hold_at()");
         }
         on_exit call_function("dbg_http_hold_clear");
-        foreach string point in (("h3-response-buffered", "h3-read-closed", "stream-end-dispatched")) {
+        foreach string point in (("h3-response-buffered", "h3-read-closed", "stream-end-dispatched",
+                "h3-end-unclaimed")) {
             Counter release(1);
             call_function("dbg_http_hold_at", point, new Counter(1), release);
             # a second arming of the point is refused: the first one was accepted
@@ -205,7 +206,7 @@ class Http3StreamErrorEndsDispatchTest inherits QUnit::Test {
             call_function("dbg_http_hold_clear");
         }
         foreach string point in (("create-wait", "connection-closed", "client-stream-closed",
-                "quic-streaming-response-full", "h3-end-unclaimed")) {
+                "quic-streaming-response-full")) {
             assertThrows("DBG-ARGUMENT-ERROR", "can only report", \call_function(),
                 ("dbg_http_hold_at", point, new Counter(1), new Counter(1)), point);
         }
@@ -243,9 +244,8 @@ class Http3StreamErrorEndsDispatchTest inherits QUnit::Test {
         checkError(readToEnd(stream));
 
         # the second part and the end of the stream arrive after the error: the end is reported as unclaimed once the
-        # I/O thread has handled both, in stream order; the point is reached within a poll pass, so it only reports
-        assertThrows("DBG-ARGUMENT-ERROR", "can only report", \call_function(),
-            ("dbg_http_hold_at", "h3-end-unclaimed", new Counter(1), new Counter(1)));
+        # I/O thread has handled both, in stream order; the point is armed with a release Counter of 0, so that it only
+        # reports it
         Counter unclaimed(1);
         call_function("dbg_http_hold_at", "h3-end-unclaimed", unclaimed, new Counter(0));
         handler.release_part2.push(True);

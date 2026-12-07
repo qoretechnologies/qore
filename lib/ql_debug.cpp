@@ -49185,8 +49185,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     request's action that the dispatch held, on the I/O thread or, for an HTTP/3 response that arrived before its
     request was registered, on the thread that registered it (with a release Counter of 0, the point only reports it;
     with another, it holds the thread with no lock held: on the I/O thread, as described below, and on the registering
-    thread, a close of the HTTP/3 client connection waits for the release, as it waits for the call in flight;
-    qore#8819);
+    thread of a request submitted through an HTTP/3 client connection, a close of the connection waits for the release,
+    as it waits for the call in flight; qore#8819);
     \c "continue-poll": an I/O thread of the asynchronous I/O controller is about to continue a C++ poll operation on
     the thread (to call its continuePoll()), armed for the operation's object; \c "h3-register": an HTTP/3 client poll
     operation is entering registerStream() (for every caller: submitRequest() and the registerStreamWith*() methods),
@@ -49196,9 +49196,10 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     holds the I/O thread with no lock held, as described below; qore#8819);
     \c "h3-read-closed": a read pass of an HTTP/3 client poll operation found the connection closed, recorded the
     error, and released the state of the requests that are not registered (with a release Counter of 0, it only reports
-    it; with another, it holds the I/O thread with no lock held, as described below; qore#8200, qore#8819); \c "h3-buffered-dispatch": an HTTP/3 client poll operation registered a request that took
-    buffered responses and released stream_lock, right before dispatching them on the registering thread, so that a
-    later response or a reset of the stream can arrive meanwhile, which is queued behind them (qore#8220, qore#8513);
+    it; with another, it holds the I/O thread with no lock held, as described below; qore#8200, qore#8819);
+    \c "h3-buffered-dispatch": an HTTP/3 client poll operation registered a request that took buffered responses and
+    released stream_lock, right before dispatching them on the registering thread, so that a later response or a reset
+    of the stream can arrive meanwhile, which is queued behind them (qore#8220, qore#8513);
     \c "h3-io-dispatch": an HTTP/3 client poll operation's I/O thread took a stream's action in handleReading() and
     is about to dispatch the response outside stream_lock (qore#8221); \c "h3-race-winner": the address family race
     of an HTTP/3 client connection found the connection attempt that wins, before the operation's socket takes it over
@@ -49243,14 +49244,15 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     closed the Channel with it, before it does anything else (the thread that delivered the error, with the action's
     lock, armed for the Channel; qore#8675);
     \c "h3-end-unclaimed": an HTTP/3 client poll operation read the end of a stream whose request has ended already
-    (with an error or a cancellation) and released the stream (the polling thread, within its poll pass: to be armed
-    only with a release Counter of 0, so that it only reports it; qore#8527)
+    (with an error or a cancellation) and released the stream (the polling thread, within its poll pass; with a
+    release Counter of 0, it only reports it; with another, it holds the I/O thread with no lock held, as described
+    below; qore#8527, qore#8819)
 
     A point armed with a release Counter that is not 0 holds the thread that reaches it until the Counter is 0, for
     at most 60 seconds.  A point held on an I/O thread of the asynchronous I/O controller holds every operation of that
-    thread: a close or a cancellation through the controller waits for the release, while the calls that take only the
-    operation's own locks (abort(), the cancellation or registration of a stream) do not; a test that holds such a
-    point releases it before it waits for such a close.  The points that are reached with a lock held, or whose hold
+    thread: a close or a cancellation through the controller waits for the release, while the calls that do not wait
+    for the I/O thread (abort(), the cancellation or registration of a stream) do not; a test that holds such a point
+    releases it before it waits for such a close.  The points that are reached with a lock held, or whose hold
     would keep the operation that a test performs there from completing, can only report: they are refused with a
     release Counter that is not 0 (see the exception below; qore#8819).
 
@@ -49264,8 +49266,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     the \c "channel-error-delivered" point (the object is compared, not referenced)
 
     @throw DBG-ARGUMENT-ERROR unknown point, the point is already armed, or a point that can only report
-    (\c "create-wait", \c "connection-closed", \c "client-stream-closed", \c "quic-streaming-response-full" or
-    \c "h3-end-unclaimed") was given a release Counter that is not 0
+    (\c "create-wait", \c "connection-closed", \c "client-stream-closed" or \c "quic-streaming-response-full") was
+    given a release Counter that is not 0
 */
 static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreStringNodeValueHelper name(get_param_value(params, 0));
@@ -49372,7 +49374,6 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
     if ((point == static_cast<int>(QoreDbgHttpHoldPoint::CreateWait)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ConnectionClosed)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::ClientStreamClosed)
-            || point == static_cast<int>(QoreDbgHttpHoldPoint::Http3EndUnclaimed)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicStreamingResponseFull))
             && release->getCount()) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): point '%s' can only report: its release "
