@@ -128,7 +128,9 @@ public:
     DLLLOCAL ~QoreClassList();
     DLLLOCAL QoreClassList(const QoreClassList& old, const QoreParseOptions& po, qore_ns_private* ns);
 
-    DLLLOCAL void mergeUserPublic(const QoreClassList& old, qore_ns_private* ns);
+    //! adds copies of the public user classes of \a old; with \a src, the namespace whose class list \a old is,
+    //! only those that it exports (see qore_ns_private::isExportedClass())
+    DLLLOCAL void mergeUserPublic(const QoreClassList& old, qore_ns_private* ns, const qore_ns_private* src = nullptr);
 
     DLLLOCAL size_t size() const {
         return hm.size();
