@@ -127,6 +127,7 @@ public class RawHttp2Client {
         self.io_timeout = io_timeout;
         if (tls) {
             sock.setAlpnProtocols(("h2",));
+            sock.setSslVerifyMode(SSL_VERIFY_NONE);
             sock.connectSSL(sprintf("127.0.0.1:%d", port), io_timeout);
         } else {
             sock.connect(sprintf("127.0.0.1:%d", port), io_timeout);

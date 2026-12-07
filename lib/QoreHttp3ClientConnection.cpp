@@ -166,7 +166,9 @@ int Http3ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
     //     accept_all_certs / cert / pk / the trust configuration from it for the TLS 1.3 handshake that is
     //     integrated into QUIC, for each connection attempt.  Without this, H3 auto-upgrade always handshakes with
     //     SSL_VERIFY_NONE, breaking mTLS (clientCertTest) and other verify-mode paths.
-    if (ssl_verify_mode_) {
+    // an explicit mode, also SSL_VERIFY_NONE, is set on the socket; without one, the connection follows the
+    // process-wide TLS verification mode (qore#8721)
+    if (ssl_verify_mode_ != QORE_SSL_VERIFY_MODE_UNSET) {
         sock_priv_raw->setSslVerifyMode(ssl_verify_mode_);
     }
     if (ssl_accept_all_certs_) {

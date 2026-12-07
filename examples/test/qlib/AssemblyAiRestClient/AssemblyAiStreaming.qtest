@@ -92,6 +92,20 @@ class AssemblyAiLocalStreamClient inherits AssemblyAiRestClientIo {
     AssemblyAiRestClientIo getServiceClient(string service) { return self; }
 }
 
+#! A client whose default headers raise an exception with its URL once armed: an error while an upload is opened
+class AssemblyAiArmedClient inherits AssemblyAiRestClientIo {
+    public {
+        bool armed;
+    }
+    constructor(string url) : AssemblyAiRestClientIo({"url": url, "apikey": "fixture-key"}) {}
+    hash<auto> getDefaultHeaders() {
+        if (armed) {
+            throw "TEST-ARMED", sprintf("the headers of %s", getUrl());
+        }
+        return AssemblyAiRestClientIo::getDefaultHeaders();
+    }
+}
+
 class AssemblyAiStreamingTest inherits QUnit::Test {
     constructor() : Test("AssemblyAI native streaming", "1.0") {
         addTestCase("audio is delivered before upload completion", \uploadTest());
@@ -100,7 +114,33 @@ class AssemblyAiStreamingTest inherits QUnit::Test {
         addTestCase("SSE data arrives before response completion", \sseTest());
         addTestCase("WebSocket endpoint and bare-key authentication", \webSocketTest());
         addTestCase("invalid native configuration fails before transport", \configTest());
+        addTestCase("opening an upload masks the URL path of the client", \uploadMaskTest());
         set_return_value(main());
+    }
+    #! opening an upload uses the connection manager of the client directly: an exception that leaves it is masked
+    #! with the URL path mask of the client (qore#8630)
+    private uploadMaskTest() {
+        string sec = "aai-secret-" + get_random_string(12);
+        AssemblyAiArmedClient client(sprintf("http://127.0.0.1:1/links/%s/v1", sec));
+        client.armed = True;
+        code open = sub () { new AssemblyAiAudioUpload(client, {}, "audio/wav", True); };
+        # premise: without a mask, the exception has the secret
+        try {
+            open();
+            fail("no exception without a mask");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEST-ARMED", ex.err);
+            assertNeq(-1, ex.desc.find(sec), "without a mask: the exception has the secret");
+        }
+        client.setUrlPathMask(string sub (string t) { return replace(t, sec, "<masked>"); });
+        try {
+            open();
+            fail("no exception with a mask");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEST-ARMED", ex.err);
+            assertEq(-1, ex.desc.find(sec), "with a mask: the exception has no secret: " + ex.desc);
+            assertNeq(-1, ex.desc.find("<masked>"), "with a mask: the exception has the masked path: " + ex.desc);
+        }
     }
     private configTest() {
         AssemblyAiRestClientIo client({"apikey": "fixture"});

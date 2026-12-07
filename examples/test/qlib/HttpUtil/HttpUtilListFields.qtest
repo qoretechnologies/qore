@@ -17,6 +17,7 @@
 class HttpUtilListFieldsTest inherits QUnit::Test {
     constructor() : Test("HttpUtilListFieldsTest", "1.0", \ARGV) {
         addTestCase("http_get_list_field()", \getListFieldTest());
+        addTestCase("http_get_list_field_elements()", \getListFieldElementsTest());
         addTestCase("http_split_list(): plain elements", \splitPlainTest());
         addTestCase("http_split_list(): quoted strings", \splitQuotedTest());
         addTestCase("http_split_list(): empty and missing values", \splitEmptyTest());
@@ -43,6 +44,17 @@ class HttpUtilListFieldsTest inherits QUnit::Test {
         assertEq("a;x=\"1, b", http_get_list_field({"headers": {"x": ("a;x=\"1", "b")}}, "x"));
         # the joined value of several lines splits into the elements of the lines
         assertEq(("gzip", "deflate;q=0.5"), http_split_list(http_get_list_field(hdr, "accept-encoding")));
+    }
+
+    getListFieldElementsTest() {
+        # single string, repeated lines, absent field, empty lines
+        assertEq(("a", "b"), http_get_list_field_elements({"headers": {"x": "a, b"}}, "x"));
+        assertEq(("a", "b"), http_get_list_field_elements({"headers": {"x": ("a", "", " , ", "b")}}, "x"));
+        assertEq((), http_get_list_field_elements({"headers": {}}, "x"));
+        assertEq((), http_get_list_field_elements({"headers": {"x": ("", " , ")}}, "x"));
+        # unterminated quoted string on line 1 does not swallow elements on line 2
+        assertEq(("a;x=\"unterminated", "b"),
+            http_get_list_field_elements({"headers": {"x": ("a;x=\"unterminated", "b")}}, "x"));
     }
 
     splitPlainTest() {

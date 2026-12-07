@@ -30,7 +30,7 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
 
     constructor() : Test("ServiceTlsPolicyTest", "1.0", \ARGV) {
         addTestCase("the trust and verification option constants", \constantsTest());
-        addTestCase("verification is the default", \defaultTest());
+        addTestCase("without a setting, the process-wide mode applies", \defaultTest());
         addTestCase("missing trust options are taken from the trust source", \trustTest());
         addTestCase("an empty trust value is not given", \emptyTrustTest());
         addTestCase("an explicit opt-out is kept", \optOutTest());
@@ -41,6 +41,7 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
         addTestCase("the connection option of the cloud and AI schemes", \connectionOptionTest());
         addTestCase("RestClient and RestClientIo follow the policy in TLS handshakes", \handshakeTest());
         addTestCase("RestClientIo follows the policy over HTTP/3", \http3Test());
+        addTestCase("a synchronous client with accept_all_certs connects under Strict", \syncAcceptAllCertsTest());
         set_return_value(main());
     }
 
@@ -69,8 +70,9 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
     }
 
     defaultTest() {
+        # unset stays unset, so that the client follows the process-wide TLS verification mode (qore#8721)
         hash<auto> opts = rest_service_tls_options({"url": "https://api.example.invalid"});
-        assertEq({"url": "https://api.example.invalid", "ssl_verify_cert": True}, opts);
+        assertEq({"url": "https://api.example.invalid"}, opts);
         assertFalse(opts.hasKey("ssl_verify_mode"));
         # an empty trust source changes nothing
         assertEq(opts, rest_service_tls_options({"url": "https://api.example.invalid"}, {}));
@@ -86,7 +88,7 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
         assertEq("/src/ca.pem", opts.ssl_ca_file);
         assertEq("/src/ca", opts.ssl_ca_path);
         assertEq(ts, opts.ssl_trust_store);
-        assertEq(True, opts.ssl_verify_cert);
+        assertFalse(opts.hasKey("ssl_verify_cert"), "the opt-out of the source is not taken");
         assertEq("https://api.example.invalid", opts.url);
         assertFalse(opts.hasKey("accept_all_certs"));
         assertFalse(opts.hasKey("ssl_verify_mode"));
@@ -98,9 +100,9 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
         assertFalse(opts.hasKey("ssl_ca_path"));
         assertFalse(opts.hasKey("ssl_trust_store"));
         opts = rest_service_tls_options({"ssl_ca_path": "/own/ca"}, {"ssl_trust_store": ts});
-        assertEq({"ssl_ca_path": "/own/ca", "ssl_verify_cert": True}, opts);
+        assertEq({"ssl_ca_path": "/own/ca"}, opts);
         opts = rest_service_tls_options({"ssl_trust_store": ts}, {"ssl_ca_file": "/src/ca.pem"});
-        assertEq({"ssl_trust_store": ts, "ssl_verify_cert": True}, opts);
+        assertEq({"ssl_trust_store": ts}, opts);
         # a trust option without a value gives no trust: the source's trust is taken, only with its values
         opts = rest_service_tls_options({"ssl_ca_file": NOTHING}, {"ssl_ca_path": "/src/ca",
             "ssl_trust_store": NOTHING});
@@ -114,27 +116,27 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
         # an empty string (ex: an empty form field) gives no trust: it is removed, and the source's trust is taken
         hash<auto> opts = rest_service_tls_options({"url": "https://api.example.invalid", "ssl_ca_file": ""},
             {"ssl_ca_file": "/src/ca.pem"});
-        assertEq({"url": "https://api.example.invalid", "ssl_ca_file": "/src/ca.pem", "ssl_verify_cert": True},
-            opts);
+        assertEq({"url": "https://api.example.invalid", "ssl_ca_file": "/src/ca.pem"}, opts);
         opts = rest_service_tls_options({"ssl_ca_file": "", "ssl_ca_path": "", "ssl_trust_store": ""},
             {"ssl_trust_store": ts});
-        assertEq({"ssl_trust_store": ts, "ssl_verify_cert": True}, opts);
-        # without a source, the empty values are removed, and the system's CA certificates verify the server
+        assertEq({"ssl_trust_store": ts}, opts);
+        # without a source, the empty values are removed, and no verification option is added: the client follows
+        # the process-wide TLS verification mode and verifies with the system's CA certificates by default
         opts = rest_service_tls_options({"ssl_ca_file": "", "ssl_ca_path": ""});
-        assertEq({"ssl_verify_cert": True}, opts);
+        assertEq({}, opts);
         # the empty values of the source are not taken
         opts = rest_service_tls_options({}, {"ssl_ca_file": "", "ssl_ca_path": "/src/ca"});
-        assertEq({"ssl_ca_path": "/src/ca", "ssl_verify_cert": True}, opts);
-        assertEq({"ssl_verify_cert": True}, rest_service_tls_options({}, {"ssl_ca_file": "", "ssl_ca_path": ""}));
+        assertEq({"ssl_ca_path": "/src/ca"}, opts);
+        assertEq({}, rest_service_tls_options({}, {"ssl_ca_file": "", "ssl_ca_path": ""}));
         # an empty value next to one of the caller's values is removed, and the caller's trust is used alone
         opts = rest_service_tls_options({"ssl_ca_file": "", "ssl_ca_path": "/own/ca"}, {"ssl_ca_file": "/src/ca.pem"});
-        assertEq({"ssl_ca_path": "/own/ca", "ssl_verify_cert": True}, opts);
+        assertEq({"ssl_ca_path": "/own/ca"}, opts);
         # an object counts as a value
         opts = rest_service_tls_options({"ssl_trust_store": ts, "ssl_ca_file": ""}, {"ssl_ca_file": "/src/ca.pem"});
-        assertEq({"ssl_trust_store": ts, "ssl_verify_cert": True}, opts);
+        assertEq({"ssl_trust_store": ts}, opts);
         # a non-empty string counts, also one of whitespace
         opts = rest_service_tls_options({"ssl_ca_file": " "}, {"ssl_ca_path": "/src/ca"});
-        assertEq({"ssl_ca_file": " ", "ssl_verify_cert": True}, opts);
+        assertEq({"ssl_ca_file": " "}, opts);
         # an empty value does not change the opt-out or forced verification
         assertEq({"ssl_verify_cert": False, "ssl_ca_file": "/src/ca.pem"},
             rest_service_tls_options({"ssl_verify_cert": False, "ssl_ca_file": ""}, {"ssl_ca_file": "/src/ca.pem"}));
@@ -144,22 +146,22 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
         # a narrowed hash with an empty value
         hash<string, string> narrowed = {"url": "https://api.example.invalid", "ssl_ca_file": ""};
         opts = rest_service_tls_options(narrowed, {"ssl_ca_path": "/src/ca"});
-        assertEq({"url": "https://api.example.invalid", "ssl_ca_path": "/src/ca", "ssl_verify_cert": True}, opts);
+        assertEq({"url": "https://api.example.invalid", "ssl_ca_path": "/src/ca"}, opts);
     }
 
     optOutTest() {
         assertEq({"ssl_verify_cert": False}, rest_service_tls_options({"ssl_verify_cert": False}));
-        # accept_all_certs alone is an opt-out: no verification is added, so that the synchronous client, which does
-        # not take accept_all_certs, does not verify either
-        assertEq({"accept_all_certs": True}, rest_service_tls_options({"accept_all_certs": True}));
+        # accept_all_certs alone is an opt-out: ssl_verify_cert False is added, so that the synchronous client, which
+        # does not take accept_all_certs, does not verify either
+        assertEq({"accept_all_certs": True, "ssl_verify_cert": False},
+            rest_service_tls_options({"accept_all_certs": True}));
         # a false accept_all_certs is not an opt-out
-        assertEq({"accept_all_certs": False, "ssl_verify_cert": True},
-            rest_service_tls_options({"accept_all_certs": False}));
+        assertEq({"accept_all_certs": False}, rest_service_tls_options({"accept_all_certs": False}));
         # the opt-out is kept with trust options from the source
         assertEq({"ssl_verify_cert": False, "ssl_ca_file": "/src/ca.pem"},
             rest_service_tls_options({"ssl_verify_cert": False}, {"ssl_ca_file": "/src/ca.pem"}));
         # the trust source cannot opt out
-        assertEq(True, rest_service_tls_options({}, {"ssl_verify_cert": False}).ssl_verify_cert);
+        assertFalse(rest_service_tls_options({}, {"ssl_verify_cert": False}).hasKey("ssl_verify_cert"));
     }
 
     modeTest() {
@@ -208,19 +210,48 @@ class ServiceTlsPolicyTest inherits QUnit::Test {
 
     narrowedTest() {
         hash<string, string> opts = {"url": "https://api.example.invalid"};
-        assertEq(True, rest_service_tls_options(opts).ssl_verify_cert);
-        hash<string, bool> b = {"accept_all_certs": False};
-        assertEq(True, rest_service_tls_options(b).ssl_verify_cert);
+        assertEq(opts, rest_service_tls_options(opts));
+        hash<string, bool> b = {"accept_all_certs": True};
+        assertEq(False, rest_service_tls_options(b).ssl_verify_cert);
     }
 
     connectionOptionTest() {
         hash<ConnectionOptionInfo> base = RestConnection::ConnectionScheme.options.ssl_verify_cert;
         hash<ConnectionOptionInfo> opt = ServiceTlsConnectionOptions.ssl_verify_cert;
-        assertEq(True, opt.default_value);
-        assertEq(False, base.default_value, "the generic REST connection keeps its default");
-        # only the default differs from the generic option
-        assertEq(base - "default_value", opt - "default_value");
+        # no default: a connection that does not set the option follows the process-wide TLS verification mode
+        assertFalse(opt.hasKey("default_value") && exists opt.default_value);
+        assertFalse(base.hasKey("default_value") && exists base.default_value);
+        assertEq(base, opt);
         assertEq(("ssl_verify_cert",), keys ServiceTlsConnectionOptions);
+    }
+
+    syncAcceptAllCertsTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        TlsVerifyMode saved = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(saved);
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+
+        int hits;
+        *hash<ExceptionInfo> ex;
+        # a service-style synchronous RestClient: accept_all_certs, which RestClient and HTTPClient do not take, is
+        # the opt-out of the service options; rest_service_tls_options() adds ssl_verify_cert False for it
+        hash<auto> opts = rest_service_tls_options({"url": ep.unknown.url, "accept_all_certs": True});
+        assertEq(False, opts.ssl_verify_cert);
+        (hits, ex) = request("sync", ep.unknown, opts);
+        assertEq(1, hits, ex ? tls_error_text(ex) : "no request");
+        assertNothing(ex);
+
+        # without the option, the self-signed server is refused under the process-wide Strict mode
+        (hits, ex) = request("sync", ep.unknown, rest_service_tls_options({"url": ep.unknown.url}));
+        assertEq(0, hits);
+        assertEq(TlsVerifySelfSigned, ex ? tls_verify_error(ex) : NOTHING);
+        # and a false accept_all_certs is no opt-out
+        (hits, ex) = request("sync", ep.unknown, rest_service_tls_options({"url": ep.unknown.url,
+            "accept_all_certs": False}));
+        assertEq(0, hits);
+        assertEq(TlsVerifySelfSigned, ex ? tls_verify_error(ex) : NOTHING);
     }
 
     #! Makes a request with a client; returns the hits of the endpoint and the exception, if any

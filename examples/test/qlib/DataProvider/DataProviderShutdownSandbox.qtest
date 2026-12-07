@@ -1,0 +1,128 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class DataProviderShutdownSandboxTest
+
+#! The shutdown handler that the host registers: how often it ran
+class Handler {
+    public {
+        #! Runs of the handler
+        static int runs = 0;
+    }
+
+    #! The handler
+    static run() {
+        ++Handler::runs;
+    }
+}
+
+#! Verifies that only the host shuts down the data provider services (qore#8805)
+/** DataProvider::shutdown() runs and removes every shutdown handler of the process: the handlers are the host's code
+    and stop services shared by every caller
+*/
+public class DataProviderShutdownSandboxTest inherits QUnit::Test {
+    private {
+        #! The key of the test's shutdown handler
+        const Key = "qore-test-8805-shutdown";
+
+        #! The code that calls DataProvider::shutdown()
+        const Src = "%requires DataProvider\n"
+            "string sub shutdown() {\n"
+            "    try {\n"
+            "        DataProvider::shutdown();\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex.err;\n"
+            "    }\n"
+            "    return \"ok\";\n"
+            "}\n";
+    }
+
+    constructor() : Test("DataProvider shutdown from sandboxes", "1.0") {
+        addTestCase("a sandbox that restricts its code", \sandboxedTest());
+        addTestCase("a trusted (governed) sandbox", \trustedGovernedTest());
+        addTestCase("host code that acts for a sandbox", \actsForSandboxTest());
+        addTestCase("code restricted from process control", \processControlTest());
+        addTestCase("the host", \hostTest());
+        set_return_value(main());
+    }
+
+    sandboxedTest() {
+        governedTest(False);
+    }
+
+    trustedGovernedTest() {
+        governedTest(True);
+    }
+
+    #! host code that sandboxed code calls acts for it
+    actsForSandboxTest() {
+        DataProvider::registerShutdownHandler(Key, \Handler::run());
+        on_exit DataProvider::deregisterShutdownHandler(Key);
+        Handler::runs = 0;
+
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        tenant.parse("auto sub run(code c) { return c(); }\n", "tenant-runs-host-code");
+        tenant.setSandboxManager(new SandboxManager());
+
+        code host_shutdown = string sub () {
+            try {
+                DataProvider::shutdown();
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+            return "ok";
+        };
+        assertEq("SANDBOX-REGISTRATION-ERROR", tenant.callFunction("run", host_shutdown));
+        assertEq(0, Handler::runs, "the host's handler did not run");
+        assertTrue(DataProvider::deregisterShutdownHandler(Key), "the handler is still registered");
+    }
+
+    processControlTest() {
+        DataProvider::registerShutdownHandler(Key, \Handler::run());
+        on_exit DataProvider::deregisterShutdownHandler(Key);
+        Handler::runs = 0;
+
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_PROCESS_CONTROL);
+        assertThrows("PARSE-EXCEPTION", "functional domain: PROCESS_CONTROL", \p.parse(), (Src, "no-process-control"));
+        assertEq(0, Handler::runs);
+        assertTrue(DataProvider::deregisterShutdownHandler(Key), "the handler is still registered");
+    }
+
+    hostTest() {
+        DataProvider::registerShutdownHandler(Key, \Handler::run());
+        on_exit DataProvider::deregisterShutdownHandler(Key);
+        Handler::runs = 0;
+
+        DataProvider::shutdown();
+        assertEq(1, Handler::runs, "the host's handler ran");
+        assertFalse(DataProvider::deregisterShutdownHandler(Key), "the handler was removed");
+    }
+
+    #! Checks that code that a sandbox governs cannot shut down the services
+    private governedTest(bool trusted) {
+        DataProvider::registerShutdownHandler(Key, \Handler::run());
+        on_exit DataProvider::deregisterShutdownHandler(Key);
+        Handler::runs = 0;
+
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        tenant.parse(Src, "tenant-shutdown");
+        SandboxManager sm();
+        if (trusted) {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        tenant.setSandboxManager(sm);
+
+        assertEq("SANDBOX-REGISTRATION-ERROR", tenant.callFunction("shutdown"));
+        assertEq(0, Handler::runs, "the host's handler did not run");
+        assertTrue(DataProvider::deregisterShutdownHandler(Key), "the handler is still registered");
+    }
+}

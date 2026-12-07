@@ -373,6 +373,25 @@ public:
     */
     DLLEXPORT bool isDataSecure() const;
 
+    //! Sets the TLS verification mode of the connections to the server
+    /** @param mode the OpenSSL verification mode (ex: \c SSL_VERIFY_PEER or \c SSL_VERIFY_NONE), or
+        @ref QORE_SSL_VERIFY_MODE_UNSET to follow the process-wide TLS verification mode (qore#8721)
+
+        The control connection and the data connections are verified for the host name of the control connection.
+        The mode is applied when a connection is set up.
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT void setSslVerifyMode(int mode);
+
+    //! Returns the TLS verification mode of the connections to the server
+    /** @return the OpenSSL verification mode, or @ref QORE_SSL_VERIFY_MODE_UNSET if the connections follow the
+        process-wide TLS verification mode
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT int getSslVerifyMode() const;
+
     //! Returns the socket connection status
     /** @return the socket connection status
 

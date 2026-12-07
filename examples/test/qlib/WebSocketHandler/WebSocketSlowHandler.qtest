@@ -341,6 +341,7 @@ class WebSocketSlowHandlerTest inherits QUnit::Test {
     #! Opens an HTTP/1.1 WebSocket connection on a raw socket so that it can be dropped without a close frame
     private Socket rawWsConnect() {
         Socket sock();
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
         sock.connectSSL(sprintf("localhost:%d", mPort), HangTimeout);
         string key = make_base64_string(sprintf("%016d", mPort));
         sock.send(sprintf("GET /ws HTTP/1.1\r\nHost: localhost:%d\r\nUpgrade: websocket\r\n"

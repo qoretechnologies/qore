@@ -220,6 +220,128 @@ while (true) {
     and methods with their functional domains in <tt>.qpp</tt> files (\c dom=FILESYSTEM, \c dom=NETWORK,
     \c dom=PROCESS, ...), so that a @ref Qore::Program "Program"'s restrictions are enforced.
 
+    @subsection interruptible_io_pinned_paths Pinning a Checked Path
+
+    A check of a path by its name (\c QoreSandboxManager::checkFilesystemAccess()) followed by an operation on the
+    same name leaves a window between the two: the file, or a directory of the path, can be replaced by a symbolic
+    link in the meantime, and the operation then acts on a file that the policy does not allow.  A module that
+    creates, writes, renames or removes files at a path given to it pins the path instead, with
+    <tt>qore_pin_path()</tt> (<tt>qore/QoreSandboxManager.h</tt>, since %Qore 3.0; \c _QORE_HAS_PINNED_PATH is
+    defined), and makes each operation through the pinned path:
+
+    - <tt>qore_pin_path()</tt> checks the path with the filesystem policy of the calling code (as
+      \c QoreSandboxManagerHelper(QoreSandboxManagerHelper::Policy) gives it), opens the directory that holds the
+      file along its canonical path without following any link, and checks the canonical path of the file in it; it
+      pins the path also when no policy governs the code, so that the module behaves the same way with and without a
+      sandbox.  With \c QORE_PIN_RESOLVE_LEAF_LINK, a link at the path is followed once, when the path is pinned, as
+      an open that follows links does; the file at its end is checked and pinned, and the link itself is checked
+      with the access given too (a link in a directory that the policy allows only for reading is denied for a
+      write, wherever it leads), as core \c File does.  The access given must not be 0 (\c EINVAL).
+    - A path that reaches a descriptor whose file has no path (a pipe or a socket, as \c /dev/stdout does when the
+      output of the process is a pipe) cannot be pinned: with no policy, it is used by its name, following links, so
+      that the module writes to it as it does without a sandbox (<tt>qore_pinned_path_dirfd()</tt> returns -1); with
+      a policy, it is denied.  A link at the path is followed only with \c QORE_PIN_RESOLVE_LEAF_LINK, whatever it
+      reaches: a module that replaces an open by name, which follows links, passes the flag, so that it writes to
+      \c /dev/stdout (a link) whether the output is a pipe, a file or a terminal.
+    - <tt>qore_pinned_path_open()</tt>, <tt>qore_pinned_path_unlink()</tt>, <tt>qore_pinned_path_rename()</tt>,
+      <tt>qore_pinned_path_access()</tt> and <tt>qore_pinned_path_stat()</tt> act relative to the pinned directory, on
+      a single name, without following a link (except for a path used by its name, which they use as the name is used
+      without the module API; an open of it follows links unless the module passes \c O_NOFOLLOW): a link that
+      replaced the file after the check is not followed (the operation is denied, \c FILESYSTEM-ACCESS-DENIED), and
+      a directory of the path renamed or replaced after the check does not change the directory that they act in.  A
+      rename that gives a file a name that no file had at the check does not replace a file that got the name since,
+      unless the policy allows its deletion.
+    - A FIFO or a device at the path is not refused, as for core \c File: an open of a FIFO that has no reader for
+      writing (or no writer for reading) blocks without \c O_NONBLOCK, and fails with \c ENXIO with it for
+      writing; <tt>qore_pinned_path_access()</tt> does not open the file, and <tt>qore_pinned_path_stat()</tt> gives
+      its type.  A module that writes only regular files opens with \c O_NONBLOCK and checks the type with
+      \c fstat() on the descriptor, then clears \c O_NONBLOCK with \c fcntl().
+    - An operation on the file of the path needs an access that the path was pinned for (a read needs
+      \c QSEC_READ, also for a path pinned for writing only); another file of the directory, such as a temporary
+      file, is named by a single component and is checked with the policy for each operation
+      (<tt>qore_pinned_path_check()</tt> checks an access without an operation).  These checks are made in the work
+      that pinned the path, which is the call whose policy applies: on its thread, or in a task of a thread pool that
+      it started, but not on a pooled thread that runs the work of other code, nor on a thread that %Qore does not
+      know.  Pin the path before handing work to another thread, and not on a thread that only restored a captured
+      sandbox (see @ref interruptible_io_sandbox_threads); the operations on the file of the path itself can then be
+      made on any thread.
+    - A denial is raised in the \c ExceptionSink given to an operation; without one, the operation sets \c errno to
+      \c EACCES (\c ELOOP for a link).  Errors of the operating system set \c errno, so that the module raises its
+      own error with the text of \c strerror().
+    - On POSIX, neither the directory descriptor that a pinned path holds nor a descriptor that
+      <tt>qore_pinned_path_open()</tt> returns is ever 0, 1 or 2: one created on a closed standard descriptor number is
+      moved above 2 (see @ref interruptible_io_descriptors), so the module need not move it itself.
+    - \c QorePinnedPathHolder frees the pinned path when it goes out of scope.
+
+    An atomic write, which replaces the file only when the new one was written completely:
+
+    @code{.cpp}
+    // pins the path; the target is replaced by a rename, which also needs delete access if it exists
+    QorePinnedPathHolder pin(qore_pin_path(path, QSEC_WRITE | QSEC_CREATE | QSEC_DELETE,
+        QORE_PIN_RESOLVE_LEAF_LINK, xsink));
+    if (!pin) {
+        if (!*xsink) {
+            xsink->raiseErrnoException("MYMOD-IO-ERROR", errno, "cannot open '%s'", path);
+        }
+        return -1;
+    }
+    // the temporary file is checked for every access that it will need before it is made
+    const char* tmp = ".mymod-tmp-Xa83kf0Q";
+    if (qore_pinned_path_check(pin.get(), tmp, QSEC_CREATE | QSEC_WRITE | QSEC_DELETE, xsink)) {
+        return -1;
+    }
+    int fd = qore_pinned_path_open(pin.get(), tmp, O_WRONLY | O_CREAT | O_EXCL, 0666, xsink);
+    if (fd < 0) {
+        if (!*xsink) {
+            xsink->raiseErrnoException("MYMOD-IO-ERROR", errno, "cannot create a file next to '%s'", path);
+        }
+        return -1;
+    }
+    // ... write the data to fd, checking every write; on an error, close fd and remove tmp with
+    // qore_pinned_path_unlink(pin.get(), tmp, nullptr) ...
+    // the descriptor is closed also when the data could not be synchronized
+    int rc = fsync(fd);
+    int err = errno;
+    if (close(fd) && !rc) {
+        rc = -1;
+        err = errno;
+    }
+    if (rc) {
+        qore_pinned_path_unlink(pin.get(), tmp, nullptr);
+        xsink->raiseErrnoException("MYMOD-IO-ERROR", err, "cannot write '%s'", path);
+        return -1;
+    }
+    // the temporary file replaces the file of the path (nullptr) in the pinned directory
+    if (qore_pinned_path_rename(pin.get(), tmp, nullptr, xsink)) {
+        int err = errno;
+        qore_pinned_path_unlink(pin.get(), tmp, nullptr);
+        if (!*xsink) {
+            xsink->raiseErrnoException("MYMOD-IO-ERROR", err, "cannot replace '%s'", path);
+        }
+        return -1;
+    }
+    @endcode
+
+    A library that opens files itself relative to a directory uses <tt>qore_pinned_path_dirfd()</tt> and
+    <tt>qore_pinned_path_leaf()</tt> with \c openat() and \c O_NOFOLLOW; when <tt>qore_pinned_path_dirfd()</tt>
+    returns -1 (a path used by its name, and always on Windows), it uses the name that
+    <tt>qore_pinned_path_leaf()</tt> returns, which is then the path as given, by itself.  What a pinned path does not
+    protect:
+
+    - a directory of the path that is moved after the check: the operations act in the directory moved, which the
+      policy allowed when it was checked (a process that can move directories across the boundaries of a policy
+      can already write on both sides of them);
+    - a file with several hard links: a path policy cannot see that a file in an allowed directory is also a file
+      elsewhere; a write that replaces the file with a rename breaks the link, an open that truncates it does not;
+    - Windows, where the path is checked but not pinned, and the operations use it by its name; another file of the
+      directory is checked with the policy by its name (the directory part of the path, split at \c '/' and
+      \c '\\', or after the drive of a drive-relative path such as \c "C:x.csv", and the name).
+
+    The DBI form of a pinned path for database drivers (<tt>qore_dbi_pin_connect_path()</tt> in
+    <tt>qore/DBI.h</tt>) differs: it is checked with the policies of the code that chose the connection, a file that
+    belongs to the database file is named by a suffix of its name and covered by its check, and its open for reading
+    needs no read access.
+
     @subsection interruptible_io_descriptors A Module's Own Descriptors
 
     A descriptor numbered 0, 1 or 2 is a standard stream of the process, whatever holds it: when the host has closed
@@ -240,6 +362,10 @@ if (fd < 0) {
 }
     @endcode
     A directory stream is opened on a moved descriptor with \c fdopendir(), and a \c FILE stream with \c fdopen().
+    For C++ stream I/O (\c std::istream / \c std::ostream), use \c QoreFdIStream or \c QoreFdOStream
+    (<tt>qore/QoreFdStreambuf.h</tt>, feature macro \c _QORE_HAS_FD_STREAMBUF) instead of \c std::ifstream or
+    \c std::ofstream: they open with \c O_CLOEXEC and pass the descriptor through
+    <tt>q_move_from_standard_descriptor()</tt>.
     The descriptors that a third-party library creates inside its own code are reached through the library's hooks
     where it has them (a socket-creation callback, for example); those that it has none for are covered only by the
     reopening of closed standard descriptors when a sandbox is activated.

@@ -401,6 +401,15 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
     */
     private hash<auto> doMultipartSkillUpload(string method, string path, string skill_md,
             string display_title, string skill_name) {
+        # secret URL path segments of the client are masked in every exception that leaves this method, which sends
+        # its request through the connection manager rather than through the request methods of the client
+        # (qore#8799)
+        on_error {
+            *hash<ExceptionInfo> mex = rest ? rest.maskDiagnosticException($1) : NOTHING;
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         string mpboundary = MultiPartMessage::getBoundary();
         # build multipart body with SKILL.md as files[]
         binary msg = binary();

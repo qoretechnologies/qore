@@ -172,7 +172,6 @@ public class HttpClientDataProvider inherits HttpClientDataProviderBase {
                 "short_desc": "If true then server certificates will be verified",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "if `True` then the server's certificate will only be accepted if it's verified",
-                "default_value": False,
             },
             "timeout": <DataProviderOptionInfo>{
                 "display_name": "I/O timeout",

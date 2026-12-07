@@ -117,9 +117,10 @@ printf("Transcript: %s\nSummary: %s\n", result.text, result.summary);
     \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store option of the client.  An explicit opt-out in the client's
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
-    of a connection, whose default for it is @ref True "True".  The connections have no trust options: they verify
-    their server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR
-    environment variables.
+    of a connection; a client or connection that does not set verification itself follows the process-wide TLS
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
+    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
+    and \c SSL_CERT_DIR environment variables.
 
     @section AssemblyAiRestClientRelnotes Release Notes
 
@@ -436,6 +437,15 @@ public class AssemblyAiAudioUpload {
         @throw ASSEMBLYAI-CONFIG-ERROR invalid media type or missing PCM configuration
     */
     constructor(AssemblyAiRestClientIo client, hash<auto> config, string media_type, bool sync) {
+        # secret URL path segments are masked in every exception that leaves the opening of the upload, which uses
+        # the connection manager of the client directly (setUrlPathMask())
+        on_error {
+            # (the parameter: the member is not set before the configuration is checked)
+            *hash<ExceptionInfo> mex = client.maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         if (media_type != "audio/wav" && media_type != "audio/pcm") {
             throw "ASSEMBLYAI-CONFIG-ERROR", "audio media type must be audio/wav or audio/pcm";
         }

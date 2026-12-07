@@ -17,14 +17,18 @@
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
+import argparse
+import contextlib
 import errno
 import fcntl
+import io
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -875,6 +879,248 @@ class KeyTest(unittest.TestCase):
         self.extra.write_text("y")
         self.assertNotEqual(k, self.key())
 
+    def test_compile_environment_names(self):
+        """The variables that the build assigns for the compile of the module (exec --key-env, qore#8654) are part of
+        the key whatever their names, but the cache's own settings are not"""
+        env = {"QORE_MODULE_DIR": "/m", "CLASSPATH": "/a.jar", "QORE_TEST_OPTS": "-x", "HOME": "/h",
+               "QORE_QMOD_CACHE_AUDIT": "1"}
+        self.assertEqual([["QORE_MODULE_DIR", "/m"]], qc.key_environment(env))
+        # a name that the compile does not get (--unset=NAME) is in the key as unset
+        self.assertEqual([["CLASSPATH", "/a.jar"], ["QORE_MODULE_DIR", "/m"], ["QORE_TEST_OPTS", "-x"],
+                          ["UNSET", None]],
+                         qc.key_environment(env, frozenset(("CLASSPATH", "QORE_TEST_OPTS", "QORE_QMOD_CACHE_AUDIT",
+                                                            "UNSET", "QORE_QMOD_CACHE_UNSET"))))
+        names = frozenset(("CLASSPATH",))
+        k = qc.base_key("c" * 64, ["qcc"], "/b", env, str(self.single), [], names)
+        self.assertEqual(k, qc.base_key("c" * 64, ["qcc"], "/b", dict(env, HOME="/x"), str(self.single), [], names))
+        self.assertNotEqual(k, qc.base_key("c" * 64, ["qcc"], "/b", dict(env, CLASSPATH="/b.jar"), str(self.single),
+                                           [], names))
+        self.assertNotEqual(k, qc.base_key("c" * 64, ["qcc"], "/b", {n: v for n, v in env.items() if n != "CLASSPATH"},
+                                           str(self.single), [], names))
+        # without the name, the variable is not an input
+        k = qc.base_key("c" * 64, ["qcc"], "/b", env, str(self.single), [])
+        self.assertEqual(k, qc.base_key("c" * 64, ["qcc"], "/b", dict(env, CLASSPATH="/b.jar"), str(self.single), []))
+        # a variable that the compile hook unsets: unsetting a variable of the build's environment, and unsetting
+        # another one, change the key, though the compile's environment has neither name
+        k = qc.base_key("c" * 64, ["qcc"], "/b", env, str(self.single), [])
+        unset_a = qc.base_key("c" * 64, ["qcc"], "/b", env, str(self.single), [], frozenset(("PX_A",)))
+        unset_b = qc.base_key("c" * 64, ["qcc"], "/b", env, str(self.single), [], frozenset(("PX_B",)))
+        self.assertNotEqual(k, unset_a)
+        self.assertNotEqual(unset_a, unset_b)
+        self.assertNotEqual(unset_a, qc.base_key("c" * 64, ["qcc"], "/b", dict(env, PX_A=""), str(self.single), [],
+                                                 frozenset(("PX_A",))))
+
+    def test_compile_dependency_content(self):
+        """A file of QORE_QMOD_COMPILE_DEPENDS (exec --source-content, qore#8654) is keyed by what the build reads:
+        a symbolic link by its target and the content behind it, a directory by the content of its files, links
+        followed"""
+        jar1 = self.dir / "p-1.jar"
+        jar1.write_text("1")
+        jar2 = self.dir / "p-2.jar"
+        jar2.write_text("1")
+        link = self.dir / "p.jar"
+        link.symlink_to(jar1.name)
+        k = self.key()
+        self.assertEqual(k, qc.base_key("c" * 64, ["qcc", "-m", str(self.single), "-o", "/b/Single.qmod"], "/b",
+                                        {"QORE_MODULE_DIR": "/m"}, str(self.single), [str(self.extra)], (), ()))
+
+        def key():
+            return qc.base_key("c" * 64, ["qcc", "-m", str(self.single), "-o", "/b/Single.qmod"], "/b",
+                               {"QORE_MODULE_DIR": "/m"}, str(self.single), [str(self.extra)], (), [str(link)])
+        with_link = key()
+        self.assertNotEqual(k, with_link)
+        self.assertEqual(with_link, key())
+        # the content behind the link
+        jar1.write_text("2")
+        changed = key()
+        self.assertNotEqual(with_link, changed)
+        # another target with the same content
+        link.unlink()
+        link.symlink_to(jar2.name)
+        jar2.write_text("2")
+        self.assertNotEqual(changed, key())
+        # a chain of links, and a link whose target is missing
+        chain = self.dir / "chain.jar"
+        chain.symlink_to(link.name)
+        self.assertEqual(["LINK", "p.jar", ["LINK", "p-2.jar", qc.sha256_file(str(jar2))]],
+                         qc.content_record(str(chain)))
+        jar2.unlink()
+        self.assertEqual(["LINK", "p.jar", ["LINK", "p-2.jar", "MISSING"]], qc.content_record(str(chain)))
+        # a directory: the files behind its links too; a link back to a directory above it is recorded, not followed
+        d = self.dir / "jars"
+        d.mkdir()
+        (d / "lib.jar").symlink_to(jar1)
+        (d / "up").symlink_to(d)
+        rec = qc.content_record(str(d))
+        self.assertEqual(rec, qc.content_record(str(d)))
+        jar1.write_text("3")
+        self.assertNotEqual(rec, qc.content_record(str(d)))
+        self.assertEqual("MISSING", qc.content_record(str(self.dir / "none.jar")))
+        # a FIFO is recorded by its type, without being read
+        fifo = self.dir / "pipe"
+        os.mkfifo(str(fifo))
+        self.assertEqual("SPECIAL:%o" % stat.S_IFIFO, qc.content_record(str(fifo)))
+        # a dependency nested too deep is not keyed: the module is compiled without the cache
+        deep = self.dir / "deep"
+        p = deep
+        for _ in range(qc.CONTENT_RECORD_MAX_DEPTH + 1):
+            p = p / "d"
+        p.mkdir(parents=True)
+        with self.assertRaises(qc.CacheError):
+            qc.content_record(str(deep))
+        # links that lead to each other
+        (self.dir / "loop-a").symlink_to("loop-b")
+        (self.dir / "loop-b").symlink_to("loop-a")
+        self.assertEqual(["LINK", "loop-b", ["LINK", "loop-a", "CYCLE"]], qc.content_record(str(self.dir / "loop-a")))
+
+    def test_compile_dependency_shared_directories(self):
+        """A directory reached through several links is read once per key (qore#8654): nested aliases are not read an
+        exponential number of times, and the record still changes with the file at the bottom"""
+        levels = 18
+        dirs = [self.dir / ("dag-%02d" % i) for i in range(levels + 1)]
+        for d in dirs:
+            d.mkdir()
+        for upper, lower in zip(dirs, dirs[1:]):
+            (upper / "a").symlink_to(lower)
+            (upper / "b").symlink_to(lower)
+        leaf = dirs[-1] / "leaf.jar"
+        leaf.write_text("1")
+        start = time.monotonic()
+        recorder = qc.ContentRecorder()
+        rec = recorder.record(str(dirs[0]))
+        elapsed = time.monotonic() - start
+        # 2^18 = 262144 reads without the memo; one per real path with it
+        self.assertLess(recorder.entries, 4 * (levels + 1) + 10)
+        self.assertLess(elapsed, 5.0)
+        self.assertEqual(rec, qc.content_record(str(dirs[0])))
+        leaf.write_text("2")
+        self.assertNotEqual(rec, qc.content_record(str(dirs[0])))
+
+    def test_compile_dependency_entry_cap(self):
+        """Dependencies with more entries than CONTENT_RECORD_MAX_ENTRIES are not keyed: the module is compiled
+        without the cache (qore#8654)"""
+        d = self.dir / "many"
+        d.mkdir()
+        for i in range(20):
+            (d / ("f%02d.jar" % i)).write_text(str(i))
+        saved = qc.CONTENT_RECORD_MAX_ENTRIES
+        qc.CONTENT_RECORD_MAX_ENTRIES = 10
+        try:
+            with self.assertRaises(qc.CacheError):
+                qc.content_record(str(d))
+        finally:
+            qc.CONTENT_RECORD_MAX_ENTRIES = saved
+        qc.content_record(str(d))
+
+    def test_compile_dependency_changed_between_reads(self):
+        """A path that one key reaches twice (the file and two links to it in its directory) keeps the status of its
+        first read, whose content the key has: a change between the two reads is found when the key is computed, and
+        again after the compile, never keyed with the old content (qore#8654 review S8/S11)"""
+        d = self.dir / "twice"
+        d.mkdir()
+        jar = d / "a.jar"
+        jar.write_text("1")
+        (d / "l1.jar").symlink_to("a.jar")
+        (d / "l2.jar").symlink_to("a.jar")
+        real_sha = qc.sha256_file
+        reads = []
+
+        def rewriting_sha(path):
+            # the file is rewritten (another size) right after its content is read for the key
+            rv = real_sha(path)
+            reads.append(path)
+            if len(reads) == 1:
+                jar.write_text("1-changed")
+            return rv
+
+        recorder = qc.ContentRecorder()
+        with unittest.mock.patch.object(qc, "sha256_file", rewriting_sha):
+            with self.assertRaisesRegex(qc.CacheError, "changed while the cache key was computed"):
+                recorder.record(str(d))
+        # premise: the content was read once, and the same path was reached again (through a link)
+        self.assertEqual([str(jar)], reads)
+        # without a change between the reads the record succeeds, and a later change is found after the compile
+        jar.write_text("1")
+        recorder = qc.ContentRecorder()
+        recorder.record(str(d))
+        recorder.unchanged()
+        jar.write_text("1-changed")
+        with self.assertRaises(qc.CacheError):
+            recorder.unchanged()
+
+    def test_compile_dependency_changed_after_key(self):
+        """The paths that a key's record of the compile dependencies read are checked again after the compile
+        (qore#8654): a file rewritten, a link retargeted or a file added to a directory since is found"""
+        jar = self.dir / "dep.jar"
+        jar.write_text("1")
+        other = self.dir / "other.jar"
+        other.write_text("2")
+        link = self.dir / "dep-link.jar"
+        link.symlink_to(jar.name)
+        d = self.dir / "dep-dir"
+        d.mkdir()
+        (d / "in.jar").write_text("3")
+        recorder = qc.ContentRecorder()
+        for p in (link, d, self.dir / "missing.jar"):
+            recorder.record(str(p))
+        recorder.unchanged()
+
+        def changed(make, undo=None):
+            make()
+            try:
+                with self.assertRaises(qc.CacheError):
+                    recorder.unchanged()
+            finally:
+                if undo:
+                    undo()
+            if undo:
+                recorder.unchanged()
+
+        def restore_times(path):
+            st = path.stat()
+            return lambda: os.utime(str(path), ns=(st.st_atime_ns, st.st_mtime_ns))
+
+        def retarget(target):
+            link.unlink()
+            link.symlink_to(target)
+
+        jar_times = restore_times(jar)
+        changed(lambda: jar.write_text("1x"), lambda: (jar.write_text("1"), jar_times()))
+        missing = self.dir / "missing.jar"
+        changed(lambda: missing.write_text("now"), missing.unlink)
+        dir_times = restore_times(d)
+        changed(lambda: (d / "new.jar").write_text("4"), lambda: ((d / "new.jar").unlink(), dir_times()))
+        # (a link made again is a change, even with the same target)
+        changed(lambda: retarget(other.name))
+
+    def test_relative_content_path(self):
+        """A relative compile dependency, which a generator expression can give, is keyed by the file in the source
+        directory and the one in the binary directory, as CMake takes either when it generates the build system,
+        before the tool runs (#8654 review S10); an absolute one by itself; an empty one is refused (qore#8654)"""
+        src = self.dir / "src"
+        bld = self.dir / "bld"
+        src.mkdir()
+        bld.mkdir()
+        (src / "s.jar").write_text("s")
+        both = [str(src / "s.jar"), str(bld / "s.jar")]
+        self.assertEqual(both, qc.resolve_content_paths("s.jar", str(src), str(bld)))
+        self.assertEqual([str(src / "g.jar"), str(bld / "g.jar")],
+                         qc.resolve_content_paths("g.jar", str(src), str(bld)))
+        self.assertEqual(["/abs/a.jar"], qc.resolve_content_paths("/abs/a.jar", str(src), str(bld)))
+        self.assertEqual(["/abs/a.jar"], qc.resolve_content_paths("/abs/a.jar", None, None))
+        for bad in (("", str(src), str(bld)), ("rel.jar", None, None), ("rel.jar", str(src), None)):
+            with self.assertRaises(qc.CacheError):
+                qc.resolve_content_paths(*bad)
+        # the key changes when a file of the same name appears in the other directory, and when it changes there
+        def key():
+            return qc.own_sources_digest(str(src / "s.jar"), [], qc.resolve_content_paths("s.jar", str(src), str(bld)))
+        k0 = key()
+        (bld / "s.jar").write_text("b")
+        k1 = key()
+        self.assertNotEqual(k0, k1)
+        (bld / "s.jar").write_text("b2")
+        self.assertNotEqual(k1, key())
+
     def test_split_module_sources(self):
         k = self.key(root=self.split)
         (self.split / "A.qc").write_text("class A { int x; }\n")
@@ -1036,6 +1282,10 @@ out = Path(args[args.index("-o") + 1])
 depfile = Path(next(a for a in args if a.startswith("--depfile=")).split("=", 1)[1])
 src = Path(args[args.index("-m") + 1])
 qlib = here / "qlib"
+# a file that the compile rewrites, as a dependency changed while the module is compiled (qore#8654)
+if os.environ.get("QMOD_TEST_REWRITE"):
+    with open(os.environ["QMOD_TEST_REWRITE"], "a") as f:
+        f.write("rewritten during the compile\n")
 def sources(p):
     return sorted(p.glob("*.q[mc]")) if p.is_dir() else [p]
 def module_path(name):
@@ -1116,9 +1366,220 @@ if (here / "slow.txt").exists():
     time.sleep(0.05)
     for p in own:
         p.write_text(p.read_text() + "#\n")
+# a parallel build in which the compile of Other ends only after the job of Base's audit ended (order.fifo, qore#8707):
+# the audit compile of Base sends the process ID of its job (the cache tool) through the FIFO, and the compile of Other
+# waits for that process to end
+# (each wait is bounded, so that a regression fails the build instead of hanging it)
+order = here / "order.fifo"
+if order.exists():
+    import errno, select, signal
+    if out.stem == "Base" and "qmod-cache-audit" in str(out):
+        try:
+            fd = os.open(str(order), os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as e:
+            if e.errno != errno.ENXIO:
+                raise
+            # Other's compile has not opened the FIFO yet: wait for it
+            signal.alarm(120)
+            fd = os.open(str(order), os.O_WRONLY)
+            signal.alarm(0)
+        os.write(fd, str(os.getppid()).encode())
+        os.close(fd)
+    elif out.stem == "Other" and "qmod-cache-audit" not in str(out):
+        fd = os.open(str(order), os.O_RDONLY | os.O_NONBLOCK)
+        if not select.select([fd], [], [], 120)[0]:
+            sys.exit("order.fifo: Base's audit did not send its job's process ID")
+        pid = int(os.read(fd, 64))
+        os.close(fd)
+        try:
+            pfd = os.pidfd_open(pid)
+        except ProcessLookupError:
+            pfd = None
+        if pfd is not None:
+            # (a pidfd is readable once the process has ended)
+            if not select.select([pfd], [], [], 120)[0]:
+                sys.exit("order.fifo: the job of Base's audit did not end")
+            os.close(pfd)
 with open(here / "compiles.log", "a") as log:
     log.write(out.stem + "\n")
 '''
+
+
+class BuildTaintTest(unittest.TestCase):
+    """The taint of a build tree whose job found that the cache key misses an input (qore#8707)"""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory(prefix="qore-qmod-cache-")
+        self.addCleanup(d.cleanup)
+        self.dir = Path(d.name)
+        self.build = self.dir / "build"
+        self.build.mkdir()
+
+    def test_taint_and_clear(self):
+        self.assertIsNone(qc.build_taint(str(self.build)))
+        calls = []
+
+        def then():
+            # the mark is written before the quarantine, under the exclusive lock
+            calls.append(qc.build_taint(str(self.build)))
+            fd = os.open(qc.build_taint_path(str(self.build)) + ".lock", os.O_RDWR)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            finally:
+                os.close(fd)
+            return "moved"
+        self.assertEqual("moved", qc.taint_build(str(self.build), "AUDIT FAILED: x", then))
+        self.assertEqual(["AUDIT FAILED: x"], calls)
+        self.assertEqual("AUDIT FAILED: x", qc.build_taint(str(self.build)))
+        qc.clear_build_taint(str(self.build))
+        self.assertIsNone(qc.build_taint(str(self.build)))
+        # nothing to remove
+        qc.clear_build_taint(str(self.build))
+
+    def test_store_lock_excludes_the_taint(self):
+        """A store's shared lock keeps the taint (exclusive) out until the store ends, and stores share it"""
+        with qc.BuildLock(str(self.build), False):
+            with qc.BuildLock(str(self.build), False):
+                fd = os.open(qc.build_taint_path(str(self.build)) + ".lock", os.O_RDWR)
+                try:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    os.close(fd)
+        fd = os.open(qc.build_taint_path(str(self.build)) + ".lock", os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+
+    def lock_held(self, op=fcntl.LOCK_EX):
+        """Whether a job holds the lock of the build tree's taint so that it cannot be taken with @p op (the default:
+        held at all; LOCK_SH: held exclusively)"""
+        fd = os.open(qc.build_taint_path(str(self.build)) + ".lock", os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            fcntl.flock(fd, op | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        finally:
+            os.close(fd)
+        return False
+
+    def exec_miss(self, taint=None):
+        """Runs exec for a module that misses, with qcc and the store replaced; returns (rc, the calls of
+        build_taint() and of the store, each with whether the lock was held then, and each hold of a BuildLock
+        ("lock", exclusive) and its release ("unlock",), in order, the sidecar's arguments)"""
+        test = self
+        calls = []
+        sidecars = []
+
+        class Mod:
+            name = "Mod"
+            build_dir = str(self.build)
+            source_root = str(self.dir / "Mod.qm")
+            out = str(self.build / "Mod.qmod")
+            base = "base"
+            signer = None
+            sign_after_build = False
+            readonly = False
+
+            def __init__(self, args, env):
+                pass
+
+            def try_hit(self, cache, readonly):
+                return None, "no entry"
+
+            def run_qcc(self, argv=None):
+                return 0
+
+            def describe(self):
+                return "key", {"key": "key"}
+
+            def files(self):
+                return {}
+
+            def sidecar(self, *args, **kwargs):
+                sidecars.append((args, kwargs))
+
+        real_taint = qc.build_taint
+
+        def recording_taint(build_dir):
+            calls.append(("check", test.lock_held()))
+            return real_taint(build_dir)
+
+        def recording_store(cache, *args, **kwargs):
+            # (an exception here is a store that fails, which exec reports and ignores: record only)
+            calls.append(("store", test.lock_held()))
+            # the lock is shared: the stores of other jobs are not held up
+            calls.append(("store shared", not test.lock_held(fcntl.LOCK_SH)))
+
+        class RecordingLock(qc.BuildLock):
+            def __enter__(self):
+                rv = super().__enter__()
+                calls.append(("lock", self.exclusive))
+                return rv
+
+            def __exit__(self, *exc):
+                calls.append(("unlock",))
+                return super().__exit__(*exc)
+
+        if taint:
+            qc.taint_build(str(self.build), taint)
+        args = argparse.Namespace(qcc_argv=["qcc"], cache_dir=str(self.dir / "cache"), read_cache_dir=[])
+        with unittest.mock.patch.object(qc, "Module", Mod), \
+                unittest.mock.patch.object(qc, "BuildLock", RecordingLock), \
+                unittest.mock.patch.object(qc, "build_taint", recording_taint), \
+                unittest.mock.patch.object(qc.Cache, "store", recording_store), \
+                unittest.mock.patch.object(qc, "write_index", lambda *a: None), \
+                unittest.mock.patch.dict(os.environ, {}, clear=False), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            for name in ("QORE_QMOD_CACHE_DISABLE", "QORE_QMOD_CACHE_READONLY"):
+                os.environ.pop(name, None)
+            rc = qc.cmd_exec(args)
+        return rc, calls, sidecars, err.getvalue()
+
+    def test_store_runs_under_the_lock(self):
+        """exec checks the taint and stores under the shared lock of the build tree's taint (qore#8707): a job that
+        taints the build (exclusively) after the check waits until the store ended, so that the entry goes with the
+        quarantined cache, and one that tainted it before is seen by the check"""
+        rc, calls, sidecars, err = self.exec_miss()
+        self.assertEqual(0, rc, err)
+        # one hold of the shared lock spans the check and the store: a release between them would let a taint and
+        # its quarantine land after the check and before the store (#8654 review S13)
+        self.assertEqual([("lock", False), ("check", True), ("store", True), ("store shared", True), ("unlock",)],
+                         calls, err)
+        self.assertIn("; stored", err)
+        self.assertTrue(sidecars[-1][1]["stored"])
+        # the lock is released after the store
+        self.assertFalse(self.lock_held())
+        # a tainted build: checked under the lock, and nothing stored
+        rc, calls, sidecars, err = self.exec_miss("AUDIT FAILED: z")
+        self.assertEqual(0, rc, err)
+        self.assertEqual([("lock", False), ("check", True), ("unlock",)], calls, err)
+        self.assertIn("not stored: a job of this build found that the cache key misses an input (AUDIT FAILED: z)",
+                      err)
+        self.assertFalse(sidecars[-1][1]["stored"])
+        self.assertFalse(self.lock_held())
+
+    def test_key_hole_taints_the_build(self):
+        """fail_key_hole() taints the build tree, and quarantines only a cache that the job writes to"""
+        class Mod:
+            build_dir = str(self.build)
+
+            def sidecar(self, *args, **kwargs):
+                pass
+        cache = qc.Cache(str(self.dir / "cache"))
+        os.makedirs(cache.root)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(1, qc.fail_key_hole(Mod(), cache, True, "AUDIT FAILED: read-only"))
+        self.assertEqual("AUDIT FAILED: read-only", qc.build_taint(str(self.build)))
+        self.assertTrue(os.path.isdir(cache.root))
+        qc.clear_build_taint(str(self.build))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(1, qc.fail_key_hole(Mod(), cache, False, "KEY COLLISION: y"))
+        self.assertEqual("KEY COLLISION: y", qc.build_taint(str(self.build)))
+        self.assertFalse(os.path.exists(cache.root))
+        self.assertEqual(1, len(list((self.dir / "cache").glob(qc.SCHEMA + ".quarantine.*"))))
 
 
 class SharedLibraryTest(unittest.TestCase):
@@ -1236,10 +1697,13 @@ foreach(target qore docs docs-lang docs-lib)
     add_custom_target(${{target}})
 endforeach()
 QORE_QMOD_CACHE_SETUP("{extra}")
+# the environment and dependencies of a module's compile (qore#8654)
+include("${{CMAKE_SOURCE_DIR}}/hook.cmake" OPTIONAL)
 qore_user_module("qlib/Base.qm")
 qore_user_module("qlib/Mid.qm")
 qore_user_module("qlib/Top")
 qore_user_module("qlib/Other.qm")
+include("${{CMAKE_SOURCE_DIR}}/hook-after.cmake" OPTIONAL)
 QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
 '''.format(root=ROOT.as_posix(), qcc=qcc.as_posix(), tool=TOOL.as_posix(), extra=self.extra_dir.as_posix()))
 
@@ -1250,14 +1714,16 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         log = self.source / "compiles.log"
         return log.read_text().splitlines() if log.exists() else []
 
-    def build_all(self, fresh=True, env=None, expect_rc=0, cache=None, read_dirs=None, target=None):
-        """Builds every module (in a new build tree with @p fresh) and returns the modules qcc compiled"""
+    def build_all(self, fresh=True, env=None, expect_rc=0, cache=None, read_dirs=None, target=None,
+                  generator="Unix Makefiles", cmake_args=()):
+        """Builds every module (in a new build tree with @p fresh, generated with @p generator and configured with
+        @p cmake_args too) and returns the modules qcc compiled"""
         if fresh:
             shutil.rmtree(self.build, ignore_errors=True)
-            res = subprocess.run([CMAKE, "-G", "Unix Makefiles", "-S", str(self.source), "-B", str(self.build),
+            res = subprocess.run([CMAKE, "-G", generator, "-S", str(self.source), "-B", str(self.build),
                                   "-DQORE_QMOD_CACHE_DIR=%s" % (cache or self.cache),
                                   "-DQORE_QMOD_CACHE_READ_DIRS=%s" % ";".join(str(d) for d in read_dirs or []),
-                                  "-DPython3_EXECUTABLE=%s" % sys.executable],
+                                  "-DPython3_EXECUTABLE=%s" % sys.executable] + list(cmake_args),
                                  capture_output=True, text=True, timeout=120, env=hermetic_env())
             self.assertEqual(0, res.returncode, res.stdout + res.stderr)
         before = len(self.compiles())
@@ -1344,6 +1810,336 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         # another AOT runtime identity changes the build context: every module is compiled
         (self.source / "identity.txt").write_text("2" * 64 + "\n")
         self.assertEqual(all_modules, self.build_all())
+
+    def test_compile_hook_inputs_are_keyed(self):
+        """The files of QORE_QMOD_COMPILE_DEPENDS_<name>, which qcc does not record, and the variables that
+        QORE_QMOD_COMPILE_ENV_<name> assigns, whatever their names, are part of the module's key (qore#8654): a
+        change to either compiles the module again instead of supplying the entry stored for the earlier one"""
+        jar = self.root / "provider.jar"
+        jar.write_text("jar 1\n")
+        (self.source / "hook.cmake").write_text(
+            'set(QORE_QMOD_COMPILE_ENV_Other "QMOD_HOOK_TEST_CLASSPATH=one" "QORE_HOOK_TEST=a b=c")\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "%s")\n' % jar.as_posix())
+        self.assertEqual(["Base", "Mid", "Other", "Top"], self.build_all())
+        self.assertEqual([], self.build_all())
+        self.assertEqual("hit", self.origins()["Other"])
+
+        # the content of the file: Other only, in a new build tree and in the same one
+        jar.write_text("jar 2\n")
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual("miss", self.origins()["Other"])
+        jar.write_text("jar 3\n")
+        self.assertEqual(["Other"], self.build_all(fresh=False))
+        self.assertEqual("miss", self.origins()["Other"])
+
+        # a variable that is not QORE_* or QCC_*
+        (self.source / "hook.cmake").write_text(
+            'set(QORE_QMOD_COMPILE_ENV_Other "QMOD_HOOK_TEST_CLASSPATH=two" "QORE_HOOK_TEST=a b=c")\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "%s")\n' % jar.as_posix())
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual({"Base": "hit", "Mid": "hit", "Top": "hit", "Other": "miss"}, self.origins())
+        # the earlier value again: the entry stored for it
+        (self.source / "hook.cmake").write_text(
+            'set(QORE_QMOD_COMPILE_ENV_Other "QMOD_HOOK_TEST_CLASSPATH=one" "QORE_HOOK_TEST=a b=c")\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "%s")\n' % jar.as_posix())
+        self.assertEqual([], self.build_all())
+        self.assertEqual("hit", self.origins()["Other"])
+        # unsetting it
+        (self.source / "hook.cmake").write_text(
+            'set(QORE_QMOD_COMPILE_ENV_Other "--unset=QMOD_HOOK_TEST_CLASSPATH" "QORE_HOOK_TEST=a b=c")\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "%s")\n' % jar.as_posix())
+        self.assertEqual(["Other"], self.build_all())
+        # the variable set in the environment of the build is not part of the key of a module that does not assign
+        # it, as qcc does not read it
+        self.assertEqual([], self.build_all(env={"QMOD_HOOK_TEST_CLASSPATH": "three"}))
+        res = self.verify()
+        self.assertEqual(0, res.returncode, res.stderr)
+
+    def test_compile_hook_unset_is_keyed(self):
+        """A variable that QORE_QMOD_COMPILE_ENV_<name> unsets is part of the module's key (qore#8654): unsetting a
+        variable of the build's environment, or unsetting another one, compiles the module again"""
+        env = {"PX_C": "outer", "PX_D": "d", "PX_E": "e"}
+        self.assertEqual(["Base", "Mid", "Other", "Top"], self.build_all(env=env))
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_ENV_Other "--unset=PX_C")\n')
+        self.assertEqual(["Other"], self.build_all(env=env))
+        self.assertEqual("miss", self.origins()["Other"])
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_ENV_Other "--unset=PX_D")\n')
+        self.assertEqual(["Other"], self.build_all(env=env))
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_ENV_Other "--unset=PX_E")\n')
+        self.assertEqual(["Other"], self.build_all(env=env))
+        self.assertEqual("miss", self.origins()["Other"])
+        # the same unset again: the entry stored for it
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_ENV_Other "--unset=PX_D")\n')
+        self.assertEqual([], self.build_all(env=env))
+        self.assertEqual("hit", self.origins()["Other"])
+
+    def test_compile_hook_dependency_link_is_keyed(self):
+        """A file of QORE_QMOD_COMPILE_DEPENDS_<name> that is a symbolic link (a versioned jar) is keyed by the
+        content behind it (qore#8654), as is the file behind a link in a directory of the dependencies"""
+        jar = self.root / "p-1.jar"
+        jar.write_text("jar 1\n")
+        link = self.root / "p.jar"
+        link.symlink_to(jar.name)
+        jars = self.root / "jars"
+        jars.mkdir()
+        lib = self.root / "lib-1.jar"
+        lib.write_text("lib 1\n")
+        (jars / "lib.jar").symlink_to(lib)
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_DEPENDS_Other "%s" "%s")\n'
+                                                % (link.as_posix(), jars.as_posix()))
+        self.assertEqual(["Base", "Mid", "Other", "Top"], self.build_all())
+        self.assertEqual([], self.build_all())
+        self.assertEqual("hit", self.origins()["Other"])
+        # the jar behind the link changes
+        jar.write_text("jar 2\n")
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual("miss", self.origins()["Other"])
+        jar.write_text("jar 3\n")
+        self.assertEqual(["Other"], self.build_all(fresh=False))
+        self.assertEqual("miss", self.origins()["Other"])
+        # the jar behind a link in the directory changes
+        lib.write_text("lib 2\n")
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual("miss", self.origins()["Other"])
+        res = self.verify()
+        self.assertEqual(0, res.returncode, res.stderr)
+
+    def test_compile_hook_relative_dependency_is_keyed(self):
+        """A relative entry of QORE_QMOD_COMPILE_DEPENDS_<name> that is not a target is the file of that name in the
+        current source directory, as CMake takes it, and is keyed (qore#8654); a target defined after the module is
+        not"""
+        rel = self.source / "rel.jar"
+        rel.write_text("rel 1\n")
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_DEPENDS_Other rel.jar later-target)\n')
+        (self.source / "hook-after.cmake").write_text('add_custom_target(later-target)\n')
+        self.assertEqual(["Base", "Mid", "Other", "Top"], self.build_all())
+        self.assertEqual([], self.build_all())
+        self.assertEqual("hit", self.origins()["Other"])
+        rel.write_text("rel 2\n")
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual("miss", self.origins()["Other"])
+        rel.write_text("rel 3\n")
+        self.assertEqual(["Other"], self.build_all(fresh=False))
+        self.assertEqual("miss", self.origins()["Other"])
+        # a file that a command generates in the binary directory, and a generator expression
+        gen_src = self.root / "gen-src.jar"
+        gen_src.write_text("gen 1\n")
+        expr = self.root / "expr.jar"
+        expr.write_text("expr 1\n")
+        (self.source / "hook.cmake").write_text(
+            'add_custom_command(OUTPUT gen.jar COMMAND ${CMAKE_COMMAND} -E copy "%s" gen.jar DEPENDS "%s")\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other rel.jar later-target gen.jar "$<1:%s>")\n'
+            % (gen_src.as_posix(), gen_src.as_posix(), expr.as_posix()))
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual([], self.build_all())
+        self.assertEqual("hit", self.origins()["Other"])
+        gen_src.write_text("gen 2\n")
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual("miss", self.origins()["Other"])
+        gen_src.write_text("gen 3\n")
+        self.assertEqual(["Other"], self.build_all(fresh=False))
+        self.assertEqual("miss", self.origins()["Other"])
+        expr.write_text("expr 2\n")
+        self.assertEqual(["Other"], self.build_all())
+        self.assertEqual("miss", self.origins()["Other"])
+        # the target is not a file of the key
+        commands = (self.build / "CMakeFiles").rglob("build.make")
+        launcher = [line for f in commands for line in f.read_text().splitlines() if "--source-content=" in line]
+        self.assertTrue(launcher)
+        self.assertTrue(all("later-target" not in line for line in launcher), launcher)
+        self.assertTrue(all(("--source-content=%s" % rel.as_posix()) in line for line in launcher), launcher)
+        self.assertTrue(all(("--source-content=%s" % (self.build / "gen.jar").as_posix()) in line
+                            for line in launcher), launcher)
+
+    def generators(self):
+        """The generators that the tests of generator expressions run with: Makefiles, and Ninja if available"""
+        return ["Unix Makefiles"] + (["Ninja"] if shutil.which("ninja") else [])
+
+    def launcher_lines(self):
+        """The lines of the generated build files that run the cache tool with compile dependencies"""
+        files = list((self.build / "CMakeFiles").rglob("build.make")) + list(self.build.glob("*.ninja"))
+        return [line for f in files for line in f.read_text().splitlines() if "--source-content-dir=" in line]
+
+    def run_genex_case(self, case):
+        """Runs @p case (a callable taking the generator and a function that builds with it) with each generator,
+        each with a cache of its own and the Debug configuration"""
+        for gen in self.generators():
+            with self.subTest(generator=gen):
+                cache = self.root / ("cache-" + gen.replace(" ", "-"))
+
+                def build(fresh=True, expect_rc=0):
+                    return self.build_all(fresh=fresh, cache=cache, generator=gen, expect_rc=expect_rc,
+                                          cmake_args=["-DCMAKE_BUILD_TYPE=Debug"])
+                # (the content that a case writes names the generator, so that it differs from what the case wrote
+                # with another generator, which the cold build of this one stores)
+                case(build, gen)
+
+    def test_compile_hook_relative_generator_expression(self):
+        """A generator expression of QORE_QMOD_COMPILE_DEPENDS_<name> that gives a relative path is keyed by the file
+        that CMake takes for it, the one in the current source directory (qore#8654), not one in the working
+        directory of the rule: a change to it compiles the module again, in a new build tree and in the same one"""
+        rel = self.source / "relg.jar"
+        rel.write_text("relg 0\n")
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_DEPENDS_Other "$<1:relg.jar>")\n')
+
+        def case(build, gen):
+            build()
+            self.assertEqual([], build(), self.output)
+            self.assertEqual("hit", self.origins()["Other"])
+            for i, fresh in ((1, True), (2, False)):
+                rel.write_text("relg %d %s\n" % (i, gen))
+                self.assertEqual(["Other"], build(fresh=fresh))
+                self.assertEqual("miss", self.origins()["Other"])
+        self.run_genex_case(case)
+
+    def test_compile_hook_relative_generator_expression_added_after_configure(self):
+        """A relative entry of a generator expression that names a file generated in the binary directory stays keyed
+        by it when a file of the same name is added to the source directory after the build system was generated
+        (#8654 review S10): CMake's rule still depends on the generated file, so each change to it compiles the
+        module again, never a stale hit of an entry keyed by the added file"""
+        gsrc = self.root / "g-src.jar"
+        gsrc.write_text("g 0\n")
+        (self.source / "hook.cmake").write_text(
+            'add_custom_command(OUTPUT g.jar COMMAND ${CMAKE_COMMAND} -E copy "%s" g.jar DEPENDS "%s")\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "$<1:g.jar>")\n' % (gsrc.as_posix(), gsrc.as_posix()))
+        decoy = self.source / "g.jar"
+
+        def case(build, gen):
+            try:
+                build()
+                self.assertEqual([], build(), self.output)
+                # a file of the same name in the source directory, without a new configure
+                decoy.write_text("decoy %s\n" % gen)
+                for i in range(1, 4):
+                    gsrc.write_text("g %d %s\n" % (i, gen))
+                    self.assertEqual(["Other"], build(fresh=False), self.output)
+                    self.assertEqual("miss", self.origins()["Other"])
+                self.assertEqual([], build(fresh=False), self.output)
+            finally:
+                if decoy.exists():
+                    decoy.unlink()
+        self.run_genex_case(case)
+
+    def test_compile_hook_generator_expression_with_literal_separators(self):
+        """An entry of QORE_QMOD_COMPILE_DEPENDS_<name> with a ',' or a '>' outside its generator expression (in a
+        directory name) configures with the cache and is keyed by its file (#8654 review S12): the literal text is no
+        separator or end of the generator expressions that the macro wraps the value in"""
+        d = self.root / "x,y>z"
+        d.mkdir()
+        jar = d / "Debug.jar"
+        jar.write_text("sep 0\n")
+        (self.source / "hook.cmake").write_text(
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "%s/$<CONFIG>.jar")\n' % d.as_posix())
+
+        def case(build, gen):
+            build()
+            self.assertEqual([], build(), self.output)
+            self.assertEqual("hit", self.origins()["Other"])
+            lines = self.launcher_lines()
+            self.assertTrue(lines)
+            for i, fresh in ((1, True), (2, False)):
+                jar.write_text("sep %d %s\n" % (i, gen))
+                self.assertEqual(["Other"], build(fresh=fresh), self.output)
+                self.assertEqual("miss", self.origins()["Other"])
+        self.run_genex_case(case)
+
+    def test_compile_hook_list_generator_expression(self):
+        """A generator expression of QORE_QMOD_COMPILE_DEPENDS_<name> that gives a list is keyed by each file of the
+        list (qore#8654): the build does not fail, and a change to any of them compiles the module again"""
+        a = self.root / "a.jar"
+        b = self.root / "b.jar"
+        a.write_text("a 0\n")
+        b.write_text("b 0\n")
+        (self.source / "hook.cmake").write_text(
+            'add_custom_target(jars)\n'
+            'set_property(TARGET jars PROPERTY JARS "%s;%s")\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "$<TARGET_PROPERTY:jars,JARS>")\n' % (a.as_posix(), b.as_posix()))
+
+        def case(build, gen):
+            build()
+            self.assertEqual([], build(), self.output)
+            self.assertEqual("hit", self.origins()["Other"])
+            lines = self.launcher_lines()
+            self.assertTrue(lines)
+            for line in lines:
+                self.assertIn("--source-content=%s" % a.as_posix(), line)
+                self.assertIn("--source-content=%s" % b.as_posix(), line)
+            for i, (f, fresh) in enumerate(((b, True), (a, False), (b, False))):
+                f.write_text("%s %d %s\n" % (f.name, i + 1, gen))
+                self.assertEqual(["Other"], build(fresh=fresh))
+                self.assertEqual("miss", self.origins()["Other"])
+        self.run_genex_case(case)
+
+    def test_compile_hook_empty_generator_expression(self):
+        """A generator expression of QORE_QMOD_COMPILE_DEPENDS_<name> that gives nothing in the configuration adds
+        nothing to the key (qore#8654): not the working directory of the rule, which would key the module by the
+        other qmods of its directory, so that a new build tree is supplied from the cache"""
+        x = self.root / "x.jar"
+        x.write_text("x 0\n")
+        (self.source / "hook.cmake").write_text(
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "$<$<CONFIG:NoSuchConfig>:%s>")\n' % x.as_posix())
+
+        def case(build, gen):
+            build()
+            self.assertEqual("miss", self.origins()["Other"])
+            for _ in range(2):
+                self.assertEqual([], build(), self.output)
+                self.assertEqual("hit", self.origins()["Other"])
+            lines = self.launcher_lines()
+            self.assertTrue(lines)
+            for line in lines:
+                self.assertNotIn("--source-content=", line)
+            # the file is no dependency in this configuration, for CMake as for the key
+            x.write_text("x 1 %s\n" % gen)
+            self.assertEqual([], build(), self.output)
+            self.assertEqual("hit", self.origins()["Other"])
+        self.run_genex_case(case)
+
+    def test_compile_hook_config_generator_expression(self):
+        """A generator expression of QORE_QMOD_COMPILE_DEPENDS_<name> that gives a relative path in the configuration
+        is keyed by the file that CMake takes for it, the one in the current source directory (qore#8654)"""
+        y = self.source / "y.jar"
+        y.write_text("y 0\n")
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_DEPENDS_Other "$<$<CONFIG:Debug>:y.jar>")\n')
+
+        def case(build, gen):
+            build()
+            self.assertEqual([], build(), self.output)
+            self.assertEqual("hit", self.origins()["Other"])
+            for i, fresh in ((1, True), (2, False)):
+                y.write_text("y %d %s\n" % (i, gen))
+                self.assertEqual(["Other"], build(fresh=fresh))
+                self.assertEqual("miss", self.origins()["Other"])
+        self.run_genex_case(case)
+
+    def test_compile_hook_dependency_changed_during_compile(self):
+        """A compile dependency that changes while the module is compiled is no stable input (qore#8654): the module
+        is not stored in the cache, as it was compiled with content that its key does not record"""
+        jar = self.root / "during.jar"
+        jar.write_text("during 0\n")
+        (self.source / "hook.cmake").write_text(
+            'set(QORE_QMOD_COMPILE_ENV_Other "QMOD_TEST_REWRITE=%s")\n'
+            'set(QORE_QMOD_COMPILE_DEPENDS_Other "%s")\n' % (jar.as_posix(), jar.as_posix()))
+        self.assertEqual(["Base", "Mid", "Other", "Top"], self.build_all())
+        self.assertIn("changed while the module was compiled", self.output)
+        self.assertIn("rewritten during the compile", jar.read_text())
+        names = sorted(json.loads(e.read_text())["name"] for e in self.entries())
+        self.assertEqual(["Base", "Mid", "Top"], names)
+
+    def test_compile_hook_dependency_and_requiring_modules(self):
+        """A compile dependency of one module (QORE_QMOD_COMPILE_DEPENDS_<name>) and the modules that require it
+        (qore#8654): a change to it compiles the module again; in the same build tree, a module that requires it is
+        compiled again only if its qmod changed, as for any change to the module; with the cache, the entries of the
+        modules that require it are keyed by its inputs, so a new build tree compiles them again too"""
+        jar = self.root / "base.jar"
+        jar.write_text("base 0\n")
+        (self.source / "hook.cmake").write_text('set(QORE_QMOD_COMPILE_DEPENDS_Base "%s")\n' % jar.as_posix())
+        self.assertEqual(["Base", "Mid", "Other", "Top"], self.build_all())
+        jar.write_text("base 1\n")
+        self.assertEqual(["Base"], self.build_all(fresh=False))
+        jar.write_text("base 2\n")
+        self.assertEqual(["Base", "Mid", "Top"], self.build_all())
+        self.assertEqual({"Base": "miss", "Mid": "miss", "Top": "miss", "Other": "hit"}, self.origins())
 
     def test_damaged_entry_is_a_miss(self):
         self.build_all()
@@ -1752,15 +2548,59 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         with open(str(self.qmod("Top")) + qc.SIDECAR_SUFFIX) as f:
             self.assertEqual("uncacheable", json.load(f)["origin"])
 
-    def test_failed_audit_quarantines_the_cache(self):
+    def failed_audit(self, makeflags, ordered=False):
+        """A build whose audit fails, then the next one, with the given MAKEFLAGS; returns the output of the first
+
+        With @p ordered, Other, changed so that it is compiled, is stored only after the job of Base's audit ended
+        (order.fifo in the stand-in for qcc)
+        """
         self.build_all()
         (self.source / "nondeterministic.txt").write_text("1")
-        self.build_all(env={"QORE_QMOD_CACHE_AUDIT": "1"}, expect_rc=None)
-        self.assertIn("AUDIT FAILED", self.output)
-        self.assertIn("quarantined the cache", self.output)
-        # the next build reuses nothing of the cache whose key missed an input
+        if ordered:
+            other = self.source / "qlib" / "Other.qm"
+            other.write_text(other.read_text() + "# changed\n")
+            os.mkfifo(str(self.source / "order.fifo"))
+        self.build_all(env={"QORE_QMOD_CACHE_AUDIT": "1", "MAKEFLAGS": makeflags}, expect_rc=None)
+        output = self.output
+        if ordered:
+            (self.source / "order.fifo").unlink()
+            # Other was compiled while Base's audit ran, and stored after its job ended
+            self.assertIn("miss Other", output)
+            self.assertLess(output.index("quarantined the cache"), output.index("miss Other"))
+        self.assertIn("AUDIT FAILED", output)
+        self.assertIn("quarantined the cache", output)
+        # the build tree is tainted
+        self.assertIn("AUDIT FAILED: the audit compile of 'Base'", (self.build / "qmod-cache-tainted").read_text())
+        # its next build removes the mark and stores again: the taint was the failed build's only (Other, compiled
+        # by the failed build, is up to date in this tree)
         (self.source / "nondeterministic.txt").unlink()
-        self.assertEqual(["Base", "Mid", "Other", "Top"], self.build_all())
+        compiled = self.build_all(fresh=False, env={"MAKEFLAGS": makeflags})
+        self.assertIn("Base", compiled)
+        self.assertNotIn("Other", compiled)
+        self.assertFalse((self.build / "qmod-cache-tainted").exists())
+        self.assertIn("miss Base (no entry); stored", self.output)
+        # a new build tree reuses nothing that the failed build stored after the quarantine: Other, which a job of
+        # the failed build compiled after it, is compiled again (qore#8707)
+        self.assertEqual(["Other"], self.build_all(env={"MAKEFLAGS": makeflags}))
+        self.assertEqual("miss", self.origins()["Other"])
+        self.assertEqual([], self.build_all(env={"MAKEFLAGS": makeflags}))
+        self.assertEqual({"Base": "hit", "Mid": "hit", "Top": "hit", "Other": "hit"}, self.origins())
+        return output
+
+    def test_failed_audit_taints_the_build(self):
+        """The jobs of a build whose audit failed store nothing after it (qore#8707): with make -k, Other, which does
+        not depend on Base, is compiled after Base's audit failed, and is not stored"""
+        output = self.failed_audit("-k")
+        self.assertIn("miss Other (no entry); not stored: a job of this build found that the cache key misses an "
+                      "input (AUDIT FAILED: the audit compile of 'Base'", " ".join(output.split()))
+
+    def test_failed_audit_quarantines_the_cache(self):
+        if not hasattr(os, "pidfd_open"):
+            self.skipTest("the order of the jobs needs os.pidfd_open()")
+        # a parallel build, in which another job stores after the quarantine (qore#8707)
+        output = self.failed_audit("-j8", ordered=True)
+        self.assertIn("miss Other (no entry); not stored: a job of this build found that the cache key misses an "
+                      "input", " ".join(output.split()))
         # a prune keeps a quarantined cache while a job can still be reading it, however old the directory's
         # modification time (a rename does not change it)
         quarantined = list(self.cache.glob(qc.SCHEMA + ".quarantine.*"))
@@ -2466,17 +3306,33 @@ def find_build_dir():
 
 
 def qmod_metadata_version(build_dir):
-    """The version of the AOT module metadata record of a qmod that a Qore build tree compiled, or None"""
+    """The version of the AOT module metadata record of a qmod that a Qore build tree compiled, or None
+
+    The record is read with the tool's own parser (tools/qore_qami.py), which knows every version that libqore
+    writes; a list of versions of its own here fell behind version 5 (qore#7183), so that RealQccTest was skipped
+    for every build of a current qcc."""
     for qmod in sorted((build_dir / "qlib-qmod").glob("*.qmod"))[:1]:
-        data = qmod.read_bytes()
-        pos = data.find(b"QAMI")
-        while pos >= 0:
-            if pos + 12 <= len(data):
-                version, size = struct.unpack_from("<II", data, pos + 4)
-                if pos + 12 + size <= len(data) and version in (1, 2, 3, 4):
-                    return version
-            pos = data.find(b"QAMI", pos + 1)
+        for rec in qc.qore_qami.find(qmod.read_bytes()):
+            return rec.version
     return None
+
+
+class MetadataVersionProbeTest(unittest.TestCase):
+    """qmod_metadata_version() finds the record of every version that libqore writes (qore#7183 added version 5,
+    which a list of versions of the probe's own missed, so that RealQccTest was skipped for every current build)"""
+
+    def test_every_version(self):
+        with tempfile.TemporaryDirectory(prefix="qore-qmod-cache-") as d:
+            build = Path(d)
+            q = build / "qlib-qmod"
+            q.mkdir()
+            self.assertIsNone(qmod_metadata_version(build))
+            self.assertIn(qc.QAMI_VERSION, qc.qore_qami.VERSIONS)
+            for version in qc.qore_qami.VERSIONS:
+                # a record within other bytes, as in a module's data section; a "QAMI" before it that is no record
+                (q / "A.qmod").write_bytes(b"\x7fELF..QAMI\xff\xff\xff\xff" + qc.qore_qami.encode(version, "A")
+                                           + b"\0" * 16)
+                self.assertEqual(version, qmod_metadata_version(build), "version %d" % version)
 
 
 class RealQccTest(unittest.TestCase):
@@ -2487,11 +3343,17 @@ class RealQccTest(unittest.TestCase):
         if not self.qore_build:
             self.skipTest("QORE_TEST_BUILD_DIR must name a Qore build tree with qcc and qore")
         version = qmod_metadata_version(self.qore_build)
+        if version is None and list((self.qore_build / "qlib-qmod").glob("*.qmod")):
+            # a build that compiled modules wrote records: one that the parser cannot read is a bug, never a skip
+            self.fail("no AOT module metadata record found in the qmods of %s" % self.qore_build)
+        if version is None:
+            # a build tree that compiled no modules
+            self.skipTest("the build tree %s has no compiled modules (qlib-qmod/*.qmod)" % self.qore_build)
         if version != qc.QAMI_VERSION:
-            # the cache uses only modules with records of its version; a build of a qcc that writes another version
-            # has none, and every module is uncacheable
-            self.skipTest("the qcc of %s writes AOT module metadata of version %s; the cache needs version %d"
-                          % (self.qore_build, version, qc.QAMI_VERSION))
+            # the build's qcc and the tool come from one commit: a qcc that writes metadata of another version than
+            # the cache reads is a bug (every module would be uncacheable), never a skip (#8654 review)
+            self.fail("the qcc of %s writes AOT module metadata of version %s; the cache needs version %d"
+                      % (self.qore_build, version, qc.QAMI_VERSION))
         if not shutil.which(CMAKE):
             self.skipTest("CMake is required")
         d = tempfile.TemporaryDirectory(prefix="qore-qmod-cache-real-")

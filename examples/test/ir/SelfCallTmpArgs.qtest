@@ -1,0 +1,94 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qore in each execution mode in child processes
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class SelfCallTmpArgsTest
+
+/*  The IR interpreter makes a self call (m()) with the arguments it evaluated without a copy of the call node where it
+    can (SelfFunctionCallNode::tryEvalTmpArgs(), #5578), and through a copy otherwise. The fixture's calls (on an object
+    of a derived class, whose class decides the method; an inherited and a private method; variants matched at run time;
+    a reference argument; an object returned from a weak reference; an exception in the callee; a call after the object
+    was deleted, on an object of a derived class and of the method's own class; and copy(), scoped and named calls,
+    which go through a copy) give the output of the AST interpreter in each execution mode.
+*/
+class SelfCallTmpArgsTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string source = get_script_dir() + "/SelfCallTmpArgs.qr";
+        *string ast_out;
+
+        #! lines of the AST interpreter's output that every mode must reproduce
+        const Pinned = (
+            # the derived class's override is called from the base class's method, and the recursion's depth
+            "derived:derived-kind-2:2\n",
+            "helper(abc,3)\n",
+            "int:5 string:five\n",
+            "new\n",
+            "weak \"w0\"\ndtor w0\n",
+            "dtor arg1\ncaught SELF-CALL-ERROR\n",
+            "base-kind-0\n",
+            "helper(nm,7)\n",
+            "dup copied Derived\n",
+            "deleted: OBJECT-ALREADY-DELETED\n",
+        );
+    }
+
+    constructor() : Test("self calls with evaluated arguments", "1.0", \ARGV) {
+        addTestCase("the AST interpreter's output", \checkAst());
+        addTestCase("every execution mode matches the AST interpreter", \checkModes());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs qore with the fixture, checks that it succeeds without a diagnostic of Qore, and returns its result
+    private hash<ExecModeHarness::ModeRunResult> run(list<string> args, *string run_env) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command("LD_LIBRARY_PATH=" + quote(libdir)
+            + " DYLD_LIBRARY_PATH=" + quote(libdir) + " " + (map quote($1), (qore,) + args + (source,)).join(" "),
+            NOTHING, run_env);
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, r.out);
+        list<string> diagnostics = (select r.stderr.split("\n"), ExecModeHarness::is_qore_diagnostic($1));
+        assertEq((), diagnostics, r.out);
+        return r;
+    }
+
+    private string getAst() {
+        if (!exists ast_out) {
+            ast_out = run(("-b", "--exec-mode=ast")).stdout;
+        }
+        return ast_out;
+    }
+
+    private checkAst() {
+        string out = getAst();
+        foreach string expected in (Pinned) {
+            assertTrue(out.contains(expected), sprintf("AST output has %y", expected));
+        }
+        assertTrue(out.contains("== round 2 ==\n"), "the fixture runs its rounds");
+        assertTrue(out.contains("\ndone\n"), "the fixture ends");
+    }
+
+    private checkModes() {
+        string expected = getAst();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = run(("-b", "--enable-debug", "--exec-mode=" + mode));
+            ExecModeHarness::check_native(r);
+            assertEq(expected, r.stdout, mode);
+        }
+        hash<ExecModeHarness::ModeRunResult> r = run(("-b", "--enable-debug", "--exec-mode=tiered"),
+            ExecModeHarness::IRTierEnv);
+        ExecModeHarness::check_ir_tier(r);
+        assertEq(expected, r.stdout, ExecModeHarness::IRTierName);
+    }
+}

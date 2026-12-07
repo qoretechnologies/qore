@@ -459,6 +459,7 @@ public namespace Hl7v2Util {
             return schema;
         }
 
+        # process-wide registry getter (qore#8245)
         #! Loads a schema by version from a schema directory
         public static Hl7v2Schema loadVersion(string version, string schema_dir, bool reload = False) {
             if (!version) {
@@ -488,6 +489,7 @@ public namespace Hl7v2Util {
             schema_cache{"version:" + schema.version} = schema;
         }
 
+        # process-wide registry getter (qore#8245)
         #! Returns a registered in-memory schema by version or NOTHING
         public static *Hl7v2Schema getRegisteredSchema(string version) {
             AutoLock al(schema_mutex);

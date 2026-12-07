@@ -201,6 +201,11 @@ public:
         return nullptr;
     }
 
+    //! returns true if the closure was created on a thread whose chain origin was not clean (qore#8257)
+    DLLLOCAL bool attestUncleanOrigin() const {
+        return attest_unclean_origin;
+    }
+
 protected:
     const QoreClosureParseNode* closure;
     mutable ThreadSafeLocalVarRuntimeEnvironment closure_env;
@@ -219,6 +224,9 @@ protected:
     //! true if the closure's own Program is not the one that compiled its code (qore#7202); set when the closure is
     //! created and never changed (see qore_closure_note_execution_program())
     bool runs_foreign = false;
+    //! true if the closure was created on a thread whose chain origin was not clean (qore#8257); set when the closure
+    //! is created and never changed (see qore_capture_call_reference_origin())
+    bool attest_unclean_origin = false;
     //! true once the closure has been run in an update scope of a shared object (see takeSharedUpdate())
     mutable std::atomic<bool> shared_update_used{false};
 
@@ -403,7 +411,7 @@ public:
             pgm(::getProgram()) {
         pgm->depRef();
         // a closure of library module code records the restrictions of the code that creates it (qore#6520)
-        qore_capture_call_reference_origin(this, qore_closure_code_program(this));
+        attest_unclean_origin = qore_capture_call_reference_origin(this, qore_closure_code_program(this));
         runs_foreign = qore_closure_note_execution_program(this, pgm);
     }
 
@@ -463,7 +471,7 @@ public:
             captureObjectReceiver(obj);
         }
         // a closure of library module code records the restrictions of the code that creates it (qore#6520)
-        qore_capture_call_reference_origin(this, qore_closure_code_program(this));
+        attest_unclean_origin = qore_capture_call_reference_origin(this, qore_closure_code_program(this));
         runs_foreign = qore_closure_note_execution_program(this, obj->getProgram());
     }
 

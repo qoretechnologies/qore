@@ -90,6 +90,9 @@ public class ImapClient inherits Logger::LoggerWrapper, ConnectionProvider::Opti
         #! STARTTLS flag
         bool starttls = False;
 
+        #! the TLS verification setting; NOTHING = the process-wide TLS verification mode applies (qore#8721)
+        *bool ssl_verify_cert;
+
         #! authentication credentials
         string user;
         *string pass;
@@ -159,6 +162,9 @@ ImapClient imap("imaps://imap.example.com", {
         - \c max_response_size (int): the maximum accepted size of a single response in bytes; defaults
           to @ref DefaultMaxResponseSize
         - \c password (string): the password for authentication; conflicts with the \c token option
+        - \c ssl_verify_cert (bool): @ref True "True": verify the certificate chain and the host name of the server
+          in TLS connections; @ref False "False": do not verify the server; if not given, the process-wide TLS
+          verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default
         - \c token (string): an OAuth2 bearer token; conflicts with the \c password option
         - \c tls (bool): issue \c STARTTLS after connecting with an insecure connection
         - \c username (string): the username for authentication; always required
@@ -167,7 +173,8 @@ ImapClient imap("imaps://imap.example.com", {
         @throw IMAP-URL-ERROR the scheme is unknown, or no target or username was given, or the username or
         password in the URL cannot be sent as it is (see @ref checkCredentials())
         @throw IMAP-CONFIG-ERROR conflicting or incomplete authentication options were given, or the \c username,
-        \c password or \c token option cannot be sent as it is (see @ref checkCredentials())
+        \c password or \c token option cannot be sent as it is (see @ref checkCredentials()), or the
+        \c ssl_verify_cert option is not a boolean
 
         @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
             the network cannot create the client; a client that the host created and lent connects for the code that
@@ -281,6 +288,15 @@ ImapClient imap("imaps://imap.example.com", {
             starttls = True;
         }
 
+        if (exists opts.ssl_verify_cert) {
+            if (opts.ssl_verify_cert.typeCode() != NT_BOOLEAN) {
+                throw "IMAP-CONFIG-ERROR", sprintf("the ssl_verify_cert option must be a boolean; got type %y",
+                    opts.ssl_verify_cert.type());
+            }
+            ssl_verify_cert = opts.ssl_verify_cert;
+            applySslVerifyCert(sock);
+        }
+
         # credentials that would end a command line or a SASL field are refused before they are used
         ImapClient::checkCredentials(user, pass, token, hurl.username ? "IMAP-URL-ERROR" : "IMAP-CONFIG-ERROR");
 
@@ -311,6 +327,8 @@ ImapClient imap("imaps://imap.example.com", {
         - \c token: the OAuth2 bearer token, if any
         - \c auth_mechanism: the configured SASL mechanism
         - \c max_response_size: the maximum accepted response size in bytes
+        - \c ssl_verify_cert: the TLS verification setting, or @ref nothing if the process-wide TLS verification
+          mode applies
     */
     hash<auto> getInfo() {
         return {
@@ -322,7 +340,29 @@ ImapClient imap("imaps://imap.example.com", {
             "token": token,
             "auth_mechanism": auth_mechanism,
             "max_response_size": max_response_size,
+            "ssl_verify_cert": ssl_verify_cert,
         };
+    }
+
+    #! Applies the TLS verification setting of the client to the given socket
+    /** If the client sets no verification (the \c ssl_verify_cert option was not given), the socket is not changed,
+        so that its own setting or the process-wide TLS verification mode applies (see set_global_tls_verify_mode())
+
+        @param sock the socket to configure before it connects
+    */
+    nothing applySslVerifyCert(Socket sock) {
+        if (exists ssl_verify_cert) {
+            sock.setSslVerifyMode(ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+        }
+    }
+
+    #! Returns a new unconnected socket with the TLS verification setting of the client
+    /** Used by the poll operations, which do not use the client's own socket
+    */
+    Socket createSocket() {
+        Socket rv();
+        applySslVerifyCert(rv);
+        return rv;
     }
 
     #! Sets or clears the OAuth2 bearer token

@@ -143,6 +143,7 @@ ResolvedCallReferenceNode* thread_capability_make_guard(const char* name, const 
     |!Name|!Type|!Use
     |\c start_thread|<tt>code<int(code<nothing()>)></tt>|starts a thread that runs the code given and returns its TID
     |\c call_wrapper|<tt>code<auto(code<auto()>)></tt>|runs the code given in the host's context and returns its value
+    |\c register_producer_close|<tt>code<code<nothing()>(code<nothing()>)></tt>|registers the close request of a producer's run and returns the completion that the producer calls once the run has ended (see the \c ProducerClose module)
 
     A host may set other names, which no module of %Qore looks up.
 

@@ -1170,6 +1170,11 @@ static int q_dbi_pinned_name(const QoreDbiPinnedPath* pin, const char* suffix, s
     if (suffix) {
         name += suffix;
     }
+    // a name relative to the pinned directory is a single component, which is opened without following a link
+    // (qore#8548)
+    if (pin->pin.dirfd >= 0 && q_pinned_name_check(name.c_str())) {
+        return -1;
+    }
     return 0;
 }
 
@@ -1178,6 +1183,17 @@ QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, i
     std::unique_ptr<QoreDbiPinnedPath> rv(new QoreDbiPinnedPath);
     rv->given = path;
     rv->mode = mode;
+    {
+        // the file of a connection is not a directory: a path that names one (it ends with '/', '.' or '..') is
+        // refused, as the name of the file in the pinned directory would have more than one component (qore#8548)
+        size_t len = strlen(path);
+        const char* leaf = strrchr(path, '/');
+        leaf = leaf ? leaf + 1 : path;
+        if (len && (path[len - 1] == '/' || !strcmp(leaf, ".") || !strcmp(leaf, ".."))) {
+            xsink->raiseErrnoException("DATASOURCE-PATH-ERROR", EISDIR, "cannot open '%s'", path);
+            return nullptr;
+        }
+    }
     QoreDsRestrictingManagers managers;
     if (qore_ds_private::get(*ds)->getRestrictingManagers(managers, xsink)) {
         return nullptr;
@@ -1190,10 +1206,9 @@ QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, i
     }
 #ifndef _Q_WINDOWS
     if (!managers.get().empty()) {
-        // the path is pinned with the first policy (the canonical path does not depend on the policy), and the
-        // canonical path pinned is checked with the others, so that every policy judges the path pinned (qore#7518)
+        // the path is pinned with the first policy and checked with the others (qore#7518)
         QoreSandboxPinnedPath& pin = rv->pin;
-        int rc = q_sandbox_pin_path(*managers.get()[0], path, mode, mode & QSEC_CREATE, pin, xsink);
+        int rc = q_sandbox_pin_path_managers(managers.get(), path, mode, mode & QSEC_CREATE, pin, xsink);
         if (rc == -1) {
             return nullptr;
         }
@@ -1206,12 +1221,6 @@ QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, i
             xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: a descriptor alias cannot be "
                 "the file of a connection", path);
             return nullptr;
-        }
-        for (size_t i = 1; i < managers.get().size(); ++i) {
-            if (!QoreSandboxComposition::checkCanonicalFilesystemAccess(*managers.get()[i], pin.canon.c_str(), path,
-                    mode, xsink)) {
-                return nullptr;
-            }
         }
 #ifdef __linux__
         // /proc/self and not /proc/thread-self, as the connection can outlive the thread that opens it

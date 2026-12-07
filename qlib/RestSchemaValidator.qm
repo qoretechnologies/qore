@@ -1743,6 +1743,7 @@ public namespace RestSchemaValidator {
             return NOTHING;
         }
 
+        # process-wide registry getter (qore#8245)
         #! Returns the data type for this schema
         /** @param required @ref True for the mandatory type, @ref False for the "or nothing" type
             @param rest a REST client object whose request body defaults (see
@@ -1849,6 +1850,7 @@ public namespace RestSchemaValidator {
             }
         }
 
+        # process-wide registry getter (qore#8245)
         #! Returns the variant of this schema's type that a type build cached, or @ref nothing
         /** Called by @ref RestSchemaValidator::AbstractRestSchemaValidator::getBuiltDataType() "AbstractRestSchemaValidator::getBuiltDataType()"
             with the schema's type build lock held, when no type build is in progress: a cached type is then complete
@@ -2413,6 +2415,7 @@ public namespace RestSchemaValidator {
             return t;
         }
 
+        # process-wide registry getter (qore#8245)
         #! Returns a field definition from the schema parameter
         /** A schema that is shared by every Program (see
             @ref Qore::SandboxManager::isSharedObject() "SandboxManager::isSharedObject()") writes its caches only in
@@ -2430,6 +2433,7 @@ public namespace RestSchemaValidator {
             return getFieldForCaller(name, name, desc, required, rest, default_value, isOutsideSharedTypeBuild());
         }
 
+        # process-wide registry getter (qore#8245)
         #! Returns a field definition from the schema parameter
         /** @see getField(string, *string, bool, *object, auto)
         */
@@ -3448,6 +3452,7 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             return type_build_lock.lockOwner() ? type_build_id : 0;
         }
 
+        # process-wide registry getter (qore#8245)
         #! Returns the variant of a schema object's type that a finished type build cached, or @ref nothing
         /** Reads the cache with the type build lock held, so that no type build is in progress and a cached type is
             complete; a schema object's getDataType() starts a type build (see runTypeBuild()) only if the type is not
@@ -3740,6 +3745,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             update_shared_cache(self, sub () { push type_build_cached, entry; });
         }
 
+        # process-wide registry getter (qore#8245)
         #! Returns the data type corresponding to the given reusable schema reference
         /** @param rstr the name of the reusable schema reference (ex: a \c "#/definitions/..." entry for Swagger 2.0
             or a \c "#/components/schemas/..." entry for OpenAPI 3.x)

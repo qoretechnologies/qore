@@ -110,7 +110,7 @@ string sub own(string url) {
         m.abandonAsyncHEByKey(HttpClientConnectionManager::getPoolKey(parse_url(url)));
         m.getController();
         m.closeAll();
-        RestClientIo rc({\"url\": url, \"data\": \"text\"});
+        RestClientIo rc({\"url\": url, \"data\": \"text\", \"accept_all_certs\": True});
         rc.restGetAsync(\"/ok\").get(20s);
         # the client closes its own manager when it is deleted
         delete rc;

@@ -136,6 +136,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         return doRequestImpl(req, validateRequestOptions(request_options));
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the description of a successful request message, if any
     private *AbstractDataProviderType getRequestTypeImpl() {
         if (request_type) {
@@ -193,6 +194,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         return required ? rv : rv.getOrNothingType();
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the description of the record type, if any
     /** Returns the record type description for any successful response
     */
@@ -229,6 +231,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         }
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the description of a successful response message, if any
     private *AbstractDataProviderType getResponseTypeImpl() {
         if (response_type) {

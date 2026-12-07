@@ -2303,6 +2303,17 @@ void Http3ClientPollOperationPriv::failMigrations() {
     The Qore Http3ClientPollOperation class inherits from this base to get
     the C++ fast path while providing the high-level HTTP/3 API.
 
+    @par Errors
+    An error of the QUIC connection, of its TLS handshake, or of the HTTP/3 session is recorded on the operation, not
+    raised: the operation goes to the \c "closed" state,
+    @ref Qore::Http3ClientPollOperationBase::hasError() "hasError()" returns @ref True, and
+    @ref Qore::Http3ClientPollOperationBase::getError() "getError()" returns the error, while
+    @ref Qore::Http3ClientPollOperationBase::continuePoll() "continuePoll()" returns no poll information; a caller that
+    gets no @ref Qore::SocketPollInfo "SocketPollInfo" from
+    @ref Qore::Http3ClientPollOperationBase::continuePoll() "continuePoll()" while
+    @ref Qore::Http3ClientPollOperationBase::isReady() "isReady()" returns @ref False must read the error with
+    @ref Qore::Http3ClientPollOperationBase::getError() "getError()"
+
     @since %Qore 3.0
 */
 qclass Http3ClientPollOperationBase [
@@ -2452,7 +2463,12 @@ bool Http3ClientPollOperationBase::goalReached() [flags=RET_VALUE_ONLY] {
 }
 
 //! Continues the poll operation
-/** @return socket poll info for the next poll cycle, or NOTHING if complete
+/** An error of the QUIC connection, of its TLS handshake, or of the HTTP/3 session is recorded on the operation, not
+    raised: the operation goes to the \c "closed" state and this method returns no poll information; a caller that gets
+    no @ref Qore::SocketPollInfo "SocketPollInfo" while @ref Qore::Http3ClientPollOperationBase::isReady() "isReady()"
+    returns @ref False must read the error with @ref Qore::Http3ClientPollOperationBase::getError() "getError()"
+
+    @return socket poll info for the next poll cycle, or NOTHING if complete or if the operation ended with an error
 */
 *hash<SocketPollInfo> Http3ClientPollOperationBase::continuePoll() {
     return priv->continuePoll(xsink);

@@ -28,11 +28,12 @@
 #include "AstParser.h"
 #include "CSTWalk.h"
 
+#include <qore/QoreFdStreambuf.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <cstdio>
-#include <fstream>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -65,8 +66,8 @@ AstParseResult* AstParser::parseFile(const char* filename, CSTCancelCheck& cance
         return nullptr;
     }
 
-    // Read file into string
-    std::ifstream file(filename, std::ios::binary);
+    // Read file into string without taking a closed standard descriptor (qore#8639)
+    QoreFdIStream file(filename);
     if (!file.is_open()) {
         return nullptr;
     }

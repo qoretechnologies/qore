@@ -1,0 +1,391 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes started with their own execution modes
+# test-platform: macos - AOT code generation and linking of qcc modules, and binary module loading
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "aotparentprobe" test module (aotparentprobe-module.cpp) is built into the build tree by
+# examples/test/module-cpp-api/CMakeLists.txt and is not installed, so QORE_MODULE_DIR must include the build tree
+# (run_tests.sh does this)
+
+%modern
+%no-child-restrictions
+
+%requires aotparentprobe
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class AotBuiltinParentTest
+
+#! Tests that a compiled module's class inherits the builtin class that its source names (qore#8648)
+/** The classes of the \c aotparentprobe module are created with paths that do not name them: the path of their
+    namespace, or the full path of another class of the namespace.  A module compiled with \c qcc used to record each
+    builtin parent class by that path, and the loader resolved it to some class of the namespace, or to the other
+    class: the compiled class then inherited the wrong builtin class, with its constructor, members and methods.  The
+    image now records where the parent class is in the Program that is compiled (the path through the namespaces
+    that hold it, not the path that its namespace was created with, which a class of the same name can have where
+    the module is loaded), and the loader refuses a path that it resolves to a class with another name.
+
+    The scripts run with the source modules and with the modules AOT-compiled with \c -O0 and \c -O3, in the default
+    execution mode and in every execution mode, and expect the same output:
+    - each builtin class of \c aotparentprobe inherited by a class of a module
+    - a builtin class inherited by a module that declares a user class of the same name in a namespace at the path
+      that the builtin class's namespace was created with
+    - the modules loaded while the class at the path of a parent class has another name: the load fails
+    - images compiled while the DEBUG-build hook \c QORE_AOT_TEST_CLASS_PATH writes the path of a class and of the
+      base class of another class as a path that does not name it, as a damaged image can: a module, whose base class
+      is looked up in the Program (which skips a class whose name is not the last component of the path), and an
+      executable linked from two script objects, whose base class is looked up in the classes of the objects loaded
+      together (which \c resolveClassBases() refuses): both loads fail
+*/
+class AotBuiltinParentTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string qlib_dir;
+
+        #! holds the modules and scripts
+        TmpDir tmp("qore-aot-builtin-parent-");
+
+        #! the directory with the source module
+        string src_dir;
+        #! the directories with the AOT modules, by optimization level
+        hash<string, string> qmod_dirs;
+
+        #! the output of the script: each class has its own parent class
+        const ExpectedOutput = "OwnFirst: made_by First, ident First, members {first: 1}, parents [\"First\"]
+OwnSecond: made_by Second, ident Second, members {second: 2}, parents [\"Second\"]
+OwnMoved: made_by Moved, ident Moved, members {moved: 3}, parents [\"Moved\"]
+OwnLabeled: made_by Labeled, ident Labeled, members {labeled: 4}, parents [\"Labeled\"]
+OwnCorrect: made_by Correct, ident Correct, members {correct: 5}, parents [\"Correct\"]
+";
+
+        #! the output of the shadow script: the builtin parent class, not the user class of the same name
+        const ExpectedShadowOutput = "OwnShadow: made_by First, ident First, members {first: 1}, builtin True, "
+            "user False
+";
+    }
+
+    constructor() : QUnit::Test("AotBuiltinParentTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        src_dir = tmp.path + "/src";
+        mkdir(src_dir);
+        foreach string opt in ("O0", "O3") {
+            qmod_dirs{opt} = tmp.path + "/qmod-" + opt;
+            mkdir(qmod_dirs{opt});
+        }
+        writeFile(src_dir + "/ParentPathUser.qm", moduleCode());
+        writeFile(src_dir + "/ShadowUser.qm", shadowModuleCode());
+
+        addTestCase("builtin parent classes created with paths that do not name them", \parentTest());
+        addTestCase("a user class at the path that the namespace of the builtin parent was created with",
+            \shadowTest());
+        addTestCase("a recorded parent class path that names a class with another name", \movedTest());
+        addTestCase("an image whose base class path names a class with another name", \damagedTest());
+        addTestCase("script objects whose base class path names a class with another name",
+            \damagedExecutableTest());
+        set_return_value(main());
+    }
+
+    parentTest() {
+        checkAllModes("ParentPathUser", writeFile(tmp.path + "/parents.q", scriptCode()), ExpectedOutput);
+    }
+
+    shadowTest() {
+        checkAllModes("ShadowUser", writeFile(tmp.path + "/shadow.q", shadowScriptCode()), ExpectedShadowOutput);
+    }
+
+    #! runs \a script with the source module \a name and with its AOT modules in every mode and checks the output
+    private checkAllModes(string name, string script, string expected) {
+        foreach string opt in ("O0", "O3") {
+            compileModule(src_dir, name, qmod_dirs{opt}, opt);
+        }
+        foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(src_dir, script, mode));
+            assertEq(expected, r.out, sprintf("%s: source module, %s (stderr: %s)", name, mode, r.stderr));
+            assertEq("", r.stderr, sprintf("%s: source module, %s: stderr", name, mode));
+            assertEq(0, r.rc, sprintf("%s: source module, %s: exit code", name, mode));
+            foreach hash<auto> i in (qmod_dirs.pairIterator()) {
+                r = ExecModeHarness::run_command(command(i.value, script, mode));
+                assertEq(expected, r.out, sprintf("%s: AOT module -%s, %s (stderr: %s)", name, i.key, mode,
+                    r.stderr));
+                assertEq("", r.stderr, sprintf("%s: AOT module -%s, %s: stderr", name, i.key, mode));
+                assertEq(0, r.rc, sprintf("%s: AOT module -%s, %s: exit code", name, i.key, mode));
+                assertEq((), r.loader_warnings, sprintf("%s: AOT module -%s, %s: loader warnings", name, i.key,
+                    mode));
+            }
+        }
+    }
+
+    #! returns a script that loads the module \a name at run time, so that it can report the error
+    private string loadScript(string name) {
+        return writeFile(tmp.path + "/load-" + name + ".q", sprintf("%%modern
+try {
+    load_module(%y);
+    print(\"loaded\\n\");
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"%%s: %%s\\n\", ex.err, ex.desc);
+}
+", name));
+    }
+
+    movedTest() {
+        string script = loadScript("ParentPathUser");
+        foreach string opt in ("O0", "O3") {
+            compileModule(src_dir, "ParentPathUser", qmod_dirs{opt}, opt);
+        }
+        foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+            foreach hash<auto> i in (qmod_dirs.pairIterator()) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command("AOTPARENTPROBE_MOVED=1 "
+                    + command(i.value, script, mode), True);
+                string desc = sprintf("AOT module -%s, %s: %s", i.key, mode, r.out);
+                assertRegex("cannot resolve base class '::Qore::AotParentProbe::Moved' for class 'OwnMoved'",
+                    r.stdout, desc);
+                assertFalse(r.stdout =~ /^loaded$/m, desc);
+            }
+        }
+    }
+
+    damagedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("QORE_AOT_TEST_CLASS_PATH is only available in a library-debug build");
+        }
+        string damaged_src = tmp.path + "/damaged-src";
+        mkdir(damaged_src);
+        writeFile(damaged_src + "/DamagedPath.qm", damagedModuleCode());
+        string script = loadScript("DamagedPath");
+        foreach string opt in ("O0", "O3") {
+            string dir = tmp.path + "/damaged-qmod-" + opt;
+            mkdir(dir);
+            # Base is recorded at the path ::DamagedPath::Other, and so is the base class of Derived
+            compileModule(damaged_src, "DamagedPath", dir, opt,
+                "QORE_AOT_TEST_CLASS_PATH=::DamagedPath::Base=::DamagedPath::Other ");
+            foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(dir, script, mode),
+                    True);
+                string desc = sprintf("AOT module -%s, %s: %s", opt, mode, r.out);
+                assertRegex("cannot resolve base class '::DamagedPath::Other' for class 'Derived'", r.stdout, desc);
+                assertFalse(r.stdout =~ /^loaded$/m, desc);
+            }
+        }
+    }
+
+    #! the module: classes that inherit the builtin classes of the aotparentprobe module
+    private string moduleCode() {
+        return "%modern
+%requires aotparentprobe
+
+module ParentPathUser {
+    version = \"1.0\";
+    desc = \"a module for aot-builtin-parent.qtest\";
+    author = \"Qore Technologies, s.r.o.\";
+    license = \"MIT\";
+}
+
+public namespace ParentPathUser {
+# created with the path of their namespace
+public class OwnFirst inherits AotParentProbe::First {}
+public class OwnSecond inherits AotParentProbe::Second {}
+public class OwnMoved inherits AotParentProbe::Moved {}
+# created with the path of First
+public class OwnLabeled inherits AotParentProbe::Labeled {}
+# created with its own path
+public class OwnCorrect inherits AotParentProbe::Correct {}
+}
+";
+    }
+
+    damagedExecutableTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("QORE_AOT_TEST_CLASS_PATH is only available in a library-debug build");
+        }
+        string dir = tmp.path + "/damaged-exe";
+        mkdir(dir);
+        string base_src = writeFile(dir + "/base.q", "%modern
+class Base {}
+");
+        string main_src = writeFile(dir + "/main.q", "%modern
+class Derived inherits Base {}
+
+sub main() {
+    printf(\"made %s\\n\", (new Derived()).className());
+}
+");
+        foreach string opt in ("O0", "O3") {
+            # the reference: the objects linked as compiled
+            string exe = compileExecutable(dir + "/ok-" + opt, opt, (base_src, main_src));
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(runExecutable(exe), True);
+            assertEq("made Derived\n", r.stdout, sprintf("-%s reference: %s", opt, r.out));
+            assertEq(0, r.rc, sprintf("-%s reference: exit code", opt));
+            # Base is recorded at the path ::Other, and so is the base class of Derived
+            exe = compileExecutable(dir + "/damaged-" + opt, opt, (base_src, main_src),
+                "QORE_AOT_TEST_CLASS_PATH=::Base=::Other ");
+            r = ExecModeHarness::run_command(runExecutable(exe), True);
+            string desc = sprintf("-%s damaged: %s", opt, r.out);
+            assertRegex("cannot resolve base class '::Other' for class 'Derived': the path names the class '::Base'",
+                r.out, desc);
+            assertFalse(r.stdout =~ /made/, desc);
+            assertNeq(0, r.rc, desc);
+        }
+    }
+
+    #! compiles an executable from the given sources and returns its path
+    private string compileExecutable(string exe, string opt, list<string> sources, string env = "") {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%sLD_LIBRARY_PATH=%s "
+            "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -%s -o %s %s", env, libqore_dir, libqore_dir,
+            libqore_dir, modulePath(tmp.path), qcc_bin, opt, exe, (map "'" + $1 + "'", sources).join(" ")));
+        assertTrue(is_file(exe), sprintf("compiled %s: %s%s", basename(exe), r.out, r.stderr));
+        return exe;
+    }
+
+    #! the command running the executable \a exe
+    private string runExecutable(string exe) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -b --enable-debug", libqore_dir,
+            libqore_dir, libqore_dir, exe);
+    }
+
+    #! the module of the shadow case: a user namespace at the root with the name of the namespace of the builtin
+    #! classes, which was created with that path, and a user class of the name of the builtin parent class
+    private string shadowModuleCode() {
+        return "%modern
+%requires aotparentprobe
+
+module ShadowUser {
+    version = \"1.0\";
+    desc = \"a module for aot-builtin-parent.qtest\";
+    author = \"Qore Technologies, s.r.o.\";
+    license = \"MIT\";
+}
+
+public namespace AotParentProbe {
+public class First {
+    public {
+        string made_by = \"user\";
+        int user = 1;
+    }
+
+    string ident() {
+        return \"user\";
+    }
+}
+}
+
+public namespace ShadowUser {
+public class OwnShadow inherits Qore::AotParentProbe::First {}
+}
+";
+    }
+
+    #! the shadow script: describes an object of the class of the shadow module
+    private string shadowScriptCode() {
+        return "%modern
+%requires aotparentprobe
+%requires ShadowUser
+
+object o = new ShadowUser::OwnShadow();
+hash<auto> members;
+foreach string key in (keys o) {
+    if (key != \"made_by\") {
+        members{key} = o{key};
+    }
+}
+printf(\"%s: made_by %s, ident %s, members %y, builtin %y, user %y\\n\", o.className(), o.made_by, o.ident(),
+    members, o instanceof Qore::AotParentProbe::First, o instanceof ::AotParentProbe::First);
+";
+    }
+
+    #! the module of the damaged image case: a class and its subclass
+    private string damagedModuleCode() {
+        return "%modern
+
+module DamagedPath {
+    version = \"1.0\";
+    desc = \"a module for aot-builtin-parent.qtest\";
+    author = \"Qore Technologies, s.r.o.\";
+    license = \"MIT\";
+}
+
+public namespace DamagedPath {
+public class Base {}
+public class Derived inherits Base {}
+}
+";
+    }
+
+    #! the script: describes an object of each class of the module
+    private string scriptCode() {
+        return "%modern
+%requires aotparentprobe
+%requires ParentPathUser
+
+foreach object o in ((new OwnFirst(), new OwnSecond(), new OwnMoved(), new OwnLabeled(), new OwnCorrect())) {
+    hash<auto> members;
+    foreach string key in (keys o) {
+        if (key != \"made_by\") {
+            members{key} = o{key};
+        }
+    }
+    list<string> parents;
+    if (o instanceof AotParentProbe::First) {
+        parents += \"First\";
+    }
+    if (o instanceof AotParentProbe::Second) {
+        parents += \"Second\";
+    }
+    if (o instanceof AotParentProbe::Moved) {
+        parents += \"Moved\";
+    }
+    if (o instanceof AotParentProbe::Labeled) {
+        parents += \"Labeled\";
+    }
+    if (o instanceof AotParentProbe::Correct) {
+        parents += \"Correct\";
+    }
+    printf(\"%s: made_by %s, ident %s, members %y, parents %y\\n\", o.className(), o.made_by, o.ident(), members,
+        parents);
+}
+";
+    }
+
+    #! writes \a text to \a path and returns the path
+    private string writeFile(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(text);
+        return path;
+    }
+
+    #! the module path of a child: \a dir with the module, the repository's qlib and the module path of this test
+    private string modulePath(string dir) {
+        *string env_dir = ENV.QORE_MODULE_DIR;
+        return env_dir ? dir + ":" + qlib_dir + ":" + env_dir : dir + ":" + qlib_dir;
+    }
+
+    #! AOT-compiles the module \a name in \a src to \a out_dir with the given optimization level
+    private compileModule(string src, string name, string out_dir, string opt, string env = "") {
+        string qmod = out_dir + "/" + name + ".qmod";
+        if (is_file(qmod)) {
+            return;
+        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%sLD_LIBRARY_PATH=%s "
+            "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s --module -%s --output %s %s", env,
+            libqore_dir, libqore_dir, libqore_dir, modulePath(src), qcc_bin, opt, qmod, src + "/" + name + ".qm"));
+        assertTrue(is_file(qmod), sprintf("compiled %s.qmod -%s: %s%s", name, opt, r.out, r.stderr));
+    }
+
+    #! the command running \a script in \a mode (the default execution mode if \c "default") with the modules in
+    #! \a dir
+    private string command(string dir, string script, string mode) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s %s -b --enable-debug "
+            "%s %s", libqore_dir, libqore_dir, libqore_dir, modulePath(dir), qore_bin,
+            mode == "default" ? "" : "--exec-mode=" + mode, script);
+    }
+}

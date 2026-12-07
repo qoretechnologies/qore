@@ -180,6 +180,13 @@ public:
         return context_check == CCC_CARRIED;
     }
 
+    //! returns true if the reference was created on a thread whose chain origin was not clean (qore#8257)
+    /** Set when the reference is created and never changed; see qore_capture_call_reference_origin()
+    */
+    DLLLOCAL bool attestUncleanOrigin() const {
+        return attest_unclean_origin;
+    }
+
 protected:
     //! records the effective parse options of the context creating the reference value
     DLLLOCAL void captureCreatorParseOptions();
@@ -207,6 +214,10 @@ private:
     //! true if the code that created the reference is the code of a Program that is not a module's, whose options
     //! are \c creator_po (see qore_callable_origin_restrictions_po(), qore#7056)
     bool creator_non_module = false;
+    //! true if the reference was created on a thread whose chain origin was not clean (qore#8257); see
+    //! qore_capture_call_reference_origin()
+    bool attest_unclean_origin = false;
+
     //! what creatorContextIsCurrent() checks, one of the CCC_* values: the kind of the creator's Program, whose value
     //! is that of \c creator_non_module, so that the common call tests one byte (qore#8690)
     unsigned char context_check = CCC_NONE;

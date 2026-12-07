@@ -67,7 +67,10 @@ class HttpServerFastRoutesHttp3Test inherits QUnit::Test {
             "key": new SSLPrivateKey(TestCertificates::KeyPem),
         });
         url = sprintf("https://127.0.0.1:%d", info.port);
-        mgr = new HttpClientIo::HttpClientConnectionManager();
+        # the server's certificate is self-signed: the test is not about its verification (qore#8721)
+        mgr = new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
     }
 
     globalTearDown() {
@@ -291,7 +294,9 @@ class HttpServerFastRoutesHttp3Test inherits QUnit::Test {
             "key": new SSLPrivateKey(TestCertificates::KeyPem),
         });
         string url2 = sprintf("https://127.0.0.1:%d", info.port);
-        HttpClientIo::HttpClientConnectionManager mgr2();
+        HttpClientIo::HttpClientConnectionManager mgr2(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
         on_exit mgr2.closeAll();
 
         # no routes yet: the handler answers
@@ -300,7 +305,9 @@ class HttpServerFastRoutesHttp3Test inherits QUnit::Test {
         # the session that exists answers from the routes too: it shares the listener's context
         assertEq("fast", mgr2.request(url2, "GET", "/late").body, "a session created before the routes");
         # and so does a new connection
-        HttpClientIo::HttpClientConnectionManager mgr3();
+        HttpClientIo::HttpClientConnectionManager mgr3(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
         on_exit mgr3.closeAll();
         assertEq("fast", mgr3.request(url2, "GET", "/late").body);
         # and a route added to the table later applies to both

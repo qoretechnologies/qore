@@ -63,6 +63,7 @@ public class HttpWebSocketTlsWriteWaitsReadTest inherits QUnit::Test {
             }
         }();
         Socket client();
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
         client.connectSSL(sprintf("127.0.0.1:%d", listener.getPort()), HangGuard);
         auto server = accepted.get(HangGuard);
         if (!(server instanceof Socket)) {

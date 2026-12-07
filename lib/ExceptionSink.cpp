@@ -1364,12 +1364,26 @@ class qore_external_runtime_stack_location_helper_priv : public QoreProgramStack
 public:
     DLLLOCAL qore_external_runtime_stack_location_helper_priv(QoreExternalStackLocation& stack_loc)
             : QoreProgramStackLocationHelper(&stack_loc, stack_loc.priv->stmt, stack_loc.priv->pgm,
-                ExternalLocation()) {
+                ExternalLocation()),
+            frame_td(qore_thread_external_frame_enter()) {
+        // the code of an external module (a foreign language) is on the thread's stack: the host attestation fails
+        // closed while it is (qore#8257)
     }
 
     DLLLOCAL qore_external_runtime_stack_location_helper_priv(
         const qore_external_runtime_stack_location_helper_priv& old
-    ) = default;
+    ) : QoreProgramStackLocationHelper(old), frame_td(qore_thread_external_frame_enter()) {
+    }
+
+    DLLLOCAL ~qore_external_runtime_stack_location_helper_priv() {
+        // on the thread that counted the frame: the base class restores the stack location of the current thread, so
+        // the helper is destroyed on the thread that created it (see qore_thread_external_frame_leave())
+        qore_thread_external_frame_leave(frame_td);
+    }
+
+private:
+    //! the thread data that counted the frame, or nullptr
+    ThreadData* frame_td;
 };
 
 QoreExternalRuntimeStackLocationHelper::QoreExternalRuntimeStackLocationHelper()
