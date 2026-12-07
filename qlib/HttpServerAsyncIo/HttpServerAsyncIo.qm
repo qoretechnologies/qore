@@ -32,7 +32,7 @@
 %requires HttpServerUtil
 %requires AsyncSocketIo
 %requires WebSocketUtil
-# the controller checks whether a subclass reimplements its log() (see HttpAsyncSocketIoController::logIntern())
+# the controller checks whether a subclass reimplements its log() (see the HttpAsyncSocketIoController constructor and its own_log member)
 %requires reflection
 
 module HttpServerAsyncIo {
