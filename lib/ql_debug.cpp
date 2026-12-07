@@ -33028,18 +33028,25 @@ static QoreValue f_dbg_sandbox_held_rule_read(const QoreListNode* params, Runtim
     return h.release();
 }
 
+//! Moves the clock of the network fixture lease deadlines forward by the given number of microseconds; returns the
+//! total offset (qore#8854)
+static QoreValue f_dbg_sandbox_network_lease_clock_advance(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 us = get_param_value(params, 0).getAsBigInt();
+    if (us < 0) {
+        // an expired lease never becomes active again
+        xsink->raiseException("DBG-SANDBOX-LEASE-CLOCK-ERROR", "the clock of the leases only moves forward (got "
+            QLLD " us)", us);
+        return QoreValue();
+    }
+    return qore_dbg_sandbox_network_lease_clock_advance(us);
+}
+
 //! Returns the accesses of published sandbox rule sets by the checks since the process started (qore#8727)
 /** Returns a hash with \c checked (the accesses) and \c unprotected (those made outside a read section of the rules,
     each of which is an error), so that a test that drives a check shows that the check reads the rules in a read
     section
 */
-//! Moves the clock of the network fixture lease deadlines forward by the given number of microseconds; returns the
-//! total offset (qore#8854)
-static QoreValue f_dbg_sandbox_network_lease_clock_advance(const QoreListNode* params, RuntimeConfig& rc,
-        ExceptionSink* xsink) {
-    return qore_dbg_sandbox_network_lease_clock_advance(get_param_value(params, 0).getAsBigInt());
-}
-
 static QoreValue f_dbg_sandbox_rule_read_stats(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreSandboxComposition::RuleReadStats stats = QoreSandboxComposition::dbgRuleReadStats();
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);

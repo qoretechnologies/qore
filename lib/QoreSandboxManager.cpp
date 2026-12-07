@@ -1394,6 +1394,39 @@ struct qore_net_security_private {
         return -1;
     }
 
+    // Returns the address that network fixture leases are compared with (qore#8854): an IPv4-mapped IPv6 address
+    // (::ffff:a.b.c.d) is the IPv4 address, which a socket of either family reaches; every other address is compared as
+    // it is given: the other forms that embed an IPv4 address (see embeddedIPv4Offset()) are routed to other hosts
+    // than the one that they carry, so a lease of an address never allows them
+    static const struct sockaddr* leaseAddr(const struct sockaddr* addr, struct sockaddr_storage& storage) {
+        if (addr->sa_family == AF_INET6) {
+            const struct sockaddr_in6* sin6 = reinterpret_cast<const struct sockaddr_in6*>(addr);
+            if (IN6_IS_ADDR_V4MAPPED(&sin6->sin6_addr)) {
+                in_port_t port = sin6->sin6_port;
+                struct in_addr v4;
+                memcpy(&v4, &sin6->sin6_addr.s6_addr[12], sizeof(v4));
+                storage = {};
+                struct sockaddr_in* sin = reinterpret_cast<struct sockaddr_in*>(&storage);
+                sin->sin_family = AF_INET;
+                sin->sin_port = port;
+                sin->sin_addr = v4;
+                return reinterpret_cast<const struct sockaddr*>(&storage);
+            }
+        }
+        return addr;
+    }
+
+    // Returns true if an IPv6 address cannot be the address of a network fixture lease (qore#8854): it carries an IPv4
+    // address that it is routed to, other than an IPv4-mapped address (see embeddedIPv4Offset()), or it is link-local,
+    // whose zone a lease cannot name
+    static bool leaseRefusesAddr(const struct in6_addr& a) {
+        if (IN6_IS_ADDR_V4MAPPED(&a)) {
+            return false;
+        }
+        bool xor_bits;
+        return embeddedIPv4Offset(a, xor_bits) >= 0 || IN6_IS_ADDR_LINKLOCAL(&a);
+    }
+
     // Returns the address that the rules are applied to: an IPv6 address that embeds an IPv4 address carries it (see
     // embeddedIPv4Offset()), and a connection to an unspecified address (0.0.0.0 or ::) goes to the local host
     static const struct sockaddr* normalizeAddr(const struct sockaddr* addr, struct sockaddr_storage& storage,
@@ -1724,6 +1757,11 @@ int qore_network_security_manager_ops::addLeaseImpl(QoreNetworkSecurityManager* 
         return -1;
     }
     return b->priv->change([&state](QoreNetworkRules& rules) -> int {
+        // the grants of ended leases are dropped: those that a copy of the manager was made with, and those whose
+        // removal could not be allocated
+        rules.leases.erase(std::remove_if(rules.leases.begin(), rules.leases.end(),
+            [](const std::shared_ptr<const QoreNetworkLeaseState>& l) { return !l->isActive(); }),
+            rules.leases.end());
         rules.leases.push_back(state);
         return 0;
     });
@@ -1788,13 +1826,16 @@ int qore_sandbox_network_lease_check_caller(const char* what, ExceptionSink* xsi
 }
 
 bool QoreSandboxNetworkLease::revoke() {
-    bool rv = state->revoke();
+    if (!state->revoke()) {
+        // revoked before, by this object or by its manager, which removed the grant then
+        return false;
+    }
     try {
         qore_network_security_manager_ops(sm->network()).removeLease(state.get());
     } catch (std::bad_alloc&) {
-        // the grant stays in the rules, revoked: inert
+        // the grant stays in the rules, revoked: inert, and dropped when the next lease is granted
     }
-    return rv;
+    return true;
 }
 
 QoreSandboxNetworkLease::~QoreSandboxNetworkLease() {
@@ -1851,6 +1892,10 @@ QoreObject* qore_sandbox_grant_network_lease(QoreSandboxManager* sm, const QoreH
     }
     // a numeric IPv4 or IPv6 address, normalized as the addresses of connections are
     QoreStringValueHelper str(address);
+    if (strlen(str->c_str()) != str->strlen()) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture contains a NUL character", what);
+        return nullptr;
+    }
     struct sockaddr_storage parsed = {};
     if (inet_pton(AF_INET, str->c_str(), &reinterpret_cast<struct sockaddr_in*>(&parsed)->sin_addr) == 1) {
         parsed.ss_family = AF_INET;
@@ -1869,10 +1914,17 @@ QoreObject* qore_sandbox_grant_network_lease(QoreSandboxManager* sm, const QoreH
         xsink->outOfMemory();
         return nullptr;
     }
-    const struct sockaddr* norm = qore_net_security_private::normalizeAddr(
-        reinterpret_cast<const struct sockaddr*>(&parsed), state->addr, false);
+    const struct sockaddr* norm = qore_net_security_private::leaseAddr(
+        reinterpret_cast<const struct sockaddr*>(&parsed), state->addr);
     if (norm != reinterpret_cast<const struct sockaddr*>(&state->addr)) {
         memcpy(&state->addr, &parsed, sizeof(parsed));
+    }
+    if (state->addr.ss_family == AF_INET6 && qore_net_security_private::leaseRefusesAddr(
+            reinterpret_cast<const struct sockaddr_in6*>(&state->addr)->sin6_addr)) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture ('%s') is a link-local IPv6 address, "
+            "whose zone a lease cannot name, or an IPv6 address that carries an IPv4 address that it is routed to "
+            "(IPv4-compatible, NAT64, 6to4 or Teredo): give the address of the host", what, str->c_str());
+        return nullptr;
     }
     if ((state->addr.ss_family == AF_INET
             && reinterpret_cast<const struct sockaddr_in*>(&state->addr)->sin_addr.s_addr == htonl(INADDR_ANY))
@@ -2019,10 +2071,13 @@ bool QoreNetworkSecurityManager::checkConnect(const char* hostname, const struct
 
     // one set of rules for the whole check: a change made meanwhile applies to the next check (qore#8727); decided
     // in the read, raised after it (see QoreSandboxRulesRead)
+    // the address that the leases are compared with: not the one that the rules judge (see leaseAddr())
+    struct sockaddr_storage lease_storage;
+    const struct sockaddr* lease_addr = qore_net_security_private::leaseAddr(orig, lease_storage);
     QoreNetDecision decision;
     {
         auto rules = priv->read();
-        if (rules->leaseAllows(addr, port, proto)) {
+        if (rules->leaseAllows(lease_addr, port, proto)) {
             // an active network fixture lease allows its one address, port and protocol, and nothing else (qore#8854)
             decision = QoreNetDecision::Allowed;
         } else if (rules->isDeniedAny(orig, addr)) {
@@ -2159,6 +2214,10 @@ void QoreNetworkSecurityManager::reset() {
     // that they end even if the change cannot be made (qore#8854)
     qore_network_security_manager_ops::revokeLeasesImpl(this);
     priv->change([](QoreNetworkRules& rules) -> int {
+        // also the leases granted since the revocation above, which would otherwise be dropped while active
+        for (const auto& lease : rules.leases) {
+            lease->revoke();
+        }
         rules = QoreNetworkRules();
         return 0;
     });

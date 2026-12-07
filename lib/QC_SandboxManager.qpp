@@ -594,8 +594,11 @@ hashdecl PortRangeInfo {
     @since %Qore 3.0 (qore#8854)
 */
 hashdecl SandboxNetworkFixture {
-    //! a numeric IPv4 or IPv6 address, such as \c "127.0.0.1" or \c "::1": not a host name, range or zone; an IPv6
-    //! address that embeds an IPv4 address (such as \c "::ffff:127.0.0.1") is that IPv4 address
+    //! a numeric IPv4 or IPv6 address, such as \c "127.0.0.1" or \c "::1": not a host name, range or zone; an
+    //! IPv4-mapped IPv6 address (such as \c "::ffff:127.0.0.1") is that IPv4 address; link-local IPv6 addresses
+    //! (\c fe80::/10), whose zone a lease cannot name, and the IPv6 forms that carry an IPv4 address that they are
+    //! routed to (IPv4-compatible, NAT64 \c 64:ff9b::/96, 6to4 \c 2002::/16 and Teredo \c 2001::/32) are refused, and
+    //! a lease of an address never allows those forms of it
     *string address;
     //! the port: 1 - 65535
     *int port;
@@ -2021,8 +2024,10 @@ SandboxNetworkLease lease = sm.leaseNetworkFixture(<SandboxNetworkFixture>{
 
     @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed, or its functional domains are restricted
     @throw SANDBOX-ERROR the fixture lacks its address, port or protocol, its address is not a numeric IPv4 or IPv6
-    address or is the unspecified address, its port is not in the range 1 - 65535, its protocol is not
-    @ref Qore::QSEC_NET_TCP "QSEC_NET_TCP" or @ref Qore::QSEC_NET_UDP "QSEC_NET_UDP", or the timeout is not positive
+    address, is the unspecified address or is an IPv6 address that the fixture refuses (see
+    @ref Qore::SandboxNetworkFixture "SandboxNetworkFixture"), its port is not in the range 1 - 65535, its protocol
+    is not @ref Qore::QSEC_NET_TCP "QSEC_NET_TCP" or @ref Qore::QSEC_NET_UDP "QSEC_NET_UDP", or the timeout is not
+    positive
 
     @note A lease cannot be passed to another manager; a copy of the manager (copy()) made while the lease is active
     shares it until it ends
@@ -4731,8 +4736,9 @@ static list<hash<SandboxConfigInfo>> SandboxManager::getGoverningPolicies() [dom
     when this object is destroyed.
 
     Only trusted code can use a lease: sandboxed code, and code whose functional domains are restricted, gets
-    \c SANDBOX-ACCESS-ERROR from every method, also when a lease object reaches it.  The object has no accessor for its
-    fixture, and cannot be copied or serialized.
+    \c SANDBOX-ACCESS-ERROR from revoke() and isActive(), also when a lease object reaches it, and cannot delete it
+    (\c SANDBOX-OBJECT-ACCESS-ERROR: its sandbox did not create it).  The object has no accessor for its fixture, and
+    cannot be copied (\c SANDBOX-ERROR) or serialized.
 
     @since %Qore 3.0 (qore#8854)
 */

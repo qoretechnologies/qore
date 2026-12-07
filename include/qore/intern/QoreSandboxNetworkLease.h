@@ -68,8 +68,8 @@ DLLLOCAL int64_t qore_dbg_sandbox_network_lease_clock_advance(int64_t us);
     manager that holds the grant, also to the copies of the manager made while the lease was active.
 */
 struct QoreNetworkLeaseState {
-    //! the address of the fixture, normalized as the addresses of connections are (an IPv4-mapped IPv6 address is the
-    //! IPv4 address); its port is 0
+    //! the address of the fixture as qore_net_security_private::leaseAddr() gives it (an IPv4-mapped IPv6 address is
+    //! the IPv4 address); its port is 0
     struct sockaddr_storage addr = {};
     //! the port of the fixture
     int port = 0;
@@ -88,7 +88,8 @@ struct QoreNetworkLeaseState {
             && qore_sandbox_network_lease_now_us() < deadline_us;
     }
 
-    //! Returns true if the lease is active and allows a connection to the (normalized) address and port with the protocol
+    //! Returns true if the lease is active and allows a connection to the address (as leaseAddr() gives it) and port
+    //! with the protocol
     DLLLOCAL bool allows(const struct sockaddr* addr, int port, int proto) const;
 
     //! Revokes the lease; returns true if this call revoked it

@@ -99,6 +99,51 @@ string sub try_is_active(SandboxNetworkLease lease) {
         return ex.err;
     }
 }
+string sub delete_lease(SandboxNetworkLease lease) {
+    try {
+        delete lease;
+        return \"deleted\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub bind(string host, int port) {
+    Socket s();
+    try {
+        s.bindINET(host, port, True);
+        s.close();
+        return \"bound\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub send_datagram(string host, int port) {
+    Socket s();
+    on_exit s.close();
+    try {
+        s.bindINET(NOTHING, 0, True, AF_INET, SOCK_DGRAM);
+        AbstractPollOperation op = s.startPollSendTo(host, port, binary(\"ping\"));
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info) {
+                Socket::poll((info,), 5s);
+            }
+        }
+        return \"sent\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+Program sub new_child(string src) {
+    # a Program with a manager of its own: its code is governed by that manager and by this sandbox together
+    SandboxManager own();
+    own.setNetworkDefaultPolicy(True);
+    own.blockLocalhost();
+    Program q(PO_NEW_STYLE);
+    q.setSandboxManager(own);
+    q.parse(src, \"child\");
+    return q;
+}
 ";
 
         #! the code of a trusted Program that holds a lease in a global variable
@@ -122,6 +167,9 @@ bool sub active() {
         #! the number of threads that check or connect while a lease ends
         const Threads = 6;
 
+        #! the number of checks that each of those threads makes while the lease ends
+        const Checks = 200;
+
         #! the error of a refused connection
         const Denied = "NETWORK-ACCESS-DENIED";
     }
@@ -141,6 +189,10 @@ bool sub active() {
         addTestCase("a lease allows its fixture that blockLocalhost() denies", \localhostTest());
         addTestCase("a lease allows nothing but its address, port and protocol", \onlyFixtureTest());
         addTestCase("a lease of an IPv6 loopback fixture", \ipv6Test());
+        addTestCase("a lease never allows the IPv6 forms that carry its IPv4 address", \embeddedFormsTest());
+        addTestCase("a lease does not allow a bind", \bindTest());
+        addTestCase("a lease for UDP allows a datagram to its fixture", \udpTest());
+        addTestCase("a lease and a composition of sandboxes", \compositionTest());
         addTestCase("a lease in a private network and under a default policy that denies", \privateDefaultTest());
         addTestCase("a lease applies to the sockets and clients created before it", \existingObjectsTest());
         addTestCase("a copy of the manager shares the lease until it ends", \copyTest());
@@ -504,19 +556,21 @@ bool sub active() {
                     }
                     ready.dec();
                     counted = True;
+                    # checks while the lease ends: once one is denied, every later one is
                     bool denied;
-                    while (True) {
-                        # read before the check: when it is set, the deadline has passed for this check
-                        bool after = !advanced.getCount();
+                    for (int n = 0; n < Checks; ++n) {
                         r = p.callFunction("check_connect", address, port);
                         if (r == Denied) {
                             denied = True;
-                        } else if (denied || after) {
-                            errs.push(sprintf("a check after the deadline returned %y", r));
+                        } else if (denied) {
+                            errs.push(sprintf("a check after a denied one returned %y", r));
                         }
-                        if (after) {
-                            break;
-                        }
+                    }
+                    # once the deadline is signalled, every check is denied
+                    if (advanced.waitForZero(Timeout)) {
+                        errs.push("the deadline was not signalled");
+                    } else if ((r = p.callFunction("check_connect", address, port)) != Denied) {
+                        errs.push(sprintf("a check after the deadline returned %y", r));
                     }
                     # the next connection of the pool is denied
                     r = p.callFunction("connect_client", client);
@@ -561,19 +615,21 @@ bool sub active() {
                     }
                     ready.dec();
                     counted = True;
+                    # checks while the lease ends: once one is denied, every later one is
                     bool denied;
-                    while (True) {
-                        # read before the check: when it is set, revoke() has returned before the check started
-                        bool after = !revoked.getCount();
+                    for (int n = 0; n < Checks; ++n) {
                         r = p.callFunction("check_connect", address, port);
                         if (r == Denied) {
                             denied = True;
-                        } else if (denied || after) {
-                            errs.push(sprintf("a check after the revocation returned %y", r));
+                        } else if (denied) {
+                            errs.push(sprintf("a check after a denied one returned %y", r));
                         }
-                        if (after) {
-                            break;
-                        }
+                    }
+                    # once the revocation is signalled, every check is denied
+                    if (revoked.waitForZero(Timeout)) {
+                        errs.push("the revocation was not signalled");
+                    } else if ((r = p.callFunction("check_connect", address, port)) != Denied) {
+                        errs.push(sprintf("a check after the revocation returned %y", r));
                     }
                     r = p.callFunction("connect_client", client);
                     if (r != Denied) {
@@ -628,6 +684,11 @@ bool sub active() {
         assertTrue(lease.isActive());
         assertEq("allowed", p.callFunction("check_connect", address, port));
 
+        # sandboxed code cannot delete a lease object either: its sandbox did not create it
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("delete_lease", lease));
+        assertTrue(lease.isActive());
+        assertEq("allowed", p.callFunction("check_connect", address, port));
+
         # restricted code without a sandbox follows the same rule
         Program r(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
         r.parse(Source, "restricted");
@@ -644,6 +705,90 @@ bool sub active() {
         assertEq("revoked", t.callFunction("try_revoke", lease));
         assertFalse(lease.isActive());
         assertEq(Denied, p.callFunction("check_connect", address, port));
+    }
+
+    embeddedFormsTest() {
+        SandboxManager sm = denyLocalhost();
+        Program p = getProgram(sm);
+        SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture("127.0.0.1", port), 1h);
+        assertEq("allowed", p.callFunction("check_connect", "127.0.0.1", port));
+        assertEq("allowed", p.callFunction("check_connect", "::ffff:127.0.0.1", port));
+        # the rules judge these by 127.0.0.1, which blockLocalhost() denies, but they reach other hosts: the lease
+        # never allows them
+        foreach string a in ("::7f00:1", "64:ff9b::7f00:1", "2002:7f00:1::1", "2002:7f00:1:dead:beef::1",
+                "2001:0:4136:e378:8000:63bf:80ff:fffe") {
+            assertEq(Denied, p.callFunction("check_connect", a, port), a);
+        }
+        lease.revoke();
+    }
+
+    bindTest() {
+        # a default policy that denies: a bind is judged by the rules alone
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        Program p = getProgram(sm);
+        SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture(address, port), 1h);
+        assertEq("allowed", p.callFunction("check_connect", address, port));
+        # the listener holds the port: a bind that the sandbox allowed would fail with another error
+        assertEq(Denied, p.callFunction("bind", address, port));
+        lease.revoke();
+    }
+
+    udpTest() {
+        Socket receiver();
+        receiver.bindINET("127.0.0.1", 0, True, AF_INET, SOCK_DGRAM);
+        on_exit receiver.close();
+        int uport = receiver.getSocketInfo().port;
+
+        SandboxManager sm = denyLocalhost();
+        Program p = getProgram(sm);
+        assertEq(Denied, p.callFunction("send_datagram", "127.0.0.1", uport));
+        # a lease for TCP does not allow a datagram
+        SandboxNetworkLease tcp = sm.leaseNetworkFixture(fixture("127.0.0.1", uport), 1h);
+        assertEq(Denied, p.callFunction("send_datagram", "127.0.0.1", uport));
+        tcp.revoke();
+
+        SandboxNetworkLease udp = sm.leaseNetworkFixture(<SandboxNetworkFixture>{
+            "address": "127.0.0.1",
+            "port": uport,
+            "proto": QSEC_NET_UDP,
+        }, 1h);
+        assertEq("sent", p.callFunction("send_datagram", "127.0.0.1", uport));
+        AbstractPollOperation recv = receiver.startPollRecvFrom();
+        while (!recv.goalReached()) {
+            *hash<SocketPollInfo> info = recv.continuePoll();
+            if (info) {
+                Socket::poll((info,), Timeout);
+            }
+        }
+        assertEq(binary("ping"), recv.getOutput().data);
+        # another port of the address
+        assertEq(Denied, p.callFunction("send_datagram", "127.0.0.1", otherPort(uport)));
+        udp.revoke();
+        assertEq(Denied, p.callFunction("send_datagram", "127.0.0.1", uport));
+    }
+
+    compositionTest() {
+        # the code of a Program that sandboxed code creates with a manager of its own is governed by both managers:
+        # each must allow a connection, so a lease of one of them alone allows nothing
+        SandboxManager creator = denyLocalhost();
+        Program p = getProgram(creator);
+        Program child = p.callFunction("new_child", Source);
+        *SandboxManager own = child.getSandboxManager();
+        assertTrue(exists own);
+        assertEq(Denied, child.callFunction("check_connect", address, port));
+
+        SandboxNetworkLease lo = own.leaseNetworkFixture(fixture(address, port), 1h);
+        assertEq(Denied, child.callFunction("check_connect", address, port));
+        SandboxNetworkLease lc = creator.leaseNetworkFixture(fixture(address, port), 1h);
+        assertEq("allowed", child.callFunction("check_connect", address, port));
+        lo.revoke();
+        assertEq(Denied, child.callFunction("check_connect", address, port));
+        lo = own.leaseNetworkFixture(fixture(address, port), 1h);
+        assertEq("allowed", child.callFunction("check_connect", address, port));
+        lc.revoke();
+        assertEq(Denied, child.callFunction("check_connect", address, port));
+        lo.revoke();
     }
 
     copyLeaseTest() {
@@ -680,7 +825,13 @@ bool sub active() {
         );
         # not a numeric address of one host
         foreach string a in ("localhost", "", " 127.0.0.1", "127.0.0.1 ", "127.1", "127.0.0.0/8", "::1/128",
-                "fe80::1%lo", "[::1]", "127.0.0.1:80", "0.0.0.0", "::", "::ffff:0.0.0.0", "256.0.0.1") {
+                "fe80::1%lo", "[::1]", "127.0.0.1:80", "0.0.0.0", "::", "::ffff:0.0.0.0", "256.0.0.1",
+                # link-local IPv6, whose zone a lease cannot name
+                "fe80::1", "febf::1",
+                # the forms that carry an IPv4 address that they are routed to: IPv4-compatible, NAT64, 6to4, Teredo
+                "::7f00:1", "::127.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::1", "2001:0:4136:e378:8000:63bf:80ff:fffe",
+                # an embedded NUL
+                "127.0.0.1\0junk") {
             bad += <SandboxNetworkFixture>{"address": a, "port": port, "proto": QSEC_NET_TCP};
         }
         # a port out of range
