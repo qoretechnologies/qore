@@ -7,7 +7,7 @@
 
 %modern
 
-%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 
 %exec-class Utf8RfindTest
@@ -111,12 +111,25 @@ public class Utf8RfindTest inherits QUnit::Test {
     }
 
     invalidUtf8Test() {
-        # Invalid UTF-8 bytes before the search position must raise INVALID-ENCODING
-        string bad = (<c328> + ("a;b").toBinary()).toString("UTF-8");
-        assertThrows("INVALID-ENCODING", sub () { bad.rfind(";"); });
-        assertThrows("INVALID-ENCODING", sub () { bad.rfind(";", 2); });
-        assertThrows("INVALID-ENCODING", sub () { bad.rfind("z", -1); });
-        assertThrows("INVALID-ENCODING", sub () { rindex(bad, ";", 2); });
+        # Invalid UTF-8 bytes at start, middle, and end must raise INVALID-ENCODING when scanned
+        string bad_start = (<c328> + ("a;b").toBinary()).toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_start.rfind(";"); assertEq(-1, i); });
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_start.rfind(";", 2); assertEq(-1, i); });
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_start.rfind("z", -1); assertEq(-1, i); });
+        assertThrows("INVALID-ENCODING", \rindex(), (bad_start, ";", 2));
+
+        string bad_mid = (("ab").toBinary() + <80> + ("cd;ef").toBinary()).toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_mid.rfind(";"); assertEq(-1, i); });
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_mid.rfind(";", 5); assertEq(-1, i); });
+
+        string bad_end = (("éa;bc").toBinary() + <e282>).toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_end.rfind(";"); assertEq(-1, i); });
+        assertThrows("INVALID-ENCODING", sub () { int i = bad_end.rfind(";", 10); assertEq(-1, i); });
+
+        # Needle starting with a UTF-8 continuation byte (mid-character match) raises INVALID-ENCODING
+        string hay = "éa;€b";
+        string cont_needle = (<a9> + ("a").toBinary()).toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { int i = hay.rfind(cont_needle); assertEq(-1, i); });
     }
 
     scanBytesRegressionTest() {
@@ -156,6 +169,17 @@ public class Utf8RfindTest inherits QUnit::Test {
         int d2 = scanned() - b2;
         assertTrue(d2 <= n + 32, sprintf("mb.rfind(';', n+4) walked %d bytes (expected <= %d, 1 prefix walk + tail)",
             d2, n + 32));
+
+        # Search position at last char (l - 1), at length (l), past end (l + 10), and MAXINT must ALSO do at most
+        # ONE prefix walk + tail (not fall back to a second full prefix walk when blen == len; qore#8757)
+        int l = mb.length();
+        foreach int p in ((l - 1, l, l + 10, MAXINT)) {
+            int bp = scanned();
+            assertEq(n + 1, mb.rfind(";", p));
+            int dp = scanned() - bp;
+            assertTrue(dp <= n + 32, sprintf("mb.rfind(';', %d) walked %d bytes (expected <= %d, 1 prefix walk + tail)",
+                p, dp, n + 32));
+        }
     }
 
     uncachedParityTest() {

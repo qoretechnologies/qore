@@ -37,6 +37,7 @@
 #include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/qore_encoding_private.h"
+#include "qore/intern/QoreUtf8.h"
 
 #include <atomic>
 #include <memory>
@@ -297,6 +298,42 @@ public:
             return 0;
         }
         return rc;
+    }
+
+    //! Returns the byte length of up to \a chars UTF-8 characters from byte offset 0, storing the exact number of
+    //! characters consumed in \a out_chars and the ASCII prefix length in \a out_prefix (qore#8757)
+    DLLLOCAL size_t getUtf8ByteLenWithChars(const char* b, size_t chars, size_t& out_chars, size_t& out_prefix,
+            ExceptionSink* xsink) const {
+        assert(getEncoding() == QCS_UTF8);
+        size_t need = chars < len ? chars : len;
+        size_t prefix = getAsciiPrefix(b, need);
+        out_prefix = prefix;
+        if (chars <= prefix) {
+            out_chars = chars;
+            return chars;
+        }
+        const char* p = b + prefix;
+        const char* end = b + len;
+        size_t rem = chars - prefix;
+        size_t consumed = prefix;
+        while (p < end && rem) {
+            if (static_cast<unsigned char>(*p) < 0x80) {
+                ++p;
+            } else {
+                long bl = q_utf8_char_len(p, static_cast<size_t>(end - p));
+                if (bl <= 0) {
+                    raiseInvalidEncoding(xsink);
+                    return 0;
+                }
+                p += bl;
+            }
+            ++consumed;
+            --rem;
+        }
+        size_t blen = static_cast<size_t>(p - b);
+        QORE_DBG_STRING_SCAN(blen - prefix);
+        out_chars = consumed;
+        return blen;
     }
 
     //! Returns the number of characters from byte offset \a start to the end of the string
@@ -1237,6 +1274,7 @@ public:
 
         // do multi-byte rindex: as with a single-byte encoding, the search covers the characters from the start up
         // to and including the character at pos, so the byte range ends after that character, not at its first byte
+        const bool is_utf8 = (getEncoding() == QCS_UTF8);
         size_t clen = 0;
         if (pos < 0) {
             if (getCharLength(clen, xsink)) {
@@ -1248,11 +1286,22 @@ public:
             }
         }
         // the number of bytes in the characters up to and including the one at pos; the default position (-1, the
-        // last character) needs no second scan; use getByteLenFrom() so UTF-8 strings use the cached ASCII prefix
+        // last character) needs no second scan; for UTF-8, getUtf8ByteLenWithChars() also returns the exact character
+        // count consumed at blen (including when blen == len) and the ASCII prefix length (qore#8757)
         size_t target_chars = (size_t)pos < len ? (size_t)pos + 1 : len;
-        size_t blen = (clen && (size_t)pos + 1 == clen)
-            ? len
-            : getByteLenFrom(b, 0, target_chars, xsink);
+        size_t char_end = 0;
+        size_t prefix = 0;
+        bool have_prefix = false;
+        size_t blen;
+        if (clen && (size_t)pos + 1 == clen) {
+            blen = len;
+            char_end = clen;
+        } else if (is_utf8) {
+            blen = getUtf8ByteLenWithChars(b, target_chars, char_end, prefix, xsink);
+            have_prefix = true;
+        } else {
+            blen = getByteLenFrom(b, 0, target_chars, xsink);
+        }
         if (*xsink) {
             return -1;
         }
@@ -1265,27 +1314,55 @@ public:
 
         // calculate character position from byte position
         if (ind && ind != -1) {
-            if (getEncoding() == QCS_UTF8) {
+            if (is_utf8) {
                 size_t uind = static_cast<size_t>(ind);
-                size_t prefix = getAsciiPrefix(b, uind);
+                if (!have_prefix) {
+                    prefix = getAsciiPrefix(b, uind);
+                }
                 if (uind <= prefix) {
                     return ind;
                 }
-                // When we know the exact character offset at blen (clen > 0 from pos < 0, or blen < len so
-                // target_chars ended before len), count backward over [ind, blen) if that tail is shorter than
-                // re-scanning [prefix, ind). b[0..blen) was already validated above.
-                if ((clen > 0 || blen < len) && (blen - uind) < (uind - prefix)) {
-                    size_t char_end = static_cast<size_t>(pos) + 1;
-                    bool invalid = false;
-                    QORE_DBG_STRING_SCAN(blen - uind);
-                    size_t tail_chars = QCS_UTF8->getCharPos(b + uind, b + blen, invalid);
-                    if (invalid) {
-                        raiseInvalidEncoding(xsink);
-                        return -1;
+                // char_end is always the exact character offset at blen (including when blen == len for pos >= l - 1).
+                // Count whichever interval is shorter: backward tail [uind, blen) or forward [prefix, uind).
+                if ((blen - uind) < (uind - prefix)) {
+                    const char* p = b + uind;
+                    const char* end = b + blen;
+                    size_t tail_chars = 0;
+                    while (p < end) {
+                        if (static_cast<unsigned char>(*p) < 0x80) {
+                            ++p;
+                        } else {
+                            long bl = q_utf8_char_len(p, static_cast<size_t>(end - p));
+                            if (bl <= 0) {
+                                raiseInvalidEncoding(xsink);
+                                return -1;
+                            }
+                            p += bl;
+                        }
+                        ++tail_chars;
                     }
+                    QORE_DBG_STRING_SCAN(blen - uind);
                     assert(tail_chars <= char_end);
                     return static_cast<qore_offset_t>(char_end - tail_chars);
                 }
+                const char* p = b + prefix;
+                const char* end = b + uind;
+                size_t head_chars = prefix;
+                while (p < end) {
+                    if (static_cast<unsigned char>(*p) < 0x80) {
+                        ++p;
+                    } else {
+                        long bl = q_utf8_char_len(p, static_cast<size_t>(end - p));
+                        if (bl <= 0) {
+                            raiseInvalidEncoding(xsink);
+                            return -1;
+                        }
+                        p += bl;
+                    }
+                    ++head_chars;
+                }
+                QORE_DBG_STRING_SCAN(uind - prefix);
+                return static_cast<qore_offset_t>(head_chars);
             }
             ind = getCharPosTo(b, ind, xsink);
             if (*xsink) {
