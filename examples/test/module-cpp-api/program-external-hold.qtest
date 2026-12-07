@@ -43,6 +43,7 @@ class ProgramExternalHoldTest inherits QUnit::Test {
         addTestCase("hold and entry", \holdAndEntry());
         addTestCase("nested holds", \nestedHolds());
         addTestCase("deletion while held", \deletionWhileHeld());
+        addTestCase("exception of the deletion at release", \deletionExceptionAtRelease());
         set_return_value(main());
     }
 
@@ -109,5 +110,26 @@ class ProgramExternalHoldTest inherits QUnit::Test {
             "restored": True,
         }, h);
         assertThrows("PROGRAM-ERROR", "already been deleted", c);
+    }
+
+    #! the exception of a deletion that is completed when the hold is released is raised to the holding code
+    /** The destructor of a global object of the Program throws when the Program is torn down: the teardown runs when
+        the hold is released, and its exception goes to the sink given to the hold, as with a plain deletion.
+    */
+    deletionExceptionAtRelease() {
+        Program p(PO_NEW_STYLE);
+        p.parse("class T { destructor() { throw \"TEARDOWN-TEST\", \"from the destructor\"; } }
+our *T t;
+sub init() { t = new T(); }", "program-external-hold");
+        p.callFunction("init");
+        *bool deleted_in_hold;
+        assertThrows("TEARDOWN-TEST", "from the destructor", sub () {
+            ProgramContextProbe::holdProgram(p, sub () {
+                delete p;
+                deleted_in_hold = !exists p;
+            });
+        });
+        # the deletion was made in the hold; its teardown ran when the hold was released
+        assertTrue(deleted_in_hold);
     }
 }

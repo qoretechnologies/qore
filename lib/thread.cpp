@@ -17831,10 +17831,16 @@ void QoreNativeCallProgramPin::release() {
 class QoreExternalProgramHoldPriv {
 public:
     DLLLOCAL QoreExternalProgramHoldPriv(ExceptionSink* xsink, QoreProgram* p) {
-        assert(p);
+        assert(xsink);
         // the hold counts the thread in the Program, which only a Qore thread can be, and an exception raised here
         // reads the thread's Qore data: the caller must be a Qore thread (a documented precondition)
         assert(is_valid_qore_thread());
+        // no Program is a caller's error (a documented precondition), refused rather than dereferenced in a build
+        // without assertions
+        if (!p) {
+            xsink->raiseException("PROGRAM-ERROR", "no Program was given to be held");
+            return;
+        }
         if (pin.pin(p, xsink)) {
             return;
         }
@@ -17846,8 +17852,10 @@ public:
             xsink->raiseException("PROGRAM-ERROR", "the Program accessed has already been deleted and therefore "
                 "cannot be accessed at runtime");
         } else {
-            // the thread could not be counted in the Program (no memory could be allocated)
-            xsink->raiseException("PROGRAM-ERROR", "the Program accessed could not be held by the current thread");
+            // the thread could not be counted in the Program: no memory could be allocated, or the Program's teardown
+            // by another thread has started before its data is destroyed (a foreign thread at the end of the process)
+            xsink->raiseException("PROGRAM-ERROR", "the Program accessed could not be held by the current thread: it "
+                "is being torn down, or the thread could not be counted in it");
         }
     }
 

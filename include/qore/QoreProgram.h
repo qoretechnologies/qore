@@ -1706,8 +1706,16 @@ private:
 
     If the Program cannot be held, an exception is raised in \a xsink and nothing is held:
     - \c PROGRAM-ERROR: the Program's deletion has started (or it has been deleted), it is the Program of a module
-      and the modules are being deleted at the end of the process, or the thread could not be counted in it (out of
-      memory)
+      and the modules are being deleted at the end of the process, or the thread could not be counted in it (no
+      memory could be allocated, or its teardown by another thread has started)
+
+    The helper does not report whether it holds the Program: as with QoreExternalProgramContextHelper, the caller
+    checks \a xsink, which must therefore hold no exception when the helper is created.  If the helper's own state
+    cannot be allocated, std::bad_alloc is thrown by the constructor.
+
+    A thread that is deleting the Program (whose destructors run) is not refused and takes no hold: the Program's data
+    is then being destroyed by the thread itself, and code that runs in its destructors must not rely on the
+    declarations that they read still existing.
 
     The hold must be taken by a %Qore thread (see is_valid_qore_thread()), as for QoreExternalProgramContextHelper: it
     counts the thread in the Program, and an exception raised in \a xsink reads the thread's %Qore data, which a thread
@@ -1741,8 +1749,8 @@ public:
     //! holds the given Program; if it cannot be held, an exception is raised in \a xsink
     /** @param xsink the exception sink for the exception raised if the Program cannot be held, and for the
         exceptions of a deletion of the Program by the current thread that is completed when the hold is released;
-        must outlive the hold
-        @param pgm the Program to hold; must not be null, and the caller must hold a reference to it
+        must not be null, must hold no exception and must outlive the hold
+        @param pgm the Program to hold; the caller must hold a reference to it; if null, \c PROGRAM-ERROR is raised
 
         @pre the current thread is a %Qore thread (is_valid_qore_thread())
     */

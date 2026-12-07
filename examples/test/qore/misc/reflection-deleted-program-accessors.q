@@ -100,7 +100,12 @@ hash<string, code> cases = {
     "NormalMember::setValue()": auto sub () { return knm.setValue(ko, 2); },
     # the member of a class without objects, with an object of another class
     "NormalMember::getValue() of a class without objects": auto sub () { return knm2.getValue(ko); },
-    # a value read while the thread is in the Program already, by its own code
+    # the defaults of members, whose checks read the class and the member (issue #8856)
+    "AbstractMember::getDefaultValue()": auto sub () { return knm.getDefaultValue(); },
+    "AbstractMember::getDefaultValue() of a static member": auto sub () { return ksm.getDefaultValue(); },
+    "AbstractMember::getDefaultValue() of a class without objects": auto sub () { return knm2.getDefaultValue(); },
+    # a value read while the thread is in the Program already, by its own code (the hold that the thread needs no
+    # longer; after the deletion, the call of the Program's closure is refused before the accessor runs)
     "GlobalVar::getValue() in the Program": auto sub () { return reader(gv); },
 };
 

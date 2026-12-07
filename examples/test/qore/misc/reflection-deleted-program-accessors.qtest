@@ -22,11 +22,12 @@
     UNKNOWN-* errors from freed data.  Each accessor now enters the Program first and raises
     PROGRAM-ERROR, as the other accessors of the reflection objects do.
 
-    The value accessors of global variables, constants and members (issue #8856) make checks that decide in the
-    calling code's context before they enter the Program, and those checks read its declarations: they hold the
-    Program without entering it first (QoreExternalProgramHold), and StaticMember::getValue() no longer crashes.  A
-    hold taken while the thread is in the Program, and a deletion of the Program by the thread while it holds the
-    Program, whose teardown's exception the accessor raises, are checked as well.
+    The value accessors of global variables, constants and members and AbstractMember::getDefaultValue() (issue
+    #8856) make checks that decide in the calling code's context before they enter the Program, and those checks read
+    its declarations: they hold the Program without entering it first (QoreExternalProgramHold), and
+    StaticMember::getValue() no longer crashes.  A value read while the thread is in the Program, and a deletion of
+    the Program by the thread while an accessor holds it (the Program's data stays valid until the accessor releases
+    it, and the deletion is completed then), are checked as well.
 
     The driver (reflection-deleted-program-accessors.q) runs each case while the Program exists and after it is
     deleted, in a child process (a crash ends its output early); it runs in every execution mode and as a qcc
@@ -65,6 +66,9 @@ class ReflectionDeletedProgramAccessorsTest inherits QUnit::Test {
             ("NormalMember::setValue()", "null"),
             ("NormalMember::getValue() of a class without objects", "MEMBER-ERROR (object is of class 'K' which is "
                 "not compatible with member 'n' of class 'K2')"),
+            ("AbstractMember::getDefaultValue()", "1"),
+            ("AbstractMember::getDefaultValue() of a static member", "3"),
+            ("AbstractMember::getDefaultValue() of a class without objects", "1"),
             ("GlobalVar::getValue() in the Program", "6"),
         );
 
