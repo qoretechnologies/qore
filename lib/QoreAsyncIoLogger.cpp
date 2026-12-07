@@ -67,9 +67,10 @@ static constexpr const char* qore_logger_module_classes[] = {
 int qore_publish_async_io_logger(const char* what, QoreObject* logger_obj, ExceptionSink* xsink) {
     assert(xsink);
     QoreValue registered(logger_obj);
-    // a logger that a setter published before is not published again: what it reached then stays frozen (the marks
-    // are never cleared), and a server that restores it on its cleanup path cannot fail as busy (qore#8245); the
-    // caller is checked, and what was attached to the logger since is registered, as for any registration (qore#7745)
+    // a logger that a setter published before for code that no sandbox governs is not published again: what it
+    // reached then stays frozen (the marks are never cleared), and a server that restores it on its cleanup path
+    // cannot fail as busy (qore#8245); the caller is checked, and what was attached to the logger since is registered,
+    // as for any registration (qore#7745)
     if (!logger_obj || qore_object_private::get(*logger_obj)->isLoggerPublished()) {
         return qore_check_process_wide_registration_of(what, &registered, 1, xsink);
     }

@@ -779,9 +779,10 @@ public:
     //! write_gate: the object is a logger that a setter of a process-wide async I/O logger published, with the classes
     //! of the logger module, for code that no sandbox governs, and so froze (qore#8245); set once, never cleared
     /** A setter that is given the logger again does not publish it again (see qore_publish_async_io_logger()): what
-        the logger reached when it was published stays frozen, as the marks are never cleared, and a logger that a
-        server restores on its cleanup path so cannot fail as busy.  Not a bit of WG_MEMBER_WRITE: member writes do not
-        test it
+        the logger reached when it was published stays frozen, as the marks are never cleared, and a logger with the bit
+        that a server restores on its cleanup path so cannot fail as busy (a logger that only code that a sandbox
+        governs set has no bit, and is published in full by the next set of other code, which can fail as busy).  Not
+        a bit of WG_MEMBER_WRITE: member writes do not test it
     */
     static constexpr uint8_t WG_LOGGER_PUBLISHED = 32;
     //! write_gate: the bits for which a member write leaves its fast path (see hasMemberWriteGate()); a constant of

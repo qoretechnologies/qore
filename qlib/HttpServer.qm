@@ -1145,7 +1145,9 @@ public hashdecl HttpServerOptionInfo {
         cannot be created
         (\c SANDBOX-REGISTRATION-BUSY) if another thread holds the lock of an object that the logger reaches then, as
         a logger written in %Qore that logs with its own lock held can: create the server before other code uses the
-        logger.
+        logger.  The logger that the server restores when it stops is published then if only code that a sandbox
+        governs set it before (see @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"), and
+        the stop can then fail as busy in the same way.
 
         Without a logger, the server logs through a logger that has no appender, which discards its messages, and the
         controller's logger is left as it is, so that the controller's messages, such as the exception of a callback,

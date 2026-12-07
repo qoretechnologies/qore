@@ -1875,8 +1875,9 @@ authenticate();
     on the controller as well (\c AsyncSocketIo::AsyncSocketIoController and \c HttpServer) use it only for
     themselves, as for a logger that the calling code may not register.  A logger is published only the first time that
     code that no sandbox governs sets it: a logger that is set again (a server that restores the logger that it
-    replaced when it stops) is not published again, so what other code attached to it since is not frozen.  A refused
-    publication marks nothing as shared.  As for any publication, a lock of an
+    replaced when it stops) is not published again, so what other code attached to it since is not frozen.  A logger
+    that only code that a sandbox governs set is published in full by the next set of other code, also by a server
+    that restores it.  A refused publication marks nothing as shared.  As for any publication, a lock of an
     object that the logger reaches that another thread holds refuses the setter with
     \c SANDBOX-REGISTRATION-BUSY, and the previous logger stays set: set a logger before other code uses it (a logger
     written in %Qore that holds its own lock while it logs makes the setter fail so while it logs).
