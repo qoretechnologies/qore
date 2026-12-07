@@ -61,6 +61,33 @@ class StepOperation inherits Qore::AbstractPollOperation {
     }
 }
 
+#! A controller of the monitor that runs a given hook in the first cancellation of the pings of a connection
+/** The monitor cancels the pings of a connection outside its lock: addOrUpdate() does it after it has made the
+    pings of the entry that it replaces stale, and before it replaces the entry
+*/
+class WindowController inherits AsyncSocketIo::AsyncSocketIoController {
+    private {
+        #! the owner whose cancellation runs the hook
+        *string owner;
+        #! the hook; run once
+        *code hook;
+    }
+
+    #! Runs the given hook in the next cancellation of the operations of the given owner
+    arm(string owner, code hook) {
+        self.owner = owner;
+        self.hook = hook;
+    }
+
+    int cancelByOwner(string owner) {
+        if (hook && owner == self.owner) {
+            code h = remove hook;
+            h();
+        }
+        return AsyncSocketIoController::cancelByOwner(owner);
+    }
+}
+
 #! A monitor whose first ping reaches a given point and waits there for the test to cancel the thread running it
 /** The points:
     - \c "start": in the start of the ping, at a wait (a cancellation point) that the cancellation ends
@@ -114,11 +141,17 @@ class CancelPointMonitor inherits ConnectionProvider::PollingConnectionMonitor {
         bool handler_thrown = False;
     }
 
-    constructor(string point) : PollingConnectionMonitor(getGlobalAsyncIoController()) {
+    #! Creates the monitor
+    /** @param point where the first ping waits
+        @param controller the async I/O controller of the monitor
+        @param repeat the ping repeat period: by default the next ping is due at once, and neither the ping timeout
+        nor the repeat period plays a role
+    */
+    constructor(string point, AsyncSocketIo::AsyncSocketIoController controller = getGlobalAsyncIoController(),
+            date repeat = 0s) : PollingConnectionMonitor(controller) {
         self.point = point;
-        # neither the ping timeout nor the ping repeat period plays a role: the next ping is due at once
         ping_timeout = 1D;
-        ping_repeat = 0s;
+        ping_repeat = repeat;
     }
 
     #! The thread reaches its point and waits there until the test has cancelled it: a cancellation point
@@ -275,6 +308,14 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
             "the restarted monitor active", \testStaleCancel(), ("first-step", "restart"));
         addTestCase("a cancellation pending when the result of a ping of a replaced connection is delivered leaves "
             "the ping of the new connection active", \testStaleCancel(), ("result", "update"));
+        addTestCase("a cancellation of a ping in its first step after the connection was removed and added again "
+            "leaves the ping of the new connection active", \testStaleCancel(), ("first-step", "readd"));
+        addTestCase("a ping cancelled while addOrUpdate() replaces its connection schedules no ping",
+            \testReplaceWindow(), "cancel");
+        addTestCase("the result of a ping delivered while addOrUpdate() replaces its connection is not handled",
+            \testReplaceWindow(), "result");
+        addTestCase("a timer that start() schedules while addOrUpdate() replaces the connection is cancelled",
+            \testReplaceWindow(), "restart");
         set_return_value(main());
     }
 
@@ -405,7 +446,8 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
         @param point where the first ping is held: \c "first-step" (its thread is cancelled in a wait) or \c "result"
         (the cancellation is pending when its result is handled)
         @param how how the new generation starts: \c "update" replaces the connection with addOrUpdate(),
-        \c "restart" stops the monitor without waiting for the held ping and starts it again
+        \c "restart" stops the monitor without waiting for the held ping and starts it again, \c "readd" removes the
+        connection and adds it again (the generations of the new entry must not restart: qore#8920)
     */
     testStaleCancel(string point, string how) {
         string name = "pcm-stale-" + point + "-" + how;
@@ -417,6 +459,11 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
         switch (how) {
             case "update":
                 m.addOrUpdate(conn(name));
+                break;
+
+            case "readd":
+                assertTrue(m.removeConnection(name));
+                m.add(conn(name));
                 break;
 
             case "restart": {
@@ -455,5 +502,94 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
         assertEq(0, m.results.size(), "a cancelled ping has no result");
         # the operation of the stale ping was aborted if it was not given to the async I/O controller
         assertEq(point == "first-step" ? 1 : 0, m.ops[0].aborts.size());
+    }
+
+    #! The first ping of the connection ends while addOrUpdate() replaces the connection, after it made the pings of
+    #! the entry stale and before the new entry replaces it (in the cancellation of the pings of the connection)
+    /** Nothing is scheduled for the entry that is replaced: its timer would be lost with the entry, and a stop would
+        wait for its task until the timer fired, a ping repeat period later (qore#8892)
+
+        @param what what happens in the window: \c "cancel" cancels the thread of the first ping in its first step,
+        \c "result" lets the controller deliver the result of the first ping, \c "restart" stops the monitor and
+        starts it again, which schedules a ping of the connection
+    */
+    testReplaceWindow(string what) {
+        string name = "pcm-window-" + what;
+        WindowController ctl();
+        # a repeat period longer than the wait of the stop at the end of the case: a timer scheduled for the entry
+        # that is replaced, whose ID would be lost with it, is still pending then and the stop reports its task; it
+        # is short enough that the stop of the monitor's destructor, which waits without a time limit, ends when it
+        # fires
+        CancelPointMonitor m(what == "result" ? "result" : "first-step", ctl, EventWait + 30s);
+        on_exit stopMonitor(m);
+        m.add(conn(name));
+
+        int tid = m.reached.get(EventWait);
+        # the schedulings of the thread of the first ping in the window
+        list<hash<auto>> window_scheduled = ();
+        ctl.arm("pcm:" + name, sub () {
+            # the entry is still the one that is replaced
+            assertEq("idle", m.getInfo().connections{name});
+            m.scheduled.clear();
+            switch (what) {
+                case "cancel": {
+                    m.done.clear();
+                    assertTrue(cancel_thread(tid, "the test cancels the ping"));
+                    hash<auto> e;
+                    do {
+                        e = m.done.get(EventWait);
+                    } while (e.tid != tid);
+                    assertEq("THREAD-CANCELLED", e.err);
+                    break;
+                }
+
+                case "result": {
+                    m.result_done.clear();
+                    m.resume.push(True);
+                    hash<auto> e;
+                    do {
+                        e = m.result_done.get(EventWait);
+                    } while (e.tid != tid);
+                    assertNothing(e.err);
+                    break;
+                }
+
+                case "restart": {
+                    # the first ping is still in its first step
+                    hash<PollingConnectionMonitorStopInfo> info = m.stop(0);
+                    assertFalse(info.complete);
+                    m.start();
+                    # the entry that is replaced has no ping active, so start() schedules one for it
+                    assertEq("timer", m.getInfo().connections{name});
+                    m.scheduled.clear();
+                    break;
+                }
+            }
+            while (!m.scheduled.empty()) {
+                window_scheduled += m.scheduled.get(EventWait);
+            }
+        });
+        m.addOrUpdate(conn(name));
+        assertEq((), window_scheduled, "the end of the stale ping scheduled no ping");
+
+        # the ping of the new entry is in its start, held at the gate
+        assertEq(name, m.entered.get(EventWait));
+        assertEq("I/O", m.getInfo().connections{name});
+        if (what == "restart") {
+            # the first ping, which is stale, ends without scheduling a ping
+            m.scheduled.clear();
+            m.done.clear();
+            assertTrue(cancel_thread(tid, "the test cancels the ping"));
+            hash<auto> e;
+            do {
+                e = m.done.get(EventWait);
+            } while (e.tid != tid);
+            assertEq("THREAD-CANCELLED", e.err);
+            assertEq(0, m.scheduled.size(), "the end of the stale ping scheduled no ping");
+        }
+        assertEq("I/O", m.getInfo().connections{name}, "the ping of the new entry is still active");
+        assertEq(0, m.entered.size(), "no other ping started");
+        assertEq(0, m.results.size(), "the stale ping has no result");
+        # the stop at the end of the case asserts that no task of a timer is left
     }
 }

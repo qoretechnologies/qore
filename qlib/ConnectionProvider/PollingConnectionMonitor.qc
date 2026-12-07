@@ -187,6 +187,9 @@ public class PollingConnectionMonitor inherits LoggerWrapper {
         #! The ID of the last ping task that ran
         int ping_task_seq = 0;
 
+        #! The last generation given to a ping or a connection entry of the monitor; see nextGen()
+        int ping_gen_seq = 0;
+
         #! The connections whose pings in their I/O the stops in progress cancel, with the number of these stops
         /** A stop that runs while another is in progress also cancels them (the cancellation is idempotent) and
             waits for the controller to process the cancellations, so that its result describes the monitor, also
@@ -594,6 +597,10 @@ if (!info.complete) {
                     }
                     delete cache{name}.timer_id;
                 }
+                # every ping of the entry is stale from now on, before the lock is released: the end of a ping in
+                # the window until the entry is replaced below, such as its result or its abandonment after an
+                # exception, must not handle its outcome or schedule a ping for the entry that is replaced
+                cache{name}.ping_gen = nextGen();
                 # mark for cancellation outside the lock
                 if (info.ping_active) {
                     cache{name}.ping_active = False;
@@ -714,11 +721,20 @@ if (!info.complete) {
     */
     private addOrUpdateIntern(AbstractConnection conn, *hash<auto> other, *bool start_pending) {
         string name = conn.getName();
-        int prev_gen = cache{name}.ping_gen ?? 0;
+        # the timer of the entry that is replaced, if one was scheduled since addOrUpdate() cancelled it (by a call
+        # of start() while the lock was released), is cancelled: its ID would be lost with the entry, and a stop
+        # would wait for its task until it fired
+        if (*int timer_id = cache{name}.timer_id) {
+            if (controller.cancelTimer(timer_id)) {
+                task_cnt.dec();
+            }
+        }
         cache{name} = <PollInfo>{
             "conn": conn,
             "other": other,
-            "ping_gen": prev_gen + 1,
+            # never the generation of a ping of an entry that this one replaces, or of an entry of the same name
+            # that was removed: its late outcome must not be taken for one of this entry (qore#8920)
+            "ping_gen": nextGen(),
         };
         # monitoring is not restarted while a stop is in progress
         if (stopping == 0) {
@@ -771,7 +787,7 @@ if (!info.complete) {
             delete cache{name}.timer_id;
         }
         string conn_name = name;
-        int gen = ++cache{name}.ping_gen;
+        int gen = cache{name}.ping_gen = nextGen();
         task_cnt.inc();
         # Create closures here (not nested inside the timer callback) to avoid
         # ThreadClosureVariableStack lookup failures on the I/O thread — nested
@@ -1002,10 +1018,11 @@ if (!info.complete) {
         m.lock();
         on_exit m.unlock();
         if (!cache{name} || !active || cache{name}.ping_gen != gen || !cache{name}.ping_active) {
-            # Stale: connection was removed/re-added or monitor was stopped while we
-            # were outside the lock.  ping_active is already True in the surviving entry
-            # only if the same gen is still valid, so the !ping_active guard covers the
-            # case where the entry was deleted and recreated with a fresh (False) state.
+            # Stale: the connection was removed, replaced or added again, or the monitor was
+            # stopped, while we were outside the lock.  An entry that replaces this ping's
+            # entry, or that is added after it was removed, never has this ping's gen (the
+            # generations are unique in the monitor: qore#8920); a stop clears ping_active,
+            # and a start after it schedules a ping of a new gen.
             dropped = True;
             settled = True;
             return;
@@ -1044,7 +1061,7 @@ if (!info.complete) {
         # callbacks inline (stores in cache, notifies I/O thread). Lock ordering is
         # PCM.m -> controller.m (never reverse), so no deadlock is possible.
         # ping_active is already True (set before the first lock release).
-        int submit_gen = cur_gen = ++cache{name}.ping_gen;
+        int submit_gen = cur_gen = cache{name}.ping_gen = nextGen();
         string conn_name = name;
         auto wrapped_spop = new DelegatingPollOperation(spop,
             sub (hash<SocketPollResultInfo> result) {
@@ -1160,6 +1177,15 @@ if (!info.complete) {
             scheduleNextPing(name, ping_repeat);
         }
         settled = True;
+    }
+
+    #! Returns a new generation for a ping or a connection entry; called with the lock held
+    /** The generations are unique in the monitor, not only in the entry of a connection: an entry that replaces
+        another one, or that is added after an entry of the same name was removed, never has the generation of a
+        ping of the earlier entry, whose late outcome is then always stale (qore#8920)
+    */
+    private:internal int nextGen() {
+        return ++ping_gen_seq;
     }
 
     #! Marks the start of a ping task as ended: called without the lock held, after its scope has been released
@@ -1384,7 +1410,7 @@ hashdecl PollInfo {
     # whether a ping is in progress: from its start until its outcome is handled
     bool ping_active = False;
 
-    # generation counter for invalidating stale async results
+    # the generation of the entry's current ping, unique in the monitor, for invalidating stale async results
     int ping_gen = 0;
 
     # active repeat timer ID
