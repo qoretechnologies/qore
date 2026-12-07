@@ -3582,10 +3582,10 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     its @ref Qore::SandboxNetworkLease "SandboxNetworkLease" object is destroyed; it always has a timeout.  A copy of
     the manager made while the lease is active shares it, so the lease ends in the copy too; the manager that granted it
     is the only one that revokes it: \c reset() and \c copyFrom() of the C++ API revoke the leases that the manager
-    granted, and leave those of a manager that it was copied from to that manager; only when the memory for its new
-    rules cannot be allocated does
-    @ref Qore::SandboxManager::revokeNetworkLeases() "SandboxManager::revokeNetworkLeases()" of a copy revoke them as
-    well, so that no lease that should end stays honored.  A lease is never inherited by a
+    granted, and leave those of a manager that it was copied from to that manager, as does
+    @ref Qore::SandboxManager::revokeNetworkLeases() "SandboxManager::revokeNetworkLeases()"; only when the memory for
+    the new rules cannot be allocated do these calls of a copy revoke them as well, so that no lease that should end
+    stays honored.  A lease is never inherited by a
     forked process, and its manager's configuration (@ref Qore::SandboxManager::getConfiguration()
     "SandboxManager::getConfiguration()") does not report it.
 

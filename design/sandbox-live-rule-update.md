@@ -59,13 +59,13 @@ manager does not report it.
 - **Revocation.** `revoke()` sets the flag with acquire-release ordering; it applies at the next check of every holder
   of the state, as the state is shared, not copied, by the copies of the set and of the manager.  The lease object
   then removes its grant with a `change()`, a cleanup only, as a revoked grant allows nothing; the next grant drops
-  the grants of ended leases as well.
+  the grants of ended leases as well, and a revocation of all leases (`revokeLeasesImpl()`) drops every grant.
 - **Owner rule.** A manager made with `copy()` (`copyFrom()`) shares the grants of the other manager.  The grants that a
   manager revokes are only its own (`owner` is the manager's `QoreNetworkSecurityManager`): `revokeNetworkLeases()`,
   `reset()` and `copyFrom()` (which replaces the rules) revoke the grants that the manager granted and drop the others
   without revoking them, so a copy cannot end the leases of the manager that it was copied from.  If the new rule set
-  of `revokeNetworkLeases()` cannot be allocated, every grant left in the current set is revoked, foreign ones
-  included, so nothing that should end stays honored.
+  of this revocation (`revokeLeasesImpl()`, shared by the three) cannot be allocated, every grant left in the current
+  set is revoked, foreign ones included, so nothing that should end stays honored.
 - **Lease objects.** A `SandboxNetworkLease` holds a reference to its manager and the shared state; the manager holds
   only the state, so there is no reference cycle.  Destroying the object revokes the lease.
 
