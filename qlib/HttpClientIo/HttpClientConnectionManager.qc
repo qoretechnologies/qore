@@ -197,6 +197,12 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             "THREAD-CANCELLED": True,
             "PROGRAM-INTERRUPTED": True,
         };
+
+        #! The errors of an interrupted wait: a cancellation of the thread or an interrupt of its program
+        const InterruptedWaitErrors = {
+            "THREAD-CANCELLED": True,
+            "PROGRAM-INTERRUPTED": True,
+        };
     }
 
     public {
@@ -3718,7 +3724,17 @@ printf("%d connection(s) migrated\n", migrated);
                 try {
                     # at least 1 ms: a wait of 0 returns at once
                     h2c_ok = conn.waitForReady(timeout_ms: max(1, probe_ms));
-                } catch () {
+                } catch (hash<ExceptionInfo> ex) {
+                    # the wait is a cancellation point (qore#8883): a cancellation or an interrupt ends the probe,
+                    # which proves nothing about the server, so no protocol is cached; the probe connection is in no
+                    # pool, so it is closed here, with the pending request deferred so that the close is complete
+                    if (InterruptedWaitErrors{ex.err}) {
+                        defer_thread_cancel(sub () {
+                            recordClose(conn, "the HTTP/2 (h2c) probe of the server was interrupted");
+                            try { conn.close(); } catch () {}
+                        });
+                        rethrow;
+                    }
                     # Connection closed during probe (server rejected h2c)
                 }
                 if (!h2c_ok && deadline_bound && !conn.isClosed()) {
