@@ -120,14 +120,33 @@ public class PollingConnectionMonitor inherits LoggerWrapper {
     }
 
     #! Creates the object with an explicit async I/O controller
-    constructor(AsyncSocketIo::AsyncSocketIoController controller, *LoggerInterface logger)
+    /** @param controller the async I/O controller to use for polling and timers
+        @param logger an optional logger for the monitor
+
+        @since ConnectionProvider 2.3 (default \a logger value added in qore#8821 so 1-arg
+        \c PollingConnectionMonitor(ctl) binds to this overload instead of \c constructor(*LoggerInterface))
+    */
+    constructor(AsyncSocketIo::AsyncSocketIoController controller, *LoggerInterface logger = NOTHING)
             : LoggerWrapper(logger) {
         self.controller = controller;
     }
 
     #! Creates the object using the global async I/O controller
-    constructor(*LoggerInterface logger) : LoggerWrapper(logger) {
-        self.controller = AsyncSocketIo::getGlobalAsyncIoController();
+    /** @param logger an optional logger for the monitor
+
+        @note Because @ref AsyncSocketIo::AsyncSocketIoController "AsyncSocketIoController" inherits
+        @ref Logger::LoggerWrapper "LoggerWrapper" (a @ref Logger::LoggerInterface "LoggerInterface"), if an
+        \c AsyncSocketIoController instance reaches this overload through a base-typed variable or subclass
+        constructor, it is used as the controller (with no logger) rather than silently misused as a logger while
+        scheduling on the global controller (qore#8821).
+    */
+    constructor(*LoggerInterface logger)
+            : LoggerWrapper(logger instanceof AsyncSocketIo::AsyncSocketIoController ? NOTHING : logger) {
+        if (logger instanceof AsyncSocketIo::AsyncSocketIoController) {
+            self.controller = cast<AsyncSocketIo::AsyncSocketIoController>(logger);
+        } else {
+            self.controller = AsyncSocketIo::getGlobalAsyncIoController();
+        }
     }
 
     #! Stops monitoring and destroys the object
