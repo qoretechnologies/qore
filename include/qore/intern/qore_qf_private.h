@@ -2153,6 +2153,40 @@ struct qore_qf_private {
         return std::string(s.c_str(), s.size());
     }
 
+    //! ends a line that ends with a carriage return (see readUntilMarker()); the lock must be held
+    /** A marker that follows the carriage return is part of the end of the line if the file is not a terminal; other
+        bytes read to look for it are given back with lseek() (which a file that cannot seek does not do: qore#8914)
+
+        Always inlined: called by readUntilMarker() out of line, it made the compiler keep a frame pointer there and
+        spill registers in the loop that reads each byte of a line (qore#8899)
+
+        @param marker the end-of-line marker, in the encoding of the line
+        @param cr_marker the carriage return, in the encoding of the line, which \a str ends with
+        @param str the line read
+        @param include_marker if false, the carriage return and a marker after it are removed from \a str
+        @param tty true if the file is a terminal
+        @param xsink for exceptions; may be nullptr
+    */
+    DLLLOCAL __attribute__((always_inline)) inline void endCrLine(const std::string& marker, const std::string& cr_marker, QoreString& str,
+            bool include_marker, bool tty, ExceptionSink* xsink) {
+        size_t cr_end = str.size();
+        if (!tty) {
+            std::string next;
+            int ch;
+            while (next.size() < marker.size() && (ch = readChar(xsink)) >= 0) {
+                next.push_back(static_cast<char>(ch));
+            }
+            if (next == marker) {
+                str.concat(next.data(), next.size());
+            } else if (!next.empty()) {
+                lseek(fd, -static_cast<off_t>(next.size()), SEEK_CUR);
+            }
+        }
+        if (!include_marker) {
+            str.terminate(cr_end - cr_marker.size());
+        }
+    }
+
     //! reads until the given marker in the file's encoding is read at a character boundary; the lock must be held
     /** A marker is only found at a character boundary (see QoreMarkerBoundary): in an encoding with characters of a
         minimum width of more than one byte (UTF-16, UTF-32), and in a variable-width encoding whose characters can
@@ -2164,18 +2198,16 @@ struct qore_qf_private {
         @param include_marker if true, the marker is included in the string
         @param cr_marker if not empty, a carriage return in \a enc that also ends the line, followed
         or not by the marker
-        @param first the bytes already read at the start of the line (see getLineEncoding()); not more than a code
-        unit of \a enc
-        @param first_len the number of bytes in \a first
         @param xsink for exceptions; may be nullptr
 
         @return 0 if data was read, -1 if no data was read (end of file) or an exception was raised
+
+        @note the line read starts at the start of \a str, which can hold bytes already read (see
+        readFirstUntilMarker())
     */
     DLLLOCAL int readUntilMarker(const QoreEncoding* enc, const std::string& marker, QoreString& str,
-            bool include_marker, const std::string& cr_marker, const char* first, size_t first_len,
-            ExceptionSink* xsink) {
+            bool include_marker, const std::string& cr_marker, ExceptionSink* xsink) {
         assert(!marker.empty());
-        assert(first_len <= static_cast<size_t>(enc->getMinCharWidth()));
         const bool tty = (bool)isatty(fd);
         // the line starts at a character boundary
         QoreMarkerBoundary boundary(enc, std::max(marker.size(), cr_marker.size()));
@@ -2183,47 +2215,7 @@ struct qore_qf_private {
         auto ends_with = [&str, &boundary](const std::string& m) -> bool {
             return boundary.endsWith(str.c_str(), str.size(), m.data(), m.size());
         };
-        int ch;
-        // returns true if the line ends with the bytes read so far
-        auto line_end = [&]() -> bool {
-            if (ends_with(marker)) {
-                if (!include_marker) {
-                    str.terminate(str.size() - marker.size());
-                }
-                return true;
-            }
-            if (ends_with(cr_marker)) {
-                size_t cr_end = str.size();
-                // a following marker is part of the end of the line if the file is not a terminal
-                if (!tty) {
-                    std::string next;
-                    while (next.size() < marker.size() && (ch = readChar(xsink)) >= 0) {
-                        next.push_back(static_cast<char>(ch));
-                    }
-                    if (next == marker) {
-                        str.concat(next.data(), next.size());
-                    } else if (!next.empty()) {
-                        lseek(fd, -static_cast<off_t>(next.size()), SEEK_CUR);
-                    }
-                }
-                if (!include_marker) {
-                    str.terminate(cr_end - cr_marker.size());
-                }
-                return true;
-            }
-            return false;
-        };
-        int rc = -1;
-        if (first_len) {
-            // the bytes read at the start of the data in place of a byte order mark, which can be a whole character
-            // (a line feed in UTF-16)
-            str.concat(first, first_len);
-            boundary.update(str.c_str(), str.size());
-            rc = 0;
-            if (line_end()) {
-                return rc;
-            }
-        }
+        int ch, rc = -1;
         int char_count = 0;
         while ((ch = readChar(xsink)) >= 0) {
             if (xsink && ++char_count >= 100) {
@@ -2235,11 +2227,60 @@ struct qore_qf_private {
             str.concat(static_cast<char>(ch));
             boundary.update(str.c_str(), str.size());
             rc = 0;
-            if (line_end()) {
+            if (ends_with(marker)) {
+                if (!include_marker) {
+                    str.terminate(str.size() - marker.size());
+                }
+                break;
+            }
+            if (ends_with(cr_marker)) {
+                endCrLine(marker, cr_marker, str, include_marker, tty, xsink);
                 break;
             }
         }
         return rc;
+    }
+
+    //! reads a line that starts with the bytes read at the start of the data in place of a byte order mark (see
+    //! getLineEncoding()) until the given marker, as readUntilMarker() does; the lock must be held
+    /** The bytes are kept apart from readUntilMarker(), which reads every line, so that a line read without them
+        does not pay for them; this function is not inlined, as it is called only for the first line of the data of a
+        file that is not a regular file, so that the code of the callers stays as it is without it
+
+        @param enc the encoding of the line (see getLineEncoding())
+        @param marker the marker, in \a enc
+        @param str the string read
+        @param include_marker if true, the marker is included in the string
+        @param cr_marker if not empty, a carriage return in \a enc that also ends the line, followed
+        or not by the marker
+        @param first the bytes read at the start of the data, which start the line; not more than a code unit of
+        \a enc, and so not more than a marker
+        @param first_len the number of bytes in \a first; not 0
+        @param xsink for exceptions; may be nullptr
+
+        @return 0 (data was read), or -1 if an exception was raised
+    */
+    DLLLOCAL __attribute__((noinline, cold)) int readFirstUntilMarker(const QoreEncoding* enc, const std::string& marker, QoreString& str,
+            bool include_marker, const std::string& cr_marker, const char* first, size_t first_len,
+            ExceptionSink* xsink) {
+        assert(first_len && first_len <= static_cast<size_t>(enc->getMinCharWidth()));
+        assert(str.empty());
+        str.concat(first, first_len);
+        // the bytes can be a whole character (a line feed in UTF-16), which ends the line
+        QoreMarkerBoundary boundary(enc, std::max(marker.size(), cr_marker.size()));
+        boundary.update(str.c_str(), str.size());
+        if (boundary.endsWith(str.c_str(), str.size(), marker.data(), marker.size())) {
+            if (!include_marker) {
+                str.terminate(str.size() - marker.size());
+            }
+            return 0;
+        }
+        if (boundary.endsWith(str.c_str(), str.size(), cr_marker.data(), cr_marker.size())) {
+            endCrLine(marker, cr_marker, str, include_marker, (bool)isatty(fd), xsink);
+            return 0;
+        }
+        // the rest of the line; readUntilMarker() follows the characters of the line from the start of str
+        return readUntilMarker(enc, marker, str, include_marker, cr_marker, xsink) < 0 && xsink && *xsink ? -1 : 0;
     }
 
     //! reads until the given end-of-line marker, converted to the file's encoding, is read
@@ -2289,7 +2330,9 @@ struct qore_qf_private {
                     marker.assign(benc_eol->c_str(), benc_eol->size());
                     str->setEncoding(enc);
                 }
-                rc = readUntilMarker(enc, marker, **str, incl_eol, std::string(), first, first_len, xsink);
+                rc = first_len
+                    ? readFirstUntilMarker(enc, marker, **str, incl_eol, std::string(), first, first_len, xsink)
+                    : readUntilMarker(enc, marker, **str, incl_eol, std::string(), xsink);
                 if (!rc && !*xsink && q_check_read_text(**str, getMessageEncoding(str->getEncoding()),
                         encoding_errors, "ReadOnlyFile", "readLine", "line read", xsink)) {
                     return nullptr;
@@ -2353,7 +2396,9 @@ struct qore_qf_private {
             std::string lf = getCharBytes(enc, '\n');
             // an encoding that cannot represent a line feed is read byte by byte below
             if (!lf.empty()) {
-                return readUntilMarker(enc, lf, str, incl_eol, getCharBytes(enc, '\r'), first, first_len, xsink);
+                return first_len
+                    ? readFirstUntilMarker(enc, lf, str, incl_eol, getCharBytes(enc, '\r'), first, first_len, xsink)
+                    : readUntilMarker(enc, lf, str, incl_eol, getCharBytes(enc, '\r'), xsink);
             }
         }
         // bytes are read in place of a byte order mark only in an encoding whose mark is not longer than its code
@@ -2706,12 +2751,22 @@ struct qore_qf_private {
     DLLLOCAL void do_read_event_unlocked(int64 bytes_read, int64 total_read, int64 bufsize) const {
         // post bytes read on event queue, if any
         if (event_queue) {
-            ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_DATA_READ), nullptr);
-            h->setKeyValue("read", bytes_read, nullptr);
-            h->setKeyValue("total_read", total_read, nullptr);
-            h->setKeyValue("total_to_read", bufsize, nullptr);
-            event_queue->pushAndTakeRef(h.release());
+            postReadEvent(bytes_read, total_read, bufsize);
         }
+    }
+
+    //! posts a read event on the event queue, which is set (see do_read_event_unlocked())
+    /** Not inlined: do_read_event_unlocked() is called for each read, also for each byte that readChar() reads, and
+        only checks the event queue there; with the event inlined in each read, the compiler did not inline the check
+        in readLineIntern() after a change to the code of another function of the line reads (qore#8899)
+    */
+    DLLLOCAL __attribute__((noinline)) void postReadEvent(int64 bytes_read, int64 total_read, int64 bufsize) const {
+        assert(event_queue);
+        ReferenceHolder<QoreHashNode> h(getEvent(QORE_EVENT_DATA_READ), nullptr);
+        h->setKeyValue("read", bytes_read, nullptr);
+        h->setKeyValue("total_read", total_read, nullptr);
+        h->setKeyValue("total_to_read", bufsize, nullptr);
+        event_queue->pushAndTakeRef(h.release());
     }
 
     DLLLOCAL void do_write_event_unlocked(int64 bytes_written, int64 total_written, int64 bufsize) const {
