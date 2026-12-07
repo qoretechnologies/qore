@@ -79,7 +79,8 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
                         DTT_ClientOnly: True,
                     }),
                 "desc": "Pre-built RestClientIo; when provided, the GCP "
-                    "options are ignored",
+                    "options are ignored; the token exchange takes its trust options and its setting that "
+                    "turns TLS verification on",
             },
         };
     }
@@ -90,11 +91,14 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
         string region = DefaultRegion;
         *string sa_json_path;
         list<string> scopes;
+        #! The TLS options of the token exchange: the credential TLS options of the REST client
+        *hash<auto> token_tls;
     }
 
     constructor(RestClientIo::RestClientIo rest, string project_id,
             *string region, *string sa_json_path, *list<string> scopes) {
         self.rest = rest;
+        token_tls = RestClient::rest_credential_tls_options(rest.getConstructorOptions());
         self.project_id = project_id;
         if (region.val()) {
             self.region = region;
@@ -124,6 +128,7 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
             # the server's TLS certificate and host name are verified with the system's CA certificates
             rest = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({"url": url, "data": "json"}));
         }
+        token_tls = RestClient::rest_credential_tls_options(rest.getConstructorOptions());
     }
 
     *RestClientIo::RestClientIo getRestClient() {
@@ -139,10 +144,9 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
 
     #! Returns the Authorization header with a fresh GCP access token
     private hash<auto> getAuthHeader() {
-        # the token exchange carries credentials to another server: it takes the options of a credential exchange of
-        # the TLS options of the REST client, also of a client object given by the caller (qore#8724)
-        string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING,
-            RestClient::rest_credential_tls_options(rest ? rest.getConstructorOptions() : NOTHING));
+        # the token exchange carries credentials to another server: it takes the credential TLS options of the REST
+        # client, also of a client object given by the caller (qore#8724)
+        string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING, token_tls);
         return {"Authorization": "Bearer " + token};
     }
 
