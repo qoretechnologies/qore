@@ -1220,11 +1220,21 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
                 pollOnce();
                 sleepRun(state, poll_interval);
             } catch (hash<ExceptionInfo> ex) {
+                # the poller is stopped before the error is logged, as in the polling thread
+                {
+                    AutoLock al(sleep_m);
+                    state.run = False;
+                }
                 logInfo("cannot get file list from %y: %s: %s", path, ex.desc, ex.err);
                 break;
             }
         }
 
+        # the run is stopped before it reports its end, as the polling thread is
+        {
+            AutoLock al(sleep_m);
+            state.run = False;
+        }
         logInfo("polling finished");
     }
 

@@ -833,7 +833,8 @@ class FtpPollerTest inherits QUnit::Test {
         serv.setPwd(tmp_dir.path);
         int port = serv.getPort();
 
-        # the files are deleted by the poller; the directory is removed with them
+        # plain files, not TmpFile objects: the poller deletes them (delete_remote_file), and TmpDir removes the
+        # directory
         File f();
         f.open2(tmp_dir.path + DirSep + "restart-1.txt", O_CREAT | O_TRUNC | O_WRONLY);
         f.close();

@@ -2157,6 +2157,11 @@ public class FtpPoller {
             }
         }
 
+        # the run is stopped before it reports its end, as the polling thread is
+        {
+            AutoLock al(sleep_m);
+            state.run = False;
+        }
         logInfo("polling finished");
     }
 
