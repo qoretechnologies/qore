@@ -285,7 +285,14 @@ struct qore_qf_private {
         atomic; it guards no other data, so its accesses are relaxed.  Cleared with the lock held by resetText() and
         by every seek of the File that can return to the start of the file (resetPosition()).  A change of the
         position made outside the File (a seek of its descriptor by other code or of the open file description that
-        it shares with another descriptor) is seen at the next seek of the File
+        it shares with another descriptor) is seen at the next seek of the File.
+
+        A read made without the lock (ReadOnlyFile::read(), FileInputStream) that a seek of the File to the start of
+        the file overtakes (made between the system call of the read and its note here) sets it after the seek
+        cleared it, so that the File is taken to be after the start at offset 0, and a byte order mark there is read
+        as text, until the next seek or reset of the text.  The position of a File read and positioned in two threads
+        at once is not defined anyway; the flag is not given a count of the seeks, which every read would pay for in
+        every encoding, for this case
     */
     mutable std::atomic<bool> start_passed{false};
     //! true once a read of the descriptor, a named pipe on Darwin, has returned the end of the pipe

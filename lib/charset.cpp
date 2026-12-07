@@ -393,6 +393,13 @@ QoreEncodingManager::QoreEncodingManager() {
         2, 4, UTF16LE_getLength, UTF16LE_getByteLen, UTF16LE_getCharPos, q_UTF16LE_get_char_len, UTF16LE_getUnicode,
         false);
     addAlias(QCS_UTF16LE, "UTF16LE");
+    {
+        // the encodings of the byte orders of the text of the generic "UTF-16" encoding (see
+        // qore_encoding_private::target_enc)
+        qore_encoding_private* ep = qore_encoding_private::get(*const_cast<QoreEncoding*>(QCS_UTF16));
+        ep->target_enc = QCS_UTF16BE;
+        ep->swapped_enc = QCS_UTF16LE;
+    }
 
     // every Unicode character can be represented in the built-in Unicode encodings, as in the Unicode forms created
     // on the fly (qore#6604)
@@ -748,6 +755,15 @@ public:
     //! finds or creates an encoding as findCreate() does for trusted code: any name that is not known is registered
     DLLLOCAL static const QoreEncoding* findCreateTrusted(const char* name);
 
+private:
+    //! findCreateTrusted() with the lock of the encoding tables held
+    /** A new encoding with a byte order (see qore_encoding_private::target_enc) gets the encodings of its byte orders,
+        which are found or created here, before the lock is released, so that they are set when other threads see it
+    */
+    DLLLOCAL static const QoreEncoding* findCreateTrustedUnlocked(const char* name);
+
+public:
+
     //! returns the encoding whose name or alias has the given key (its letters and digits in upper case), if any
     DLLLOCAL static const QoreEncoding* findByNameKey(const char* key);
 };
@@ -861,6 +877,10 @@ const QoreEncoding* QoreEncodingManager::findCreate(const char* name) {
 
 const QoreEncoding* qore_encoding_manager_private::findCreateTrusted(const char* name) {
     AutoLocker al(QoreEncodingManager::mutex);
+    return findCreateTrustedUnlocked(name);
+}
+
+const QoreEncoding* qore_encoding_manager_private::findCreateTrustedUnlocked(const char* name) {
     const QoreEncoding* rv = qore_encoding_manager_ops::findUnlocked(name);
     if (rv) {
         return rv;
@@ -870,9 +890,20 @@ const QoreEncoding* qore_encoding_manager_private::findCreateTrusted(const char*
     // (qore#6570)
     std::string code = qore_canonical_charset_name(name);
     std::unique_ptr<QoreEncoding> qcs(new QoreEncoding(code.c_str()));
-    qore_encoding_private::get(*qcs)->probe();
+    qore_encoding_private* ep = qore_encoding_private::get(*qcs);
+    ep->probe();
     QoreEncodingManager::emap[qcs->getCode()] = qcs.get();
-    return qcs.release();
+    rv = qcs.release();
+    // the encodings of the byte orders of its text (ex: "UTF-32BE" and "UTF-32LE" for "UTF-32"), which are explicit
+    // and have no such encodings of their own; the encoding is registered first, so that a name that gives it back
+    // finds it
+    if (!ep->iconv_target_code.empty()) {
+        ep->target_enc = findCreateTrustedUnlocked(ep->iconv_target_code.c_str());
+    }
+    if (!ep->swapped_code.empty()) {
+        ep->swapped_enc = findCreateTrustedUnlocked(ep->swapped_code.c_str());
+    }
+    return rv;
 }
 
 const QoreEncoding* qore_encoding_manager_ops::find(const char* name) {
@@ -1983,13 +2014,14 @@ const QoreEncoding* qore_encoding_private::getBomEncoding(const QoreEncoding* en
         if (iconv_target_code.empty()) {
             return enc;
         }
-        // the built-in encodings need no lookup
-        return enc == QCS_UTF16 ? QCS_UTF16BE : QoreEncodingManager::findCreate(iconv_target_code.c_str());
+        // found when the encoding was created
+        assert(target_enc);
+        return target_enc;
     }
     if (!swapped_bom.empty() && len >= swapped_bom.size() && !memcmp(p, swapped_bom.data(), swapped_bom.size())) {
         bom_len = swapped_bom.size();
-        // the built-in encodings need no lookup
-        return enc == QCS_UTF16 ? QCS_UTF16LE : QoreEncodingManager::findCreate(swapped_code.c_str());
+        assert(swapped_enc);
+        return swapped_enc;
     }
     return nullptr;
 }

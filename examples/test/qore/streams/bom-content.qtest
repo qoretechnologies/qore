@@ -322,19 +322,19 @@ class BomContentTest inherits QUnit::Test {
                 throw "MKFIFO-ERROR", sprintf("%s: %s", path, strerror());
             }
             binary data = caseData(c, "aé€");
-            # the writer opens the FIFO as the reader does, writes the text and closes it
-            Counter done(1);
-            background sub () {
-                on_exit done.dec();
-                File w();
-                w.open2(path, O_WRONLY);
-                w.write(data);
-                w.close();
-            }();
+            # all in this thread, so that no open waits for another thread: a reader opened without blocking lets the
+            # writer open the FIFO, which then holds the text, and the reader opens it at once, as it has a writer;
+            # the text stays in the FIFO while one of its ends is open
+            File hold();
+            hold.open2(path, O_RDONLY | O_NONBLOCK);
+            File w();
+            w.open2(path, O_WRONLY);
+            w.write(data);
             File r(c[0]);
             r.open2(path, O_RDONLY);
+            w.close();
+            hold.close();
             assertEq(("a", "é", "€"), getchars(r), label);
-            done.waitForZero();
         }
     }
 

@@ -99,6 +99,18 @@ struct qore_encoding_private {
     //! the encoding in the other byte order, if \c swapped_bom is set (ex: \c "UTF-32LE")
     std::string swapped_code;
 
+    //! the encoding of \c iconv_target_code (ex: \c "UTF-32BE" for \c "UTF-32"); nullptr if it is not set
+    /** Found or created once, with this encoding, so that the encoding of the byte order of its text is known without
+        a lookup (see getFragmentEncoding() and getBomEncoding()); encodings are never freed (see
+        QoreEncodingManager::~QoreEncodingManager()), and it does not change after this encoding is registered
+    */
+    const QoreEncoding* target_enc = nullptr;
+
+    //! the encoding of \c swapped_code (ex: \c "UTF-32LE" for \c "UTF-32"); nullptr if it is not set
+    /** Found or created once, with this encoding, as \c target_enc is
+    */
+    const QoreEncoding* swapped_enc = nullptr;
+
     //! true for a variable-width encoding whose multi-byte characters can contain bytes that are other characters
     /** (ex: Shift_JIS, GBK, Big5, EUC-JP); a byte-oriented search must check that a match starts at a character
         boundary; see qore_char_boundary
@@ -276,10 +288,11 @@ struct qore_encoding_private {
         For a generic Unicode encoding (ex: \c "UTF-16", \c "UTF-32"), whose text is big-endian without a byte order
         mark, this is the explicit big-endian encoding (ex: \c "UTF-16BE", \c "UTF-32BE"), so that a conversion of
         such text does not take a U+FEFF or U+FFFE at its start for a byte order mark; any other encoding is
-        returned as it is
+        returned as it is.  No lookup is made: the explicit encoding is found when the generic one is created (see
+        target_enc)
 
         Inline, as inline code of the headers that code outside libqore can include calls it (ex: StreamReader in
-        the stream test program \c qore-stream-peek-test); it uses only this object and exported symbols
+        the stream test program \c qore-stream-peek-test); it uses only this object
 
         @param enc the encoding; this object must be its private implementation
     */
@@ -288,11 +301,8 @@ struct qore_encoding_private {
         if (iconv_source_code.empty()) {
             return enc;
         }
-        // the built-in encodings need no lookup
-        if (enc == QCS_UTF16) {
-            return QCS_UTF16BE;
-        }
-        return QoreEncodingManager::findCreate(iconv_target_code.c_str());
+        assert(target_enc);
+        return target_enc;
     }
 
     //! sets the character functions and widths of the encoding

@@ -459,7 +459,10 @@ int ReadOnlyFile::close() {
     order mark is removed only at the start of the text of the file: at offset 0 of a regular file, and in the first
     data read from a pipe, a FIFO or stdin; in \c "UTF-16" or \c "UTF-32" it gives the byte order of the text read
     after it (see @ref utf16_byte_order).  A U+FEFF at the start of a later read is a character of the text and is
-    returned, so that the text read does not depend on how it is split into reads
+    returned, so that the text read does not depend on how it is split into reads.  A read in one thread while
+    another thread sets the position to the start of the file (ReadOnlyFile::setPos()) can leave the object taken to
+    be after the start of the text at offset 0, so that the next read returns a byte order mark there as a character;
+    such reads and position changes must be serialized by the caller
 
     @see ReadOnlyFile::readBinary()
 
