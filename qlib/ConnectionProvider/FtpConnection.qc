@@ -251,9 +251,12 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
 
         # the TLS verification of the poller is the connection's (qore#8744): a caller cannot set another one; a
         # string is converted as that of a bool connection option is, and one that is not a boolean value, including
-        # an empty string, raises the error of a bool connection option (qore#8857)
+        # an empty string, raises the error of a bool connection option (qore#8857); an int is converted as that of
+        # a bool location option is, so that 1 is the setting True of the connection (qore#8897)
         auto sv = constructor_options.ssl_verify_cert;
-        if (sv.typeCode() == NT_STRING) {
+        if (sv.typeCode() == NT_INT) {
+            sv = boolean(sv);
+        } else if (sv.typeCode() == NT_STRING) {
             *bool b = parse_boolean_strict(sv);
             if (!exists b) {
                 throw "CONNECTION-OPTION-ERROR", sprintf("Connection %y (type %y) data provider %y option "

@@ -428,38 +428,71 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
 
     #! a retry that waited on a concurrent creator keeps its acquisition error instead of misattributing to the
     #! previous failed connection (qore#8309)
+    /** The events are ordered by the test hooks, not by the clock (qore#8901): the first attempt's happy-eyeballs race
+        ends at the connect timeout of 1 ms of each protocol (after at most the head start of HTTP/3); Thread 1's
+        retry is held before its acquisition until Thread 2 has claimed the creation of the connection, and Thread 2
+        holds the claim in the creation-claimed hook until Thread 1's request has ended, so the retry waits for it
+        until the deadline of the request.  The time of the request only has to exceed the first attempt and the start
+        of Thread 2; it does not race the connect timeouts of the first attempt's happy-eyeballs race, nor Thread 2's
+        own connect.
+    */
     testRetriedPoolWaitKeepsAcquireError() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the concurrent creator coordination uses a debug test hook");
         }
         string url = sprintf("https://127.0.0.1:%d/", port);
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
-            "request_timeout": 350,
-            "connect_timeout": 200,
+            "request_timeout": 2000,
+            "connect_timeout": 1,
             "max_request_retries": 5,
         });
+        int t1 = gettid();
+        # set to zero when Thread 1's request has ended: Thread 2 then leaves the creation-claimed hook
+        Counter t1_done(1);
+        Counter t2_done(1);
+        Queue t2_claimed();
+        Counter t1_acquires();
+        Counter claims();
+        # the thread of the second claim, the error of Thread 1's first attempt, and the time left until the deadline
+        # of Thread 1's request when its retry acquires
+        *int claim2_tid;
+        *hash<ExceptionInfo> first_error;
+        *int retry_left_us;
         on_exit {
+            # Thread 2 is released before it is waited for, also when the case ends with an exception
+            if (t1_done.getCount()) {
+                t1_done.dec();
+            }
+            t2_done.waitForZero();
+            call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook");
             call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook");
             call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook");
             delete mgr;
         }
-        Counter t2_done(1);
-        Queue t2_claimed();
-        Counter acquires();
-        Counter claims();
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook",
+            sub (hash<ExceptionInfo> ex, *int deadline_us) {
+                if (gettid() == t1 && !first_error) {
+                    first_error = ex;
+                }
+            });
         call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook",
             sub (string key) {
-                claims.inc();
-                # Claim 1 is Thread 1's first attempt; Claim 2 is Thread 2's concurrent creation
-                if (claims.getCount() == 2) {
+                # Claim 1 is Thread 1's first attempt; Claim 2 is Thread 2's concurrent creation, as Thread 1 is held
+                # in its before-acquire hook until it is made
+                if (claims.inc() == 2) {
+                    claim2_tid = gettid();
                     t2_claimed.push(True);
+                    # the claim is held until Thread 1's request has ended
+                    t1_done.waitForZero();
                 }
             });
         call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook",
             sub (string u, *int deadline_us) {
-                acquires.inc();
-                if (acquires.getCount() == 2) {
-                    # Thread 1 is about to retry: start Thread 2 and wait until Thread 2 actually owns creating{key}
+                if (gettid() != t1 || t1_acquires.inc() != 2) {
+                    return;
+                }
+                # Thread 1 is about to retry: start Thread 2 and wait until it owns creating{key}
+                try {
                     background sub () {
                         on_exit t2_done.dec();
                         try {
@@ -467,8 +500,14 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
                         } catch () {
                         }
                     }();
-                    t2_claimed.get(5s);
+                } catch (hash<ExceptionInfo> ex) {
+                    # no thread was started: nothing is waited for
+                    t2_done.dec();
+                    rethrow;
                 }
+                # the bound only keeps a broken case from hanging; nothing in it is timed
+                t2_claimed.get(30s);
+                retry_left_us = deadline_us - clock_get_monotonic_us();
             });
 
         *hash<ExceptionInfo> err;
@@ -477,14 +516,22 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             err = ex;
         }
-        t2_done.waitForZero(5s);
+        t1_done.dec();
+        assertEq(2, t1_acquires.getCount(), "Thread 1 retried once");
+        assertEq("HTTPCLIENT-CONNECT-ERROR", first_error.err, "the first attempt failed with a connection error");
+        assertTrue(claim2_tid && claim2_tid != t1, "the second claim is Thread 2's");
+        # the premise of the case: the retry acquires before the deadline of the request
+        assertTrue(retry_left_us > 0, sprintf("the retry acquires before the request's deadline (%y us left)",
+            retry_left_us));
         assertTrue(exists err, "retried request timed out");
         assertEq("HTTPCLIENT-TIMEOUT", err.err, "timed out with HTTPCLIENT-TIMEOUT");
         assertRegex(sprintf("^no connection to 127\\.0\\.0\\.1:%d was acquired within the request's time: "
-            "(another request is creating the connection|the request's time ran out before the wait)", port),
-            err.desc, "kept pool-wait acquisition timeout: " + err.desc);
+            "(another request is creating the connection|the request's time ran out before the wait); the attempt "
+            "before failed with HTTPCLIENT-CONNECT-ERROR: ",
+            port), err.desc, "kept pool-wait acquisition timeout: " + err.desc);
         assertNRegex("happy-eyeballs|the time ran out when an attempt failed", err.desc,
             "waited retry was neither a fresh happy-eyeballs race nor misattributed: " + err.desc);
+        assertEq("HTTPCLIENT-CONNECT-ERROR", err.arg.last_attempt_error.err, "the earlier attempt's error");
     }
 
     #! the process-wide test hook of the connection manager cannot be set by code that a sandbox governs, nor by code
