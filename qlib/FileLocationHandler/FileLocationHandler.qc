@@ -1062,6 +1062,12 @@ public class FileLocationHandler {
         #! The connection filter, if any; see setConnectionFilter()
         static *code<bool(string, bool)> connection_filter;
 
+        #! The connections allowed by the \c QORE_FILE_LOCATION_CONNECTIONS environment variable, if set
+        /** Kept as data, not as a filter closure: a closure created for the caller that initializes it would record
+            the sandbox of that caller (qore#8808)
+        */
+        static *hash<string, bool> env_allowed_connections;
+
         #! Flag for connection filter initialization from the environment
         static bool connection_filter_init;
     }
@@ -1635,9 +1641,11 @@ getHandlerNames
         Named-connection locations widen what a location string can reach; location strings are frequently derived
         from user or partner data.  Applications that accept untrusted location strings should set a filter here.
 
-        If no filter is set, the \c QORE_FILE_LOCATION_CONNECTIONS environment variable is used instead; when set, it
-        provides a list of allowed connection names separated by @ref Qore::PathSep "PathSep" characters.  If neither
-        is set, all connections are allowed.
+        If this method has not been called, the \c QORE_FILE_LOCATION_CONNECTIONS environment variable is used
+        instead; when set, it provides a list of allowed connection names separated by @ref Qore::PathSep "PathSep"
+        characters, without the whitespace around each name.  If neither is set, all connections are allowed.  A
+        filter set or removed with this method replaces the list of the environment variable for good: after the
+        filter is removed (with @ref nothing), all connections are allowed.
 
         @since FileLocationHandler 3.0
     */
@@ -1650,18 +1658,33 @@ getHandlerNames
         connection_filter = filter;
         # a filter set in code supersedes the environment variable
         connection_filter_init = True;
+        remove env_allowed_connections;
     }
 
     #! Returns the current connection filter, if any
-    /** @return the current connection filter, if any
+    /** @return the current connection filter, if any; for the \c QORE_FILE_LOCATION_CONNECTIONS environment
+        variable, a new filter that allows the connections it lists; @ref nothing for code that a sandbox governs,
+        also a trusted (governed) sandbox, for restricted code or code that acts for it, and for code restricted
+        from process control (@ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL"), which cannot set the
+        filter either: the filter is the code of the Program that set it, which runs with that Program's access (see
+        @ref sandbox_process_wide_registries)
 
         @since FileLocationHandler 3.0
     */
     static *code<bool(string, bool)> getConnectionFilter() {
+        # the filter is not handed to code that a sandbox governs, that is restricted or that may not set it
+        # (qore#8802)
+        if (!SandboxManager::isProcessWideRegistrationAllowed() || SandboxManager::isRestricted()
+            || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            return;
+        }
         handler_lock.lock();
         on_exit handler_lock.unlock();
 
         FileLocationHandler::checkConnectionFilterInit();
+        if (exists env_allowed_connections) {
+            return FileLocationHandler::getEnvironmentFilter(env_allowed_connections);
+        }
         return connection_filter;
     }
 
@@ -1680,6 +1703,10 @@ getHandlerNames
             on_exit handler_lock.unlock();
 
             FileLocationHandler::checkConnectionFilterInit();
+            # a list with no names allows no connection
+            if (exists env_allowed_connections) {
+                return env_allowed_connections{name} ?? False;
+            }
             filter = connection_filter;
         }
         # NOTE: the filter is called outside the lock; it is user code and may do I/O or call back into this class
@@ -1698,9 +1725,16 @@ getHandlerNames
             return;
         }
 
-        hash<string, bool> allow_map = map {$1: True}, allowed.split(PathSep), $1.val();
-        connection_filter = bool sub (string name, bool write) {
-            return allow_map{name} ?? False;
+        # the list is data: no code is created for the caller that initializes it, which can be code that a sandbox
+        # governs (qore#8808)
+        # names are trimmed: a blank entry names no connection
+        env_allowed_connections = map {$1: True}, (map trim($1), allowed.split(PathSep)), $1.val();
+    }
+
+    #! Returns a filter that allows the given connections, for the caller of getConnectionFilter()
+    private static code<bool(string, bool)> getEnvironmentFilter(hash<string, bool> allowed) {
+        return bool sub (string name, bool write) {
+            return allowed{name} ?? False;
         };
     }
 

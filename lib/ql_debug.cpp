@@ -48660,16 +48660,17 @@ static int dbg_pin_flags(const QoreListNode* l, const std::map<std::string, int>
     return rv;
 }
 
+// the name tables are never destroyed: code run at exit can use them (qore#8450)
 static const std::map<std::string, int>& dbg_pin_qsec_names() {
-    static const std::map<std::string, int> names = {
+    static const QoreNeverDestroyed<const std::map<std::string, int>> names(std::map<std::string, int> {
         {"read", QSEC_READ}, {"write", QSEC_WRITE}, {"create", QSEC_CREATE}, {"delete", QSEC_DELETE},
         {"execute", QSEC_EXECUTE}, {"pin-query", 1 << 30},
-    };
-    return names;
+    });
+    return names.value;
 }
 
 static const std::map<std::string, int>& dbg_pin_open_names() {
-    static const std::map<std::string, int> names = {
+    static const QoreNeverDestroyed<const std::map<std::string, int>> names(std::map<std::string, int> {
         {"O_RDONLY", O_RDONLY}, {"O_WRONLY", O_WRONLY}, {"O_RDWR", O_RDWR}, {"O_CREAT", O_CREAT},
         {"O_EXCL", O_EXCL}, {"O_TRUNC", O_TRUNC}, {"O_APPEND", O_APPEND},
 #ifndef _Q_WINDOWS
@@ -48689,8 +48690,8 @@ static const std::map<std::string, int>& dbg_pin_open_names() {
 #ifdef O_ASYNC
         {"O_ASYNC", O_ASYNC},
 #endif
-    };
-    return names;
+    });
+    return names.value;
 }
 
 //! Debug-only: checks a path with the filesystem policy of the calling code and pins it with qore_pin_path()
