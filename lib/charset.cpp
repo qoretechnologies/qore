@@ -892,18 +892,23 @@ const QoreEncoding* qore_encoding_manager_private::findCreateTrustedUnlocked(con
     std::unique_ptr<QoreEncoding> qcs(new QoreEncoding(code.c_str()));
     qore_encoding_private* ep = qore_encoding_private::get(*qcs);
     ep->probe();
-    QoreEncodingManager::emap[qcs->getCode()] = qcs.get();
-    rv = qcs.release();
-    // the encodings of the byte orders of its text (ex: "UTF-32BE" and "UTF-32LE" for "UTF-32"), which are explicit
-    // and have no such encodings of their own; the encoding is registered first, so that a name that gives it back
-    // finds it
+    // the encodings of the byte orders of its text (ex: "UTF-32BE" and "UTF-32LE" for "UTF-32") are found before the
+    // encoding is registered, so that its registration is all or nothing: if a lookup throws (ex: std::bad_alloc),
+    // the encoding is freed and not registered, and no encoding without them can be found, whose text encodings
+    // need them (see qore_encoding_private::getFragmentEncoding()); they are explicit encodings with no such
+    // encodings of their own and names of their own, so their lookup does not need the encoding
     if (!ep->iconv_target_code.empty()) {
+        assert(qore_canonical_charset_name(ep->iconv_target_code.c_str()) != code);
         ep->target_enc = findCreateTrustedUnlocked(ep->iconv_target_code.c_str());
+        assert(!qore_encoding_private::get(*ep->target_enc)->target_enc);
     }
     if (!ep->swapped_code.empty()) {
+        assert(qore_canonical_charset_name(ep->swapped_code.c_str()) != code);
         ep->swapped_enc = findCreateTrustedUnlocked(ep->swapped_code.c_str());
+        assert(!qore_encoding_private::get(*ep->swapped_enc)->target_enc);
     }
-    return rv;
+    QoreEncodingManager::emap[qcs->getCode()] = qcs.get();
+    return qcs.release();
 }
 
 const QoreEncoding* qore_encoding_manager_ops::find(const char* name) {
