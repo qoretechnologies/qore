@@ -3679,6 +3679,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - the @ref reflectionintro "reflection" lookups and navigation of a namespace, class, constant, global variable,
+      enum or typed hash whose @ref Qore::Program "Program" had been deleted read freed memory and could crash; they
+      now raise \c PROGRAM-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/8836">issue 8836</a>)
+
     - fixed TLS client connections without a target host name, such as
       @ref Qore::Socket::connectUNIXSSL() "Socket::connectUNIXSSL()", which always failed because an empty server
       name was sent (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)

@@ -269,6 +269,7 @@ Namespace ns = var.getNamespace();
     @endcode
 
     @return the namespace for the global variable
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the global variable has been destroyed
     @throw REFLECTION-ACCESS-ERROR the reflection object belongs to another Program that the calling code may not navigate the namespaces of (see @ref reflection_caller_privilege)
     @throw UNKNOWN-NAMESPACE the namespace is not visible in the Program of the reflection object (see @ref reflection_caller_privilege)
  */
@@ -276,6 +277,11 @@ Namespace GlobalVar::getNamespace() [flags=RET_VALUE_ONLY] {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)
     QoreReflectionCaller caller;
     if (reflection_check_structural_access(caller, v->pgm, "navigate the namespaces of", xsink)) {
+        return QoreValue();
+    }
+    // get read access to program object; its namespaces, classes and symbols are freed when it is deleted (qore#8836)
+    QoreExternalProgramContextHelper tch(xsink, v->pgm);
+    if (*xsink) {
         return QoreValue();
     }
     // the declaring namespace of an inherited symbol belongs to the declaring Program; navigation stays in the
