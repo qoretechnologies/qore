@@ -1056,6 +1056,14 @@ public:
     */
     DLLLOCAL bool hasUserExports() const;
 
+    //! Returns true if a public user class of this namespace is exported when its Program is imported as a module
+    /** A class injected into a builtin namespace below the root namespace (Program::importClass() with \a inject)
+        replaces a system class in the Program that injected it only, so it is not exported: the Program that imports
+        the module has the system class or its own injection.  Only the declarations of a module in such a namespace
+        are exported (qore#8708).  The root namespace exports the classes injected into it.
+    */
+    DLLLOCAL bool isExportedClass(const QoreClass& qc) const;
+
     //! Returns true if a subnamespace is exported when this namespace's Program is imported as a module
     /** A namespace created only to hold declarations imported from modules has nothing of its own to export, so
         it is not exported either.  A builtin namespace is exported only when a user module has added exportable
