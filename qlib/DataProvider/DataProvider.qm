@@ -1892,7 +1892,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - the static initializers (@ref DataProvider::DataProvider::checkStaticInit() "DataProvider::checkStaticInit()")
       no longer run on the thread of a first caller that a sandbox governs: the catalog worker runs them; added
       @ref DataProvider::DataProviderActionCatalog::runStaticInitOnWorker() "runStaticInitOnWorker()"; code that a
-      sandbox governs cannot deregister a shutdown handler
+      sandbox governs cannot deregister a shutdown handler; loading a module that checks static initialization into a
+      container that a sandbox governs, while initializers are pending, now raises \c DATA-PROVIDER-LAZY-INIT-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/8831">issue 8831</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13

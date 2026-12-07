@@ -6958,7 +6958,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         check: the worker would wait for that thread, which waits for the worker.  Such a caller that is loading a
         module is refused, as for the catalog's deferred registrations (see initPending()): the initializers can load
         modules, and the module that this thread is loading cannot be loaded by another thread until this thread has
-        loaded it.
+        loaded it.  As before, an initializer must not wait for another thread that checks static initialization:
+        that thread waits until the initializers have run.
 
         @return @ref False if the caller runs the initializers itself, @ref True if it may not
 

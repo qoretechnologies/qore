@@ -5,10 +5,12 @@
 
 %modern
 %no-child-restrictions
+%allow-injection
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires DataProvider
+%requires FsUtil
 
 %exec-class StaticInitSandboxTest
 
@@ -106,6 +108,8 @@ public class StaticInitSandboxTest inherits QUnit::Test {
         addTestCase("the host is the first caller", \hostTest());
         addTestCase("an initializer that calls sandboxed code that checks static initialization", \nestedTest());
         addTestCase("deregisterShutdownHandler() from sandboxes", \deregisterTest());
+        addTestCase("a module that checks static initialization, loaded into a sandboxed container",
+            \moduleLoadTest());
         set_return_value(main());
     }
 
@@ -254,6 +258,48 @@ public class StaticInitSandboxTest inherits QUnit::Test {
         assertEq("registered", trusted.callFunction("reg", Key, \Handler::run()));
         assertEq("SANDBOX-REGISTRATION-ERROR", trusted.callFunction("deregister", Key));
         assertTrue(DataProvider::deregisterShutdownHandler(Key), "the host removed the handler");
+    }
+
+    #! a thread that loads a module cannot wait for the worker, which would need to load modules itself
+    moduleLoadTest() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        foreach bool trusted in ((False, True)) {
+            # a module whose initialization failed is not loaded again: each pass has a module of its own
+            string name = trusted ? "StaticInitSandboxTrustedMod" : "StaticInitSandboxMod";
+            string path = dir + DirSep + name + ".qm";
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%new-style\n"
+                "%requires DataProvider\n"
+                "module " + name + " {\n"
+                "    version = \"1.0\"; desc = \"test\"; author = \"Qore Technologies\"; url = \"https://qore.org\";\n"
+                "    init = sub () { DataProvider::checkStaticInit(); };\n"
+                "}\n"
+                "public namespace " + name + " {\n"
+                "    public sub f() {}\n"
+                "}\n");
+            f.close();
+
+            Init::reset();
+            DataProvider::registerStaticInitializer(\Init::run());
+
+            Program pgm(PO_NEW_STYLE | PO_ALLOW_INJECTION);
+            Program container(PO_NEW_STYLE, True);
+            SandboxManager sm();
+            if (trusted) {
+                sm.setUncontrolledApiPolicy(True);
+            }
+            container.setSandboxManager(sm);
+            assertThrows("DATA-PROVIDER-LAZY-INIT-ERROR", \pgm.loadUserModuleWithProgram(), (path, container),
+                sprintf("trusted %y", trusted));
+            assertEq(0, Init::runs.size(), sprintf("trusted %y: the initializer did not run", trusted));
+
+            # the initializer is still registered: the host runs it
+            DataProvider::checkStaticInit();
+            assertEq(1, Init::runs.size(), sprintf("trusted %y: the host ran the initializer", trusted));
+            assertEq(gettid(), Init::runs[0].tid);
+        }
     }
 
     #! Checks that the initializer runs on the catalog worker for the first caller that a sandbox governs
