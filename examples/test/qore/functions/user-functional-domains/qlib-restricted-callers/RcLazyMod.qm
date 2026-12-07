@@ -39,6 +39,8 @@ class State {
         static hash<string, int> calls = {"lazy": 0, "pending": 0, "scheme": 0, "late": 0};
         #! a closure created by the module's initialization
         static *code init_closure;
+        #! the thread that ran the deferred registration of LateApp last
+        static *int late_tid;
     }
 }
 
@@ -50,6 +52,11 @@ public int sub tagged() [dom=PROCESS_CONTROL] {
 #! Returns the number of runs of the given deferred registration
 public int sub getCalls(string key) {
     return State::calls{key};
+}
+
+#! Returns @ref True if the deferred registration of LateApp ran on the current thread, @ref False if it ran on another
+public bool sub lateRanHere() {
+    return State::late_tid == gettid();
 }
 
 #! Returns the closure that the module's initialization created
@@ -70,12 +77,13 @@ public code sub getLateClosure() {
 }
 
 #! Registers the actions of LateApp lazily with a closure created now, after the module's initialization
-/** Its closure is not deferred module initialization: a reader restricted from the domain of what it registers
-    cannot run it
+/** Its closure is not deferred module initialization: for a reader that may not publish what it builds, which a
+    restriction in any functional domain makes, the catalog worker runs it
 */
 public sub registerLate() {
     DataProviderActionCatalog::registerLazyAppActions(LateApp, sub () {
         ++State::calls.late;
+        State::late_tid = gettid();
         register_action(LateApp, "late-action");
     });
 }
