@@ -1941,6 +1941,18 @@ static QoreValue f_dbg_quiescent_wait_misuse(const QoreListNode* params, Runtime
 #endif
 }
 
+//! Arms (\a arm True) or disarms the setting of \c errno by every free of retired declarations, as a failing system
+//! call in the free would, so that a test can check that the callers that must keep \c errno do (qore#8758); returns
+//! the previous setting (0 or 1), -1 in a release build
+static QoreValue f_dbg_type_retirement_clobber_errno(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    return static_cast<int64>(qore_dbg_type_retirement_clobber_errno(get_param_value(params, 0).getAsBool()));
+#else
+    return -1;
+#endif
+}
+
 //! Returns the number of quiescent waits that the calling thread is in (qore#8758); -1 in a release build
 static QoreValue f_dbg_quiescent_wait_depth(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
 #ifdef DEBUG
@@ -51097,6 +51109,8 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
     qns.addBuiltinVariant("dbg_quiescent_wait_depth", f_dbg_quiescent_wait_depth, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_type_retirement_clobber_errno", f_dbg_type_retirement_clobber_errno, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
     qns.addBuiltinVariant("dbg_trusted_build_hides_nothing", f_dbg_trusted_build_hides_nothing, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_class_owner_module_test", f_dbg_class_owner_module_test, QCF_NO_FLAGS,

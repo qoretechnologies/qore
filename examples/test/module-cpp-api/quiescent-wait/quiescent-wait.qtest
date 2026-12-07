@@ -272,7 +272,13 @@ list<auto> sub mk() { list<Foo> a = (); list<hash<HD>> b = (); list<E> c = (); r
             m.lock();
             m.unlock();
         }();
+        bool cancelled;
         on_exit {
+            # a failed assertion before the cancellation leaves the thread in its wait: it is cancelled here, else the
+            # join would wait for it forever
+            if (!cancelled) {
+                cancel_thread(tid);
+            }
             if (locked) {
                 m.unlock();
             }
@@ -284,6 +290,7 @@ list<auto> sub mk() { list<Foo> a = (); list<hash<HD>> b = (); list<E> c = (); r
         assertGe(3, free());
         remove kept;
 
+        cancelled = True;
         assertTrue(cancel_thread(tid));
         assertEq("THREAD-CANCELLED", result.get());
         kept = retire();
@@ -304,7 +311,10 @@ list<auto> sub mk() { list<Foo> a = (); list<hash<HD>> b = (); list<E> c = (); r
         list<auto> kept = retire();
         int pending = info()."pending declarations";
         assertGe(3, pending);
-        # this thread's helper clears its epoch and publishes it again; its destructor frees the declarations
+        # this thread's helper clears its epoch and publishes it again; its destructor frees the declarations, which
+        # sets errno here, as a failing system call in the free would
+        assertEq(0, call_function("dbg_type_retirement_clobber_errno", True));
+        on_exit call_function("dbg_type_retirement_clobber_errno", False);
         assertTrue(QuiescentWaitProbe::errnoKept(), "errno is kept across the free in the helper's destructor");
         assertGt(info()."pending declarations", pending, "the helper's destructor freed declarations");
         remove kept;

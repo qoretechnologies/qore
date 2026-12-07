@@ -109,9 +109,9 @@ static QoreValue f_wait(const QoreListNode* args, RuntimeConfig& rc, ExceptionSi
             QoreQuiescentWaitHelper inner;
             wait_release(l, seen);
         }
-        // still in the outer wait: the thread stays quiescent until it is left; a second release ends it
-        seen = state->releases;
-        wait_release(l, seen);
+        // still in the outer wait: the thread stays quiescent until it is left; the second release since the call
+        // ends it, whether or not it was made before the inner wait ended
+        wait_release(l, seen + 1);
     }
     return state->releases;
 }
@@ -141,8 +141,12 @@ static QoreValue f_wait_loop(const QoreListNode* args, RuntimeConfig& rc, Except
     int64 n = get_param_value(args, 0).getAsBigInt();
     bool quiescent = get_param_value(args, 1).getAsBool();
     std::unique_lock<std::mutex> l(state->m);
+    // each round ends with its own release counted from the call: the releases can all be made before the thread
+    // starts its next round (as the test's cleanup does after a failure), so a round must not count from the value it
+    // reads when it starts
+    int64 base = state->releases;
     for (int64 i = 0; i < n; ++i) {
-        int64 seen = state->releases;
+        int64 seen = base + i;
         if (quiescent) {
             QoreQuiescentWaitHelper qwh;
             wait_release(l, seen);

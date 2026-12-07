@@ -269,7 +269,10 @@ while (true) {
     @endcode
 
     A module that must still build with an earlier %Qore makes the helper only <tt>\#ifdef
-    _QORE_HAS_QUIESCENT_WAIT_HELPER</tt>.  Modules are loaded with lazy symbol binding, so a module built with the
+    _QORE_HAS_QUIESCENT_WAIT_HELPER</tt>.  A wrapper class that holds the helper only then is empty without it: give
+    it a user-provided constructor and destructor (<tt>MyWait() {}</tt>, <tt>~MyWait() {}</tt>, not
+    <tt>= default</tt>), or the compiler reports each of its objects as an unused variable, an error with
+    <tt>-Werror</tt>.  Modules are loaded with lazy symbol binding, so a module built with the
     helper loads into an earlier %Qore library with the same module API and fails with a symbol lookup error at its
     first wait; require the %Qore version that has it where that matters.
 

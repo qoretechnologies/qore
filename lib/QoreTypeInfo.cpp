@@ -33,6 +33,7 @@
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QoreArithmeticParseType.h"
 #include <qore/QoreRWLock.h>
+#include <cerrno>
 #include <condition_variable>
 #include <optional>
 #include <unordered_set>
@@ -3703,6 +3704,14 @@ static thread_local bool qore_type_retirement_freeing = false;
 bool qore_type_retirement_is_freeing() {
     return qore_type_retirement_freeing;
 }
+
+//! armed by dbg_type_retirement_clobber_errno(): each free sets errno, as a failing system call in it would, so that
+//! a test can check that the callers that must keep errno do (qore#8758)
+static std::atomic<bool> qore_dbg_free_clobbers_errno{false};
+
+bool qore_dbg_type_retirement_clobber_errno(bool arm) {
+    return qore_dbg_free_clobbers_errno.exchange(arm, std::memory_order_acq_rel);
+}
 #endif
 
 //! Returns true if the retired declaration \a o is kept only by the mortal derived types built on it, which can be
@@ -4111,6 +4120,11 @@ size_t qore_type_retirement_free() {
         return 0;
     }
     qore_type_retirement_freeing = true;
+#ifdef DEBUG
+    if (qore_dbg_free_clobbers_errno.load(std::memory_order_acquire)) {
+        errno = EDOM;
+    }
+#endif
     // reset on every exit, also an exception: the frees of this thread are never disabled
     struct FreeingReset {
         ~FreeingReset() {

@@ -5873,6 +5873,9 @@ DLLLOCAL unsigned qore_quiescent_wait_depth();
 DLLLOCAL int64 qore_dbg_quiescent_wait_misuse(bool arm);
 //! Returns true while the current thread frees retired declarations (qore_type_retirement_free())
 DLLLOCAL bool qore_type_retirement_is_freeing();
+//! Arms (\a arm true) or disarms the debug setting of errno by every free of retired declarations; returns the
+//! previous setting (dbg_type_retirement_clobber_errno())
+DLLLOCAL bool qore_dbg_type_retirement_clobber_errno(bool arm);
 #endif
 
 //! Marks a frame that holds a type read through a derived type across the code that it runs (issue #6419)
