@@ -2714,20 +2714,19 @@ MACRO (QORE_AOT_REMOVE_INSTALLED_QMODS_FOR_SOURCE_INSTALL _name _is_dir)
     endif()
 ENDMACRO (QORE_AOT_REMOVE_INSTALLED_QMODS_FOR_SOURCE_INSTALL)
 
-# Adds the install rule that removes the message catalogs left beside a user module's installed sources
+# Adds the install rule that reports the message catalogs left beside a user module's installed sources
 #
 # A module's catalogs are installed only into the catalog tree (QORE_INSTALL_USER_MODULE_CATALOGS()): i18n/ is never
 # installed beside the module's sources (QORE_USER_MODULE_RESOURCE_DIRS()), and catalogs are never looked up there
-# (the i18n module searches QORE_CATALOG_DIR).  A catalog directory beside the installed sources is therefore what a
-# copy of the source tree (such as an rsync of qlib/) left there: no install updates it, so after the next install of
-# the module it holds catalogs older than the installed ones (qore#8869).  The install of the module's sources removes
-# it: <name>/i18n (a split-dir module) and <name>.i18n (a flat module), as the module may have changed its form, below
-# QORE_USER_MODULES_DIR and below QORE_AOT_MODULES_DIR if it is another directory.  A removal is reported unless
-# CMAKE_INSTALL_MESSAGE is NEVER.  <name>/i18n is kept when <name> is a symbolic link: the linked directory is not a
-# copy, and its i18n/ is the module's source.
+# (the i18n module searches QORE_CATALOG_DIR).  A catalog directory beside the installed sources is what a copy of the
+# source tree (such as an rsync of qlib/ by an older copy-qore-modules, which now removes its own) left there: no
+# install updates it, so it holds catalogs older than the installed ones (qore#8869).  The install of the module's
+# sources reports one that exists, <name>/i18n (a split-dir module) or <name>.i18n (a flat module), below
+# QORE_USER_MODULES_DIR and below QORE_AOT_MODULES_DIR if it is another directory, but never removes it: the module
+# directory, or a directory above it, can be a link to a source tree, whose catalogs are the module's sources.
 #
 # Param #1: the module's name
-FUNCTION (QORE_REMOVE_MODULE_DIR_CATALOGS_INSTALL_RULE _name)
+FUNCTION (QORE_REPORT_MODULE_DIR_CATALOGS_INSTALL_RULE _name)
     set(_qore_module_dir_catalogs "")
     set(_qore_module_dir_catalog_bases "${QORE_USER_MODULES_DIR}")
     if (DEFINED QORE_AOT_MODULES_DIR
@@ -2742,28 +2741,15 @@ FUNCTION (QORE_REMOVE_MODULE_DIR_CATALOGS_INSTALL_RULE _name)
                 "${_qore_module_dir_catalog_base}" "${_qore_module_dir_catalog}")
         endforeach()
     endforeach()
-    set(_qore_module_dir_catalog_report "")
-    set(_qore_module_dir_catalog_skip_report "")
-    if (NOT "${CMAKE_INSTALL_MESSAGE}" STREQUAL "NEVER")
-        set(_qore_module_dir_catalog_report
-            "message(STATUS \"Removing stale module catalogs: \${_qore_module_dir_catalog}\")")
-        set(_qore_module_dir_catalog_skip_report
-            "message(STATUS \"Keeping module catalogs in a linked module directory: \${_qore_module_dir_catalog}\")")
-    endif()
-    # <name>/i18n in a module directory that is a symbolic link (such as a link to a checkout's qlib/<name>, whose
-    # i18n/ is the module's source) is not removed; a leftover that is itself a link loses only the link
     install(CODE "foreach (_qore_module_dir_catalog\n${_qore_module_dir_catalogs})
-    get_filename_component(_qore_module_dir_catalog_parent \"\${_qore_module_dir_catalog}\" DIRECTORY)
-    if (NOT EXISTS \"\${_qore_module_dir_catalog}\" AND NOT IS_SYMLINK \"\${_qore_module_dir_catalog}\")
-    elseif (_qore_module_dir_catalog MATCHES \"/i18n$\" AND IS_SYMLINK \"\${_qore_module_dir_catalog_parent}\")
-        ${_qore_module_dir_catalog_skip_report}
-    else()
-        ${_qore_module_dir_catalog_report}
-        file(REMOVE_RECURSE \"\${_qore_module_dir_catalog}\")
+    if (EXISTS \"\${_qore_module_dir_catalog}\" OR IS_SYMLINK \"\${_qore_module_dir_catalog}\")
+        message(STATUS \"Unused module catalogs beside the installed sources: \${_qore_module_dir_catalog} (Qore reads \"
+            \"catalogs only from its catalog directory and no install updates these; remove them if they are a stale \"
+            \"copy, not a source tree)\")
     endif()
 endforeach()"
         COMPONENT ${QORE_QM_SOURCE_INSTALL_COMPONENT})
-ENDFUNCTION (QORE_REMOVE_MODULE_DIR_CATALOGS_INSTALL_RULE)
+ENDFUNCTION (QORE_REPORT_MODULE_DIR_CATALOGS_INSTALL_RULE)
 
 # Sets _installing_var and _up_to_date_var to install-time code reporting the
 # path given by the install-time expression _path the way CMake's own install
@@ -4404,7 +4390,7 @@ MACRO (QORE_USER_MODULE _module_file)
         endforeach()
     endif()
     QORE_INSTALL_USER_MODULE_CATALOGS(${f})
-    QORE_REMOVE_MODULE_DIR_CATALOGS_INSTALL_RULE(${f})
+    QORE_REPORT_MODULE_DIR_CATALOGS_INSTALL_RULE(${f})
     if (IS_DIRECTORY ${CMAKE_SOURCE_DIR}/qlib/${f})
         QORE_AOT_REMOVE_INSTALLED_QMODS_FOR_SOURCE_INSTALL(${f} 1)
     else()
@@ -4823,7 +4809,7 @@ MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
         endforeach()
     endif()
     QORE_INSTALL_USER_MODULE_CATALOGS(${f})
-    QORE_REMOVE_MODULE_DIR_CATALOGS_INSTALL_RULE(${f})
+    QORE_REPORT_MODULE_DIR_CATALOGS_INSTALL_RULE(${f})
     if (IS_DIRECTORY ${CMAKE_SOURCE_DIR}/qlib/${f})
         QORE_AOT_REMOVE_INSTALLED_QMODS_FOR_SOURCE_INSTALL(${f} 1)
     else()
