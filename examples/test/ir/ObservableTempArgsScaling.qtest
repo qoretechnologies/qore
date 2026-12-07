@@ -99,6 +99,7 @@ class ObservableTempArgsScalingTest inherits QUnit::Test {
         }
         f.write("x));\n}\nf((1,));\n");
         if (steps) {
+            # debug-builtin-guard: only releaseReadsLinear() passes steps, and it skips without QoreDebug (%ifndef QoreDebug)
             f.write("printf(\"%d\\n\", dbg_ir_release_reads_steps());\n");
         }
         f.close();
