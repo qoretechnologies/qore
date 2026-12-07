@@ -26,6 +26,13 @@ public namespace ImapClient {
 #! Class for IMAP connections; returns an object of class @ref ImapClient::ImapClient "ImapClient"
 /** Supports the polling API, so connections can be monitored without holding a thread.
 
+    The \c ssl_verify_cert connection option sets the verification of the server in TLS connections:
+    @ref True "True": the certificate chain and the host name of the server are verified; @ref False "False": the
+    server is not verified; if it is not set, the process-wide TLS verification mode applies (see
+    @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server by default.
+    The option is given to the client only when it is set
+    (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+
     @since %ImapClient 1.0
 */
 public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithInfo {
@@ -115,6 +122,8 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
                     "desc": "The password for authentication; conflicts with the `token` option",
                     "sensitive": True,
                 },
+                # no default value: without it, the process-wide TLS verification mode applies (qore#8744)
+                "ssl_verify_cert": ConnectionProvider::HttpConnection::ConnectionScheme.options.ssl_verify_cert,
                 "tls": <ConnectionOptionInfo>{
                     "display_name": "Use STARTTLS?",
                     "short_desc": "Issue the STARTTLS command after connecting with insecure connections",
