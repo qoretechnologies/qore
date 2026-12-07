@@ -258,6 +258,8 @@ class WebSocketClientCloseTest inherits QUnit::Test {
             \acquisitionCloseTest());
         addTestCase("a connectAsync() worker ends in a run that the host closed when its connect opens a new run",
             \asyncConnectWorkerLeavesClosedRunTest());
+        addTestCase("a connectAsync() worker whose run gets the host's request during its registration is a thread of "
+            "the run", \asyncConnectWorkerRequestInRegistrationTest());
         set_return_value(main());
     }
 
@@ -770,7 +772,11 @@ class WebSocketClientCloseTest inherits QUnit::Test {
     #! the worker logs the failed connect and gives its result in the ready queue before its run completes (the run
     #! that its connect opened, on a new client and after a run that the host closed)
     private checkWorkerRun(TestHost host, Queue ready, int id, string err) {
-        list<string> l = logUntil(host, "completed " + id);
+        checkWorkerRunLog(host, ready, logUntil(host, "completed " + id), id, err);
+    }
+
+    #! checkWorkerRun() with the log entries up to the run's completion
+    private checkWorkerRunLog(TestHost host, Queue ready, list<string> l, int id, string err) {
         string logged = sprintf("worker logged in run %d; completions: 0", id);
         assertOrdered(l, (logged, "completed " + id), "the run completes after its worker has ended");
         assertEq(1, countOf(l, logged), sprintf("%y", l));
@@ -968,6 +974,25 @@ class WebSocketClientCloseTest inherits QUnit::Test {
         assertEq(0, host.completed(2), "the worker's connect is in progress");
         host.request(2);
         checkWorkerRun(host, ready, 2, "WEBSOCKET-ERROR");
+        assertEq(0, host.log.size());
+    }
+
+    #! the host calls the request of the run that the worker's connect opens inside its registration: the worker is
+    #! counted in the run before the host sees the request, so the run completes after the worker has logged the
+    #! failed connect and given its result
+    asyncConnectWorkerRequestInRegistrationTest() {
+        Socket listener = WebSocketClientCloseTest::makeSilentListener();
+        on_exit listener.close();
+        TestHost host();
+        CloseClient c = makeSilentClient(host, listener.getSocketInfo().port);
+        on_exit delete c;
+        host.request_in_register = True;
+        Queue ready();
+        c.connectAsync(NOTHING, ready);
+        list<string> l = logUntil(host, "completed 1");
+        assertOrdered(l, ("registered 1", "requested in registration 1", "completed 1"),
+            "the run is closed in its registration");
+        checkWorkerRunLog(host, ready, l, 1, "WEBSOCKET-ERROR");
         assertEq(0, host.log.size());
     }
 }

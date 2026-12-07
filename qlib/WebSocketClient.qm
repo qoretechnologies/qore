@@ -1297,24 +1297,35 @@ public class WscThreadRuns {
         self.start_run = start_run;
     }
 
-    #! Counts the calling thread, the worker, in a run that its connect has just opened
-    /** The worker no longer works for the run that counted it when it was started, which the connect does not
-        continue (the host is closing it, or it has ended): the worker ends in that run here, so that the run
-        completes without waiting for the new run's connect
+    #! Counts the calling thread, the worker, in a run that its connect is opening
+    /** Called by the run's close request factory, before the host can see the run's request, so that the count
+        cannot be refused (a request made during the registration finds the worker counted); a run whose registration
+        the host refuses has completed, and ending the worker in it when it ends does nothing more
 
-        @return @ref True if the run counts the thread, @ref False if the run's host is closing it already
+        @return @ref True if the run counts the thread, @ref False if the run is closing already (not for a run that
+        is being opened)
     */
     synchronized bool add(ProducerClose::ProducerCloseRun run) {
-        *ProducerClose::ProducerCloseRun old = remove start_run;
-        on_exit if (old) {
-            old.threadEnded();
-        }
         if (!run.threadStarted()) {
             return False;
         }
         run.threadRunning();
         push runs, run;
         return True;
+    }
+
+    #! Ends the calling thread, the worker, in the run that counted it when it was started; called when its connect
+    #! has opened a new run
+    /** The worker no longer works for that run, which the connect does not continue (the host is closing it, or it has
+        ended), so that the run completes without waiting for the new run's connect.  The completion of the run, the
+        host's code, can be called here, in the worker, with the client's lock held: the order lock, then host, is the
+        one of the registration of a run (made with the lock held too), so it adds no lock order
+    */
+    synchronized endStartRun() {
+        *ProducerClose::ProducerCloseRun old = remove start_run;
+        if (old) {
+            old.threadEnded();
+        }
     }
 
     #! Ends the calling thread, the worker, in the runs that count it; called when it ends
@@ -5810,12 +5821,13 @@ ws.setEventQueue();
                 "ended or is being closed by its host";
         }
         state = new WscRunState(reconnect_wake);
-        run = close_ctl.open(WebSocketClient::closeRequestFactory(state));
         # a connectAsync() worker is a thread of the run that its connect opens: the run completes only after the
-        # worker has ended, also when the connect fails
+        # worker has ended, also when the connect fails; it is counted by the factory, before the host can see the
+        # run's request (a request made during the registration then finds it counted)
         *WscThreadRuns wr = worker_runs.get();
+        run = close_ctl.open(WebSocketClient::closeRequestFactory(state, wr));
         if (wr) {
-            wr.add(run);
+            wr.endStartRun();
         }
         if (!run.addHold()) {
             run.finish();
@@ -5845,7 +5857,8 @@ ws.setEventQueue();
             return connectUnlocked(hdr, \info, reconnecting);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "WEBSOCKET-ERROR" && state.isClosing()) {
-                throw "WEBSOCKET-ERROR", "the client was closed by its host";
+                # the original error is the argument: a failure that raced the request can still be diagnosed
+                throw "WEBSOCKET-ERROR", "the client was closed by its host", ex;
             }
             rethrow;
         }
@@ -5855,8 +5868,14 @@ ws.setEventQueue();
     /** The request is the client's code, which the host calls: it marks the run closing and has its connection
         closed without waiting, and refers to the run and to its state only, never to the client
     */
-    private static code<code<nothing()>(ProducerClose::ProducerCloseRun)> closeRequestFactory(WscRunState state) {
+    private static code<code<nothing()>(ProducerClose::ProducerCloseRun)> closeRequestFactory(WscRunState state,
+            *WscThreadRuns wr) {
         return code<nothing()> sub (ProducerClose::ProducerCloseRun run) {
+            # the connectAsync() worker whose connect opens the run is counted in it before the host sees the request:
+            # the run is not closing yet, so the count cannot be refused
+            if (wr) {
+                wr.add(run);
+            }
             return sub () {
                 run.requestClose(sub () {
                     state.signal();
@@ -5971,15 +5990,17 @@ ws.setEventQueue();
             }
             # a connectAsync() worker ends in the run that counted it at its start and in the runs that its connect
             # opened, after it left the client's threads; it ends in the first one when its connect opens a new run
+            # the on_exit is registered first: the worker is ended in its runs also when a step below raises
             *WscThreadRuns wr;
-            if (wrh) {
-                wr = new WscThreadRuns(thread_run);
-                remove thread_run;
-                wrh.set(wr);
-            }
             on_exit if (wr) {
                 wrh.clear();
                 wr.ended();
+            }
+            if (wrh) {
+                wr = new WscThreadRuns(thread_run);
+                # removed only once wr holds it: its on_exit ends it from here on
+                remove thread_run;
+                wrh.set(wr);
             }
             # the action handed over to this thread is taken over by its connect (see acquireActionUnlocked())
             if (handoff) {
