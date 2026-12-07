@@ -26,9 +26,12 @@ supplied.  `HostAttestation` answers that question and fails closed on anything 
 5. the thread's root, narrowed by the captures applied on it, is known to be clean for the attestation;
 6. no module initialization or trusted build barrier is active, and the thread's records are consistent.
 
-The whole chain is walked; grants, capability frames, policy barriers and task scopes are transparent.  The walk
-(`qore_walk_call_chain()` in `lib/thread.cpp`) allocates nothing and runs only when it is asked, or at a capture once an
-attestation exists.  It takes one lock: for a provenance frame that records a creator Program
+The whole chain is walked; grants, capability frames, policy barriers and task scopes are transparent.  The records of
+the thread's lent Program calls (`ThreadData::lent_program_info`, see `design/lent-program-calls.md`) are frames of the
+walk, their target and their borrower, and a record that could not be pushed (`lent_program_info_failed`) fails it, so a
+check in trusted code that a call through a reference carrying a lent record runs (qore#8690) answers for the borrower.
+The walk (`qore_walk_call_chain()` in `lib/thread.cpp`) allocates nothing and runs only when it is asked, or at a
+capture once an attestation exists.  It takes one lock: for a provenance frame that records a creator Program
 (`QoreSandboxContext::attest_creator_id`), it looks up that Program's current mask by ID under the read lock of the
 Program map (`qore_program_private::getAttestationMaskById()`); the write sections of that lock run no Qore code, so the
 walk cannot deadlock on it.

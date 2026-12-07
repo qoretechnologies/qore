@@ -331,6 +331,9 @@ message: "Hello, Hello, World!!"
 
 
     @section datastreamutil_v1_4 DataStreamUtil v1.4
+    - @ref DataStreamUtil::ds_get_content_decode() "ds_get_content_decode()" now matches content coding names
+      case-insensitively per RFC 9110 section 8.4.1
+      (<a href="https://github.com/qoretechnologies/qore/issues/8826">issue 8826</a>)
     - the DataStream response callback includes the HTTP response status in \c ex.arg.status_code when it
       rethrows a server-defined error (issue #8114)
     - added the @ref datastreamprotocolresponsetype "DataStream-Response-Type" header
@@ -533,7 +536,7 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
 *code decode = ds_get_content_decode(http_get_list_field(hdr, "content-encoding"));
         @endcode
 
-        The following \c "Content-Encoding" values are recognized:
+        The following \c "Content-Encoding" values are recognized (matched case-insensitively per RFC 9110 section 8.4.1):
         - \c "deflate", \c "x-deflate": returns a call reference to @ref Qore::uncompress_to_string() "uncompress_to_string()"
         - \c "gzip", \c "x-gzip": returns a call reference to @ref Qore::gunzip_to_string() "gunzip_to_string()"
         - \c "bzip2", \c "x-bzip2": returns a call reference to @ref Qore::bunzip2_to_string() "bunzip2_to_string()"
@@ -545,10 +548,11 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
 
         @throw DESERIALIZATION-ERROR this exception is thrown if the content encoding is not recognized
 
-        @note HTTP headers in requests are converted to lower-case only on receipt
+        @since DataStreamUtil 1.4 content coding names are matched case-insensitively
     */
     public *code sub ds_get_content_decode(*string ce) {
-        switch (ce) {
+        # RFC 9110 section 8.4.1: content coding names are case-insensitive (qore#8826)
+        switch (exists ce ? ce.lwr() : NOTHING) {
             case "deflate":
             case "x-deflate":
                 return \uncompress_to_string();

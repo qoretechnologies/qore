@@ -8040,7 +8040,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     }
 
     #! decodes a message body with content-encoding
-    /** @param content_encoding the content encoding of the body
+    /** @param content_encoding the content encoding of the body (matched case-insensitively per RFC 9110 section 8.4.1)
         @param body the encoded body
         @param string_encoding the character encoding of a string return value; if not given, the body is decoded to
         a binary value
@@ -8051,7 +8051,9 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         @throw UNSUPPORTED-CONTENT-ENCODING the content encoding is not supported
         @throw DECOMPRESSION-LIMIT-EXCEEDED the decoded body exceeds \a max_size
 
-        @since HttpServerUtil 1.6 added the \a max_size parameter
+        @since HttpServerUtil 1.6 added the \a max_size parameter and case-insensitive matching of \a content_encoding
+        (earlier versions matched case-sensitively and raised \c UNSUPPORTED-CONTENT-ENCODING for uppercase coding
+        names such as \c "GZIP")
     */
     static data decodeBody(string content_encoding, binary body, *string string_encoding, int max_size = 0) {
         if (max_size < 0) {

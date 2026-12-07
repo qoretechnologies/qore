@@ -905,8 +905,9 @@ bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrent(ThreadData* td, co
 bool ResolvedCallReferenceNodeIntern::creatorContextIsCurrentCarriedApplied(ThreadData* td,
         const QoreProgram* pgm) const {
     assert(td == qore_get_thread_data() && pgm == runtime_get_program(td));
-    // see creatorContextIsCurrent()
-    if (QoreSandboxContext* context = qore_get_call_reference_provenance(this)) {
+    // see creatorContextIsCurrent(); the reference reads its own flag, as there
+    if (QoreSandboxContext* context = qore_get_call_reference_provenance_intern(this,
+            [this] () { return attestUncleanOrigin(); })) {
         context->deref();
         return false;
     }
