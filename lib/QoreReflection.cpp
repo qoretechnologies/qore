@@ -894,13 +894,19 @@ const QoreNamespace* qore_program_find_namespace(const QoreProgram& pgm, const Q
     return pgm.findNamespace(path);
 }
 
-//! looks up the namespace \a n of a declaration, which the caller keeps from being destroyed, in \a pgm (see
+//! looks up the namespace \a n of a declaration, entered with \a ns_entry, in \a pgm (see
 //! qore_program_find_decl_namespace())
-static const QoreNamespace* find_decl_namespace(const QoreProgram& pgm, const qore_ns_private* n,
-        std::string& missing_path) {
+/** The read lock of the runtime namespace of the root namespace of \a n is taken first, unless \a ns_entry holds it
+    already (a namespace of another Program): a namespace of the current Program is otherwise not fenced against a
+    runtime merge in that Program, which deletes the namespaces that it merges, as the class callers in QoreClass.cpp
+    take it (QoreNamespaceEntry::lockRootOf())
+*/
+static const QoreNamespace* find_decl_namespace(const QoreProgram& pgm, QoreNamespaceEntry& ns_entry,
+        const qore_ns_private* n, std::string& missing_path) {
     if (!n) {
         return nullptr;
     }
+    ns_entry.lockRootOf(n);
     const QoreNamespace* rv = qore_program_find_namespace(pgm, *n->ns);
     if (!rv) {
         missing_path = n->ns->getPath(true);
@@ -913,21 +919,24 @@ const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, co
     // the namespace that declared the class is walked while it cannot be destroyed: it can belong to another Program
     // (qore#8591)
     QoreNamespaceEntry ns_entry;
-    return find_decl_namespace(pgm, qore_class_private::get(cls)->enterNamespace(ns_entry, &pgm), missing_path);
+    const qore_ns_private* n = qore_class_private::get(cls)->enterNamespace(ns_entry, &pgm);
+    return find_decl_namespace(pgm, ns_entry, n, missing_path);
 }
 
 const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, const TypedHashDecl& th,
         std::string& missing_path) {
     // as for a class
     QoreNamespaceEntry ns_entry;
-    return find_decl_namespace(pgm, typed_hash_decl_private::get(th)->enterNamespace(ns_entry), missing_path);
+    const qore_ns_private* n = typed_hash_decl_private::get(th)->enterNamespace(ns_entry);
+    return find_decl_namespace(pgm, ns_entry, n, missing_path);
 }
 
 const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, const QoreEnumDecl& ed,
         std::string& missing_path) {
     // as for a class
     QoreNamespaceEntry ns_entry;
-    return find_decl_namespace(pgm, qore_enum_decl_private::get(ed)->enterNamespace(ns_entry), missing_path);
+    const qore_ns_private* n = qore_enum_decl_private::get(ed)->enterNamespace(ns_entry);
+    return find_decl_namespace(pgm, ns_entry, n, missing_path);
 }
 
 // the functional domains that a Program restricts, and the ones it must allow explicitly
