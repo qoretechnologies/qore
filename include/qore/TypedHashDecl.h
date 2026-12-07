@@ -278,7 +278,10 @@ public:
     /** Unlike getProgram(), the returned %Program is retained: its object stays allocated until the caller releases
         the reference with QoreProgram::depDeref(), also when the %Program is deleted in another thread meanwhile.  The
         reference is taken under the lock that is held while the namespace is destroyed, so the %Program cannot be
-        freed between the lookup and the reference.
+        freed between the lookup and the reference.  This holds for a %Program that destroys its namespaces before its
+        last dependency reference is released, as one does that is cleared (QoreProgram::deref(ExceptionSink*),
+        QoreProgram::waitForTerminationAndDeref()); a %Program released with QoreProgram::deref() without being
+        cleared keeps its namespaces (qore#8902).
 
         @return the owning %Program with a dependency reference that the caller must release with
         QoreProgram::depDeref(), or @c nullptr (and no reference) for a declaration in the static system namespace,
@@ -289,11 +292,20 @@ public:
 
         @par Example
         @code{.cpp}
-QoreProgram* pgm = hashdecl->getProgramDepRef();
-if (pgm) {
+// releases the dependency reference when it goes out of scope, also when an exception is thrown
+struct ProgramDepRefHolder {
+    QoreProgram* pgm;
+    ~ProgramDepRefHolder() {
+        if (pgm) {
+            pgm->depDeref();
+        }
+    }
+};
+
+ProgramDepRefHolder h{hashdecl->getProgramDepRef()};
+if (h.pgm) {
     // the Program object is safe to use here, also if it is deleted in another thread
-    bool in_module = pgm->getParseOptions().hasAny(QoreParseOptions(PO_IN_MODULE));
-    pgm->depDeref();
+    bool in_module = h.pgm->getParseOptions().hasAny(QoreParseOptions(PO_IN_MODULE));
 }
         @endcode
 

@@ -168,11 +168,9 @@ int reflection_check_typed_hash_init(const QoreReflectionCaller& caller, const Q
         }
         // a typed hash that the module exports can be named by any code that loads the module, as a class that it
         // exports can (see reflection_check_class_export()): a module whose code builds data types from another
-        // module's typed hashes (DataProvider's HashDataType) evaluates their member defaults (qore#6481); one that
-        // has lost its namespace is not visible
-        const QoreNamespace* ns = th->getNamespace();
-        return caller.checkModuleExport(ns && caller.canSeeDeclaration(*decl_pgm, ns, reflection_exported(th)),
-            "typed hash", th->getName(), xsink);
+        // module's typed hashes (DataProvider's HashDataType) evaluates their member defaults (qore#6481)
+        return caller.checkModuleExport(caller.canSeeDeclaration(*decl_pgm, th->getNamespace(),
+            reflection_exported(th)), "typed hash", th->getName(), xsink);
     }
     // a typed hash of another Program that the caller's Program does not inherit or import
     xsink->raiseException("REFLECTION-ACCESS-ERROR", "typed hash '%s' is not visible in the Program of the calling "

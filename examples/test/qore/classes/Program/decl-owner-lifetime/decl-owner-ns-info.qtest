@@ -46,6 +46,8 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
 
         #! the time limit of a wait for another thread in milliseconds, which is never reached unless the test fails
         const Timeout = 60000;
+        #! the hashdecl of the Programs that are deleted while a typed hash cast reads them (qore#8591)
+        const TypedHashSource = "public namespace DbgRtNs { public hashdecl DbgRtHash { int a = 1; } }";
 
         #! the namespace info of a declaration in DbgNsS (dbg_decl_ns_info())
         const NsS = {"path": "DbgNsS", "visible": True};
@@ -65,6 +67,8 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         addTestCase("a reflection namespace lookup in its own Program holds the runtime namespace lock",
             \lockedOwnLookupTest());
         addTestCase("a typed hash cast whose declaring Program is deleted in another thread", \heldTypedHashCastTest());
+        addTestCase("a typed hash cast whose declaring module Program is deleted in another thread",
+            \heldModuleTypedHashCastTest());
         set_return_value(main());
     }
 
@@ -457,7 +461,30 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         # S declares the hashdecl in its own code (one that dbg_add_runtime_namespace() adds is a builtin one, which
         # any code may use through reflection), and nothing else that Q names: a class of S would keep S
         Program s(PO_NEW_STYLE);
-        s.parse("public namespace DbgRtNs { public hashdecl DbgRtHash { int a = 1; } }", "s");
+        s.parse(TypedHashSource, "s");
+        # the typed hash of a Program that is not a module is not visible to the restricted caller, also once the
+        # Program is deleted
+        heldTypedHashCast(s, "REFLECTION-ACCESS-ERROR", "REFLECTION-ACCESS-ERROR");
+    }
+
+    #! a typed hash cast whose declaring module Program is deleted while the cast holds its dependency reference
+    #! fails with PROGRAM-ERROR when it enters the Program
+    heldModuleTypedHashCastTest() {
+        skipIfNoDebugging();
+        # S is the Program of a module, whose exported hashdecl any code that loads the module can use
+        Program s = call_function("dbg_new_module_program", TypedHashSource, "s");
+        assertTrue(s.getParseOptionStringList().contains("PO_IN_MODULE"));
+        # the cast reads the namespaces of the hashdecl in S, which cannot be entered once it is deleted
+        heldTypedHashCast(s, NOTHING, "PROGRAM-ERROR");
+    }
+
+    #! casts a typed hash of \a s in a restricted Program, with the last read of the Program of the hashdecl held while
+    #! \a s is deleted
+    /** @param s the Program that declares DbgRtNs::DbgRtHash; deleted here
+        @param alive_err the exception of the cast while \a s exists, or @ref nothing if the cast succeeds
+        @param held_err the exception of the cast whose read of \a s is held while \a s is deleted
+    */
+    private heldTypedHashCast(Program s, *string alive_err, string held_err) {
         # Q is restricted, and its own restrictions apply (not only those of its parent)
         Program q(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_USER_HASHDECLS | PO_NO_PROCESS_CONTROL);
         q.parse("%requires reflection\nauto sub cast_it(TypedHash th) { return th.doCast({}); }", "cast");
@@ -467,10 +494,19 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         assertEq("DbgRtNs::DbgRtHash", th.getPathName());
         code reader = auto sub () { return q.callFunction("cast_it", th); };
         # the reads of the Program of the hashdecl in a cast, counted without holding any
-        call_function("dbg_hold_decl_ns_loaded", self, 13, 0, "DbgRtHash", MAXINT);
-        assertThrows("REFLECTION-ACCESS-ERROR", "typed hash 'DbgRtHash' is not visible", reader);
-        int reads = call_function("dbg_decl_ns_loaded_info").reached;
-        assertFalse(call_function("dbg_release_decl_ns_loaded"));
+        int reads;
+        {
+            call_function("dbg_hold_decl_ns_loaded", self, 13, 0, "DbgRtHash", MAXINT);
+            on_exit call_function("dbg_release_decl_ns_loaded");
+            if (alive_err) {
+                assertThrows(alive_err, reader);
+            } else {
+                assertEq({"a": 1}, reader());
+            }
+            reads = call_function("dbg_decl_ns_loaded_info").reached;
+            # no reader was held
+            assertFalse(call_function("dbg_release_decl_ns_loaded"));
+        }
         assertGt(0, reads);
 
         # the last read is held while S is deleted
@@ -490,10 +526,9 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         delete s;
         assertTrue(call_function("dbg_release_decl_ns_loaded"));
         done.waitForZero();
-        # the typed hash of a deleted Program that is not a module is not visible to the restricted caller
-        assertEq("REFLECTION-ACCESS-ERROR", rv.ex.err);
+        assertEq(held_err, rv.ex.err);
         assertNothing(rv.value);
-        # and once the Program is deleted, the cast fails without a hold
+        # once the Program is deleted, the hashdecl has no Program, and the cast fails without a hold
         assertThrows("REFLECTION-ACCESS-ERROR", "typed hash 'DbgRtHash' is not visible", reader);
     }
 }

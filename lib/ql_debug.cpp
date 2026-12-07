@@ -880,9 +880,10 @@ static QoreValue f_dbg_add_runtime_naming(const QoreListNode* params, RuntimeCon
             return QoreValue();
         }
         std::unique_ptr<QoreNamespace> ns(new QoreNamespace("DbgRtQH"));
-        TypedHashDecl* hd = new TypedHashDecl("DbgRtQHHash", "::DbgRtQH::DbgRtQHHash");
+        TypedHashDeclHolder hd(new TypedHashDecl("DbgRtQHHash", "::DbgRtQH::DbgRtQHHash"));
         hd->addMember("h", shd->getTypeInfo(true), QoreValue());
-        ns->addSystemHashDecl(hd);
+        // the namespace takes ownership of the hashdecl
+        ns->addSystemHashDecl(hd.release());
         root->addNamespace(ns.release());
         return QoreValue();
     }
@@ -1061,6 +1062,32 @@ static QoreValue f_dbg_add_runtime_naming(const QoreListNode* params, RuntimeCon
             return xsink->raiseException("DBG-ADD-RUNTIME-NAMING-ERROR", "unknown kind %lld", kind);
     }
     return QoreValue();
+}
+
+//! returns a new Program with PO_IN_MODULE, as the Program of a user module has, with \a code parsed in it (qore#8591)
+/** A Program that Qore code creates never has PO_IN_MODULE (qore#7067); this one lets a test delete the Program of a
+    module's declarations while another thread uses them.  The Program has no parent and none of the restrictions of
+    the calling code; its declarations can be freed before library cleanup, as those of a Program that Qore code
+    creates, and it is not the Program of a loaded module (no module record refers to it)
+*/
+static QoreValue f_dbg_new_module_program(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreStringDataHelper code(get_param_value(params, 0));
+    QoreStringDataHelper label(get_param_value(params, 1));
+    std::string c(code.c_str(), code.size());
+    std::string l(label.c_str(), label.size());
+    QoreProgram* pgm = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_IN_MODULE));
+    // the object owns the Program from here: its last reference clears and releases the Program
+    ReferenceHolder<QoreObject> rv(new QoreObject(QC_PROGRAM, getProgram(), pgm), xsink);
+    // the declarations that the Program's code makes can be freed before library cleanup, as those of a Program that
+    // Qore code creates (Program::constructor(), issue #6419)
+    qore_program_private::get(*pgm)->deletable_decls.store(true, std::memory_order_release);
+    // the object reports the Program's code to the garbage collector (issue #5590)
+    qore_program_private::setScanHolder(*pgm, **rv);
+    pgm->parse(c.c_str(), l.c_str(), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! Returns True if the class or hashdecl of the Program \a target (or the calling Program) with the given path has taken its references to the
@@ -43369,9 +43396,11 @@ struct DeclNsLoadedHold {
     //! the Program whose readers are held; null if not armed; only compared, never dereferenced
     const QoreProgram* pgm = nullptr;
     //! the point of the reader to hold: a point of qore_dbg_set_class_ns_hook() (1-5, 7), or 9 (hashdecl path), 10
-    //! (enum path) or 12 (the walk of the namespace of a declaration in a Program) of qore_dbg_set_decl_path_hook()
+    //! (enum path), 12 (the walk of the namespace of a declaration in a Program) or 13 (the Program of a hashdecl has
+    //! been read, and retained by TypedHashDecl::getProgramDepRef(); qore#8591) of qore_dbg_set_decl_path_hook()
     int phase = 0;
-    //! the name of the hashdecl or enum whose path reader is held (points 9 and 10), or of the namespace (point 12)
+    //! the name of the hashdecl or enum whose path reader is held (points 9 and 10), of the namespace (point 12), or
+    //! of the hashdecl whose Program reader is held (point 13)
     std::string name;
     //! 1: released when the namespace of a class of the Program is destroyed
     int mode = 0;
@@ -55718,6 +55747,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_add_runtime_naming", f_dbg_add_runtime_naming, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         autoTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "src", bigIntTypeInfo, QORE_PARAM_NO_ARG,
         "kind", QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "target");
+    qns.addBuiltinVariant("dbg_new_module_program", f_dbg_new_module_program, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        QC_PROGRAM->getTypeInfo(), 2, stringTypeInfo, QORE_PARAM_NO_ARG, "code", stringTypeInfo, QORE_PARAM_NO_ARG,
+        "label");
     // a function of the static system namespace to which dbg_add_runtime_naming() adds a variant (qore#7680)
     qns.addBuiltinVariant("dbg_rt_shared", f_dbg_rt_func, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "i");
