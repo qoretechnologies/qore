@@ -937,9 +937,9 @@ public hashdecl FileLocationRedirect {
 
     #! Options of the connection that the options of a \c conn:// location cannot change
     /** A location option with one of these names is accepted only if its value, after the option's conversion, is
-        the one that \c opts gives; if \c opts gives no value for it, the location option is refused, as the default
-        that applies without it is the connection's setting as well.  The \c conn:// location handler raises
-        \c LOCATION-ERROR for any other value.
+        the one that \c opts gives; if \c opts gives no value for it, a location option with a value is refused (one
+        without a value is accepted), as the default that applies without it is the connection's setting as well.
+        The \c conn:// location handler raises \c LOCATION-ERROR for any other value.
 
         @ref ConnectionProvider::FtpConnection "FtpConnection" fixes \c ssl_verify_cert in this way, so that a
         location cannot turn off the TLS verification of the connection
