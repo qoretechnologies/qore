@@ -677,8 +677,12 @@ public class AbstractFileLocationHandler {
 
     #! Removes any user information (a user name and password) from a URL-like location string
     /** The user information is found as @ref Qore::parse_url() "parse_url()" and the HTTP client find it, so a
-        password can contain unencoded \c "/", \c "?", \c "#", \c ":", and \c "@" characters.  If the location
-        cannot be parsed, everything up to the last \c "@" is removed.
+        password can contain unencoded \c "/", \c "?", \c ":", and \c "@" characters, but not \c "#", which ends
+        the authority (it must be encoded as \c "%23").  If the location cannot be parsed, or if it has an \c "@" in
+        its fragment with a \c ":" before it (which can be the end of a password with a raw \c "#", as
+        @ref Qore::get_masked_url() "get_masked_url()" takes it), everything up to the last \c "@" is removed; so is
+        the host of a URL with another \c ":" (of a port, or in the path, query or fragment; not of an IPv6 address
+        in brackets) and an \c "@" in its fragment: \c "http://host:80/p#a@b" gives \c "http://b".
 
         @param location a location string
 
@@ -698,7 +702,15 @@ public class AbstractFileLocationHandler {
         } catch (hash<ExceptionInfo> ex) {
             # the location cannot be used; never report anything that could be user information
         }
-        if (url) {
+        # an '@' in the fragment with a ':' before it can be the end of a password with a raw '#', which ends the
+        # authority, so then everything up to the last '@' is removed, as get_masked_url() masks it; a ':' of an IPv6
+        # address in brackets at the start of the authority is not counted, as user information has no '[' or ']'
+        # (only a ']' before any '/', '?', '#' or '@' closes such an address, as get_masked_url() takes it)
+        int fragment = rest.find("#");
+        int at = rest.rfind("@");
+        int right_bracket = rest =~ /^\[[^\]\/?#@]*\]/ ? rest.find("]") : -1;
+        int colon = rest.find(":", right_bracket + 1);
+        if (url && (fragment < 0 || at < fragment || colon < 0 || colon > at)) {
             if (!exists url.username && !exists url.password) {
                 return location;
             }

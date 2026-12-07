@@ -23,5 +23,25 @@ public class getSafeUrlTest inherits QUnit::Test {
         assertEq("user:<masked>@site:8001/path", get_safe_url("user:password@site:8001/path"));
         assertEq("user:<masked>@:8001/path", get_safe_url("user:pass@:8001/path"));
         assertEq(":<masked>@:8001/path", get_safe_url(":pass@:8001/path"));
+        assertEq("http://user:<masked>@host/p#frag", get_safe_url("http://user:password@host/p#frag"));
+
+        # a raw '#' ends the authority, so these parse with no password (or with a shorter one), but an '@' in the
+        # fragment with a ':' before it can be the end of a password with a raw '#': the text from the first ':' to
+        # the last '@' is masked, as get_masked_url() masks it
+        assertEq("http://user:<masked>@proxy", get_safe_url("http://user:12#password@proxy"));
+        assertEq("http://user:<masked>@proxy:80/p", get_safe_url("http://user:12#password@proxy:80/p"));
+        assertEq("user:<masked>@proxy", get_safe_url("user:12#password@proxy"));
+        assertEq("http://user:<masked>@proxy", get_safe_url("http://user:pw@host:1#password@proxy"));
+        assertEq("http://host#user:<masked>@proxy", get_safe_url("http://host#user:password@proxy"));
+        assertEq("http://host:<masked>@b", get_safe_url("http://host:80/path#a@b"));
+        # the encoding of the URL is kept
+        string url = convert_encoding("http://user:12#pässword@proxy", "ISO-8859-1");
+        string masked = get_safe_url(url);
+        assertEq("ISO-8859-1", masked.encoding());
+        assertEq("http://user:<masked>@proxy", masked);
+
+        # nothing to mask
+        map assertEq($1, get_safe_url($1), $1), ("http://host:8080/a@b", "http://host/p#a@b", "http://host:80/p#frag",
+            "http://user@host:80/p#frag", "http://host:80/a@b#c", "http://[::1]/p#a@b");
     }
 }

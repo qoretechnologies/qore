@@ -205,6 +205,7 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
         addTestCase("file locations", \fileTest());
         addTestCase("file URI conversion", \fileUriTest());
         addTestCase("data locations", \dataTest());
+        addTestCase("user information removal", \removeUserInfoTest());
         addTestCase("custom handlers", \customHandlerTest());
         addTestCase("legacy data-only APIs", \legacyApiTest());
         addTestCase("concurrent reads", \concurrencyTest());
@@ -684,6 +685,37 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
                 assertEq(import_uri, ir.info.effective_location);
             }
         }
+    }
+
+    removeUserInfoTest() {
+        map assertEq($1.value, AbstractFileLocationHandler::removeUserInfo($1.key), $1.key), {
+            "ftp://user:pass@host:21/f": "ftp://host:21/f",
+            "ftp://user@host/f": "ftp://host/f",
+            # a password with the separators of a path and of the user information
+            "http://user:a/b@c@host/x": "http://host/x",
+            # cannot be parsed
+            "http://user:pass@[bad": "http://[bad",
+            # a raw '#' ends the authority, so these parse with no password (or a shorter one), but an '@' in the
+            # fragment with a ':' before it can be the end of a password with a raw '#'
+            "http://user:12#secret@proxy/f": "http://proxy/f",
+            "http://user:pw@host:1#secret@proxy": "http://proxy",
+            "http://host#user:secret@proxy": "http://proxy",
+            # an '@' in the fragment with another ':' cannot be told from the end of a password
+            "http://host:80/p#a@b": "http://b",
+            "http://[::1]:80/f#a@b": "http://b",
+            "http://[#user:secret@proxy]": "http://proxy]",
+            # nothing to remove
+            "http://host/f": "http://host/f",
+            "http://host:80/a@b": "http://host:80/a@b",
+            "http://host/p#a@b": "http://host/p#a@b",
+            "http://host:80/p#frag": "http://host:80/p#frag",
+            "http://host:80/a@b#c": "http://host:80/a@b#c",
+            # the ':' of an IPv6 address in brackets cannot start a password
+            "http://[::1]/f#a@b": "http://[::1]/f#a@b",
+            "no scheme user:pw@host": "no scheme user:pw@host",
+        }.pairIterator();
+        # the user information that the parser finds is removed, and a fragment without an '@' is kept
+        assertEq("http://host:80/p#frag", AbstractFileLocationHandler::removeUserInfo("http://u:p@host:80/p#frag"));
     }
 
     dataTest() {

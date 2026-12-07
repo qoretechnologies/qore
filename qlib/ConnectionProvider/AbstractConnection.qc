@@ -3263,6 +3263,12 @@ scheme://user:pass@hostname:port/path
             url += ":" + urlh.port;
         if (urlh.path && urlh.path != "/")
             url += urlh.path;
+        # an '@' in the fragment with a ':' before it can be the end of a password with a raw '#', which ends the
+        # host, so that the parser did not find the password: the URL is masked as get_masked_url() masks it
+        # (qore#8827)
+        if (urlh.path =~ /#.*@/s) {
+            url = get_masked_url(url);
+        }
         return url;
     }
 

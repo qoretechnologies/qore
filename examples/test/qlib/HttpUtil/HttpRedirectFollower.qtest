@@ -235,6 +235,17 @@ public class HttpRedirectFollowerTest inherits QUnit::Test {
             assertEq("HTTP-CLIENT-URL-ERROR", ex.err);
             assertFalse(ex.desc =~ /secret/, ex.desc);
         }
+        # a password with a raw '#' or '/' (qore#8827)
+        foreach string url in ("http://user:pw#secret@proxy", "http://user:a/secret@") {
+            try {
+                HttpRedirectFollower::parseOrigin(url);
+                assertTrue(False, "no exception raised: " + url);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+                assertFalse(ex.desc =~ /secret/, ex.desc);
+                assertRegex("invalid URL \"http://", ex.desc, url);
+            }
+        }
     }
 
     testLimits() {

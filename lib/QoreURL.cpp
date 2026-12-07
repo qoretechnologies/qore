@@ -480,21 +480,67 @@ std::string q_mask_url_password(const char* url) {
     return q_mask_url_password(std::string(url ? url : ""));
 }
 
-std::string q_mask_url_password(const std::string& url) {
-    std::string str(url);
+// returns the offset after the "://" of the scheme of a URL, or 0 if it has none
+static size_t q_url_scheme_end(const std::string& str) {
     // the text before a "://" is a scheme only if it has only the characters of a scheme (RFC 3986 section 3.1): a
     // "://" after the password of a URL without a scheme ("user:pw#://x@h") would otherwise leave the password before
     // the text that is masked (qore#8827)
     size_t start = str.find("://");
     if (start == std::string::npos || !start || !isalpha(static_cast<unsigned char>(str[0]))
             || strspn(str.c_str(), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.") != start) {
-        start = 0;
-    } else {
-        start += 3;
+        return 0;
     }
+    return start + 3;
+}
+
+// returns the offset of the first ':' after the scheme that can start a password, or std::string::npos: a ':' of an
+// IPv6 address in brackets at the start of the authority cannot (RFC 3986 user information has no '[' or ']'); the
+// brackets are skipped only if the ']' comes before any '/', '?', '#' or '@', so that it closes such a host, as a ']'
+// after them would hide the ':' of a password ("http://[#user:pw@host]")
+static size_t q_url_first_colon(const std::string& str, size_t start) {
+    if (start < str.size() && str[start] == '[') {
+        size_t right_bracket = str.find(']', start);
+        size_t end = str.find_first_of("/?#@", start);
+        if (right_bracket != std::string::npos && (end == std::string::npos || right_bracket < end)) {
+            start = right_bracket + 1;
+        }
+    }
+    return str.find(':', start);
+}
+
+// returns true if the last '@' of the URL is in its fragment, with a ':' that can start a password before it
+static bool q_url_fragment_user_info(const std::string& str, size_t start) {
+    // the fragment starts at the first '#' of the URL; a '#' cannot come before the end of a scheme
+    size_t fragment = str.find('#', start);
+    if (fragment == std::string::npos) {
+        return false;
+    }
+    size_t at = str.rfind('@');
+    if (at == std::string::npos || at < fragment) {
+        return false;
+    }
+    size_t colon = q_url_first_colon(str, start);
+    return colon != std::string::npos && colon < at;
+}
+
+bool q_url_fragment_has_user_info(const std::string& url) {
+    return q_url_fragment_user_info(url, q_url_scheme_end(url));
+}
+
+std::string q_mask_url_password(const std::string& url) {
+    std::string str(url);
+    size_t start = q_url_scheme_end(str);
     // a URL that can be parsed: the password that the parser finds is masked where it appears; a string with a NUL
-    // character cannot be parsed, as the parser would only see the part before the NUL character
-    if (str.find('\0') == std::string::npos) {
+    // character cannot be parsed, as the parser would only see the part before the NUL character.
+    // A raw '#' ends the authority, so that the URL "http://user:12#pw@host" has the host "user", the port 12, and no
+    // password, but release 2.2.1 read it as the password "12#pw" of the host "host", and a URL with a raw '#' in its
+    // password can come from code written for it: when the last '@' is in the fragment with a ':' before it (outside an
+    // IPv6 address in brackets), the text from that ':' to the last '@' is masked as below (qore#8827).  So is an '@'
+    // in the fragment of a URL with any other ':', as of a port ("http://host:80/p#a@b") or in the path, query or
+    // fragment, as it cannot be told from a password; an '@' in the path or query is not, as the parser takes a
+    // password with a raw '/' or '?' for user information as release 2.2.1 did (where it does not, as in
+    // "http://host:80/a@b", release 2.2.1 did not either)
+    if (str.find('\0') == std::string::npos && !q_url_fragment_user_info(str, start)) {
         qore_url_private url_priv;
         url_priv.parse(str.c_str());
         if (url_priv.isValid()) {
@@ -511,8 +557,8 @@ std::string q_mask_url_password(const std::string& url) {
     }
     // otherwise any text between the first ':' and the last '@' is taken for a password: a URL that cannot be parsed
     // can have a raw '?', '#' or '/' in its password (a raw '#' ends the authority, so that the "port" is the start
-    // of the password, and the URL cannot be parsed), so the text is masked also when one of them comes before the
-    // '@' (qore#8827)
+    // of the password, and the URL cannot be parsed, or the URL has the user information in its fragment, as above),
+    // so the text is masked also when one of them comes before the '@' (qore#8827)
     if (str.size() == start) {
         return str;
     }
@@ -520,7 +566,7 @@ std::string q_mask_url_password(const std::string& url) {
     if (at == std::string::npos || at < start) {
         return str;
     }
-    size_t colon = str.find(':', start);
+    size_t colon = q_url_first_colon(str, start);
     if (colon == std::string::npos || colon > at) {
         return str;
     }

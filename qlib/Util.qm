@@ -2936,7 +2936,8 @@ public string sub get_http_endpoint_url(string url, *string default_path) {
     }
     hash<UrlInfo> info;
     try {
-        # Parse only the authority: parse_url() treats a fragment after a bare port as part of that port.
+        # Parse only the authority, which the regular expression has found: parse_url() takes a raw '/' or '?'
+        # followed by '@' and ':' for part of a password (qore#8845), so the path and query are not given to it.
         info = parse_url(parts[0] + "/");
     } catch (hash<ExceptionInfo> ex) {
         throw "HTTP-ENDPOINT-URL-ERROR", "the endpoint has an invalid authority";

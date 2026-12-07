@@ -63,6 +63,14 @@ public class ConnectionProviderTest inherits QUnit::Test {
         assertNothing((sub () {new HttpConnection("x", "x", "https://testserver\r");})());
         assertNothing((sub () {new HttpConnection("x", "x", "https://testserver\r\n");})());
         assertNothing((sub () {new HttpConnection("x", "x", "https://testserver\n");})());
+
+        # the safe URL masks the end of a password with a raw '#', which ends the host (qore#8827)
+        map assertEq($1.value, new HttpConnection("x", "x", $1.key).safe_url, $1.key), {
+            "http://user:12#secret@proxy": "http://user:<masked>@proxy",
+            "http://user:pw@host:1#secret@proxy": "http://user:<masked>@proxy",
+            "http://user:pw@host:8080/p#frag": "http://user:<masked>@host:8080/p#frag",
+            "http://host/p#a@b": "http://host/p#a@b",
+        }.pairIterator();
     }
 
     cacheTest() {

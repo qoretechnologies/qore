@@ -43,22 +43,57 @@ class GetMaskedUrlTest inherits QUnit::Test {
             # not a valid URL
             "http://user:SECRET@[bad": "http://user:<masked>@[bad",
             "http://user:SECRET@:99999/x": "http://user:<masked>@:99999/x",
+            # a raw '#' ends the authority, so these parse with no password (or a shorter one), but an '@' in the
+            # fragment with a ':' before it can be the end of a password with a raw '#' (as release 2.2.1 read most of
+            # them): the text from the first ':' to the last '@' is masked
+            "http://user:12#SECRET@proxy": "http://user:<masked>@proxy",
+            "http://user:12#SECRET@proxy:80/p": "http://user:<masked>@proxy:80/p",
+            "user:12#SECRET@proxy": "user:<masked>@proxy",
+            "http://user:12/x#SECRET@proxy": "http://user:<masked>@proxy",
+            "http://user:pw@host:1#SECRET@proxy": "http://user:<masked>@proxy",
+            "http://host#user:SECRET@proxy": "http://host#user:<masked>@proxy",
+            "http://user:12#a://SECRET@proxy": "http://user:<masked>@proxy",
+            # an '@' in the fragment of a URL with another ':' is masked too, as a password cannot be told from it
+            "http://host:80/path#a@b": "http://host:<masked>@b",
+            "http://[::1]:80/path#a@b": "http://[::1]:<masked>@b",
+            "http://host/a:b#c@d": "http://host/a:<masked>@d",
+            "http://host/p?t=1:2#x@y": "http://host/p?t=1:<masked>@y",
+            "mailto:x#a@b": "mailto:<masked>@b",
+            # a ']' after the fragment or the '@' does not close an IPv6 address in brackets
+            "http://[#user:SECRET@proxy]": "http://[#user:<masked>@proxy]",
+            "http://[bad#u:SECRET@h]x": "http://[bad#u:<masked>@h]x",
         }.pairIterator();
         # nothing to mask
         map assertEq($1, get_masked_url($1), $1), ("https://user@host/p", "https://host/p", "http://host:8080/a@b",
-            "not a url", "", "https://host/p?q=1");
+            "not a url", "", "https://host/p?q=1",
+            # an '@' in the fragment with no ':' before it, and an '@' before the fragment
+            "http://host/p#a@b", "http://host#a@b", "http://user@host:80/p#frag", "http://host:80/a@b#c",
+            # the ':' of an IPv6 address in brackets cannot start a password
+            "http://[::1]/p#a@b", "http://[fe80::1]#a@b",
+            "http://host:80/p?q=a@b");
+        # the password that the parser finds is masked, and a fragment without an '@' is kept
+        assertEq("http://user:<masked>@host:80/p#frag", get_masked_url("http://user:" + secret + "@host:80/p#frag"));
     }
 
     parseErrorTest() {
-        foreach string url in ("http://user:" + secret + "@[bad", "http://user:" + secret + "@:99999",
-                "http://user:" + secret + "@host:12a", "http://user:" + secret + "@[::1]x") {
+        foreach hash<auto> i in ({
+                "http://user:" + secret + "@[bad": "'http://user:<masked>@[bad'",
+                "http://user:" + secret + "@:99999": "'http://user:<masked>@:99999'",
+                "http://user:" + secret + "@host:12a": "'http://user:<masked>@host:12a'",
+                "http://user:" + secret + "@[::1]x": "'http://user:<masked>@[::1]x'",
+                # a ']' after the fragment or the '@' does not close an IPv6 address in brackets
+                "http://[#user:" + secret + "@proxy]": "'http://[#user:<masked>@proxy]'",
+                "http://[bad#user:" + secret + "@h]x": "'http://[bad#user:<masked>@h]x'",
+            }.pairIterator()) {
+            string url = i.key;
             *hash<ExceptionInfo> ex = getException(\parse_url(), (url,));
             assertEq("PARSE-URL-ERROR", ex.err, url);
             assertEq(-1, ex.desc.find(secret), url);
-            assertRegex("http://user:<masked>@", ex.desc, url);
+            assertTrue(ex.desc.find(i.value) >= 0, ex.desc);
             ex = getException(\get_safe_url(), (url,));
             assertEq("PARSE-URL-ERROR", ex.err, url);
             assertEq(-1, ex.desc.find(secret), url);
+            assertTrue(ex.desc.find(i.value) >= 0, ex.desc);
         }
     }
 

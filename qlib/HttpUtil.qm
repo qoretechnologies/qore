@@ -997,7 +997,12 @@ public class HttpRedirectFollower {
     }
 
     #! Returns the URL with any user information removed, for error messages
+    /** Any password is masked with @ref Qore::get_masked_url() "get_masked_url()" first, as the URL may not be parsed:
+        the user information that remains before the host is then removed.  A password can have a raw \c "#" (as
+        before %Qore 3.0) or \c "/", which ended the user information that was removed (qore#8827).
+    */
     private static string removeUserInfo(string url) {
+        url = get_masked_url(url);
         return url =~ x/^([^:\/?#]+:\/\/)[^\/?#]*@/ ? regex_subst(url, "^([^:/?#]+://)[^/?#]*@", "$1") : url;
     }
 }
