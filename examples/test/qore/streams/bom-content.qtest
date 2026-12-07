@@ -257,9 +257,16 @@ class BomContentTest inherits QUnit::Test {
     }
 
     #! reads the characters of the given file with File::getchar()
+    /** The loop ends at the end of the file only: a string of a byte order mark alone in a generic encoding (as
+        returned before qore#8779) is empty as text, and so False
+    */
     private static list<string> getchars(ReadOnlyFile f) {
-        list<string> chars;
-        while (*string ch = f.getchar()) {
+        list<string> chars = ();
+        while (True) {
+            *string ch = f.getchar();
+            if (!exists ch) {
+                break;
+            }
             chars += utf8(ch);
         }
         return chars;
