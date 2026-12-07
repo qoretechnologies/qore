@@ -1662,7 +1662,12 @@ class RestClientResponseOutputStream inherits Qore::OutputStream {
       an HTTPS \c CONNECT tunnel, so it never sees the secret
     - only the grant types given when the object was created can use it
     - the request is made with a client of its own: no logger, header, signer or other setting of the client that uses
-      the object takes part in it
+      the object takes part in it, also no certificate that the client or its connection manager pins with
+      \c ssl_pinned_cert, not even for a token endpoint of the client's origin: a pin replaces the verification of the
+      certificate chain and the host name, and the code that uses the object, which can be restricted, must not be
+      able to replace the verification that the trusted code that created the object chose; a token endpoint that
+      only a pin would accept (ex: with a self-signed certificate) is trusted by giving its certificate, or that of its
+      CA, with \c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path when the object is created (qore#8723)
     - the server's certificate is verified with an in-memory @ref Qore::SSLTrustStore "SSLTrustStore" made when the
       object was created: from the CA certificates given, or else from those that TLS connections trust by default at
       that time (@ref Qore::SSLTrustStore::getDefault() "SSLTrustStore::getDefault()"); the request reads no file, so
@@ -2437,7 +2442,9 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         - \c oauth2_sealed_credentials: a @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials" object
           that trusted code created: the client makes its token requests with it and never gives its secret out; it
           replaces \c oauth2_client_secret and \c oauth2_token_url, and cannot be replaced once set
-          (qoretechnologies/qore#7248)
+          (qoretechnologies/qore#7248); its token requests are verified with its own trust store, never with the
+          \c ssl_pinned_cert of the client or of its connection manager, also for a token endpoint of the client's
+          origin (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials")
         - \c oauth2_grant_type: the OAuth2 grant type; ignored if the \c token option is set; possible values:
           - \c authorization_code: requires \c oauth2_client_id, \c oauth2_client_secret, \c oauth2_auth_url, as well
             as \c oauth2_token_url; note that this grant type cannot be handled automatically but rather must be

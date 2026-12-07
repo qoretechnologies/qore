@@ -677,12 +677,16 @@ hash<RestResponseInfo> resp = f.get(30s);
           and its trust options (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store), and otherwise under the
           process-wide TLS verification mode (see
           @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()");
+          a token request with \c oauth2_sealed_credentials never uses the pin (see
+          @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials");
           a blocking OAuth2 token request (with the client's own connection manager) always uses the pin, so a
           blocking request to a token endpoint of another origin fails with a pinned certificate mismatch;
           redirects are followed with the pin, so a redirect to a server whose certificate is not the pinned one fails
           with a pinned certificate mismatch, also to another origin; through a proxy, the pin applies to the TLS
           connection to the target server, not to that to an HTTPS proxy; a connection manager given to the constructor
-          must pin the same certificate, as the connections are checked with the pin of the manager
+          must pin the same certificate, as the connections are checked with the pin of the manager; a client without
+          this option whose shared connection manager pins a certificate is pinned with it: its non-blocking token
+          client, and the clients that are created with getTlsOptionsForUrl(), are given that pin as above
         - \c no_charset: if \c True, do not add charset to Content-Type header
         - \c allow_any_response: if \c True, return raw body on deserialization errors instead
           of throwing
@@ -702,7 +706,9 @@ hash<RestResponseInfo> resp = f.get(30s);
         - \c oauth2_sealed_credentials: a @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials" object
           that trusted code created: the client makes its token requests with it and never gives its secret out; it
           replaces \c oauth2_client_secret and \c oauth2_token_url, and cannot be replaced once set
-          (qoretechnologies/qore#7248)
+          (qoretechnologies/qore#7248); its token requests are verified with its own trust store, never with the
+          \c ssl_pinned_cert of the client or of its connection manager, also for a token endpoint of the client's
+          origin (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials")
         - \c oauth2_client_assertion_type: OAuth2 client assertion type
         - \c oauth2_client_assertion: static OAuth2 client assertion
         - \c oauth2_client_assertion_provider: \c code<string()> returning a fresh OAuth2 client assertion
