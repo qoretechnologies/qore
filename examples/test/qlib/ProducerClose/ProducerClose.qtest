@@ -711,6 +711,7 @@ hash<auto> sub try_register(*ProducerClose::ProducerCloseControl given) {
             "write reg": "ProducerCloseRun r(); r.reg = sub (code c) { return c; };",
             "read reg": "ProducerCloseRun r(); auto x = r.reg;",
             "read opener": "ProducerCloseControl c(); auto x = c.opener;",
+            "write opener": "ProducerCloseControl c(); c.opener = new ProducerCloseRun(True);",
         };
         foreach hash<auto> i in (sources.pairIterator()) {
             Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
@@ -719,7 +720,7 @@ hash<auto> sub try_register(*ProducerClose::ProducerCloseControl given) {
         }
         # a subclass cannot reach them either
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
-        assertThrows("PARSE-EXCEPTION", \p.parse(), ("%requires ProducerClose\n"
+        assertThrows("PARSE-EXCEPTION", "cannot resolve bareword 'done'", \p.parse(), ("%requires ProducerClose\n"
             "class Sub inherits ProducerCloseRun { setDone(code c) { done = c; } }", "subclass"));
     }
 
