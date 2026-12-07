@@ -2723,7 +2723,8 @@ ENDMACRO (QORE_AOT_REMOVE_INSTALLED_QMODS_FOR_SOURCE_INSTALL)
 # the module it holds catalogs older than the installed ones (qore#8869).  The install of the module's sources removes
 # it: <name>/i18n (a split-dir module) and <name>.i18n (a flat module), as the module may have changed its form, below
 # QORE_USER_MODULES_DIR and below QORE_AOT_MODULES_DIR if it is another directory.  A removal is reported unless
-# CMAKE_INSTALL_MESSAGE is NEVER.
+# CMAKE_INSTALL_MESSAGE is NEVER.  <name>/i18n is kept when <name> is a symbolic link: the linked directory is not a
+# copy, and its i18n/ is the module's source.
 #
 # Param #1: the module's name
 FUNCTION (QORE_REMOVE_MODULE_DIR_CATALOGS_INSTALL_RULE _name)
@@ -2742,12 +2743,21 @@ FUNCTION (QORE_REMOVE_MODULE_DIR_CATALOGS_INSTALL_RULE _name)
         endforeach()
     endforeach()
     set(_qore_module_dir_catalog_report "")
+    set(_qore_module_dir_catalog_skip_report "")
     if (NOT "${CMAKE_INSTALL_MESSAGE}" STREQUAL "NEVER")
         set(_qore_module_dir_catalog_report
             "message(STATUS \"Removing stale module catalogs: \${_qore_module_dir_catalog}\")")
+        set(_qore_module_dir_catalog_skip_report
+            "message(STATUS \"Keeping module catalogs in a linked module directory: \${_qore_module_dir_catalog}\")")
     endif()
+    # <name>/i18n in a module directory that is a symbolic link (such as a link to a checkout's qlib/<name>, whose
+    # i18n/ is the module's source) is not removed; a leftover that is itself a link loses only the link
     install(CODE "foreach (_qore_module_dir_catalog\n${_qore_module_dir_catalogs})
-    if (EXISTS \"\${_qore_module_dir_catalog}\" OR IS_SYMLINK \"\${_qore_module_dir_catalog}\")
+    get_filename_component(_qore_module_dir_catalog_parent \"\${_qore_module_dir_catalog}\" DIRECTORY)
+    if (NOT EXISTS \"\${_qore_module_dir_catalog}\" AND NOT IS_SYMLINK \"\${_qore_module_dir_catalog}\")
+    elseif (_qore_module_dir_catalog MATCHES \"/i18n$\" AND IS_SYMLINK \"\${_qore_module_dir_catalog_parent}\")
+        ${_qore_module_dir_catalog_skip_report}
+    else()
         ${_qore_module_dir_catalog_report}
         file(REMOVE_RECURSE \"\${_qore_module_dir_catalog}\")
     endif()
