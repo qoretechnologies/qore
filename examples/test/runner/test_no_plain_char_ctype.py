@@ -20,7 +20,18 @@ CTYPE_FUNCS = (
     "islower", "isprint", "ispunct", "isspace", "isupper", "isxdigit",
     "tolower", "toupper",
 )
-CTYPE_RE = re.compile(r"(?:std::|(?<![A-Za-z0-9_>.]))(?:" + "|".join(CTYPE_FUNCS) + r")\s*\(")
+_CTYPE_NAMES = "|".join(CTYPE_FUNCS)
+# Match both direct call forms (`tolower(...)`, `std::tolower(...)`, `::tolower(...)`)
+# and by-name / address forms (`::tolower`, `std::tolower`, `&isalpha`, `tolower)`, `tolower,`, `= tolower;`),
+# while ignoring member accesses (`.tolower(`, `->tolower(`) and `qore_*` wrappers.
+CTYPE_RE = re.compile(
+    r"(?<!qore_)(?<![A-Za-z0-9_>.])(?:"
+    r"(?:std::|::)\s*(?:" + _CTYPE_NAMES + r")\b"
+    r"|&\s*(?:(?:std::|::)\s*)?(?:" + _CTYPE_NAMES + r")\b"
+    r"|(?:" + _CTYPE_NAMES + r")\s*\("
+    r"|(?<=[,(=\s])(?:" + _CTYPE_NAMES + r")(?=\s*[,);])"
+    r")"
+)
 
 # Only the qore_* inline wrapper definitions in QoreLib.h and qpp.cpp's standalone
 # build-tool wrappers may call std::is*/std::to* directly.
@@ -56,12 +67,11 @@ def strip_comments_and_docs(text: str, is_qpp: bool) -> list[tuple[int, str]]:
         while i < n:
             ch = line[i]
             if in_str:
-                cleaned.append(ch)
                 if ch == "\\" and i + 1 < n:
-                    cleaned.append(line[i + 1])
                     i += 2
                     continue
                 if ch == in_str:
+                    cleaned.append(ch)
                     in_str = None
                 i += 1
                 continue
@@ -89,6 +99,18 @@ def strip_comments_and_docs(text: str, is_qpp: bool) -> list[tuple[int, str]]:
     return out
 
 
+def find_ctype_violations(text: str, rel: str) -> list[str]:
+    is_qpp = rel.endswith(".qpp")
+    violations: list[str] = []
+    for ln, code in strip_comments_and_docs(text, is_qpp):
+        if not CTYPE_RE.search(code):
+            continue
+        if rel in ALLOWED_WRAPPER_FILES and ALLOWED_WRAPPER_RE.match(code):
+            continue
+        violations.append(f"{rel}:{ln}: {code.strip()}")
+    return violations
+
+
 class TestNoPlainCharCtype(unittest.TestCase):
     def test_no_raw_ctype_calls_in_lib_and_include(self) -> None:
         violations: list[str] = []
@@ -99,20 +121,45 @@ class TestNoPlainCharCtype(unittest.TestCase):
                         continue
                     path = pathlib.Path(dp) / fn
                     rel = path.relative_to(REPO_ROOT).as_posix()
-                    is_qpp = fn.endswith(".qpp")
                     text = path.read_text(encoding="utf-8", errors="replace")
-                    for ln, code in strip_comments_and_docs(text, is_qpp):
-                        if not CTYPE_RE.search(code):
-                            continue
-                        if rel in ALLOWED_WRAPPER_FILES and ALLOWED_WRAPPER_RE.match(code):
-                            continue
-                        violations.append(f"{rel}:{ln}: {code.strip()}")
+                    violations.extend(find_ctype_violations(text, rel))
         self.assertEqual(
             violations,
             [],
             f"Found {len(violations)} raw ctype call(s) in include/ or lib/; "
             f"use qore_is*/qore_to* helpers from <qore/QoreLib.h>:\n" + "\n".join(violations[:40]),
         )
+
+    def test_scanner_catches_call_and_by_name_forms(self) -> None:
+        # Must flag every direct call and by-name / address form, including the old Http2Session.cpp:4398 line
+        bad_samples = [
+            "int x = tolower(c);",
+            "int x = std::isalpha(c);",
+            "int x = ::isdigit(c);",
+            "std::transform(lname.begin(), lname.end(), lname.begin(), ::tolower);",
+            "std::transform(s.begin(), s.end(), s.begin(), std::toupper);",
+            "auto fn = &isalpha;",
+            "auto fn = &::isspace;",
+            "auto fn = &std::isalnum;",
+            "std::all_of(s.begin(), s.end(), isdigit);",
+            "apply(tolower, s);",
+        ]
+        for sample in bad_samples:
+            hits = find_ctype_violations(sample, "lib/sample.cpp")
+            self.assertEqual(len(hits), 1, f"expected scanner to flag {sample!r}, got {hits!r}")
+
+        # Must NOT flag safe qore_* helpers, member methods, comments, or string literals
+        ok_samples = [
+            "char c = qore_tolower(x);",
+            "std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return qore_tolower(c); });",
+            "obj.tolower();",
+            "ptr->toupper();",
+            "// std::transform(a, b, c, ::tolower);",
+            'const char* s = "::tolower";',
+        ]
+        for sample in ok_samples:
+            hits = find_ctype_violations(sample, "lib/sample.cpp")
+            self.assertEqual(hits, [], f"unexpected false positive on {sample!r}: {hits!r}")
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "LD_PRELOAD strict_ctype self-test is Linux-only")
     def test_strict_ctype_preload_catches_negative_char(self) -> None:

@@ -4395,7 +4395,8 @@ int Http2Session::submitConnectResponse(int32_t stream_id, int status_code,
         }
         // RFC 7540 Section 8.1.2.2: Skip connection-specific headers (forbidden in HTTP/2)
         std::string lname = h.first;
-        std::transform(lname.begin(), lname.end(), lname.begin(), ::tolower);
+        std::transform(lname.begin(), lname.end(), lname.begin(),
+            [](unsigned char c) { return qore_tolower(c); });
         if (isForbiddenResponseHeader(lname)) {
             continue;
         }

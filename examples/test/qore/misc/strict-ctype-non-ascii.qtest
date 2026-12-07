@@ -8,61 +8,29 @@
 
 %exec-class StrictCtypeNonAsciiTest
 
-#! Exercises library ctype call sites with non-ASCII bytes (>= 0x80) so UB on plain signed char
-#! is caught under LD_PRELOAD strict_ctype.so (qore#8767)
+#! Exercises non-inlined library ctype call sites with non-ASCII bytes (>= 0x80) so UB on plain
+#! signed char aborts under LD_PRELOAD strict_ctype.so on unfixed builds (qore#8767).
+#! Note: GCC inlines isdigit() on Linux/glibc without importing a libc symbol, so isdigit-only sites
+#! (e.g. DBI.cpp, sprintf, parse_hex_string) are enforced statically by test_no_plain_char_ctype.py.
 class StrictCtypeNonAsciiTest inherits QUnit::Test {
     constructor() : Test("StrictCtypeNonAsciiTest", "1.0", \ARGV) {
-        addTestCase("parse_datasource with non-ASCII bytes", \testParseDatasource());
-        addTestCase("sprintf with non-ASCII format specifier", \testSprintf());
-        addTestCase("parse_hex_string with non-ASCII input", \testParseHexString());
-        addTestCase("date() with non-ASCII bytes", \testDateParsing());
-        addTestCase("Program::define with non-ASCII name", \testProgramDefine());
-        addTestCase("tolower/toupper and scanner with non-ASCII bytes", \testCaseAndScanner());
+        addTestCase("date() with non-ASCII bytes (qore_date_private.cpp isalpha)", \testDateParsing());
+        addTestCase("scanner directive env var with non-ASCII bytes (scanner.lpp:449 isalnum)",
+            \testScannerEnvVarExpansion());
         set_return_value(main());
     }
 
-    testParseDatasource() {
-        # lib/DBI.cpp: isdigit(*(p + 1)) and isdigit(*pstr) on non-ASCII bytes
-        hash<auto> ds = parse_datasource("pgsql:user/pass@db:é");
-        assertEq("pgsql", ds.type);
-        assertThrows("DATASOURCE-PARSE-ERROR", \parse_datasource(), ("pgsql:user/pass@db%host:é",));
-    }
-
-    testSprintf() {
-        # lib/QoreLib.cpp: isdigit(*param) on "%é"
-        string s = sprintf("%é");
-        assertEq("%é", s);
-        assertEq("100%é", sprintf("100%%é"));
-    }
-
-    testParseHexString() {
-        # lib/QoreLib.cpp: isdigit(c) on non-ASCII byte
-        assertThrows("PARSE-HEX-ERROR", \parse_hex_string(), ("éé",));
-        assertEq(<deadbeef>, parse_hex_string("deadbeef"));
-    }
-
     testDateParsing() {
-        # lib/qore_date_private.cpp: isdigit/isalpha on non-ASCII bytes
-        assertThrows("INVALID-DATE", \date(), ("2026-01-01+é",));
+        # lib/qore_date_private.cpp: qore_isalpha(*str) on non-ASCII bytes
         assertThrows("INVALID-DATE", \date(), ("é",));
-        assertThrows("INVALID-DATE", \date(), ("2026-01-01T12:00:00é",));
+        assertThrows("INVALID-DATE", \date(), ("2026-01-01+é",));
+        assertEq(2026-01-01Z, date("2026-01-01Z"));
     }
 
-    testProgramDefine() {
-        # include/qore/intern/qore_program_private.h: checkDefine isalpha/isalnum/isprint on non-ASCII
+    testScannerEnvVarExpansion() {
+        # lib/scanner.lpp:449: qore_isalnum() while scanning $ENVVAR in %append-module-path
         Program p(PO_NEW_STYLE);
-        assertThrows("PARSE-EXCEPTION", \p.define(), ("é", 1));
-        assertThrows("PARSE-EXCEPTION", \p.define(), ("aé", 1));
-        p.define("OK_DEFINE", 42);
-        assertEq(42, p.getDefine("OK_DEFINE"));
-    }
-
-    testCaseAndScanner() {
-        # tolower/toupper and scanner with non-ASCII bytes
-        assertEq("abcé", tolower("ABCé"));
-        assertEq("ABCÉ", toupper("abcé"));
-        Program p(PO_NEW_STYLE);
-        p.parse("%modern\n# comment with é\nint sub f() { return 7; }\n", "non-ascii-scanner");
+        p.parse("%modern\n%append-module-path $aé\nint sub f() { return 7; }\n", "non-ascii-scanner");
         assertEq(7, p.callFunction("f"));
     }
 }
