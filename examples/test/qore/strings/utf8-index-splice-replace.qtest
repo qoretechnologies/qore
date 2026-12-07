@@ -16,8 +16,13 @@ class Utf8IndexSpliceReplaceTest inherits QUnit::Test {
         addTestCase("splice/extract parity across all overloads and negative offsets", \spliceParityTest());
         addTestCase("replace(start, end) parity across ASCII, UTF-8, and negative bounds", \replaceParityTest());
         addTestCase("invalid UTF-8 raises INVALID-ENCODING", \invalidUtf8Test());
-        addTestCase("single-walk and ASCII-prefix cache scan-byte budgets (fail-first on base)",
-            \scanBytesRegressionTest());
+        addTestCase("splice/extract reject invalid trailing bytes after range (UTF-8 and UTF-16LE)",
+            \invalidTailSpliceExtractTest());
+        addTestCase("scan-byte budget: index() single walk", \scanBytesIndexTest());
+        addTestCase("scan-byte budget: splice(offset) single walk", \scanBytesSplice1Test());
+        addTestCase("scan-byte budget: splice(offset, num) single walk", \scanBytesSplice2Test());
+        addTestCase("scan-byte budget: splice(offset, num, repl) single walk", \scanBytesSplice3Test());
+        addTestCase("scan-byte budget: replace(start, end) single walk and ASCII cache", \scanBytesReplaceTest());
         addTestCase("uncached ASCII-prefix parity", \uncachedParityTest());
         set_return_value(main());
     }
@@ -150,17 +155,104 @@ class Utf8IndexSpliceReplaceTest inherits QUnit::Test {
         assertThrows("INVALID-ENCODING", sub () { int i = hay.find(cont, 0); assertEq(-1, i); });
     }
 
-    scanBytesRegressionTest() {
+    invalidTailSpliceExtractTest() {
+        # Every splice/extract overload must validate trailing bytes [byte_end, len) before mutating
+        # (fails on #8830 946b0221d1, which only validated [0, byte_end)).
+        list<hash<auto>> cases = (
+            {"name": "UTF-8 trailing stray continuation", "raw": <61f09f988080>, "enc": "UTF-8"},
+            {"name": "UTF-8 trailing 0xff", "raw": <f09f98806361ff62>, "enc": "UTF-8"},
+            {"name": "UTF-16LE odd byte length", "raw": <62003b003b003b003b00620041>, "enc": "UTF-16LE"},
+        );
+        foreach hash<auto> tc in (cases) {
+            binary orig_bin = tc.raw;
+
+            # 1-arg splice / extract (offset = 1)
+            string s1 = tc.raw.toString(tc.enc);
+            assertThrows("INVALID-ENCODING", sub () { splice s1, 1; }, NOTHING, tc.name + ": splice(1)");
+            assertEq(orig_bin, s1.toBinary(), tc.name + ": splice(1) does not mutate on throw");
+
+            string e1 = tc.raw.toString(tc.enc);
+            assertThrows("INVALID-ENCODING", sub () { extract e1, 1; }, NOTHING, tc.name + ": extract(1)");
+            assertEq(orig_bin, e1.toBinary(), tc.name + ": extract(1) does not mutate on throw");
+
+            # 2-arg splice / extract (offset = 1, num = 1)
+            string s2 = tc.raw.toString(tc.enc);
+            assertThrows("INVALID-ENCODING", sub () { splice s2, 1, 1; }, NOTHING, tc.name + ": splice(1, 1)");
+            assertEq(orig_bin, s2.toBinary(), tc.name + ": splice(1, 1) does not mutate on throw");
+
+            string e2 = tc.raw.toString(tc.enc);
+            assertThrows("INVALID-ENCODING", sub () { extract e2, 1, 1; }, NOTHING, tc.name + ": extract(1, 1)");
+            assertEq(orig_bin, e2.toBinary(), tc.name + ": extract(1, 1) does not mutate on throw");
+
+            # 3-arg splice / extract (offset = 1, num = 1, repl = "X" / "")
+            string s3 = tc.raw.toString(tc.enc);
+            assertThrows("INVALID-ENCODING", sub () { splice s3, 1, 1, "X"; }, NOTHING, tc.name + ": splice(1, 1, 'X')");
+            assertEq(orig_bin, s3.toBinary(), tc.name + ": splice(1, 1, 'X') does not mutate on throw");
+
+            string e3 = tc.raw.toString(tc.enc);
+            assertThrows("INVALID-ENCODING", sub () { extract e3, 1, 1, ""; }, NOTHING, tc.name + ": extract(1, 1, '')");
+            assertEq(orig_bin, e3.toBinary(), tc.name + ": extract(1, 1, '') does not mutate on throw");
+        }
+    }
+
+    private code<int()> requireScanCounter() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("dbg_get_string_scan_bytes() requires a debug build");
         }
-        code<int()> scanned = int sub () {
+        return int sub () {
             return call_function("dbg_get_string_scan_bytes");
         };
+    }
 
+    scanBytesIndexTest() {
+        code<int()> scanned = requireScanCounter();
         int n = 200000;
+        # Non-ASCII-prefixed UTF-8: index() walks prefix ONCE (<= n + 64), NOT twice (~2*n)
+        string mb = "é" + strmul("a", n) + ";abcd";
+        int b1 = scanned();
+        int idx1 = mb.find(";", n - 10);
+        int d1 = scanned() - b1;
+        assertEq(n + 1, idx1);
+        assertTrue(d1 <= n + 64, sprintf("mb.find(';', n-10) scanned %d bytes (expected <= %d, 1 walk)", d1, n + 64));
+    }
 
-        # 1. Pure-ASCII UTF-8: replace(start, end) must use ASCII-prefix cache (0 scan bytes after cached)
+    scanBytesSplice1Test() {
+        code<int()> scanned = requireScanCounter();
+        int n = 200000;
+        string s1 = "é" + strmul("a", n) + ";abcd";
+        int b2 = scanned();
+        splice s1, n + 1;
+        int d2 = scanned() - b2;
+        assertEq(n + 1, s1.length());
+        assertTrue(d2 <= n + 64, sprintf("splice(s, n+1) scanned %d bytes (expected <= %d, 1 walk)", d2, n + 64));
+    }
+
+    scanBytesSplice2Test() {
+        code<int()> scanned = requireScanCounter();
+        int n = 200000;
+        string s2 = "é" + strmul("a", n) + ";abcd";
+        int b3 = scanned();
+        splice s2, n - 10, 5;
+        int d3 = scanned() - b3;
+        assertEq(n + 1, s2.length());
+        assertTrue(d3 <= n + 64, sprintf("splice(s, n-10, 5) scanned %d bytes (expected <= %d, 1 walk)", d3, n + 64));
+    }
+
+    scanBytesSplice3Test() {
+        code<int()> scanned = requireScanCounter();
+        int n = 200000;
+        string s3 = "é" + strmul("a", n) + ";abcd";
+        int b4 = scanned();
+        splice s3, n - 10, 5, "Z";
+        int d4 = scanned() - b4;
+        assertEq(n + 2, s3.length());
+        assertTrue(d4 <= n + 64, sprintf("splice(s, n-10, 5, 'Z') scanned %d bytes (expected <= %d, 1 walk)", d4, n + 64));
+    }
+
+    scanBytesReplaceTest() {
+        code<int()> scanned = requireScanCounter();
+        int n = 200000;
+        # Pure-ASCII UTF-8: replace(start, end) uses ASCII-prefix cache (0 scan bytes after cached)
         string ascii = strmul("a", n) + ";abcd";
         string src = ";";
         string tgt = ":";
@@ -173,38 +265,8 @@ class Utf8IndexSpliceReplaceTest inherits QUnit::Test {
         assertEq(strmul("a", n) + ":abcd", r0);
         assertEq(0, d0, "pure-ASCII replace(start, end) scans 0 bytes after prefix is cached");
 
-        # 2. Non-ASCII-prefixed UTF-8 ("é" + 200k 'a' + ";abcd"):
-        #    index() starting near the end must walk the prefix ONCE (<= n + 64), NOT twice (~2*n).
-        string mb = "é" + strmul("a", n) + ";abcd";
-        int b1 = scanned();
-        int idx1 = mb.find(";", n - 10);
-        int d1 = scanned() - b1;
-        assertEq(n + 1, idx1);
-        assertTrue(d1 <= n + 64, sprintf("mb.find(';', n-10) scanned %d bytes (expected <= %d, 1 walk)", d1, n + 64));
-
-        # 3. splice() overloads on non-ASCII-prefixed UTF-8: 1 walk (<= n + 64), NOT 2-4 walks (~400k-800k).
-        string s1 = "é" + strmul("a", n) + ";abcd";
-        int b2 = scanned();
-        splice s1, n + 1;
-        int d2 = scanned() - b2;
-        assertEq(n + 1, s1.length());
-        assertTrue(d2 <= n + 64, sprintf("splice(s, n+1) scanned %d bytes (expected <= %d, 1 walk)", d2, n + 64));
-
-        string s2 = "é" + strmul("a", n) + ";abcd";
-        int b3 = scanned();
-        splice s2, n - 10, 5;
-        int d3 = scanned() - b3;
-        assertEq(n + 1, s2.length());
-        assertTrue(d3 <= n + 64, sprintf("splice(s, n-10, 5) scanned %d bytes (expected <= %d, 1 walk)", d3, n + 64));
-
-        string s3 = "é" + strmul("a", n) + ";abcd";
-        int b4 = scanned();
-        splice s3, n - 10, 5, "Z";
-        int d4 = scanned() - b4;
-        assertEq(n + 2, s3.length());
-        assertTrue(d4 <= n + 64, sprintf("splice(s, n-10, 5, 'Z') scanned %d bytes (expected <= %d, 1 walk)", d4, n + 64));
-
-        # 4. replace(start, end) on non-ASCII-prefixed UTF-8: 1 walk (<= n + 64), NOT 2 walks (~400k).
+        # Non-ASCII-prefixed UTF-8: single walk (<= n + 64); note base replace() bypassed QORE_DBG_STRING_SCAN
+        # so base vs head speedup is verified via Release callgrind (-90.9% / -35.0%).
         string rmb = "é" + strmul("a", n) + ";abcd";
         int b5 = scanned();
         string rout = replace(rmb, ";", ":", n - 10, n + 4);

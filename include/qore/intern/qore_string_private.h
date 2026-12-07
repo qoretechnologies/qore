@@ -299,6 +299,20 @@ public:
         return rc;
     }
 
+    //! Validates the trailing bytes [start, len) not yet walked, raising INVALID-ENCODING if invalid (qore#8830)
+    DLLLOCAL int validateTail(const char* b, size_t start, ExceptionSink* xsink) const {
+        if (start >= len) {
+            return 0;
+        }
+        bool invalid = false;
+        getLengthFrom(b, start, invalid);
+        if (invalid) {
+            raiseInvalidEncoding(xsink);
+            return -1;
+        }
+        return 0;
+    }
+
     //! Returns the number of characters from byte offset \a start to the end of the string
     /** As getEncoding()->getLength(b + start, b + len, invalid); \a start must be the offset of a character
 

@@ -1964,12 +1964,15 @@ void qore_string_private::splice_complex(qore_offset_t offset, ExceptionSink* xs
         }
         n_offset = static_cast<size_t>(offset);
     } else if (offset >= 0) {
-        // single prefix walk: no separate getLengthFrom() needed when offset >= 0 (qore#8830)
+        // single prefix walk: walk [0, n_offset) then validate remaining tail [n_offset, len) once (qore#8830)
         n_offset = offset ? getByteLenFrom(b, 0, static_cast<size_t>(offset), xsink) : 0;
         if (*xsink) {
             return;
         }
         if (n_offset >= len) {
+            return;
+        }
+        if (validateTail(b, n_offset, xsink)) {
             return;
         }
     } else {
@@ -2027,7 +2030,7 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
         byte_offset = static_cast<size_t>(offset);
         byte_num = static_cast<size_t>(num) > (len - byte_offset) ? (len - byte_offset) : static_cast<size_t>(num);
     } else if (offset >= 0 && num >= 0) {
-        // single forward walk [0, byte_offset) then [byte_offset, byte_offset + byte_num) (qore#8830)
+        // single forward walk [0, byte_offset), [byte_offset, byte_end), then validate tail [byte_end, len) (qore#8830)
         byte_offset = offset ? getByteLenFrom(b, 0, static_cast<size_t>(offset), xsink) : 0;
         if (*xsink) {
             return;
@@ -2037,6 +2040,9 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
         }
         byte_num = num ? getByteLenFrom(b, byte_offset, static_cast<size_t>(num), xsink) : 0;
         if (*xsink) {
+            return;
+        }
+        if (validateTail(b, byte_offset + byte_num, xsink)) {
             return;
         }
     } else {
@@ -2137,7 +2143,7 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
         byte_offset = static_cast<size_t>(offset);
         byte_num = static_cast<size_t>(num) > (len - byte_offset) ? (len - byte_offset) : static_cast<size_t>(num);
     } else if (offset >= 0 && num >= 0) {
-        // single forward walk [0, byte_offset) then [byte_offset, byte_offset + byte_num) (qore#8830)
+        // single forward walk [0, byte_offset), [byte_offset, byte_end), then validate tail [byte_end, len) (qore#8830)
         byte_offset = offset ? getByteLenFrom(b, 0, static_cast<size_t>(offset), xsink) : 0;
         if (*xsink) {
             return;
@@ -2148,6 +2154,9 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
         } else {
             byte_num = num ? getByteLenFrom(b, byte_offset, static_cast<size_t>(num), xsink) : 0;
             if (*xsink) {
+                return;
+            }
+            if (validateTail(b, byte_offset + byte_num, xsink)) {
                 return;
             }
         }
