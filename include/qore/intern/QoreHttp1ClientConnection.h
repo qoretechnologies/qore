@@ -63,6 +63,7 @@ struct Http1SslConfig {
     std::string ca_file;        //!< PEM file with the CA certificates to verify the server with, if set
     std::string ca_path;        //!< directory with the CA certificates to verify the server with, if set
     QoreSSLTrustStore* trust_store = nullptr; //!< in-memory trust store, if set (NOT ref'd by this struct)
+    std::string pinned_cert_der; //!< the DER bytes of the certificate pinned for the server, if set (qore#8723)
 };
 
 //! HTTP/1.1 C++ client connection
@@ -409,6 +410,9 @@ private:
     std::string ssl_ca_path;
     //! An in-memory trust store, if set; the connection holds a reference
     QoreSSLTrustStore* ssl_trust_store = nullptr;
+
+    //! The DER bytes of the certificate pinned for the server; empty = no pin (qore#8723)
+    std::string ssl_pinned_cert_der;
 
     //! Builds the C++ pieces and submits to the controller.  Called from
     //! the constructor.

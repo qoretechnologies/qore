@@ -1,0 +1,460 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - cancellation of a thread blocked in a Mutex wait and in a Queue wait while it creates TCP, TLS and QUIC client connections
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that a cancellation of the thread that creates a connection for an HttpClientConnectionManager does not
+    leave its claim of the creation held (qore#8891): the claim is released, or handed over to a happy-eyeballs race
+    that goes on in the background, also when the cancellation is delivered in the lock wait of the release or of the
+    handover, or between the claim and its release.  A claim that stays held makes every later request for the same
+    origin wait for a creation that nobody makes.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+
+%exec-class HttpClientCreationClaimCancelTest
+
+#! A listener that completes TCP connections into its backlog but never accepts them
+/** A plain HTTP/1.1 client connection is connected at once; a TLS client connection stays connecting, as its client
+    hello is never answered
+*/
+class SilentListener {
+    private {
+        Socket sock();
+    }
+
+    constructor() {
+        sock.bind("127.0.0.1:0");
+        sock.listen();
+    }
+
+    int getPort() {
+        return sock.getSocketInfo().port;
+    }
+
+    close() {
+        sock.close();
+    }
+}
+
+#! Gives the test the creation state of the manager
+class ClaimManager inherits HttpClientConnectionManager {
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    #! Returns the lock of the creation claims
+    Mutex getCreateMutex() {
+        return create_mutex;
+    }
+
+    #! Returns the lock of the async happy-eyeballs races
+    Mutex getAsyncRaceMutex() {
+        return async_race_lock;
+    }
+
+    #! Returns True if an async happy-eyeballs race for the key is in flight
+    bool hasAsyncRace(string key) {
+        AutoLock al(async_race_lock);
+        return async_races.hasKey(key);
+    }
+
+    #! Returns the claim of the creation of the key, if any
+    *int getClaim(string key) {
+        AutoLock al(create_mutex);
+        return creating{key};
+    }
+
+    #! Returns True if a happy-eyeballs race that goes on in the background owns the claim
+    bool hasBackgroundRace(int claim) {
+        AutoLock al(create_mutex);
+        return exists bg_races{claim};
+    }
+
+    #! Waits on the condition of the creation claims until the key has no claim; returns False if it has one then
+    bool waitReleased(string key, int timeout_ms) {
+        int deadline = clock_get_monotonic_us() + timeout_ms * 1000;
+        AutoLock al(create_mutex);
+        while (creating{key}) {
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0 || create_cond.wait(create_mutex, remaining) == ETIMEDOUT) {
+                return !creating{key};
+            }
+        }
+        return True;
+    }
+
+    #! Returns the pool key of a URL
+    string getKey(string url) {
+        return getPoolKey(parseRequestUrl(url));
+    }
+
+    #! Returns True if HTTP/3 is available, so that an "auto" connection to an https URL runs a happy-eyeballs race
+    bool http3Available() {
+        return canUseHttp3();
+    }
+}
+
+class HttpClientCreationClaimCancelTest inherits QUnit::Test {
+    public {
+        #! the bound of every wait, so that a claim that is not released fails the test instead of hanging it
+        const GuardMs = 20000;
+
+        #! the bound of the request made after the cancellation: it waits that long for a claim left held
+        const AcquireMs = 5000;
+
+        #! the time of the request whose race is handed over to the background; it includes the time the creator is
+        #! held in the creation-claimed hook
+        const HandOverMs = 3000;
+    }
+
+    constructor() : Test("HttpClientCreationClaimCancelTest", "1.0") {
+        addTestCase("a cancellation in the lock wait of the release of a creation claim releases the claim",
+            \testReleaseLockCancel());
+        addTestCase("a cancellation between the claim and its release releases the claim", \testCreationCancel());
+        addTestCase("a cancellation in the lock wait of the handover of a race leaves the claim to the race",
+            \testHandOverLockCancel());
+        addTestCase("a cancellation in the lock wait of the teardown of an async race releases the race's claim",
+            \testAsyncAbandonLockCancel(), (\getCreateMutex(),));
+        addTestCase("a cancellation in the wait for the lock of the async races still tears an async race down",
+            \testAsyncAbandonLockCancel(), (\getAsyncRaceMutex(),));
+        set_return_value(main());
+    }
+
+    #! The creator is cancelled while its release of the claim waits for the lock of the claims
+    /** The test holds the lock when the creator, held in the creation-claimed hook, goes on: it creates its HTTP/1.1
+        connection and then waits for the lock in the release of its claim, where it is cancelled; the lock is
+        released after the cancellation.  The lock wait is a cancellation point: before the fix, it raised the
+        cancellation and the release was skipped.
+    */
+    testReleaseLockCancel() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = sprintf("http://127.0.0.1:%d", listener.getPort());
+
+        ClaimManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+
+        Queue claimed();
+        Queue go();
+        setHook(sub (string key) {
+            claimed.push(key);
+            go.get(GuardMs);
+        });
+        on_exit setHook();
+
+        Mutex m = mgr.getCreateMutex();
+        bool held = False;
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                HttpClientStreamHandle s = mgr.acquireStream(url);
+                s.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            clear_thread_cancel();
+        }();
+        # the creator always ends: it is released from the hook and from the lock, also when an assertion fails
+        on_exit {
+            go.push(True);
+            if (held) {
+                m.unlock();
+            }
+            done.waitForZero();
+        }
+
+        string key = claimed.get(GuardMs);
+        # later claims are not held
+        setHook();
+        assertEq(Type::Int, mgr.getClaim(key).type(), "the creator holds the claim");
+
+        m.lock();
+        held = True;
+        call_function("dbg_lock_wait_arm", m, tid);
+        go.push(True);
+        # the creator waits for the lock in the release of its claim
+        call_function("dbg_lock_wait_wait", GuardMs);
+        assertTrue(cancel_thread(tid, "test cancel"), "the creator is cancelled");
+        held = False;
+        m.unlock();
+        assertEq(0, done.waitForZero(GuardMs), "the creator ends");
+        if (err) {
+            assertEq("THREAD-CANCELLED", err.err, sprintf("the creator ends with THREAD-CANCELLED; got: %y", err));
+        }
+        assertEq(1, mgr.getStats().total_connections, "the creator's connection was pooled before the cancellation");
+
+        checkReleased(mgr, url, key);
+    }
+
+    #! The creator is cancelled after it claimed the creation and before it created the connection
+    /** The creator is held in a cancellable wait in the creation-claimed hook, where it is cancelled; the cancellation
+        stays requested, so the release of the claim runs with it pending.  Before the fix, the lock of the release
+        raised it again and the release was skipped.
+    */
+    testCreationCancel() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = sprintf("http://127.0.0.1:%d", listener.getPort());
+
+        ClaimManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+
+        Queue claimed();
+        Queue go();
+        setHook(sub (string key) {
+            claimed.push(key);
+            go.get(GuardMs);
+        });
+        on_exit setHook();
+
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        bool returned = False;
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                HttpClientStreamHandle s = mgr.acquireStream(url);
+                returned = True;
+                s.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            clear_thread_cancel();
+        }();
+        on_exit {
+            go.push(True);
+            done.waitForZero();
+        }
+
+        string key = claimed.get(GuardMs);
+        setHook();
+        assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "test cancel", GuardMs),
+            "the creator is cancelled in the wait of the hook");
+        assertEq(0, done.waitForZero(GuardMs), "the creator ends");
+        assertFalse(returned, "the cancelled acquisition does not return");
+        assertEq("THREAD-CANCELLED", err.err, sprintf("the creator ends with THREAD-CANCELLED; got: %y", err));
+        assertEq(0, mgr.getStats().total_connections, "the cancelled creator created no connection");
+
+        checkReleased(mgr, url, key);
+    }
+
+    #! The creator is cancelled while its handover of a happy-eyeballs race to the background waits for the lock
+    /** The request's time runs out in the race (its HTTP/2 candidate's TLS handshake is never answered), so the race is
+        handed over to the background, which owns the claim from then on.  The test holds the lock of the claims when
+        the handover takes it, and cancels the creator in that wait.  Before the fix, the cancellation was raised there:
+        the race was never registered, its candidates were left open, and the claim was never released.
+    */
+    testHandOverLockCancel() {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = sprintf("https://127.0.0.1:%d", listener.getPort());
+
+        ClaimManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "auto",
+            "accept_all_certs": True,
+            # the race that goes on in the background is ended by the close of the listener below, or else when its
+            # candidates' connects time out
+            "connect_timeout": 15s,
+            "request_timeout": 60s,
+            "max_request_retries": 0,
+        });
+        on_exit mgr.closeAll();
+        if (!mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+        }
+
+        Queue claimed();
+        Queue go();
+        setHook(sub (string key) {
+            claimed.push(key);
+            go.get(GuardMs);
+        });
+        on_exit setHook();
+
+        Mutex m = mgr.getCreateMutex();
+        bool held = False;
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                HttpClientStreamHandle s = mgr.acquireStream(url, NOTHING, HandOverMs);
+                s.cancel();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            clear_thread_cancel();
+        }();
+        on_exit {
+            go.push(True);
+            if (held) {
+                m.unlock();
+            }
+            done.waitForZero();
+        }
+
+        string key = claimed.get(GuardMs);
+        setHook();
+        int claim = mgr.getClaim(key);
+
+        m.lock();
+        held = True;
+        call_function("dbg_lock_wait_arm", m, tid);
+        go.push(True);
+        # the creator's time runs out in the race, and it waits for the lock in the handover
+        call_function("dbg_lock_wait_wait", GuardMs);
+        assertTrue(cancel_thread(tid, "test cancel"), "the creator is cancelled");
+        held = False;
+        m.unlock();
+        assertEq(0, done.waitForZero(GuardMs), "the creator ends");
+        assertTrue(err.err == "THREAD-CANCELLED" || err.err == "HTTPCLIENT-TIMEOUT",
+            sprintf("the creator ends with THREAD-CANCELLED or HTTPCLIENT-TIMEOUT; got: %y", err));
+
+        assertTrue(mgr.hasBackgroundRace(claim), "the race goes on in the background");
+        assertEq(claim, mgr.getClaim(key), "the race holds the creator's claim");
+        # the HTTP/2 candidate fails when the listener is closed with its connection in the backlog, and the race ends
+        listener.close();
+        assertTrue(mgr.waitReleased(key, 60000), "the race releases the claim when it ends");
+    }
+
+    #! The thread that abandons an async happy-eyeballs race is cancelled while the release of the race's claim waits
+    #! for the lock of the claims
+    /** An async race (acquireConnectionAsync()) claims the creation of its key until it is removed.  The test holds
+        a lock that the abandonment takes and cancels the thread in its wait for it: the lock of the claims, which the
+        release of the race's claim takes (before the fix, the cancellation was raised there: the race was removed,
+        but its claim stayed held), or the lock of the async races, which the abandonment takes first (before the fix,
+        the cancellation was raised there, and the race was not torn down at all).
+    */
+    testAsyncAbandonLockCancel(code get_lock) {
+        checkDebugging();
+        SilentListener listener();
+        on_exit listener.close();
+        string url = sprintf("https://127.0.0.1:%d", listener.getPort());
+
+        ClaimManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "auto",
+            "accept_all_certs": True,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+        if (!mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+        }
+
+        string key = mgr.getKey(url);
+        *HttpClientConnection conn;
+        *EventNotifier notifier = mgr.acquireConnectionAsync(url, \conn);
+        assertTrue(exists notifier, "the async race is in flight");
+        assertEq(Type::Int, mgr.getClaim(key).type(), "the async race holds the claim");
+
+        Mutex m = get_lock(mgr);
+        bool held = False;
+        Queue go();
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                go.get(GuardMs);
+                mgr.abandonAsyncHEForUrl(url);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            clear_thread_cancel();
+        }();
+        on_exit {
+            go.push(True);
+            if (held) {
+                m.unlock();
+            }
+            done.waitForZero();
+        }
+
+        m.lock();
+        held = True;
+        call_function("dbg_lock_wait_arm", m, tid);
+        go.push(True);
+        # the thread waits for the lock
+        call_function("dbg_lock_wait_wait", GuardMs);
+        assertTrue(cancel_thread(tid, "test cancel"), "the thread is cancelled");
+        held = False;
+        m.unlock();
+        assertEq(0, done.waitForZero(GuardMs), "the thread ends");
+        if (err) {
+            assertEq("THREAD-CANCELLED", err.err, sprintf("the thread ends with THREAD-CANCELLED; got: %y", err));
+        }
+        assertFalse(mgr.hasAsyncRace(key), "the race is torn down");
+        assertEq(NOTHING, mgr.getClaim(key), "the race's claim is released");
+    }
+
+    private Mutex getCreateMutex(ClaimManager mgr) {
+        return mgr.getCreateMutex();
+    }
+
+    private Mutex getAsyncRaceMutex(ClaimManager mgr) {
+        return mgr.getAsyncRaceMutex();
+    }
+
+    #! checks that the creator's claim is released, and that a later request for the origin gets a connection
+    private checkReleased(ClaimManager mgr, string url, string key) {
+        assertEq(NOTHING, mgr.getClaim(key), "the claim is released");
+        # a claim left held makes this request wait for the creation that nobody makes, until its time runs out
+        *hash<ExceptionInfo> err;
+        try {
+            HttpClientStreamHandle s = mgr.acquireStream(url, NOTHING, AcquireMs);
+            s.cancel();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(NOTHING, err, "a later request for the origin gets a connection");
+    }
+
+    private setHook(*code hook) {
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook", hook);
+    }
+
+    #! the cases need a debug build of the library: the creation-claimed hook and the wait controls exist only there
+    private checkDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the creation-claimed hook and the wait controls");
+        }
+    }
+}

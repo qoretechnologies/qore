@@ -184,10 +184,24 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
                     "connection is not ready for async streaming request";
             }
             timeout ready_wait = getReadyWait();
-            if (!conn.waitForReady(timeout_ms: ready_wait)) {
+            # resets the streaming state of the request when its wait for the connection ends it
+            code reset = sub () {
                 streaming = False;
                 request_body_streaming = False;
                 remove data_channel;
+            };
+            bool ready;
+            try {
+                ready = conn.waitForReady(timeout_ms: ready_wait);
+            } catch () {
+                # the wait raises the error of a closed connection, or a cancellation of the thread or an
+                # interrupt of its program, which leaves the connection connecting and the stream usable again
+                # (see endSubmission()); the state is reset with the request deferred (qore#8883)
+                defer_thread_cancel(reset);
+                rethrow;
+            }
+            if (!ready) {
+                reset();
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
                 throwConnectWaitExpired(ready_wait);
             }
@@ -258,8 +272,22 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         # Wait for connection to become ready
         if (!conn.isReady()) {
             timeout ready_wait = getReadyWait();
-            if (!conn.waitForReady(timeout_ms: ready_wait)) {
+            # resets the streaming state of the request when its wait for the connection ends it
+            code reset = sub () {
                 streaming = False;
+            };
+            bool ready;
+            try {
+                ready = conn.waitForReady(timeout_ms: ready_wait);
+            } catch () {
+                # the wait raises the error of a closed connection, or a cancellation of the thread or an
+                # interrupt of its program, which leaves the connection connecting and the stream usable again
+                # (see endSubmission()); the state is reset with the request deferred (qore#8883)
+                defer_thread_cancel(reset);
+                rethrow;
+            }
+            if (!ready) {
+                reset();
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
                 throwConnectWaitExpired(ready_wait);
             }

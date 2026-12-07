@@ -143,6 +143,16 @@ size_t QuicSessionTicketCache::size() const {
     return cache_.size();
 }
 
+std::vector<std::string> QuicSessionTicketCache::keys() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    std::vector<std::string> rv;
+    rv.reserve(cache_.size());
+    for (const auto& i : cache_) {
+        rv.push_back(i.first);
+    }
+    return rv;
+}
+
 void QuicSessionTicketCache::clear() {
     std::lock_guard<std::mutex> lock(mtx_);
     cache_.clear();

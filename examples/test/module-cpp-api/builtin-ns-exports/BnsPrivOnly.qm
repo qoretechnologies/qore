@@ -1,0 +1,51 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module that declares ONLY private items (including a private subnamespace) in builtin namespaces:
+# exercises may_have_user_exports == true with hasUserExports() == false (qore#8708)
+
+%modern
+%requires exportprobe
+
+module BnsPrivOnly {
+    version = "1.0";
+    desc = "declares only private items in builtin namespaces";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace ExpProbe {
+    class PrivOnlyK {
+    }
+    const PRIV_C = 61;
+    int sub privFn() {
+        return 62;
+    }
+    hashdecl PrivHd {
+        int p = 63;
+    }
+    enum PrivEnum : int {
+        P1 = 64,
+    }
+    typedef PrivInt = int;
+    our int privGv;
+    namespace PrivSub {
+        public class Inner {
+        }
+    }
+}
+
+public namespace Qore {
+    public namespace ExpProbeQ {
+        int sub privQg() {
+            return 65;
+        }
+    }
+}
+
+public namespace BnsPrivOnly {
+    public int sub ok() {
+        return 60;
+    }
+}

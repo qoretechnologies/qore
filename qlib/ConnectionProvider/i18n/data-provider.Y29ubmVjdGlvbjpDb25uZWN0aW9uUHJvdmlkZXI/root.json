@@ -299,6 +299,18 @@
           "source": "The location of a private key file in PEM format for the X.509 client certificate; processed with `FileLocationHandler`, so it may be a bare path or any registered scheme (`file://`, `http(s)://`, `sftp://`, ...)",
           "message": "The location of a private key file in PEM format for the X.509 client certificate; processed with `FileLocationHandler`, so it may be a bare path or any registered scheme (`file://`, `http(s)://`, `sftp://`, ...)"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.display_name": {
+          "source": "Pinned server certificate",
+          "message": "Pinned server certificate"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.short_desc": {
+          "source": "The certificate pinned for the server",
+          "message": "The certificate pinned for the server"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.desc": {
+          "source": "The X.509 certificate pinned for the server in PEM format (string) or in DER format (binary); if set, the server is accepted if and only if its certificate is this certificate, without verifying the certificate chain and the host name; the pin takes precedence over `ssl_verify_cert`",
+          "message": "The X.509 certificate pinned for the server in PEM format (string) or in DER format (binary); if set, the server is accepted if and only if its certificate is this certificate, without verifying the certificate chain and the host name; the pin takes precedence over `ssl_verify_cert`"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.display_name": {
           "source": "SSL verify certificate",
           "message": "SSL verify certificate"
@@ -308,8 +320,8 @@
           "message": "If true then server certificates will be verified"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
-          "source": "if `True` then the server's certificate will only be accepted if it's verified",
-          "message": "if `True` then the server's certificate will only be accepted if it's verified"
+          "source": "If `True`, the certificate chain and the host name of the server are verified; if `False`, the server is not verified; if not set, the process-wide TLS verification mode applies, which verifies the server by default",
+          "message": "If `True`, the certificate chain and the host name of the server are verified; if `False`, the server is not verified; if not set, the process-wide TLS verification mode applies, which verifies the server by default"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.dGltZW91dA.display_name": {
           "source": "I/O timeout",

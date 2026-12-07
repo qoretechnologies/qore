@@ -419,6 +419,11 @@ Constant Namespace::getConstant(string name) [flags=RET_VALUE_ONLY] {
     if (reflection_check_structural_access(caller, n->pgm, "navigate the namespaces of", xsink)) {
         return QoreValue();
     }
+    // get read access to program object; its namespaces, classes and symbols are freed when it is deleted (qore#8836)
+    QoreExternalProgramContextHelper tch(xsink, n->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
     // the name is looked up as a C string, which would be cut at a NUL character and name another constant
     if (q_check_no_nul(name->c_str(), name->size(), "constant name", "constant names", "UNKNOWN-CONSTANT", xsink)) {
         return QoreValue();
@@ -499,6 +504,11 @@ Namespace Namespace::getNamespace(string name) [flags=RET_VALUE_ONLY] {
     if (reflection_check_structural_access(caller, n->pgm, "navigate the namespaces of", xsink)) {
         return QoreValue();
     }
+    // get read access to program object; its namespaces, classes and symbols are freed when it is deleted (qore#8836)
+    QoreExternalProgramContextHelper tch(xsink, n->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
     // the name is looked up as a C string, which would be cut at a NUL character and name another namespace
     if (q_check_no_nul(name->c_str(), name->size(), "namespace name", "namespace names", "UNKNOWN-NAMESPACE", xsink)) {
         return QoreValue();
@@ -576,6 +586,11 @@ Class Namespace::getClass(string name) [flags=RET_VALUE_ONLY] {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)
     QoreReflectionCaller caller;
     if (reflection_check_structural_access(caller, n->pgm, "navigate the namespaces of", xsink)) {
+        return QoreValue();
+    }
+    // get read access to program object; its namespaces, classes and symbols are freed when it is deleted (qore#8836)
+    QoreExternalProgramContextHelper tch(xsink, n->pgm);
+    if (*xsink) {
         return QoreValue();
     }
     // the name is looked up as a C string, which would be cut at a NUL character and name another class
@@ -900,6 +915,11 @@ GlobalVar Namespace::getGlobalVar(string name) [flags=RET_VALUE_ONLY] {
     if (reflection_check_structural_access(caller, n->pgm, "navigate the namespaces of", xsink)) {
         return QoreValue();
     }
+    // get read access to program object; its namespaces, classes and symbols are freed when it is deleted (qore#8836)
+    QoreExternalProgramContextHelper tch(xsink, n->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
     // the name is looked up as a C string, which would be cut at a NUL character and name another variable
     if (q_check_no_nul(name->c_str(), name->size(), "variable name", "variable names", "UNKNOWN-GLOBAL-VAR", xsink)) {
         return QoreValue();
@@ -977,6 +997,11 @@ TypedHash Namespace::getTypedHash(string name) [flags=RET_VALUE_ONLY] {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)
     QoreReflectionCaller caller;
     if (reflection_check_structural_access(caller, n->pgm, "navigate the namespaces of", xsink)) {
+        return QoreValue();
+    }
+    // get read access to program object; its namespaces, classes and symbols are freed when it is deleted (qore#8836)
+    QoreExternalProgramContextHelper tch(xsink, n->pgm);
+    if (*xsink) {
         return QoreValue();
     }
     // the name is looked up as a C string, which would be cut at a NUL character and name another typed
@@ -1058,6 +1083,11 @@ Enum Namespace::getEnum(string name) [flags=RET_VALUE_ONLY] {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)
     QoreReflectionCaller caller;
     if (reflection_check_structural_access(caller, n->pgm, "navigate the namespaces of", xsink)) {
+        return QoreValue();
+    }
+    // get read access to program object; its namespaces, classes and symbols are freed when it is deleted (qore#8836)
+    QoreExternalProgramContextHelper tch(xsink, n->pgm);
+    if (*xsink) {
         return QoreValue();
     }
     // the name is looked up as a C string, which would be cut at a NUL character and name another enum

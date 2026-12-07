@@ -408,6 +408,13 @@ int NegotiatingHttpClientConnection::buildAndSubmit(const Http1SslConfig& ssl_co
             return -1;
         }
     }
+    if (!ssl_config.pinned_cert_der.empty()) {
+        // the certificate pinned for the server (qore#8723); the socket is not submitted yet
+        qore_socket_object_private(sock_priv_raw).setSslPinnedCertForAsyncPoll(ssl_config.pinned_cert_der, xsink);
+        if (*xsink) {
+            return -1;
+        }
+    }
     if (!ssl_config.ca_file.empty() || !ssl_config.ca_path.empty()) {
         // the socket is not submitted yet, so it is configured directly
         qore_socket_object_private(sock_priv_raw).setSslCaLocationsForAsyncPoll(

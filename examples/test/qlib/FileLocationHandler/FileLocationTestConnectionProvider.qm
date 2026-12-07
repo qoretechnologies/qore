@@ -141,6 +141,34 @@ hash<string, hash<auto>> sub ConnectionMap() {
                 "url": "ftp://ftpuser:" + PasswordMarker + "@localhost:1/base",
             },
         },
+        # ftps connections to a port on which nothing listens, with each TLS verification setting; the options of
+        # their locations cannot set another one (qore#8744)
+        "ftps-verify": {
+            "class_name": "ConnectionProvider::FtpConnection",
+            "config": {
+                "name": "ftps-verify",
+                "desc": "test FTPS connection that verifies the server",
+                "url": "ftps://ftpuser:ftppass@127.0.0.1:1/base",
+                "opts": {"ssl_verify_cert": True},
+            },
+        },
+        "ftps-noverify": {
+            "class_name": "ConnectionProvider::FtpConnection",
+            "config": {
+                "name": "ftps-noverify",
+                "desc": "test FTPS connection that does not verify the server",
+                "url": "ftps://ftpuser:ftppass@127.0.0.1:1/base",
+                "opts": {"ssl_verify_cert": False},
+            },
+        },
+        "ftps-default": {
+            "class_name": "ConnectionProvider::FtpConnection",
+            "config": {
+                "name": "ftps-default",
+                "desc": "test FTPS connection with the process-wide TLS verification mode",
+                "url": "ftps://ftpuser:ftppass@127.0.0.1:1/base",
+            },
+        },
         # an HTTPS connection to a port on which nothing listens; its locations go to the https handler (qore#6959)
         "web": {
             "class_name": "ConnectionProvider::HttpConnection",

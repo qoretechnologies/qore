@@ -1,0 +1,22 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module that requires exportprobe and declares nothing in its builtin namespaces: they are not exported from it
+# (qore#8708)
+
+%modern
+%requires exportprobe
+
+module BnsNone {
+    version = "1.0";
+    desc = "declares nothing in builtin namespaces";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace BnsNone {
+    public int sub n() {
+        return (new ExpProbe::Base()).v() + ExpProbeQ::f() + 6;
+    }
+}

@@ -1,0 +1,20 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# declares a conflicting ExpProbe::CHAIN_C constant to test duplicate-constant validation on imported builtin shells
+# (qore#8708)
+
+%modern
+%requires exportprobe
+
+module BnsBinChainDup {
+    version = "1.0";
+    desc = "declares conflicting ExpProbe::CHAIN_C constant";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace ExpProbe {
+    public const CHAIN_C = 52;
+}

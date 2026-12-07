@@ -294,7 +294,8 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
     #! Returns a connection manager created from data provider constructor options
     /** @param options data provider constructor options; see @ref HttpClientDataProvider::ConstructorOptions;
         the transport options are used: \c connect_timeout, \c timeout, \c http_version, \c max_redirects,
-        \c redirect_passthru, \c proxy, \c ssl_verify_cert, and the client certificate and key options
+        \c redirect_passthru, \c proxy, \c ssl_verify_cert, \c ssl_pinned_cert, and the client certificate and key
+        options
 
         @return a new connection manager
 
@@ -321,6 +322,10 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         # without ssl_verify_cert, the process-wide TLS verification mode applies, as with HTTPClient (qore#8721)
         if (exists options.ssl_verify_cert) {
             mgr_opts.ssl_verify_mode = options.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
+        }
+        # the certificate pinned for the server takes precedence over ssl_verify_cert (qore#8723)
+        if (exists options.ssl_pinned_cert) {
+            mgr_opts.ssl_pinned_cert = options.ssl_pinned_cert;
         }
         if (options.connect_timeout) {
             mgr_opts.connect_timeout = options.connect_timeout;
@@ -353,8 +358,8 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
     /** @param http the synchronous HTTP client
 
         @return data provider constructor options with the client's URL (including user information), timeouts,
-        protocol version, redirect handling, proxy, TLS settings and client certificate, default headers, and
-        response handling options
+        protocol version, redirect handling, proxy, TLS settings (including any pinned server certificate) and client
+        certificate, default headers, and response handling options
     */
     static hash<auto> getOptionsFromClient(HTTPClient http) {
         hash<auto> config = http.getHttpConfig();
@@ -373,6 +378,10 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         # an unset option stays unset: the process-wide TLS verification mode applies (qore#8721)
         if (exists config.ssl_verify_cert) {
             rv.ssl_verify_cert = config.ssl_verify_cert.toBool();
+        }
+        # the certificate pinned for the server, which takes precedence over ssl_verify_cert (qore#8723)
+        if (exists config.ssl_pinned_cert) {
+            rv.ssl_pinned_cert = config.ssl_pinned_cert;
         }
         if (config.username.val()) {
             rv.username = config.username;

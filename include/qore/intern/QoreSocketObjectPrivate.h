@@ -170,6 +170,19 @@ public:
     //! Sets the in-memory trust store from the async I/O thread; see setSslTrustStore()
     DLLLOCAL void setSslTrustStoreForAsyncPoll(QoreSSLTrustStore* ts, ExceptionSink* xsink);
 
+    //! Sets or clears (with an empty string) the certificate pinned for the TLS client connections (qore#8723)
+    /** @param der the DER bytes of the certificate
+
+        On the async I/O thread it is set directly, otherwise with a TLS state poll operation
+    */
+    DLLLOCAL void setSslPinnedCert(std::string der, ExceptionSink* xsink);
+
+    //! Sets or clears the pinned certificate from the async I/O thread or on a socket not yet in use (qore#8723)
+    DLLLOCAL void setSslPinnedCertForAsyncPoll(std::string der, ExceptionSink* xsink);
+
+    //! Returns the DER bytes of the certificate pinned for the TLS client connections, or nullptr (qore#8723)
+    DLLLOCAL BinaryNode* getSslPinnedCertDer(ExceptionSink* xsink) const;
+
     DLLLOCAL QoreStringNode* getAlpnProtocol(ExceptionSink* xsink) const;
 
     DLLLOCAL QoreStringNode* getAlpnProtocolForAsyncPoll() const;

@@ -1056,7 +1056,8 @@ std::shared_ptr<QuicSession> SocketQuicClientPollOperation::createSessionLocked(
     // race does too, as the operation keeps the socket while the attempts live
     // The verification mode is that set on the socket, or the process-wide TLS verification mode if the socket does
     // not set one (qore#8721); it is also part of the key of the session tickets, so that a session that was not
-    // verified is never resumed by a connection that verifies the peer
+    // verified is never resumed by a connection that verifies the peer; a certificate pinned on the socket gives
+    // SSL_VERIFY_PEER, needs no host name, and its digest is part of the key as well (qore#8723)
     bool from_global;
     int verify_mode = sock->priv->socket->priv->getClientSslVerifyMode(from_global);
     if (from_global && host.empty()) {
