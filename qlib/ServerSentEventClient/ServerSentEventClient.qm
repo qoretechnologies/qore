@@ -45,6 +45,7 @@
 %requires HttpClientIo
 %requires RestClientIo
 %requires HttpClientStreamingIo
+%requires ProducerClose
 %requires AsyncApi >= 1.0
 
 %requires json
@@ -138,9 +139,47 @@ ServerSentEventClientIo sse({
 sse.observersReady();
     @endcode
 
+    @section serversenteventclient_close Closing a Client from a Host
+
+    @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient" and
+    @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo" keep the close contract of producers
+    of the @ref producercloseintro "ProducerClose" module, if the host offers the \c "register_producer_close"
+    capability (@ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope") when the client is created (also
+    when a @ref ServerSentEventClient::ServerSentEventClientDataProvider "ServerSentEventClientDataProvider" creates
+    it):
+    - each connect (\c connect(), or \c observersReady()) is a run, registered with the host before the connection
+      is made; the run spans the client's automatic reconnects and those requested with \c reconnect(), and ends when
+      the client is disconnected or destroyed, when the event stream ends without a reconnect, or when a reconnect
+      gives up
+    - a host that is closing refuses the registration, and the connect raises the host's error unchanged
+    - the host's close request stops the client without waiting: it can be made from any thread, also from an event
+      callback of the client; the event stream is closed and no reconnect is made; a request for a run that has
+      ended stops nothing, also not a later run of the client
+    - once the request is made, no data event (@ref ServerSentEventClient::EVENT_SSE_DATA "EVENT_SSE_DATA") is
+      raised; the end of the stream is still reported (@ref ServerSentEventClient::EVENT_SSE_CLOSED
+      "EVENT_SSE_CLOSED")
+    - the run completes, and the host is told so once, when the client's event and reconnect threads have ended and
+      the last event callback in progress has returned
+    - \c disconnect() closes the run as the host's request does; called from an event callback of the client, it
+      does not wait for the client's thread, also when the callback is the connected event that \c connect() raises
+      in its own thread; \c connect() called from an event callback raises \c SSE-ERROR, as it would wait for or
+      replace the stream that the event thread reads
+
+    The close request refers to the run's state only, never to the client, so that a client is still destroyed when
+    its owner releases it.
+
     @section serversenteventclient_relnotes ServerSentEventClient Release History
 
     @subsection serversenteventclient_v1_1 Version 1.1
+    - a host can close a client and know when its last event callback has returned (see
+      @ref serversenteventclient_close; <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
+    - @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient": \c disconnect() called from the
+      connected event raised by \c connect() does not wait for the event thread, which waited for the event (a
+      deadlock); called from a data event, it stops reading events, which went on; it also stops a reconnect in
+      progress, which went on reconnecting; \c reconnect() called from an event callback does not wait for its own
+      thread (a deadlock), and \c connect() called from an event callback raises \c SSE-ERROR instead of starting a
+      second event thread on the same connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
     - the constructor of the client is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted
       from the network cannot create a client
       (<a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
