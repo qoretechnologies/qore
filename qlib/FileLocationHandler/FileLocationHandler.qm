@@ -377,8 +377,9 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
     - a timeout raises \c SOCKET-TIMEOUT; the \c timeout option is the maximum time to wait for any I/O event
     - redirect errors raise \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED, \c HTTP-CLIENT-REDIRECT-ERROR, or
       \c HTTP-CLIENT-UNKNOWN-PROTOCOL; up to 5 redirects are followed for <tt>http(s)://</tt> locations
-    - user information in the location is sent with HTTP basic authentication, and server certificates are only
-      verified if the \c ssl_verify_cert option is set
+    - user information in the location is sent with HTTP basic authentication; server certificates are verified as
+      the \c ssl_verify_cert option says, or, when it is not set, as the process-wide mode does (see
+      @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies them by default
     - content encodings are decoded unless the \c encoding_passthru option is set
     - characters that cannot be sent in a request target (spaces, control and non-ASCII characters, and
       <tt>&quot; &lt; &gt; \\ ^ &#96; { | }</tt>) are percent-encoded; percent-encoded octets are sent as given
