@@ -463,7 +463,8 @@ public class FilePoller {
 
         #! for tests: called by the polling thread of a run once it released the stop wait, before the run ends
         /** Set by a subclass before start(); the thread of each run started then calls it in the window in which a
-            new run can be started while the run has not ended (qore#8815)
+            new run can be started while the run has not ended (qore#8815).  Only code with debugging enabled calls
+            it (\c @@debug: \c --enable-debug, or a module built with debugging): otherwise it is ignored
         */
         *code<nothing()> run_end_hook;
 
@@ -793,8 +794,9 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         m.lock();
         on_exit m.unlock();
 
-        if (run_state.run)
+        if (run_state.run) {
             return tid;
+        }
 
         sc.wait();
 
@@ -838,7 +840,12 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
 
         # the thread holds the poller only by a weak reference between its polls, so that the poller's destructor
         # runs, and stops it, when the owner drops its last reference
-        FilePollerThreadRef ref(self, state, sc, sleep_m, sleep_cond, run, run_end_hook);
+        # the test hook is honored only with debugging enabled
+        *code<nothing()> end_hook;
+        @debug {
+            end_hook = run_end_hook;
+        }
+        FilePollerThreadRef ref(self, state, sc, sleep_m, sleep_cond, run, end_hook);
         return tid = (start_thread
             ? call_function(start_thread, FilePoller::threadBody(ref))
             : FilePoller::startThread(ref));
@@ -846,6 +853,10 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
 
     #! stops the polling operation, returns when the polling operation has been stopped
     /** if polling was not in progress then this method returns immediately
+
+        A run that another thread started after this method's close request, once the thread of the run that it
+        stopped had ended, is stopped too; that run completes as a run that ended by itself, not as one closed by
+        the request (see @ref filepoller_close)
 
         @throw THREAD-ERROR this exception is thrown if this method is called from the polling thread since it would
         result in a deadlock
@@ -855,8 +866,9 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         - waitStop()
     */
     stop() {
-        if (gettid() == tid && sc.getCount())
+        if (gettid() == tid && sc.getCount()) {
             throw "THREAD-ERROR", sprintf("cannot call %s::stop() from the event thread (%d)", self.className(), tid);
+        }
 
         # the close request runs outside of the lock: the run's completion can call the host, which can release the
         # poller
@@ -944,6 +956,7 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
     */
     startInline() {
         ProducerClose::ProducerCloseRun crun;
+        FilePollerRunState state;
         {
             m.lock();
             on_exit m.unlock();
@@ -955,7 +968,7 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
             # the run has a run state of its own, whose flag is set before the run is registered, so that a close
             # request is never overwritten; the inline run is registered with the host as a run in the calling
             # thread (qore#8815)
-            FilePollerRunState state();
+            state = new FilePollerRunState();
             state.run = True;
             {
                 AutoLock al(sleep_m);
@@ -975,15 +988,25 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
                 close_run = crun;
             }
             tid = gettid();
+            # counted with the lock held, so that a stop() that takes the lock after this method waits for the run
+            sc.add();
         }
         # the run opened above, not close_run, which a concurrent stopNoWait() and start() can replace meanwhile
-        crun.threadRunning();
+        try {
+            crun.threadRunning();
+        } catch (hash<ExceptionInfo> ex) {
+            sc.done();
+            crun.threadNotStarted();
+            crun.finish();
+            rethrow;
+        }
+        # the run completes after the stop wait was released, as in the polling thread: the last on_exit runs first
         on_exit {
             crun.finish();
             crun.threadEnded();
         }
-        sc.add();
-        run();
+        on_exit sc.done();
+        runInline(state);
     }
 
     #! runs a single poll (useful for checking for errors inline before starting a background thread)
@@ -1007,21 +1030,26 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         return False;
     }
 
-    #! sleeps for the specified number of seconds
+    #! sleeps for the specified number of seconds, or until the poller's current run is stopped
     private fileSleep(softint secs) {
+        sleepRun(run_state, secs);
+    }
+
+    #! sleeps for the specified number of seconds, or until the given run is stopped (qore#8815)
+    private:internal sleepRun(FilePollerRunState state, softint secs) {
         if (sleep) {
             # Custom sleep function: use polling with custom sleep
             date end = now_us() + seconds(secs);
             while (True) {
                 call_function(sleep, 1);
-                if (!run_state.run || (now_us() >= end)) {
+                if (!state.run || (now_us() >= end)) {
                     break;
                 }
             }
         } else {
             # Default: condition-based sleep for instant wakeup on stop
             AutoLock al(sleep_m);
-            if (run_state.run) {
+            if (state.run) {
                 sleep_cond.wait(sleep_m, seconds(secs));
             }
         }
@@ -1163,19 +1191,27 @@ singleFileEvent(hash<FilePollerFileEventInfo> event) {
         }
     }
 
-    #! runs the polling operation in the calling thread (startInline())
+    #! runs the polling operation of the poller's current run in the calling thread; the caller has counted it in
+    #! the stop wait, which this method releases
     private run() {
         on_exit sc.done();
+        runInline(run_state);
+    }
 
-        while (run_state.run) {
+    #! runs the polling operation of the given run in the calling thread (startInline())
+    /** Reads the run state of its own run, never the poller's current one, which a concurrent start() can replace
+        (qore#8815)
+    */
+    private:internal runInline(FilePollerRunState state) {
+        while (state.run) {
             try {
                 pollOnce();
-                fileSleep(poll_interval);
+                sleepRun(state, poll_interval);
             } catch (hash<ExceptionInfo> ex) {
                 logInfo("cannot get file list from %y: %s: %s", path, ex.desc, ex.err);
                 {
                     AutoLock al(sleep_m);
-                    run_state.run = False;
+                    state.run = False;
                 }
                 break;
             }
