@@ -51459,7 +51459,9 @@ struct DbgEmbedderThreadArg {
     std::string error;
 };
 
-extern "C" void* dbg_embedder_thread(void* arg) {
+// internal linkage: a function with C language linkage is external even in an unnamed namespace, so it would be
+// exported from libqore; pthread_create() takes a function with C++ linkage here as everywhere in the library
+static void* dbg_embedder_thread(void* arg) {
     DbgEmbedderThreadArg* a = static_cast<DbgEmbedderThreadArg*>(arg);
     a->register_rc = q_register_foreign_thread();
     if (a->register_rc != QFT_OK) {
