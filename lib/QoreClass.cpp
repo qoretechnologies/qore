@@ -10089,9 +10089,9 @@ DLLLOCAL void qore_decl_path_test_hook(const char* name, int point) {
 /** At points 9 to 11 the hook is called with no lock held: it can wait for another thread that destroys the
     namespace.  Point 12 is reached for every caller of qore_program_find_namespace(), including the reflection
     GlobalVar and Constant classes; for a namespace of a class, hashdecl or enum (qore_program_find_decl_namespace()),
-    the hook is called with the read lock of the runtime namespace of the namespace's root namespace held, which keeps
-    a thread that deletes the Program that owns it from destroying it (the hook can therefore not wait for that
-    thread to finish)
+    the hook is called with the read lock of the runtime namespace of the namespace's root namespace held if the
+    namespace is attached to a root namespace, unless the thread holds its write lock; the lock keeps a thread that
+    deletes the Program that owns it from destroying it (the hook can therefore not wait for that thread to finish)
 */
 extern "C" DLLEXPORT void qore_dbg_set_decl_path_hook(void (*hook)(const char*, int)) {
     decl_path_hook.store(hook, std::memory_order_release);
