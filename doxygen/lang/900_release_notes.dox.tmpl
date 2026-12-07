@@ -1721,6 +1721,11 @@
     server with temporary objects that it rolls back, so it needs \c TEMP privilege and a writable session, and raises
     \c TRIGGER-WHEN-NORMALIZATION-ERROR without them (see @ref pgsql_triggers).
 
+    @par File::read() Removes a Byte Order Mark Only at the Start of the Text
+    @ref Qore::ReadOnlyFile::read() "ReadOnlyFile::read()" in UTF-16 or UTF-32 (also \c "UTF-16LE" and
+    \c "UTF-16BE") keeps a U+FEFF at the start of a read after the first as a character, where it was removed from
+    every read (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
@@ -1746,6 +1751,12 @@
     \c qore_dbi_check_reconnect() (C++ API, \c QORE_HAS_DBI_CHECK_RECONNECT) lets a DBI driver check a reconnect that it
     makes on its own with the sandbox policies in force then, as an open of the connection is checked (see
     @ref sandbox_dbi_reconnect; issue #8669).
+
+    @par Blocking Waits of Binary Modules No Longer Keep the Declarations of Deleted Programs
+    \c QoreQuiescentWaitHelper (C++ API, \c _QORE_HAS_QUIESCENT_WAIT_HELPER) lets the blocking waits of a binary module
+    free the classes, hashdecls and enums of deleted %Programs, as the waits of %Qore's builtins do; before, a thread in
+    a module's wait kept them, so a process that loaded and deleted %Programs grew without bound (see
+    @ref interruptible_io_quiescent; <a href="https://github.com/qoretechnologies/qore/issues/8758">issue 8758</a>).
 
     @par Debuggers Can Move a Thread to Another Statement
     At a step event in an AST frame, @ref Qore::DebugProgram::jumpThread() "DebugProgram::jumpThread()" can move
@@ -2830,6 +2841,9 @@
       - a \c bool connection option or attribute given a string that is not a boolean value, including an empty
         string, raises an error instead of being taken as @ref False "False" (see
         @ref connectionprovider_bool_options; <a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
+      - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" bounds and cancels the start of
+        a ping and can be stopped with a timeout that reports the ping tasks still running (see
+        @ref pcm_start_contract; <a href="https://github.com/qoretechnologies/qore/issues/8842">issue 8842</a>)
       - see @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
@@ -3259,6 +3273,8 @@
     - @ref serversenteventhandlerintro "ServerSentEventHandler" module
       - every SSE stream bounds the data held for its client, and a slow client is dropped instead of making the
         publisher wait or the server's memory grow (see @ref httpserverasyncio_sse_buffer)
+      - the \c heartbeat_msg option, which was refused as unknown, sets the heartbeat message: comment lines that end
+        with an empty line, checked when the handler is created
       - see @ref serversenteventhandler_v1_2_0 for all changes
 
     - @ref servicenowrestdataproviderintro "ServiceNowRestDataProvider" module
@@ -3729,14 +3745,24 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::convert_encoding() "convert_encoding()" and @ref Qore::string() "string()" of a string in the
+      generic \c "UTF-16" or \c "UTF-32" encoding that starts with a byte order mark to its own encoding returned it
+      unchanged, with the byte order mark and in its byte order (see @ref utf16_byte_order)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
+
     - fixed @ref Qore::Socket::startPollConnectSsl() "Socket::startPollConnectSsl()" and
       @ref Qore::Socket::startPollUpgradeClientToSSL() "Socket::startPollUpgradeClientToSSL()" on a UNIX domain
       socket, which always failed because an empty server name was sent
       (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
 
-    - Server-Sent Events streams are always sent in UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the
-      \c Accept-Charset of the request; an HTTP/1.x stream whose event could not be converted to the socket's encoding
-      ended without an error (see @ref httpserverasyncio_sse_encoding)
+    - a namespace created with a short name and added to another (\c Qore::Xml::Option, \c Qore::Sysconf, \c Qore::odbc,
+      \c Qore::Pathconf, \c Qore::Confstr, \c Qore::Markdown, \c Qore::Option without the system API) had a short path in
+      @ref Qore::Reflection::Namespace::getPathName() "Namespace::getPathName()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8785">issue 8785</a>)
+
+    - the Server-Sent Events streams of the HTTP server and the responses of its event sources are always sent in
+      UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the \c Accept-Charset of the request; before, an
+      event was sent in the encoding of the connection's socket (see @ref httpserverasyncio_sse_encoding)
       (<a href="https://github.com/qoretechnologies/qore/issues/8793">issue 8793</a>)
 
     - @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()" published the
