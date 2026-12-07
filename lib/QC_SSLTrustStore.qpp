@@ -237,12 +237,12 @@ bool trust_store_is_hashed_name(const std::string& n) {
     }
     // OpenSSL looks up lowercase hexadecimal names
     for (size_t i = 0; i < 8; ++i) {
-        if (!isdigit((unsigned char)n[i]) && (n[i] < 'a' || n[i] > 'f')) {
+        if (!qore_isdigit(n[i]) && (n[i] < 'a' || n[i] > 'f')) {
             return false;
         }
     }
     for (size_t i = 9; i < n.size(); ++i) {
-        if (!isdigit((unsigned char)n[i])) {
+        if (!qore_isdigit(n[i])) {
             return false;
         }
     }

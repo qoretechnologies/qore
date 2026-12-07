@@ -290,12 +290,12 @@ static bool is_identifier_string(const QoreStringNode& str) {
       return false;
    }
    unsigned char c0 = static_cast<unsigned char>(buf[0]);
-   if (!isalpha(c0) && c0 != '_') {
+   if (!qore_isalpha(c0) && c0 != '_') {
       return false;
    }
    for (const char* p = buf + 1; *p; ++p) {
       unsigned char c = static_cast<unsigned char>(*p);
-      if (!isalnum(c) && c != '_') {
+      if (!qore_isalnum(c) && c != '_') {
          return false;
       }
    }
@@ -446,7 +446,7 @@ static void scanner_process_path(QoreString& npath, char* ip) {
              while ((i = strchr(spt, '$'))) {
                 // find end of environment variable
                 char* ep = (char*)++i;
-                while (*ep && (*ep == '_' || isalnum(*ep)))
+                while (*ep && (*ep == '_' || qore_isalnum(*ep)))
                    ++ep;
                 spt = i + 1;
                 // perform variable substitution
@@ -589,7 +589,7 @@ static QoreString* get_include_file_name(char* file) {
 
         QoreString var;
         char* p = file + 1;
-        while (*p && (*p == '_' || isalnum(*p))) {
+        while (*p && (*p == '_' || qore_isalnum(*p))) {
             var.concat(*p);
             ++p;
         }
@@ -874,7 +874,7 @@ static void parse_time(const char*& p, int &hour, int &minute, int &second, int 
 
             // read all digits
             int len = 0;
-            while (isdigit(*p)) {
+            while (qore_isdigit(*p)) {
                 us *= 10;
                 us += *p - '0';
                 ++len;
@@ -1155,7 +1155,7 @@ private:
         if (pos + len <= end && !strncmp(pos, str, len)) {
             // For 'defined', ensure it's not part of a larger identifier
             if (strcmp(str, "defined") == 0 && pos + len < end
-                && (isalnum(static_cast<unsigned char>(pos[len])) || pos[len] == '_')) {
+                && (qore_isalnum(pos[len]) || pos[len] == '_')) {
                 // 'defined' is followed by an identifier character, so this is not a standalone keyword
                 return false;
             }
@@ -1176,12 +1176,12 @@ private:
         skip_whitespace();
         const char* start = pos;
         // First character must be letter or underscore
-        if (pos >= end || (!isalpha(*pos) && *pos != '_')) {
+        if (pos >= end || (!qore_isalpha(*pos) && *pos != '_')) {
             return false;
         }
         ++pos;
         // Subsequent characters can be alphanumeric or underscore
-        while (pos < end && (isalnum(*pos) || *pos == '_')) {
+        while (pos < end && (qore_isalnum(*pos) || *pos == '_')) {
             ++pos;
         }
         ident.set(start, pos - start);
@@ -1231,7 +1231,7 @@ private:
             // Try to show what was found
             QoreString tok;
             const char* start = pos;
-            while (pos < end && !isspace(*pos) && *pos != '(' && *pos != ')' && *pos != '&' && *pos != '|' && *pos != '!') {
+            while (pos < end && !qore_isspace(*pos) && *pos != '(' && *pos != ')' && *pos != '&' && *pos != '|' && *pos != '!') {
                 ++pos;
             }
             if (pos > start) {
@@ -1332,11 +1332,11 @@ static bool is_identifier(const char *str) {
             return false;
         }
     }
-    if (!isalpha(*str) && *str != '_') {
+    if (!qore_isalpha(*str) && *str != '_') {
         return false;
     }
     while (*++str) {
-        if (!isalpha(*str) && !isdigit(*str) && *str != '_') {
+        if (!qore_isalpha(*str) && !qore_isdigit(*str) && *str != '_') {
             return false;
         }
     }
@@ -1459,13 +1459,13 @@ static GenericStaticRefCut generic_static_ref_cut(const char* text, size_t leng,
     if (!e) {
         return GenericStaticRefCut::Keep;
     }
-    if (e[0] != ':' || e[1] != ':' || !(isalpha(e[2]) || e[2] == '_')) {
+    if (e[0] != ':' || e[1] != ':' || !(qore_isalpha(e[2]) || e[2] == '_')) {
         // not a static call, whatever the rest of the text has: scanned again, the token ends where the type
         // arguments are closed, and a type that is not terminated later in the text is reported by its own match
         return GenericStaticRefCut::Rescan;
     }
     p = e + 2;
-    while (isalnum(*p) || *p == '_') {
+    while (qore_isalnum(*p) || *p == '_') {
         ++p;
     }
     bool angle = false;
@@ -1754,7 +1754,7 @@ static bool scanner_match_ends_with(const char* text, size_t len, const char* kw
 static size_t scan_deprecated_message(const char* text, size_t len, bool& modifier) {
     assert(len > 10 && !strncmp(text, "deprecated", 10));
     size_t ws = len;
-    while (ws > 0 && (isalnum((unsigned char)text[ws - 1]) || text[ws - 1] == '_')) {
+    while (ws > 0 && (qore_isalnum(text[ws - 1]) || text[ws - 1] == '_')) {
         --ws;
     }
     assert(ws < len);
@@ -2750,7 +2750,7 @@ RTIME           PT(-?[0-9]+(\.[0-9]+)?[YMWDHSu])+
         yyextra->line_start_directive_loc = get_loc(yylloc);
         yyextra->line_start_directive_active = true;
         int word = 1;
-        while (word < yyleng && (isalnum(static_cast<unsigned char>(yytext[word])) || yytext[word] == '_')) {
+        while (word < yyleng && (qore_isalnum(yytext[word]) || yytext[word] == '_')) {
             ++word;
         }
         if (word < yyleng) {
