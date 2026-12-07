@@ -487,6 +487,18 @@ const HAVE_SANDBOX_CALL_GOVERNED_COMPOSED = bool(true);
 */
 const HAVE_SANDBOX_RAW_DATASOURCE_POLICY = bool(true);
 
+//! Indicates that the file-system and network rules of a @ref Qore::SandboxManager "SandboxManager" can be changed while the manager is in use
+/** A rule added to a manager in use governs the next check of every object and thread that the manager governs,
+    including sockets, network clients and files created before the change; a check in progress completes against the
+    rules that it began with, and every check applies one consistent set of rules: the change made by one method is
+    seen entirely or not at all, also by code running in other threads (see @ref sandbox_live_rules).
+
+    The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
+
+    @since %Qore 3.0 (qore#8727)
+*/
+const HAVE_SANDBOX_LIVE_RULE_UPDATE = bool(true);
+
 //! Indicates that the @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool" constructors that take a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" are available
 /** The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
 
