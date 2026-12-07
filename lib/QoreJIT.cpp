@@ -2497,7 +2497,12 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
                 }
             }
             const size_t ref_size = static_cast<size_t>(f.getInstructionCount());
-            if (ref_size < size
+            // When exact_scalar_stores > 0, the reference mode's extra coercion cleanup slots can push
+            // finalizeExitFrameSlots() across its threshold into the smaller cleanup-table release
+            // (see QoreJIT.cpp:2372-2373), making ref_size < size and reducing saved_total below
+            // step_saved_min.  In that case only the upper bound (saved_total <= max_saved) and the
+            // module-cost bound above hold; without exact scalar stores, keep the strict #8317 checks.
+            if ((!reductions.exact_scalar_stores && ref_size < size)
                     || (!reductions.step_events && !reductions.exact_scalar_stores && ref_size != size)) {
                 ++mismatches;
                 if (timing) {
@@ -2505,19 +2510,20 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
                         "in the size reference mode, %zu as lowered with the instructions that its slots lost\n",
                         func_name.c_str(), f.getName().str().c_str(), ref_size, size);
                 }
-            } else {
+            } else if (ref_size > size) {
                 saved_total += ref_size - size;
             }
         }
+        const size_t min_saved = reductions.exact_scalar_stores ? 0 : reductions.step_saved_min;
         const size_t max_saved = reductions.exact_scalar_saved_max
             > std::numeric_limits<size_t>::max() - reductions.step_saved_max
             ? std::numeric_limits<size_t>::max()
             : reductions.step_saved_max + reductions.exact_scalar_saved_max;
-        if (saved_total < reductions.step_saved_min || saved_total > max_saved) {
+        if (saved_total < min_saved || saved_total > max_saved) {
             ++mismatches;
             if (timing) {
                 fprintf(stderr, "[JIT] size reference mismatch in '%s': saved %zu LLVM instructions, "
-                    "not %zu to %zu\n", func_name.c_str(), saved_total, reductions.step_saved_min, max_saved);
+                    "not %zu to %zu\n", func_name.c_str(), saved_total, min_saved, max_saved);
             }
         }
         assert(!mismatches);

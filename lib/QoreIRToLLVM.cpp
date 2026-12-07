@@ -610,7 +610,8 @@ static bool qore_store_value_needs_no_conversion(const QoreTypeInfo* local_ti, c
         const QoreTypeInfo* base;
         const QoreTypeInfo* or_nothing;
     };
-    static const ScalarStoreType types[] = {
+    static_assert(std::is_trivially_destructible_v<ScalarStoreType>);
+    const ScalarStoreType types[] = {
         {bigIntTypeInfo, bigIntOrNothingTypeInfo},
         {floatTypeInfo, floatOrNothingTypeInfo},
         {boolTypeInfo, boolOrNothingTypeInfo},

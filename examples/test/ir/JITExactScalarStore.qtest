@@ -72,8 +72,8 @@ class JITExactScalarStoreTest inherits QUnit::Test {
         addTestCase("the native compilation budget measures the code with the coercion", \testTierNeutral());
         addTestCase("a function whose only size reduction is its stores is checked on the code with the coercion",
             \testOnlyReduction());
-        addTestCase("mid-size and branchy functions below budget skip reference re-lowering and pass size check",
-            \testMidSizeSkipsRelowering());
+        addTestCase("exact stores with table-release switch skip re-lowering at default budget and pass size-reference checks",
+            \testSizeReferenceWithExactStoresAndTableRelease());
         set_return_value(main());
     }
 
@@ -298,53 +298,45 @@ class JITExactScalarStoreTest inherits QUnit::Test {
         return rv;
     }
 
-    #! Verifies that mid-size functions (15 branches, 75 typed stores) and branchy functions with one exact store
-    #! (60 branches, 1 exact store) skip full reference re-lowering under the tightened bound, and that the #8317
-    #! per-function size reference check still runs and reports 0 mismatches (qore#8143 fu1).
-    testMidSizeSkipsRelowering() {
-        # 1. Mid-size function: 15 branches, 75 typed stores (~8400 LLVM insns, ~16% of budget)
-        string mid_body = "int a0 = x; int a1 = x; int a2 = x; int a3 = x; int a4 = x;\n";
-        for (int i = 0; i < 15; ++i) {
-            mid_body += sprintf("if (x > %d) { a0 = x; a1 = a0; a2 = a1; a3 = a2; a4 = a3; }\n", i);
+    #! Regression test for qore#8143 fu2: a top-level block with an exact scalar store (int x = 3)
+    #! followed by 50 converted stores (number <- int, *float <- int) has exact_scalar_stores > 0 and
+    #! can switch to the smaller cleanup-table release in size-reference mode (making saved_total <
+    #! step_saved_min).  Under the tightened bound it skips reference re-lowering at the default budget;
+    #! under QORE_JIT_CHECK_SIZE_REFERENCE=1 and under budgets that force reference re-lowering
+    #! (QORE_JIT_MAX_LLVM_INSTRUCTIONS in 3000..6000) it must not abort in Debug builds and must match AST.
+    testSizeReferenceWithExactStoresAndTableRelease() {
+        foreach hash<auto> spec in ((
+            {"label": "number <- int (50)", "local": "number", "val_type": "int", "val": "3"},
+            {"label": "*float <- int (50)", "local": "*float", "val_type": "int", "val": "3"},
+        )) {
+            string code = getFlatCode(spec.local, spec.val_type, spec.val, 50, False);
+            string expected = getAstOutput(code);
+
+            # 1. Default budget: tightened exact_scalar_saved_max skips redundant reference re-lowering
+            hash<ExecModeHarness::ModeRunResult> def_r = runJit(code, ExecModeHarness::TraceEnv);
+            assertEq(expected, def_r.stdout, spec.label + ": default budget output");
+            assertRegex("compiled '_toplevel@[^']*'", def_r.trace.join("\n"),
+                spec.label + ": compiled natively at default budget");
+            if (!exists ENV.QORE_JIT_CHECK_SIZE_REFERENCE) {
+                assertEq(0, (select def_r.trace, $1.equalPartial("[JIT] size reference lowering of '_toplevel@")).size(),
+                    spec.label + ": tightened bound skips reference re-lowering at default budget: "
+                    + def_r.trace.join("\n"));
+            }
+
+            # 2. Forced size-reference check: must not abort when table-release switch reduces saved_total
+            hash<ExecModeHarness::ModeRunResult> chk_r = runJit(code,
+                ExecModeHarness::TraceEnv + " QORE_JIT_CHECK_SIZE_REFERENCE=1");
+            assertEq(expected, chk_r.stdout, spec.label + ": QORE_JIT_CHECK_SIZE_REFERENCE=1 output");
+            assertRegex("size reference check of '_toplevel@[^']*': [0-9]+ functions, 0 mismatches",
+                chk_r.trace.join("\n"), spec.label + ": size reference check passes with 0 mismatches");
+
+            # 3. Budgets that force reference re-lowering without QORE_JIT_CHECK_SIZE_REFERENCE (3000..6000)
+            foreach int limit in (3000, 4000, 5000, 6000) {
+                hash<ExecModeHarness::ModeRunResult> lim_r = runJit(code,
+                    ExecModeHarness::TraceEnv + " QORE_JIT_MAX_LLVM_INSTRUCTIONS=" + limit);
+                assertEq(expected, lim_r.stdout, sprintf("%s: budget %d output", spec.label, limit));
+            }
         }
-        mid_body += "return a0 + a1 + a2 + a3 + a4;\n";
-        string mid_code = sprintf("%%modern\nint sub m(int x) {\n%s}\nprintf(\"%%d\\n\", m(20));\n", mid_body);
-
-        hash<ExecModeHarness::ModeRunResult> mid_r = runJit(mid_code, ExecModeHarness::TraceEnv);
-        assertEq("100\n", mid_r.stdout, "mid-size function result");
-        assertRegex("compiled 'm@[^']*'", mid_r.trace.join("\n"), "mid-size function was JIT-compiled");
-        if (!exists ENV.QORE_JIT_CHECK_SIZE_REFERENCE) {
-            assertEq(0, (select mid_r.trace, $1.equalPartial("[JIT] size reference lowering of 'm@")).size(),
-                "mid-size function far below budget must skip full reference re-lowering: " + mid_r.trace.join("\n"));
-        }
-
-        hash<ExecModeHarness::ModeRunResult> mid_chk = runJit(mid_code,
-            ExecModeHarness::TraceEnv + " QORE_JIT_CHECK_SIZE_REFERENCE=1");
-        assertEq("100\n", mid_chk.stdout, "mid-size function with size check");
-        assertRegex("size reference check of 'm@[^']*': [0-9]+ functions, 0 mismatches", mid_chk.trace.join("\n"),
-            "#8317 per-function size reference check must remain active with exact scalar stores");
-
-        # 2. One exact store + 60 branches
-        string br_body = "int s = x;\nint acc = 0;\n";
-        for (int i = 0; i < 60; ++i) {
-            br_body += sprintf("if (x > %d) { acc += 1; }\n", i);
-        }
-        br_body += "return s + acc;\n";
-        string br_code = sprintf("%%modern\nint sub b60(int x) {\n%s}\nprintf(\"%%d\\n\", b60(30));\n", br_body);
-
-        hash<ExecModeHarness::ModeRunResult> br_r = runJit(br_code, ExecModeHarness::TraceEnv);
-        assertEq("60\n", br_r.stdout, "60-branch function result");
-        assertRegex("compiled 'b60@[^']*'", br_r.trace.join("\n"), "60-branch function was JIT-compiled");
-        if (!exists ENV.QORE_JIT_CHECK_SIZE_REFERENCE) {
-            assertEq(0, (select br_r.trace, $1.equalPartial("[JIT] size reference lowering of 'b60@")).size(),
-                "1-store 60-branch function below budget must skip full reference re-lowering: " + br_r.trace.join("\n"));
-        }
-
-        hash<ExecModeHarness::ModeRunResult> br_chk = runJit(br_code,
-            ExecModeHarness::TraceEnv + " QORE_JIT_CHECK_SIZE_REFERENCE=1");
-        assertEq("60\n", br_chk.stdout, "60-branch function with size check");
-        assertRegex("size reference check of 'b60@[^']*': [0-9]+ functions, 0 mismatches", br_chk.trace.join("\n"),
-            "#8317 per-function size reference check must remain active on 60-branch function");
     }
 
     #! runs \a code in the jit mode with the environment \a env

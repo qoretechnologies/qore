@@ -243,25 +243,28 @@ foreach code c in ((\\c_callee(), \\c_closure(), \\c_loop_delete(), \\c_loop_typ
     try { c(); } catch (hash<ExceptionInfo> ex) { printf(\"%s\\n\", ex.err); }
 }
 
-# *T parameter and definitely-assigned *T local stored into a base T local (qore#8143 fu1):
+# *T parameter and definitely-assigned *T local stored into a base T local (qore#8143 fu1/fu2):
 # facts have type_info=*T, assigned_state=Assigned, never_nothing=false; coercion must NOT be skipped
 int sub c_or_nothing_int(*int p) {
-    int y = p;
+    int y = 0;
+    y = p;
     return 1;
 }
 string sub c_or_nothing_str(*string p) {
-    string y = p;
+    string y = \"\";
+    y = p;
     return \"ok\";
 }
-int sub c_or_nothing_local(bool drop) {
-    *int v = 5;
+string sub c_or_nothing_local(bool drop) {
+    *string v = \"a\";
     if (drop) { v = NOTHING; }
-    int y = v;
-    return 1;
+    string y = \"\";
+    y = v;
+    return \"ok\";
 }
 try { printf(\"or_nothing_int %d\\n\", c_or_nothing_int(NOTHING)); } catch (hash<ExceptionInfo> ex) { printf(\"or_nothing_int %s\\n\", ex.err); }
 try { printf(\"or_nothing_str %s\\n\", c_or_nothing_str(NOTHING)); } catch (hash<ExceptionInfo> ex) { printf(\"or_nothing_str %s\\n\", ex.err); }
-try { printf(\"or_nothing_local %d\\n\", c_or_nothing_local(True)); } catch (hash<ExceptionInfo> ex) { printf(\"or_nothing_local %s\\n\", ex.err); }
+try { printf(\"or_nothing_local %s\\n\", c_or_nothing_local(True)); } catch (hash<ExceptionInfo> ex) { printf(\"or_nothing_local %s\\n\", ex.err); }
 ";
 
         #! the functions of the script, which every native run must compile natively
@@ -274,13 +277,11 @@ try { printf(\"or_nothing_local %d\\n\", c_or_nothing_local(True)); } catch (has
     private {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qcc_bin;
+        *string qcc_bin = TestInterpreter::qcc_compiler();
         string prefix;
     }
 
     constructor() : QUnit::Test("exact scalar store parity", "1.0", \ARGV) {
-        qcc_bin = ENV.QCC ?? ENV.QORE_QCC ?? ENV.QORE_QCC_EXECUTABLE
-            ?? (is_file(libqore_dir + "/qcc") ? libqore_dir + "/qcc" : "qcc");
         prefix = "LD_LIBRARY_PATH=" + quote(libqore_dir) + " DYLD_LIBRARY_PATH=" + quote(libqore_dir) + " ";
         addTestCase("every execution mode prints the output of the AST", \testModes());
         addTestCase("qcc executables print the output of the AST", \testCompiled());
@@ -321,7 +322,7 @@ try { printf(\"or_nothing_local %d\\n\", c_or_nothing_local(True)); } catch (has
     }
 
     testCompiled() {
-        if (!is_executable(qcc_bin) && !trim(backquote("command -v " + quote(qcc_bin) + " 2>/dev/null || true"))) {
+        if (!qcc_bin) {
             testSkip("qcc is not available");
         }
         TmpDir tmp("qore-exact-scalar-store-qcc-");
