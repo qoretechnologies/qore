@@ -677,8 +677,16 @@ hash<RestResponseInfo> resp = f.get(30s);
           and its trust options (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store), and otherwise under the
           process-wide TLS verification mode (see
           @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()");
+          a token request with \c oauth2_sealed_credentials never uses the pin (see
+          @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials");
           a blocking OAuth2 token request (with the client's own connection manager) always uses the pin, so a
-          blocking request to a token endpoint of another origin fails with a pinned certificate mismatch
+          blocking request to a token endpoint of another origin fails with a pinned certificate mismatch;
+          redirects are followed with the pin, so a redirect to a server whose certificate is not the pinned one fails
+          with a pinned certificate mismatch, also to another origin; through a proxy, the pin applies to the TLS
+          connection to the target server, not to that to an HTTPS proxy; a connection manager given to the constructor
+          must pin the same certificate, as the connections are checked with the pin of the manager; a client without
+          this option whose shared connection manager pins a certificate is pinned with it: its non-blocking token
+          client, and the clients that are created with getTlsOptionsForUrl(), are given that pin as above
         - \c no_charset: if \c True, do not add charset to Content-Type header
         - \c allow_any_response: if \c True, return raw body on deserialization errors instead
           of throwing
@@ -698,7 +706,9 @@ hash<RestResponseInfo> resp = f.get(30s);
         - \c oauth2_sealed_credentials: a @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials" object
           that trusted code created: the client makes its token requests with it and never gives its secret out; it
           replaces \c oauth2_client_secret and \c oauth2_token_url, and cannot be replaced once set
-          (qoretechnologies/qore#7248)
+          (qoretechnologies/qore#7248); its token requests are verified with its own trust store, never with the
+          \c ssl_pinned_cert of the client or of its connection manager, also for a token endpoint of the client's
+          origin (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials")
         - \c oauth2_client_assertion_type: OAuth2 client assertion type
         - \c oauth2_client_assertion: static OAuth2 client assertion
         - \c oauth2_client_assertion_provider: \c code<string()> returning a fresh OAuth2 client assertion
@@ -1296,9 +1306,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" to use instead of creating a new one. When provided,
                 the manager is not closed by @ref close() — the caller retains ownership.
                 This allows multiple RestClientIo instances to share a single connection pool,
-                reducing connection overhead for services that talk to the same host.
+                reducing connection overhead for services that talk to the same host.  The connections check the
+                servers with the TLS settings of the manager, so the \c ssl_trust_store and \c ssl_pinned_cert
+                options of the client must be those of the manager
 
             @throw RESTCLIENTIO-ERROR if the \c url option is missing or invalid
+            @throw RESTCLIENTIO-OPTION-ERROR \a shared_mgr does not use the trust store given with \c ssl_trust_store, or
+            does not pin the certificate given with \c ssl_pinned_cert
         */
         constructor(hash<auto> opts0, *HttpClientIo::HttpClientConnectionManager shared_mgr) {
             initClient(opts0, shared_mgr);
@@ -1611,6 +1625,17 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                     throw "RESTCLIENTIO-OPTION-ERROR", "option \"ssl_trust_store\" cannot be used with a shared "
                         "connection manager that does not use the same trust store";
                 }
+                # likewise a pinned certificate of the client that the shared manager does not pin: the connections
+                # check the servers with the manager's pin, if any, and the manager's verification settings otherwise
+                # (qore#8723)
+                if (exists opts.ssl_pinned_cert) {
+                    SSLCertificate pin = HttpClientIo::http_client_ssl_pinned_cert(opts.ssl_pinned_cert);
+                    *SSLCertificate mgr_pin = shared_mgr.getSslPinnedCertificate();
+                    if (!mgr_pin || mgr_pin.getDER() != pin.getDER()) {
+                        throw "RESTCLIENTIO-OPTION-ERROR", "option \"ssl_pinned_cert\" cannot be used with a shared "
+                            "connection manager that does not pin the same certificate";
+                    }
+                }
                 # Use shared manager — caller retains ownership
                 mgr = shared_mgr;
                 owns_mgr = False;
@@ -1756,6 +1781,44 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             hash<auto!> rv = saved_opts;
             if (sealed_creds) {
                 rv.oauth2_sealed_credentials = sealed_creds;
+            }
+            return rv;
+        }
+
+        #! Returns the TLS options of this client for a client that is created for the given URL
+        /** A client that is created for another URL (ex: the client of a token endpoint, or of another service of
+            the same provider) takes its TLS options with this method; they are those of
+            @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" for the TLS options of this
+            client, with the certificate that its requests are checked with: its own \c ssl_pinned_cert or, with a
+            shared connection manager, the certificate that the manager pins (see
+            @ref HttpClientIo::HttpClientConnectionManager::getSslPinnedCertificate()
+            "HttpClientConnectionManager::getSslPinnedCertificate()").  A URL of this client's origin gets the pin,
+            and a URL of another origin gets neither the pin nor the verification opt-outs, which rely on it.
+
+            @param url the URL of the new client
+
+            @return the TLS options for the new client; other options are not returned
+
+            @since %RestClientIo 1.0 (qore#8723)
+        */
+        hash<auto> getTlsOptionsForUrl(string url) {
+            SandboxManager::checkSecretAccess(owner_pgm_id, "options");
+            return RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), self.url, url);
+        }
+
+        #! Returns the TLS options of this client with the certificate that its requests are checked with
+        /** The pin of the connection manager, which checks the servers of the requests: the client's own pin, or, with
+            a shared manager, the manager's, which a client without a pin of its own may share (qore#8723)
+        */
+        private:internal hash<auto> getEffectiveTlsOptions() {
+            hash<auto!> rv = {};
+            foreach string opt in (RestClient::ServiceTlsOptions) {
+                if (exists saved_opts{opt}) {
+                    rv{opt} = saved_opts{opt};
+                }
+            }
+            if (*SSLCertificate pin = mgr.getSslPinnedCertificate()) {
+                rv.ssl_pinned_cert = pin;
             }
             return rv;
         }
@@ -3970,33 +4033,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # the process-wide TLS verification mode applies (qore#8721); a shared manager has its own settings
             hash<auto!> token_opts = {"url": base_url_str};
             if (!token_mgr) {
-                # the pinned certificate is that of the client's server: it applies to a token endpoint on the same
-                # origin (scheme, host and port), given by its path or by an absolute URL, and not to one on another
-                # origin (qore#8723)
-                bool pinned_other_origin;
-                if (exists saved_opts.ssl_pinned_cert) {
-                    if (HttpRedirectFollower::isSameOrigin(base_url_str, url)) {
-                        token_opts.ssl_pinned_cert = saved_opts.ssl_pinned_cert;
-                    } else {
-                        pinned_other_origin = True;
-                    }
-                }
-                token_opts += map {$1: saved_opts{$1}}, ("ssl_ca_file", "ssl_ca_path", "ssl_trust_store"),
-                    exists saved_opts{$1};
-                if (!pinned_other_origin) {
-                    token_opts += map {$1: saved_opts{$1}}, ("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs"),
-                        exists saved_opts{$1};
-                } else {
-                    # a pinned client's verification opt-outs (ssl_verify_cert False, SSL_VERIFY_NONE,
-                    # accept_all_certs) rely on the pin; a token endpoint on another origin, which the pin does not
-                    # cover, gets only the settings that turn verification on, and otherwise the process-wide TLS
-                    # verification mode applies to it (qore#8723)
-                    if (exists saved_opts.ssl_verify_mode && saved_opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE) {
-                        token_opts.ssl_verify_mode = saved_opts.ssl_verify_mode;
-                    } else if (saved_opts.ssl_verify_cert.toBool()) {
-                        token_opts.ssl_verify_cert = True;
-                    }
-                }
+                # the pinned certificate is that of the client's server, the client's own or that of a shared
+                # manager: it applies to a token endpoint on the same origin (scheme, host and port), given by its
+                # path or by an absolute URL, and not to one on another origin, which gets neither the pin nor the
+                # client's verification opt-outs, which rely on it, only the settings that turn verification on and
+                # the trust options (qore#8723)
+                token_opts += RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), url, base_url_str);
             }
             RestClientIo token_client(token_opts, token_mgr);
             if (token_mgr) {
@@ -6537,6 +6579,9 @@ hash<RestResponseInfo> resp = pool.restGet("/api/data");
                 @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager";
                 when provided, the caller retains ownership.  When omitted, the client
                 creates and owns a manager automatically.
+
+            @throw RESTCLIENTIO-OPTION-ERROR \a shared_mgr does not use the trust store given with \c ssl_trust_store, or
+            does not pin the certificate given with \c ssl_pinned_cert
         */
         constructor(hash<auto> client_opts,
                 *hash<Qore::Thread::ConnectionPoolOptions> pool_opts,

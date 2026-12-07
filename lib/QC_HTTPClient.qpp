@@ -690,8 +690,10 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       no certificate chain and no host name is verified, and any other certificate is refused, also one that is valid
       for its CA and the host name, with a \c SOCKET-SSL-ERROR exception that says that the certificate does not
       match the pinned certificate; the pin takes precedence over \c ssl_verify_cert, the trust options and the
-      process-wide TLS verification mode, applies to HTTP/1.1, HTTP/2 and HTTP/3 connections, and not to the TLS
-      connection to an HTTPS proxy; the configuration (@ref Qore::HTTPClient::getHttpConfig() "getHttpConfig()") and
+      process-wide TLS verification mode, applies to HTTP/1.1, HTTP/2 and HTTP/3 connections, also to the TLS
+      connection to the target server through a proxy, and not to the TLS connection to an HTTPS proxy; redirects are
+      followed with the pin, so a redirect to a server whose certificate is not the pinned certificate fails with the
+      pinned certificate mismatch, also a redirect to another origin; the configuration (@ref Qore::HTTPClient::getHttpConfig() "getHttpConfig()") and
       the serialization of the client give it in PEM format (in DER format as a binary value if the PEM encoding
       fails) (since %Qore 3.0; see
       @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate()")

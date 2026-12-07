@@ -744,8 +744,14 @@ public namespace HttpClientIo {
             server's leaf certificate is this certificate (the same DER bytes): no certificate chain and no host name
             is verified, and any other certificate is refused, also one that is valid for its CA and the host name;
             the pin takes precedence over \c ssl_verify_mode, \c accept_all_certs, the trust options and the
-            process-wide TLS verification mode (see set_global_tls_verify_mode()).  It does not apply to the TLS
-            connection to an HTTPS proxy.
+            process-wide TLS verification mode (see set_global_tls_verify_mode()).  It applies to the TLS connection
+            to the target server through a proxy, and not to the TLS connection to an HTTPS proxy.  It applies to every
+            server that the manager connects to: a redirect followed with the manager (ex: by \c RestClientIo) to a
+            server whose certificate is not the pinned certificate fails with the pinned certificate mismatch, also a
+            redirect to another origin, and a client that shares the manager and gives a pin of its own must give
+            this one (see
+            @ref HttpClientIo::HttpClientConnectionManager::getSslPinnedCertificate()
+            "HttpClientConnectionManager::getSslPinnedCertificate()").
 
             A PEM string is accepted so that the option can be passed in option hashes, also between processes; the
             manager keeps it as an @ref Qore::SSLCertificate "SSLCertificate" object.  A value that is not a
@@ -970,7 +976,7 @@ mgr_opts += http_client_tls_manager_options({"ssl_verify_cert": True, "ssl_ca_fi
 
         @throw HTTPCLIENT-OPTION-ERROR the value is not a certificate; the value is not shown
     */
-    SSLCertificate sub http_client_ssl_pinned_cert(auto v) {
+    public SSLCertificate sub http_client_ssl_pinned_cert(auto v) {
         switch (v.typeCode()) {
             case NT_OBJECT:
                 if (v instanceof SSLCertificate) {
