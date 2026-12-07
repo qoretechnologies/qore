@@ -22841,6 +22841,14 @@ void RuntimeParseOptionsOverrideHelper::set(ThreadData* td, const QoreCallParseO
     state->po = apply_runtime_po_override(td, state->po);
 }
 
+//! true if \a caller_pgm is an elevated or governed trusted host (qore#7148); a function of its own, out of line, so
+//! that the host check, which only a call of a sandboxed caller needs, is not part of the code of every reflection call
+//! (inlined with the call, the check made the call of an unsandboxed caller cost more than before qore#8682)
+static __attribute__((noinline, cold)) bool qore_reflection_call_by_host(ThreadData* td,
+        const QoreProgram* caller_pgm) {
+    return qore_caller_is_elevated_or_governed_host(td, caller_pgm);
+}
+
 void RuntimeParseOptionsOverrideHelper::setReflectionCall(const QoreParseOptions& mask,
         const QoreParseOptions& value, const QoreProgram* caller_pgm) {
     ThreadData* td = thread_data.get();
@@ -22849,14 +22857,17 @@ void RuntimeParseOptionsOverrideHelper::setReflectionCall(const QoreParseOptions
     old = *state;
     state->override_mask = mask;
     state->override_value = value;
-    // explicit system-policy elevation or a SandboxManager::callGoverned*() call by a trusted host Program acts for
-    // the host/governed Program (or the reflection target if sandboxed), not an outer sandboxed caller's module
-    // override (qore#7148)
-    const bool host_override = qore_caller_is_elevated_or_governed_host(td, caller_pgm);
     // the module code that the call runs runs for the sandboxed caller's recorded application (including 0 on a thread
     // that module code started), as in a call with a call method of the Program object, which passes it on with the
     // module call state cleared here (qore#8682, qore#8704)
-    const bool records_app = !host_override && (runtime_module_call_records_app(*state) || state->reflection_app);
+    bool records_app = runtime_module_call_records_app(*state) || state->reflection_app;
+    // explicit system-policy elevation or a SandboxManager::callGoverned*() call by a trusted host Program acts for
+    // the host/governed Program (or the reflection target if sandboxed), not an outer sandboxed caller's module
+    // override (qore#7148); it can only withdraw a recorded application, so it is only asked when one is recorded:
+    // the common call of an unsandboxed caller, which records none, does not pay for the host check
+    if (__builtin_expect(records_app, 0) && qore_reflection_call_by_host(td, caller_pgm)) {
+        records_app = false;
+    }
     // the code called is not the module's own: the module call state, which lifts the module's own options and its
     // declared domains, is cleared; the state of a sandboxed caller (sandboxed, app_pgm_id, caller_restrictions and
     // their generation, code_pgm) is kept, so that the module code that the called code calls in turn inherits the
