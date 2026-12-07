@@ -220,9 +220,9 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
     spellings (letters in any case, without surrounding whitespace):
 
     |!Value|!Accepted strings
-    |@ref True "True"|\c "true", \c "on", \c "yes", \c "y", \c "enable" followed by letters only (ex: \
+    |@ref True "True"|\c "true", \c "on", \c "yes", \c "y", \c "enable" followed by ASCII letters only (ex: \
      \c "enabled"), or a decimal integer (with an optional sign) other than zero (ex: \c "1")
-    |@ref False "False"|\c "false", \c "off", \c "no", \c "n", \c "disable" followed by letters only (ex: \
+    |@ref False "False"|\c "false", \c "off", \c "no", \c "n", \c "disable" followed by ASCII letters only (ex: \
      \c "disabled"), or a decimal integer (with an optional sign) equal to zero (ex: \c "0")
 
     Any other string, including an empty string and a string that contains only whitespace, is never taken as
@@ -275,7 +275,11 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
     - a connection option of type \c bool or a \c monitor, \c enabled, \c locked or \c debug_data connection
       attribute given as a string that is not one of the spellings of a boolean value (see
       @ref connectionprovider_bool_options), including an empty or whitespace-only string, raises an error instead of
-      being taken as @ref False "False", which, for \c ssl_verify_cert, turned TLS verification off (<a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
+      being taken as @ref False "False", which, for \c ssl_verify_cert, turned TLS verification off
+      (<a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
+    - @ref ConnectionProvider::OptionHelper::getBool() "OptionHelper::getBool()" raises \c OPTION-ARG-ERROR for a
+      string that is not one of the spellings of a boolean value instead of returning @ref False "False"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
     - English @ref connectionprovider_presentation "connection option labels" use sentence case,
       for example, "Kerberos service principal" (issue #8120)
     - a connection records whether the code that created it may load Java and Python classes and native code, and
