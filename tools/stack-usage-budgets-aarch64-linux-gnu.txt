@@ -39,8 +39,12 @@
 # (QoreIRInterpreter::execute 160 B, less than the 528 B of one array more in its frame; the others about 5%, at
 # least 32 B)
 3664 QoreIRInterpreter::execute
-816 tryExecuteInterpreterInlineIRFunction
-832 tryExecuteInterpreterInlineIRStaticMethod
+# the inline function and static method calls: 832 B each (qore#8725; 768 and 784 B when calibrated) plus the margin:
+# since the calibration their frames hold the context of the callee's frame (qore#7079: the body runs without the
+# caller's object, as a call of it does; the function's CalleeContextHelper, 72 B, the static method's
+# CalleeProgramContextHelper, 80 B), and the function's frame the clearing of the thread's closure environment (16 B)
+864 tryExecuteInterpreterInlineIRFunction
+864 tryExecuteInterpreterInlineIRStaticMethod
 80 evalAndRef
 96 AbstractQoreNode::eval
 192 AbstractMethodCallNode::exec
