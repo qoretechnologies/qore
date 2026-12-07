@@ -1,0 +1,436 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreLlmTypes
+%requires QoreRagTypes
+%requires QoreMediaUtils
+%requires QoreSpeechUtils
+
+%exec-class PublishedProviderFactoriesTest
+
+#! The publication of the LLM, RAG, media and speech provider factories (qore#8245)
+/** Every caller of these process-wide registries gets the registered factory itself, so a factory is published to
+    every Program (registered, and frozen as a shared object) before the registry stores it: restricted code cannot
+    delete or copy it.  Code that a trusted (governed) sandbox governs publishes a factory that it created in
+    SandboxManager::callDetached().  A publication that a lock held elsewhere stops fails the registration, which
+    stores nothing.  The host's code plays the library.
+*/
+
+#! an LLM provider factory of the host
+class HostLlmFactory inherits QoreLlmUtils::AbstractLlmProviderFactory {
+    private {
+        string key;
+    }
+
+    constructor(string key) {
+        self.key = key;
+    }
+
+    string getMode() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "host";
+    }
+
+    QoreLlmUtils::AbstractLlmProvider create(hash<QoreLlmUtils::LlmBackendConfig> config) {
+        throw "HOST-FACTORY", "not for use";
+    }
+}
+
+#! an embedder factory of the host
+class HostEmbedderFactory inherits QoreRagUtils::AbstractEmbedderFactory {
+    private {
+        string key;
+    }
+
+    constructor(string key) {
+        self.key = key;
+    }
+
+    string getType() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "host";
+    }
+
+    QoreRagUtils::AbstractEmbedder create(hash<QoreRagUtils::EmbedderConfig> config) {
+        throw "HOST-FACTORY", "not for use";
+    }
+}
+
+#! a reranker factory of the host
+class HostRerankerFactory inherits QoreRagUtils::AbstractRerankerFactory {
+    private {
+        string key;
+    }
+
+    constructor(string key) {
+        self.key = key;
+    }
+
+    string getType() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "host";
+    }
+
+    QoreRagUtils::AbstractReranker create(hash<QoreRagUtils::RerankerConfig> config) {
+        throw "HOST-FACTORY", "not for use";
+    }
+}
+
+#! a vector store factory of the host
+class HostVectorStoreFactory inherits QoreRagUtils::AbstractVectorStoreFactory {
+    private {
+        string key;
+    }
+
+    constructor(string key) {
+        self.key = key;
+    }
+
+    string getType() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "host";
+    }
+
+    QoreRagUtils::AbstractVectorStore create(hash<QoreRagUtils::VectorStoreConfig> config) {
+        throw "HOST-FACTORY", "not for use";
+    }
+}
+
+#! a chunker factory of the host
+class HostChunkerFactory inherits QoreRagUtils::AbstractChunkerFactory {
+    private {
+        string key;
+    }
+
+    constructor(string key) {
+        self.key = key;
+    }
+
+    string getStrategy() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "host";
+    }
+
+    QoreRagUtils::AbstractChunker create(hash<QoreRagUtils::ChunkerConfig> config) {
+        throw "HOST-FACTORY", "not for use";
+    }
+}
+
+#! an image generator factory of the host
+class HostImageFactory inherits QoreMediaUtils::AbstractImageGeneratorFactory {
+    private {
+        string key;
+    }
+
+    constructor(string key) {
+        self.key = key;
+    }
+
+    string getMode() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "host";
+    }
+
+    QoreMediaUtils::AbstractImageGenerator create(hash<QoreMediaUtils::ImageGeneratorConfig> config) {
+        throw "HOST-FACTORY", "not for use";
+    }
+}
+
+#! a video generator factory of the host
+class HostVideoFactory inherits QoreMediaUtils::AbstractVideoGeneratorFactory {
+    private {
+        string key;
+    }
+
+    constructor(string key) {
+        self.key = key;
+    }
+
+    string getMode() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "host";
+    }
+
+    QoreMediaUtils::AbstractVideoGenerator create(hash<QoreMediaUtils::VideoGeneratorConfig> config) {
+        throw "HOST-FACTORY", "not for use";
+    }
+}
+
+#! a transcriber factory of the host
+class HostTranscriberFactory inherits QoreSpeechUtils::AbstractTranscriberFactory {
+    private {
+        string key;
+    }
+
+    constructor(string key) {
+        self.key = key;
+    }
+
+    string getMode() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "host";
+    }
+
+    QoreSpeechUtils::AbstractTranscriber create(hash<QoreSpeechUtils::TranscriberConfig> config) {
+        throw "HOST-FACTORY", "not for use";
+    }
+}
+
+#! a speech synthesizer factory of the host
+class HostSynthesizerFactory inherits QoreSpeechUtils::AbstractSpeechSynthesizerFactory {
+    private {
+        string key;
+    }
+
+    constructor(string key) {
+        self.key = key;
+    }
+
+    string getMode() {
+        return key;
+    }
+
+    string getDisplayName() {
+        return "host";
+    }
+
+    QoreSpeechUtils::AbstractSpeechSynthesizer create(hash<QoreSpeechUtils::SynthesizerConfig> config) {
+        throw "HOST-FACTORY", "not for use";
+    }
+}
+
+#! the kinds of factory, in the order of the registries
+const Kinds = ("llm", "embedder", "reranker", "vector-store", "chunker", "image", "video", "transcriber",
+    "synthesizer");
+
+#! the number of the factories created, for their keys
+our int seq;
+
+#! returns a key of its own for a new factory
+string sub new_key(string kind) {
+    return sprintf("q8245e-%s-%d-%d", kind, getpid(), ++seq);
+}
+
+#! creates a factory of the host of the given kind
+object sub host_factory(string kind, string key) {
+    switch (kind) {
+        case "llm": return new HostLlmFactory(key);
+        case "embedder": return new HostEmbedderFactory(key);
+        case "reranker": return new HostRerankerFactory(key);
+        case "vector-store": return new HostVectorStoreFactory(key);
+        case "chunker": return new HostChunkerFactory(key);
+        case "image": return new HostImageFactory(key);
+        case "video": return new HostVideoFactory(key);
+        case "transcriber": return new HostTranscriberFactory(key);
+        case "synthesizer": return new HostSynthesizerFactory(key);
+    }
+    throw "UNKNOWN-KIND", kind;
+}
+
+#! registers a factory of the given kind in its registry
+sub register_factory(string kind, object f) {
+    switch (kind) {
+        case "llm": QoreLlmUtils::LlmProviderRegistry::registerFactory(f); return;
+        case "embedder": QoreRagUtils::RagProviderRegistry::registerEmbedderFactory(f); return;
+        case "reranker": QoreRagUtils::RagProviderRegistry::registerRerankerFactory(f); return;
+        case "vector-store": QoreRagUtils::RagProviderRegistry::registerVectorStoreFactory(f); return;
+        case "chunker": QoreRagUtils::RagProviderRegistry::registerChunkerFactory(f); return;
+        case "image": QoreMediaUtils::MediaProviderRegistry::registerImageGeneratorFactory(f); return;
+        case "video": QoreMediaUtils::MediaProviderRegistry::registerVideoGeneratorFactory(f); return;
+        case "transcriber": QoreSpeechUtils::SpeechProviderRegistry::registerTranscriberFactory(f); return;
+        case "synthesizer": QoreSpeechUtils::SpeechProviderRegistry::registerSynthesizerFactory(f); return;
+    }
+    throw "UNKNOWN-KIND", kind;
+}
+
+#! returns the factory that the registry of the given kind stores under \a key, without loading a module
+*object sub get_factory(string kind, string key) {
+    switch (kind) {
+        case "llm": return QoreLlmUtils::LlmProviderRegistry::getFactory(key);
+        case "embedder": return QoreRagUtils::RagProviderRegistry::getEmbedderFactory(key);
+        case "reranker": return QoreRagUtils::RagProviderRegistry::getRerankerFactory(key);
+        case "vector-store": return QoreRagUtils::RagProviderRegistry::getVectorStoreFactory(key);
+        case "chunker": return QoreRagUtils::RagProviderRegistry::getChunkerFactory(key);
+        case "image": return QoreMediaUtils::MediaProviderRegistry::getImageGeneratorFactory(key);
+        case "video": return QoreMediaUtils::MediaProviderRegistry::getVideoGeneratorFactory(key);
+        case "transcriber": return QoreSpeechUtils::SpeechProviderRegistry::getTranscriberFactory(key);
+        case "synthesizer": return QoreSpeechUtils::SpeechProviderRegistry::getSynthesizerFactory(key);
+    }
+    throw "UNKNOWN-KIND", kind;
+}
+
+#! removes the factory that the registry of the given kind stores under \a key
+sub deregister_factory(string kind, string key) {
+    switch (kind) {
+        case "llm": QoreLlmUtils::LlmProviderRegistry::deregisterFactory(key); return;
+        case "embedder": QoreRagUtils::RagProviderRegistry::deregisterEmbedderFactory(key); return;
+        case "reranker": QoreRagUtils::RagProviderRegistry::deregisterRerankerFactory(key); return;
+        case "vector-store": QoreRagUtils::RagProviderRegistry::deregisterVectorStoreFactory(key); return;
+        case "chunker": QoreRagUtils::RagProviderRegistry::deregisterChunkerFactory(key); return;
+        case "image": QoreMediaUtils::MediaProviderRegistry::deregisterImageGeneratorFactory(key); return;
+        case "video": QoreMediaUtils::MediaProviderRegistry::deregisterVideoGeneratorFactory(key); return;
+        case "transcriber": QoreSpeechUtils::SpeechProviderRegistry::deregisterTranscriberFactory(key); return;
+        case "synthesizer": QoreSpeechUtils::SpeechProviderRegistry::deregisterSynthesizerFactory(key); return;
+    }
+    throw "UNKNOWN-KIND", kind;
+}
+
+class PublishedProviderFactoriesTest inherits QUnit::Test {
+    public {
+        #! the code of the tenant: it registers through the registries' own API, not through the host's functions
+        const TenantSource = "%requires QoreLlmTypes
+%requires QoreRagTypes
+%requires QoreMediaUtils
+%requires QoreSpeechUtils
+
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+string sub delete_it(object o) {
+    return run(sub () { delete o; return 'deleted'; });
+}
+
+string sub copy_it(object o) {
+    return run(sub () { object c = o.copy(); return 'copied'; });
+}
+
+sub register_it(string kind, object f) {
+    switch (kind) {
+        case 'llm': QoreLlmUtils::LlmProviderRegistry::registerFactory(f); return;
+        case 'embedder': QoreRagUtils::RagProviderRegistry::registerEmbedderFactory(f); return;
+        case 'reranker': QoreRagUtils::RagProviderRegistry::registerRerankerFactory(f); return;
+        case 'vector-store': QoreRagUtils::RagProviderRegistry::registerVectorStoreFactory(f); return;
+        case 'chunker': QoreRagUtils::RagProviderRegistry::registerChunkerFactory(f); return;
+        case 'image': QoreMediaUtils::MediaProviderRegistry::registerImageGeneratorFactory(f); return;
+        case 'video': QoreMediaUtils::MediaProviderRegistry::registerVideoGeneratorFactory(f); return;
+        case 'transcriber': QoreSpeechUtils::SpeechProviderRegistry::registerTranscriberFactory(f); return;
+        case 'synthesizer': QoreSpeechUtils::SpeechProviderRegistry::registerSynthesizerFactory(f); return;
+    }
+    throw 'UNKNOWN-KIND', kind;
+}
+
+#! registers a factory of the host that the tenant's code created detached from its sandbox
+string sub register_detached(string kind, string key) {
+    return run(sub () {
+        register_it(kind, SandboxManager::callDetached(sub () { return host_factory(kind, key); }));
+        return 'registered';
+    });
+}
+";
+    }
+
+    constructor() : QUnit::Test("PublishedProviderFactoriesTest", "1.0", \ARGV) {
+        addTestCase("the factories are published when they are registered", \publishedTest());
+        addTestCase("a factory that governed code created detached is published", \governedTest());
+        addTestCase("a busy publication fails the registration, which stores nothing", \busyTest());
+        set_return_value(main());
+    }
+
+    private static SandboxManager manager(string mode) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (mode == "trusted") {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        return sm;
+    }
+
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        p.importFunction("host_factory");
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    publishedTest() {
+        Program restricted = tenant(manager("restricting"));
+        foreach string kind in (Kinds) {
+            string key = new_key(kind);
+            object f = host_factory(kind, key);
+            assertFalse(SandboxManager::isSharedObject(f), kind + ": not shared before it is registered");
+            register_factory(kind, f);
+            on_exit deregister_factory(kind, key);
+            assertEq(f, get_factory(kind, key), kind + ": the registry hands out the factory itself");
+            assertTrue(SandboxManager::isRegisteredObject(f), kind + ": registered");
+            assertTrue(SandboxManager::isSharedObject(f), kind + ": shared");
+            # restricted code that gets the factory cannot delete or copy it
+            assertRegex("^error: ", restricted.callFunction("delete_it", f), kind + ": delete");
+            assertRegex("^error: ", restricted.callFunction("copy_it", f), kind + ": copy");
+            assertEq(f, get_factory(kind, key), kind + ": still registered");
+        }
+    }
+
+    governedTest() {
+        Program governed = tenant(manager("trusted"));
+        Program restricted = tenant(manager("restricting"));
+        foreach string kind in (Kinds) {
+            string key = new_key(kind);
+            on_exit deregister_factory(kind, key);
+            assertEq("\"registered\"", governed.callFunction("register_detached", kind, key), kind);
+            *object f = get_factory(kind, key);
+            assertTrue(exists f, kind + ": stored");
+            assertTrue(SandboxManager::isSharedObject(f), kind + ": shared");
+            assertRegex("^error: ", restricted.callFunction("delete_it", f), kind + ": delete");
+            # restricted code registers nothing at all
+            string rkey = new_key(kind);
+            assertRegex("^error: ", restricted.callFunction("register_detached", kind, rkey), kind + ": restricted");
+            assertEq(NOTHING, get_factory(kind, rkey), kind + ": restricted: nothing stored");
+        }
+    }
+
+    busyTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only in a debug build");
+        }
+        foreach string kind in (Kinds) {
+            string key = new_key(kind);
+            object f = host_factory(kind, key);
+            call_function("dbg_publication_busy_next", 1);
+            assertThrows("SANDBOX-REGISTRATION-BUSY", \register_factory(), (kind, f), kind);
+            assertEq(NOTHING, get_factory(kind, key), kind + ": nothing stored");
+            assertFalse(SandboxManager::isSharedObject(f), kind + ": nothing frozen");
+            # not retried: the next registration publishes it
+            register_factory(kind, f);
+            on_exit deregister_factory(kind, key);
+            assertEq(f, get_factory(kind, key), kind + ": stored");
+            assertTrue(SandboxManager::isSharedObject(f), kind + ": shared");
+        }
+    }
+}

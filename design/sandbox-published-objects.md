@@ -229,6 +229,28 @@ for a deferred initialization of trusted code: the publication decides with the 
 
 `examples/test/qlib/DataProvider/PublishedRegistries.qtest` tests each of these.
 
+## The LLM, RAG, media and speech provider factories (qore#8245)
+
+`LlmProviderRegistry`, `RagProviderRegistry` (embedder, reranker, vector store and chunker factories),
+`MediaProviderRegistry` (image and video generator factories) and `SpeechProviderRegistry` (transcriber and speech
+synthesizer factories) hand every caller the registered factory itself.  Each `register*Factory()` method publishes the
+factory with `SandboxManager::freezePublishedObjects()` after the admission check (`checkProcessWideRegistrationOf()`,
+unchanged) and before it takes the registry's lock and stores it; the selected classes are the registry's abstract
+factory classes (`PublishedClasses`), so the factory gets the shared mark.
+
+- **Stateless factories.** The factories of the standard modules have no members (each method builds what it returns),
+  so freezing them changes nothing for their callers; a factory with state that its callers change through its methods
+  would need to be copied on hand-out instead.
+- **No retry.** As for DataProvider, the factory is published before any other thread can reach it through the
+  registry, so `SANDBOX-REGISTRATION-BUSY` means that it is in use elsewhere: the registration fails with it, and
+  nothing is stored.  The registries keep their own errors (`SANDBOX-REGISTRATION-ERROR`/`-BUSY`), as their admission
+  check already raised `SANDBOX-REGISTRATION-ERROR`.
+- **Module initialization.** The provider modules register their factories directly from their `init` blocks; the
+  registry methods make the check themselves, so no module-init gate guards these registries (none was left from
+  qore#7939).
+
+`examples/test/qlib/ProcessWideRegistries/PublishedProviderFactories.qtest` tests each registry.
+
 ## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
 
 - `dbg_publication_busy_next(int n)`: the n-th try-lock of the next publication of the thread reports busy (counted in

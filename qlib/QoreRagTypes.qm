@@ -2114,6 +2114,14 @@ public class RagProviderRegistry {
     }
 
     private:internal {
+        #! The classes whose objects the publication of a factory freezes (see the register methods; qore#8245)
+        const PublishedClasses = (
+            "QoreRagUtils::AbstractEmbedderFactory",
+            "QoreRagUtils::AbstractRerankerFactory",
+            "QoreRagUtils::AbstractVectorStoreFactory",
+            "QoreRagUtils::AbstractChunkerFactory",
+        );
+
         # private:internal: the registry is process-wide, so that only this class changes it (qore#6744)
         static hash<string, AbstractEmbedderFactory> embedder_cache = {};
         static hash<string, AbstractRerankerFactory> reranker_cache = {};
@@ -2132,12 +2140,23 @@ public class RagProviderRegistry {
         @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
-            in Qore::SandboxManager::callDetached())
+            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused (see
+            @ref sandbox_published_objects)
+        @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of an object that the factory reaches, so that it
+            cannot be published; nothing is stored
+
+        @note every caller of the registry gets the factory itself, so it is published (registered process-wide, and
+        frozen with Qore::SandboxManager::freezePublishedObjects()) before it is stored: restricted code cannot
+        change, delete, copy or serialize it (qore#8245)
     */
     static registerEmbedderFactory(AbstractEmbedderFactory factory) {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
         # registers only values that record no sandbox (qore#6744, qore#7745)
         SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
+        # every caller of the registry gets the factory itself, so it is published (registered, and frozen) before
+        # it is stored, outside of the registry's lock: restricted code then cannot change, delete, copy or
+        # serialize it; a lock that another thread holds fails the registration, which stores nothing (qore#8245)
+        SandboxManager::freezePublishedObjects(factory, PublishedClasses);
         registry_lock.lock();
         on_exit registry_lock.unlock();
         string type = factory.getType();
@@ -2153,12 +2172,23 @@ public class RagProviderRegistry {
     /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
-            in Qore::SandboxManager::callDetached())
+            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused (see
+            @ref sandbox_published_objects)
+        @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of an object that the factory reaches, so that it
+            cannot be published; nothing is stored
+
+        @note every caller of the registry gets the factory itself, so it is published (registered process-wide, and
+        frozen with Qore::SandboxManager::freezePublishedObjects()) before it is stored: restricted code cannot
+        change, delete, copy or serialize it (qore#8245)
     */
     static registerRerankerFactory(AbstractRerankerFactory factory) {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
         # registers only values that record no sandbox (qore#6744, qore#7745)
         SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
+        # every caller of the registry gets the factory itself, so it is published (registered, and frozen) before
+        # it is stored, outside of the registry's lock: restricted code then cannot change, delete, copy or
+        # serialize it; a lock that another thread holds fails the registration, which stores nothing (qore#8245)
+        SandboxManager::freezePublishedObjects(factory, PublishedClasses);
         registry_lock.lock();
         on_exit registry_lock.unlock();
         string type = factory.getType();
@@ -2174,12 +2204,23 @@ public class RagProviderRegistry {
     /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
-            in Qore::SandboxManager::callDetached())
+            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused (see
+            @ref sandbox_published_objects)
+        @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of an object that the factory reaches, so that it
+            cannot be published; nothing is stored
+
+        @note every caller of the registry gets the factory itself, so it is published (registered process-wide, and
+        frozen with Qore::SandboxManager::freezePublishedObjects()) before it is stored: restricted code cannot
+        change, delete, copy or serialize it (qore#8245)
     */
     static registerVectorStoreFactory(AbstractVectorStoreFactory factory) {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
         # registers only values that record no sandbox (qore#6744, qore#7745)
         SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
+        # every caller of the registry gets the factory itself, so it is published (registered, and frozen) before
+        # it is stored, outside of the registry's lock: restricted code then cannot change, delete, copy or
+        # serialize it; a lock that another thread holds fails the registration, which stores nothing (qore#8245)
+        SandboxManager::freezePublishedObjects(factory, PublishedClasses);
         registry_lock.lock();
         on_exit registry_lock.unlock();
         string type = factory.getType();
@@ -2198,12 +2239,23 @@ public class RagProviderRegistry {
         @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
-            in Qore::SandboxManager::callDetached())
+            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused (see
+            @ref sandbox_published_objects)
+        @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of an object that the factory reaches, so that it
+            cannot be published; nothing is stored
+
+        @note every caller of the registry gets the factory itself, so it is published (registered process-wide, and
+        frozen with Qore::SandboxManager::freezePublishedObjects()) before it is stored: restricted code cannot
+        change, delete, copy or serialize it (qore#8245)
     */
     static registerChunkerFactory(AbstractChunkerFactory factory) {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
         # registers only values that record no sandbox (qore#6744, qore#7745)
         SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
+        # every caller of the registry gets the factory itself, so it is published (registered, and frozen) before
+        # it is stored, outside of the registry's lock: restricted code then cannot change, delete, copy or
+        # serialize it; a lock that another thread holds fails the registration, which stores nothing (qore#8245)
+        SandboxManager::freezePublishedObjects(factory, PublishedClasses);
         registry_lock.lock();
         on_exit registry_lock.unlock();
         string type = factory.getStrategy();

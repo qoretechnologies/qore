@@ -957,7 +957,7 @@ FROZEN_ON_PUBLISH = "frozen-on-publish"
 #! that publishes what it stores cannot be listed as handed out live again (publication_problems()); a registry of a
 #! group still to migrate may publish ahead of its step (as the Hl7v2 schema registry marks its schemas); each step
 #! adds its group
-MIGRATED_GROUPS = {"a"}
+MIGRATED_GROUPS = {"a", "e"}
 
 
 def publishing_names(listed, comments, paths=None):
