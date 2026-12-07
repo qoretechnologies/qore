@@ -251,6 +251,13 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 
 
     @section connectionprovider_3_1 ConnectionProvider 3.1
+    - a connection option of type \c bool given as a string is converted with
+      @ref Util::parse_boolean_strict() "parse_boolean_strict()": an empty string is treated as an absent option (the
+      option takes its default value, if any), and a string that is not a boolean value raises
+      \c CONNECTION-OPTION-ERROR instead of being taken as @ref False "False", which, for \c ssl_verify_cert, turned
+      off the TLS verification that an absent option leaves to the process-wide mode (see
+      @ref ConnectionProvider::ConnectionSchemeCache::validateConnectionOptions() "validateConnectionOptions()";
+      <a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
     - English @ref connectionprovider_presentation "connection option labels" use sentence case,
       for example, "Kerberos service principal" (issue #8120)
     - a connection records whether the code that created it may load Java and Python classes and native code, and

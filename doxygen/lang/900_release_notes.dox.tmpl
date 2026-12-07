@@ -2821,6 +2821,10 @@
         clients, async clients, data providers, pings and poll operations of its FTP, HTTP and file system connections
         only by calling a connection that the host lent it, not through library code (see @ref sandbox_caller_domains;
         <a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
+      - a \c bool connection option given an empty string is treated as absent, and one given a string that is not a
+        boolean value raises \c CONNECTION-OPTION-ERROR instead of being taken as @ref False "False", which turned off
+        TLS verification for \c ssl_verify_cert (see @ref connectionprovider_3_1;
+        <a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
       - see @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
@@ -2932,6 +2936,9 @@
       - text reads check the text in its encoding, with the \c encoding_errors read option (see
         @ref filelocationhandler_encoding_errors)
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
+      - a \c bool location option given an empty string is treated as absent, and one given a string that is not a
+        boolean value raises \c LOCATION-ERROR instead of being taken as @ref False "False" (see
+        @ref filelocationhandler_v3_0; <a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
       - see @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module
@@ -3299,6 +3306,8 @@
     - @ref utilintro "Util" module
       - added @ref Util::format_url_host() "format_url_host()", which gives an IPv6 address literal in brackets for
         the authority of a URL (see @ref util_3_0)
+      - added @ref Util::parse_boolean_strict() "parse_boolean_strict()", which returns @ref nothing for a string that
+        is not a boolean value (see @ref util_3_0)
       - a %Program restricted from the network, the file system, external information, embedded logic or reflection
         can load the module first, as it declares those functional domains (see @ref util_3_0)
       - @ref Util::serialize_to_string() "serialize_to_string()" quotes the strings and hash keys that

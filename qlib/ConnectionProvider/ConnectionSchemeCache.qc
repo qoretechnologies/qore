@@ -1000,6 +1000,13 @@ public class ConnectionSchemeCache {
 
         @return Options after validation
 
+        An option of type \c bool given as a string is converted with
+        @ref Util::parse_boolean_strict() "parse_boolean_strict()": an empty string is treated as an absent option
+        (the option takes its default value, if it has one, and is otherwise left out), and a string that is not a
+        boolean value raises \c CONNECTION-OPTION-ERROR; for example, an empty \c ssl_verify_cert option leaves TLS
+        verification to the process-wide mode (see
+        @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()")
+
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option; the exception names the options but
         never contains their values, which can be credentials; the value of an option that is not marked
         \c sensitive is given only where it is needed to explain the error (a value that is not one of the
@@ -1048,7 +1055,27 @@ public class ConnectionSchemeCache {
                         continue;
                     }
                     if (type == "bool" && vtype == "string") {
-                        options{i.key} = parse_boolean(i.value);
+                        if (i.value == "") {
+                            # an empty string is no value: the option is treated as absent and so takes its default
+                            # value, if any; taking it as False would, for example, turn off the TLS verification
+                            # that an absent ssl_verify_cert option leaves to the process-wide mode (qore#8857)
+                            if (exists info.default_value) {
+                                options{i.key} = info.default_value;
+                            } else {
+                                delete options{i.key};
+                            }
+                            continue;
+                        }
+                        *bool b = parse_boolean_strict(i.value);
+                        if (!exists b) {
+                            # the value of a sensitive option is never given
+                            throw "CONNECTION-OPTION-ERROR",
+                                sprintf("Connection %y (type %y) option %y was passed with %s, which is not a "
+                                    "boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" "
+                                    "or \"0\"", conn_name, scheme_info.display_name, i.key,
+                                    info.sensitive ? "a string" : sprintf("string %y", i.value));
+                        }
+                        options{i.key} = b;
                         continue;
                     }
                     if (type == "date" && vtype == "string") {

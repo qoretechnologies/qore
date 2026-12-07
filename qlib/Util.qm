@@ -90,6 +90,7 @@ module Util {
       - @ref Util::normalize_dir_unix()
       - @ref Util::normalize_dir_windows()
     - @ref Util::ordinal()
+    - @ref Util::parse_boolean_strict()
     - @ref Util::parse_memory_size()
     - @ref Util::parse_ranges()
     - @ref Util::parse_to_qore_value()
@@ -113,6 +114,9 @@ module Util {
 
 
     @section util_3_0 Util 3.0
+    - added @ref Util::parse_boolean_strict() "parse_boolean_strict()", which returns @ref nothing for a string that
+      is not a boolean value instead of @ref False "False"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
     - added @ref Util::format_url_host() "format_url_host()", which encloses an IPv6 address literal in brackets
       for the authority of a URL or an HTTP \c Host header
       (<a href="https://github.com/qoretechnologies/qore/issues/8645">issue 8645</a>)
@@ -2350,6 +2354,46 @@ const string RE_FLOAT = '^\s*[-+]?('
     '|\.\d+(e[-+]?\d+)?' # floating point number, starting with a dot, optional exponent
     '|\d+e[-+]?\d+' # floating point number, without dot, with exponent
     ')\s*$'; #';
+
+#! Parses a string as a boolean value, refusing a string that is not one
+/** Reads the string forms of a boolean value that @ref Qore::parse_boolean() "parse_boolean()" gives a definite
+    meaning to, and returns @ref nothing for any other string, which @ref Qore::parse_boolean() "parse_boolean()"
+    would read as @ref False "False".  Code that converts option values given as strings (in URLs, forms,
+    configuration files and so on) uses it so that an empty or misspelled value is not taken as
+    @ref False "False", which, for an option such as \c ssl_verify_cert, turns a security feature off.
+
+    @param str the string to parse; letters are compared without regard to case, and the string is not trimmed: a
+    string with leading or trailing whitespace is not a boolean value
+
+    @return
+    - @ref True "True" for \c "true", \c "on", \c "yes", \c "y", a string beginning with \c "enable", or a decimal
+      integer (with an optional sign) other than zero
+    - @ref False "False" for \c "false", \c "off", \c "no", \c "n", a string beginning with \c "disable", or a
+      decimal integer (with an optional sign) equal to zero
+    - @ref nothing for any other string, including an empty string
+
+    @par Example:
+    @code{.py}
+*bool b = parse_boolean_strict("yes");     # True
+b = parse_boolean_strict("0");              # False
+b = parse_boolean_strict("verify");         # NOTHING
+b = parse_boolean_strict("");               # NOTHING
+    @endcode
+
+    @since Util 3.0
+*/
+public *bool sub parse_boolean_strict(string str) {
+    if (str =~ /^(true|on|yes|y)$/i || str =~ /^enable/i) {
+        return True;
+    }
+    if (str =~ /^(false|off|no|n)$/i || str =~ /^disable/i) {
+        return False;
+    }
+    if (str =~ /^[-+]?[0-9]+$/) {
+        return str !~ /^[-+]?0+$/;
+    }
+    return;
+}
 
 #! Checks whether string represents a (true) float value.
 /**

@@ -1592,7 +1592,13 @@ getHandlerNames
 
         @return the normalized options
 
-        @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option
+        An option of type \c bool given as a string is converted with
+        @ref Util::parse_boolean_strict() "parse_boolean_strict()": an empty string is treated as an absent option
+        (the option takes its default value, if it has one, and is otherwise left out), and a string that is not a
+        boolean value raises \c LOCATION-ERROR
+
+        @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option;
+        a \c bool option given a string that is not a boolean value
 
         @since FileLocationHandler 3.0
     */
@@ -1613,13 +1619,29 @@ getHandlerNames
 
         # check for required and default option values; fix types
         foreach hash<auto> i in (handler_opts.pairIterator()) {
+            # an empty string for a bool option is no value: the option is treated as absent; taking it as False
+            # would, for example, turn off the TLS verification that an absent ssl_verify_cert option leaves to the
+            # process-wide mode (qore#8857)
+            if (i.value.type == "bool" && opts{i.key} === "") {
+                delete opts{i.key};
+            }
             if (exists opts{i.key}) {
                 switch (i.value.type) {
                     case "int":
                         opts{i.key} = opts{i.key}.toInt();
                         break;
                     case "bool":
-                        opts{i.key} = parse_boolean(opts{i.key});
+                        if (opts{i.key}.typeCode() == NT_STRING) {
+                            *bool b = parse_boolean_strict(opts{i.key});
+                            if (!exists b) {
+                                throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with string "
+                                    "%y, which is not a boolean value; expecting for example \"true\", \"false\", "
+                                    "\"yes\", \"no\", \"1\" or \"0\"", get_masked_url(location), i.key, opts{i.key});
+                            }
+                            opts{i.key} = b;
+                        } else {
+                            opts{i.key} = parse_boolean(opts{i.key});
+                        }
                         break;
                 }
             } else {
