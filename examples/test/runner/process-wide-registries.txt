@@ -7,7 +7,7 @@ gate - lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::callerAppId
 gate - lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::cancelRestriction
 getter handed-out-live:b+code lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::getLogger async-io-controller-logger
 gate - lib/AsyncIoControllerPriv.cpp AsyncIoControllerPriv::submit
-gate - lib/CallReferenceNode.cpp qore_bind_sandbox_call
+gate - lib/CallReferenceNode.cpp qore_bind_sandbox_call_intern
 gate - lib/CallReferenceNode.cpp qore_create_system_thread_call
 gate - lib/CallReferenceNode.cpp qore_create_trusted_build_call
 gate - lib/ExceptionSink.cpp qore_code_origin_sandboxed
@@ -82,6 +82,7 @@ entry data-only lib/ql_lib.qpp qore_add_module_to_blacklist
 entry data-only lib/ql_lib.qpp qore_add_module_to_blacklist_ex
 entry data-only lib/ql_lib.qpp qore_set_library_options
 entry data-only lib/ql_lib.qpp set_global_http2_mode
+entry data-only lib/ql_lib.qpp set_global_tls_verify_mode
 entry data-only lib/ql_lib.qpp setegid
 entry data-only lib/ql_lib.qpp seteuid
 entry data-only lib/ql_lib.qpp setgid
@@ -129,6 +130,7 @@ gate - lib/thread.cpp qore_receiver_caller_is_sandboxed
 gate - lib/thread.cpp qore_sandbox_call_governed_intern
 gate - lib/thread.cpp qore_scope_creator_is_restricted
 gate - lib/thread.cpp qore_thread_sandboxed_entered_since
+gate - lib/thread.cpp qore_walk_call_chain
 gate - lib/thread.cpp thread_capability_call_refusal
 entry data-only modules/i18n/src/ql_i18n.qpp get_locale_data_fallbacks
 entry never-handed-out+code modules/linenoise/src/ql_linenoise.qpp bind_key linenoise-callbacks
@@ -188,9 +190,9 @@ entry handed-out-live:b+code qlib/AsyncSocketIo/AsyncSocketIoController.qc Async
 entry handed-out-live:f qlib/AsyncSocketIo/AsyncSocketIoController.qc GlobalAsyncIoControllerHolder::controller global-async-io-controller  # created once at module initialization
 getter handed-out-live:f qlib/AsyncSocketIo/AsyncSocketIoController.qc getGlobalAsyncIoController global-async-io-controller
 entry never-handed-out+code qlib/AwsS3DataProvider/AwsS3DataProvider.qc AwsS3DataProvider::registerChild
-unchecked data-only qlib/AzureAuth.qm clearTokenCache
-unchecked data-only qlib/AzureAuth.qm invalidateClientCredentialsToken
-unchecked data-only qlib/AzureAuth.qm invalidateManagedIdentityToken
+unchecked data-only qlib/AzureAuth.qm clearTokenCache  # any caller clears the token cache (qore#8834)
+unchecked data-only qlib/AzureAuth.qm invalidateClientCredentialsToken  # any caller invalidates a cached token (qore#8834)
+unchecked data-only qlib/AzureAuth.qm invalidateManagedIdentityToken  # any caller invalidates a cached token (qore#8834)
 entry never-handed-out+code qlib/BgeM3FastApiDataProvider/BgeM3FastApiDataProvider.qc BgeM3FastApiDataProvider::registerChild
 entry never-handed-out+code qlib/CdsRestDataProvider/BcRestDataProvider.qc BcRestDataProvider::registerChild
 entry never-handed-out+code qlib/CdsRestDataProvider/CdsRestDataProvider.qc CdsRestDataProvider::registerChild
@@ -280,27 +282,27 @@ entry handed-out-live:f+code qlib/DataProvider/DataProvider.qc DataProvider::set
 entry handed-out-live:f+code qlib/DataProvider/DataProvider.qc DataProvider::setModuleHostHooks data-provider-host-hooks
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::setOptions data-provider-options
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::setTemplateCallbacks data-provider-template-callbacks
-unchecked never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::shutdown data-provider-shutdown-handlers  # removes and runs the shutdown handlers for any caller (checked by qore#8805)
+entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::shutdown data-provider-shutdown-handlers
 reader - qlib/DataProvider/DataProvider.qc DataProvider::tryGetFactoryInfoAsData
 reader - qlib/DataProvider/DataProvider.qc DataProvider::tryLoadProviderForConnectionFromEnv
-unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::abortDiscovery discovery
+unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::abortDiscovery discovery  # needs the session that beginDiscovery() gave its caller
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addCatalogChangeListener catalog-change-listeners
-unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addDiscoveryExpectedInventory discovery
-unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::assertQualifiedDiscovery discovery
+unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addDiscoveryExpectedInventory discovery  # needs the session that beginDiscovery() gave its caller
+unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::assertQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::beginDiscovery discovery  # sessions and tokens go only to the code that makes them
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkAppActionOptions
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkModuleSandboxAccess
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkNotGoverned
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkSandboxAccess
-unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkpointDiscoverySnapshot discovery
+unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkpointDiscoverySnapshot discovery  # needs the session that beginDiscovery() gave its caller
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::clearGenericApiCallActionBuilder generic-api-call-builder
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::clearSchemeLookupCallback scheme-lookup-callback
-unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::collectDiscoveryExpectedInventory discovery
+unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::collectDiscoveryExpectedInventory discovery  # needs the session that beginDiscovery() gave its caller
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deliverCatalogChanges
 entry handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterAppFileApi app-file-apis
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterDiscoveryInventoryProvider discovery-inventory-providers
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterDynamicApp
-unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::discardQualifiedDiscovery discovery
+unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::discardQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getActionHash
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getActionHashEx
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getActions
@@ -324,9 +326,9 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::isGoverned
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::lazyWorkerMain
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::makeLazyCall
-unchecked data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::markDiscoveryInventoryChanged discovery-revisions
+unchecked data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::markDiscoveryInventoryChanged discovery-revisions  # a registered source's name is enough to invalidate the snapshots and tokens (qore#8245)
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::module_diagnostic_sink
-unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishQualifiedDiscovery discovery
+unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAction
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerApp
 entry handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAppFileApi app-file-apis
@@ -336,10 +338,10 @@ unchecked handed-out-live:f+code qlib/DataProvider/DataProviderActionCatalog.qc 
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerPendingApp
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerPendingAppAction
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::removeCatalogChangeListener catalog-change-listeners
-unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::reportDiscoveryFailure discovery
+unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::reportDiscoveryFailure discovery  # needs the session that beginDiscovery() gave its caller
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runInitNow
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runWithCatalogLock
-unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::sealDiscovery discovery
+unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::sealDiscovery discovery  # needs the session that beginDiscovery() gave its caller
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::searchActionRegex
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::searchActionSubstr
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::searchAppActionRegex
@@ -439,7 +441,7 @@ entry handed-out-live:d+code qlib/FileLocationHandler/FileLocationHandler.qc Fil
 gate - qlib/FilePoller.qm FilePollerDataProviderBase::updateConnectionObjects
 entry never-handed-out+code qlib/FireworksDataProvider/FireworksDataProvider.qc FireworksDataProvider::registerChild
 entry never-handed-out+code qlib/FsUtil.qm dbg_set_create_no_replace_hook
-unchecked data-only qlib/GcpAuth.qm clearTokenCache
+unchecked data-only qlib/GcpAuth.qm clearTokenCache  # any caller clears the token cache (qore#8834)
 entry never-handed-out+code qlib/GeminiDataProvider/GeminiDataProvider.qc GeminiDataProvider::registerChild
 entry never-handed-out+code qlib/GoogleCalendarDataProvider/GoogleCalendarDataProvider.qc GoogleCalendarDataProvider::deregisterChild
 entry never-handed-out+code qlib/GoogleCalendarDataProvider/GoogleCalendarDataProvider.qc GoogleCalendarDataProvider::registerChild
