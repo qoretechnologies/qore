@@ -3693,6 +3693,10 @@
       registered again meanwhile (see @ref dataprovider_v3_14)
       (<a href="https://github.com/qoretechnologies/qore/issues/8803">issue 8803</a>)
 
+    - the @ref backquote_operator "backquote operator" and @ref Qore::backquote() "backquote()" no longer lose the
+      output of the command when a host or a module closed the standard descriptors of the process after %Qore was
+      initialized (<a href="https://github.com/qoretechnologies/qore/issues/8661">issue 8661</a>)
+
     - a PostgreSQL foreign constraint that references a partitioned table was described with the rows that PostgreSQL
       adds for the referenced partitions as foreign constraints of their own, so that aligning an unchanged table
       dropped them (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
