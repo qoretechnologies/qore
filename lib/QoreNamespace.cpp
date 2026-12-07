@@ -52,6 +52,7 @@
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/QoreRegex.h"
 #include "qore/intern/qore_aot_deps.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 // include files for default object classes
 #include "qore/intern/QC_Socket.h"
@@ -1454,8 +1455,12 @@ namespace {
 /** A leaf lock: taken in qore_ns_private::setLocation() (from qore_ns_private::addNamespace(), under the runtime
     namespace write lock of the Program that the namespace is added to, if any), which takes no other lock while
     holding it; readers of a location do not take it (qore_ns_private::getPathString())
+
+    Never destroyed: namespaces can be added by code that runs at exit, after the destruction of objects at namespace
+    scope (qore#8450)
 */
-std::mutex ns_location_lock;
+QoreNeverDestroyed<std::mutex> ns_location_lock_storage;
+std::mutex& ns_location_lock = ns_location_lock_storage.value;
 }
 
 //! Returns the error of a copy of a namespace at \a loc whose namespace has the location \a cur (qore#8665)
