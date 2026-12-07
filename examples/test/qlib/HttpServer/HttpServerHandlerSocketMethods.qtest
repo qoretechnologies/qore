@@ -128,6 +128,9 @@ const Refused = {
     "setServerOwned": sub (Socket s) { s.setServerOwned(); },
     "setSslVerifyMode": sub (Socket s) { s.setSslVerifyMode(SSL_VERIFY_NONE); },
     "resetSslVerifyMode": sub (Socket s) { s.resetSslVerifyMode(); },
+    "setSslPinnedCertificate": sub (Socket s) { s.setSslPinnedCertificate(); },
+    "setSslPinnedCertificate-string": sub (Socket s) { s.setSslPinnedCertificate("x"); },
+    "setSslPinnedCertificate-binary": sub (Socket s) { s.setSslPinnedCertificate(<00>); },
     "startPollRecvData": sub (Socket s) { s.startPollRecvData(); },
     "startPollSend": sub (Socket s) { s.startPollSend("x"); },
     "startPollSendHttpResponse": sub (Socket s) { s.startPollSendHttpResponse(200, "OK", "1.1", NOTHING, "x"); },
@@ -195,6 +198,7 @@ class MethodsHandler inherits AbstractHttpRequestHandler {
                 r.verify_mode = string(s.getSslVerifyMode());
                 r.accept_all = sprintf("%y", s.getAcceptAllCertificates());
                 r.verify_mode_set = sprintf("%y", s.isSslVerifyModeSet());
+                r.pinned_cert = sprintf("%y", s.getSslPinnedCertificate());
                 break;
 
             case "refused":
@@ -462,6 +466,8 @@ class HttpServerHandlerSocketMethodsTest inherits QUnit::Test {
         assertEq("False", r.accept_all);
         # the server connection sets no verification mode (qore#8721)
         assertEq("False", r.verify_mode_set);
+        # the server connection has no pinned certificate (qore#8723)
+        assertEq("null", r.pinned_cert);
         assertEq("ok", r.connection_id);
     }
 

@@ -77,6 +77,8 @@ ARGV_ALLOWED = {
         "a library module that reads its own Program's QORE_ARGV for its callers",
     "examples/test/qore/functions/user-functional-domains/module-domains-process-info/Q6954NoInfo.qm":
         "a library module that reads its own Program's QORE_ARGV for its callers",
+    "examples/test/qore/functions/user-functional-domains/module-domains-process-info/Q8766InitInfo.qm":
+        "a library module that reads its own Program's QORE_ARGV for its callers (qore#8766)",
 }
 
 

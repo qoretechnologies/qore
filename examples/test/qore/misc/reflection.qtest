@@ -1196,6 +1196,9 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Socket", "setWarningQueue",
             ("warning_ms", "warning_bytes", "queue", "argument", "min_ms"));
         assertNamedClassMethodVariantCount("Socket", "setSslVerifyMode", ("mode",));
+        assertNamedClassMethodVariantCount("Socket", "setSslPinnedCertificate", ("cert",));
+        assertNamedClassMethodVariantCount("Socket", "setSslPinnedCertificate", ("pem",));
+        assertNamedClassMethodVariantCount("Socket", "setSslPinnedCertificate", ("der",));
         assertNamedClassMethodVariantCount("Socket", "acceptAllCertificates", ("accept_all",));
         assertNamedClassMethodVariantCount("Socket", "captureRemoteCertificates", ("enabled",));
         assertNamedClassMethodVariantCount("Socket", "setMaxChunkedBodySize", ("max_body_size",));

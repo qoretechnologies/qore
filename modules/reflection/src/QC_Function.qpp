@@ -190,12 +190,13 @@ list<FunctionVariant> l = f.getVariants();
 list<FunctionVariant> Function::getVariants() [flags=RET_VALUE_ONLY] {
     // the privileges of the calling code, captured before switching to the function's Program
     QoreReflectionCaller caller;
-    if (check_function_handle_export(caller, f, xsink)) {
-        return QoreValue();
-    }
-    // get read access to program object
+    // get read access to program object; the export check reads the function, which the Program frees when it is
+    // deleted, so the Program is entered first (qore#8836)
     QoreExternalProgramContextHelper tch(xsink, f->pgm);
     if (*xsink) {
+        return QoreValue();
+    }
+    if (check_function_handle_export(caller, f, xsink)) {
         return QoreValue();
     }
 
@@ -227,12 +228,13 @@ FunctionVariant v = n.getVariant(IntType, StringType);
 FunctionVariant Function::getVariant(...) [flags=RET_VALUE_ONLY] {
     // the privileges of the calling code, captured before switching to the function's Program
     QoreReflectionCaller caller;
-    if (check_function_handle_export(caller, f, xsink)) {
-        return QoreValue();
-    }
-    // get read access to program object
+    // get read access to program object; the export check reads the function, which the Program frees when it is
+    // deleted, so the Program is entered first (qore#8836)
     QoreExternalProgramContextHelper tch(xsink, f->pgm);
     if (*xsink) {
+        return QoreValue();
+    }
+    if (check_function_handle_export(caller, f, xsink)) {
         return QoreValue();
     }
 
@@ -262,12 +264,13 @@ FunctionVariant v = n.getVariantArgs((IntType, StringType));
 FunctionVariant Function::getVariantArgs(softlist<Type> argv) [flags=RET_VALUE_ONLY] {
     // the privileges of the calling code, captured before switching to the function's Program
     QoreReflectionCaller caller;
-    if (check_function_handle_export(caller, f, xsink)) {
-        return QoreValue();
-    }
-    // get read access to program object
+    // get read access to program object; the export check reads the function, which the Program frees when it is
+    // deleted, so the Program is entered first (qore#8836)
     QoreExternalProgramContextHelper tch(xsink, f->pgm);
     if (*xsink) {
+        return QoreValue();
+    }
+    if (check_function_handle_export(caller, f, xsink)) {
         return QoreValue();
     }
 

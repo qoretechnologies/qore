@@ -1,0 +1,375 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - TLS client handshakes over TCP and UNIX-domain sockets with an OpenSSL certificate verification callback
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires ../../../TestSocketDir.qm
+%requires ../../../TestCertificates.qm
+%requires ../../../ServiceTlsTestPki.qm
+
+%exec-class SslPinnedCertTest
+
+#! The OpenSSL verification error of a certificate refused by the application: a pin that does not match
+const X509_V_ERR_APPLICATION_VERIFICATION = 50;
+
+#! Tests certificate pinning of Socket client connections (qore#8723)
+/** A socket with a pinned certificate accepts a TLS server if and only if the server's leaf certificate is the pinned
+    certificate (the same DER bytes): no chain and no host name is verified, and the pin takes precedence over the
+    verification mode of the socket and over the process-wide TLS verification mode.
+*/
+class SslPinnedCertTest inherits QUnit::Test {
+    private {
+        #! the test's PKI
+        *ServiceTlsPki pki;
+        #! the directory of the PKI
+        TmpDir tmp();
+    }
+
+    constructor() : QUnit::Test("SslPinnedCertTest", "1.0") {
+        addTestCase("set, get and clear the pin", \apiTest());
+        addTestCase("an invalid pin is refused", \invalidPinTest());
+        addTestCase("the pinned certificate is accepted without chain and host name verification",
+            \acceptedTest());
+        addTestCase("another certificate is refused, also if it is valid for its CA", \refusedTest());
+        addTestCase("the pin takes precedence over the verification settings and the process-wide mode",
+            \precedenceTest());
+        addTestCase("a connection without a target host name", \noTargetTest());
+        addTestCase("the remote certificate is captured with a pin", \captureTest());
+        addTestCase("a cleared pin restores the normal verification", \clearTest());
+        addTestCase("the pin does not apply to server connections", \serverTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (ServiceTlsPki::unavailable()) {
+            return;
+        }
+        pki = new ServiceTlsPki(tmp.path);
+    }
+
+    setUp() {
+        if (!pki) {
+            testSkip(ServiceTlsPki::unavailable());
+        }
+    }
+
+    tearDown() {
+        # every case starts with the default mode
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+    }
+
+    apiTest() {
+        Socket c();
+        assertNothing(c.getSslPinnedCertificate(), "no pin by default");
+        SSLCertificate cert(pki.localhost_cert);
+        c.setSslPinnedCertificate(cert);
+        assertEq(cert.getDER(), c.getSslPinnedCertificate().getDER(), "set with an SSLCertificate");
+        c.setSslPinnedCertificate(pki.other_cert);
+        assertEq(new SSLCertificate(pki.other_cert).getDER(), c.getSslPinnedCertificate().getDER(),
+            "set with a PEM string");
+        c.setSslPinnedCertificate();
+        assertNothing(c.getSslPinnedCertificate(), "cleared with no argument");
+        c.setSslPinnedCertificate(cert);
+        c.setSslPinnedCertificate(NOTHING);
+        assertNothing(c.getSslPinnedCertificate(), "cleared with NOTHING");
+        c.setSslPinnedCertificate(cert: cert);
+        assertEq(cert.getDER(), c.getSslPinnedCertificate().getDER(), "named argument");
+        # a certificate in DER format
+        SSLCertificate other(pki.other_cert);
+        c.setSslPinnedCertificate(other.getDER());
+        assertEq(other.getDER(), c.getSslPinnedCertificate().getDER(), "set with a DER binary");
+        c.setSslPinnedCertificate(der: cert.getDER());
+        assertEq(cert.getDER(), c.getSslPinnedCertificate().getDER(), "DER, named argument");
+    }
+
+    invalidPinTest() {
+        Socket c();
+        c.setSslPinnedCertificate(pki.localhost_cert);
+        foreach string bad in (("", "not a certificate", pki.localhost_key)) {
+            try {
+                c.setSslPinnedCertificate(bad);
+                assertTrue(False, sprintf("invalid PEM %y is refused", bad.substr(0, 20)));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SOCKET-SSL-ERROR", ex.err);
+                assertRegex("setSslPinnedCertificate.*PEM", ex.desc);
+                # the value is not shown
+                assertFalse(ex.desc =~ /PRIVATE KEY/, ex.desc);
+            }
+        }
+        foreach binary bad in ((binary(), binary("not a certificate"), new SSLCertificate(pki.localhost_cert).getDER()
+                .substr(0, 100))) {
+            try {
+                c.setSslPinnedCertificate(bad);
+                assertTrue(False, sprintf("invalid DER of %d bytes is refused", bad.size()));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SOCKET-SSL-ERROR", ex.err);
+                assertRegex("setSslPinnedCertificate.*DER", ex.desc);
+            }
+        }
+        # the pin is not changed by a refused value
+        assertEq(new SSLCertificate(pki.localhost_cert).getDER(), c.getSslPinnedCertificate().getDER());
+    }
+
+    acceptedTest() {
+        # the CA of the certificate is not trusted, and the certificate is valid for localhost and 127.0.0.1
+        hash<auto> r = connect(pki.localhost_cert, pki.localhost_key, sub (Socket c) {
+            c.setSslPinnedCertificate(pki.localhost_cert);
+        });
+        assertEq(NOTHING, r.err, "Strict, untrusted CA: " + r.desc);
+        assertEq("X509_V_OK", r.verify);
+        # the certificate is for other.invalid only: the IP address that is connected to is not in it
+        r = connect(pki.other_cert, pki.other_key, sub (Socket c) {
+            c.setSslPinnedCertificate(new SSLCertificate(pki.other_cert));
+        });
+        assertEq(NOTHING, r.err, "Strict, a host name that is not in the certificate: " + r.desc);
+        # the pin in DER format
+        r = connect(pki.other_cert, pki.other_key, sub (Socket c) {
+            c.setSslPinnedCertificate(new SSLCertificate(pki.other_cert).getDER());
+        });
+        assertEq(NOTHING, r.err, "Strict, DER pin: " + r.desc);
+        # a self-signed certificate
+        r = connect(TestCertificates::CertPem, TestCertificates::KeyPem, sub (Socket c) {
+            c.setSslPinnedCertificate(TestCertificates::CertPem);
+        });
+        assertEq(NOTHING, r.err, "Strict, self-signed: " + r.desc);
+    }
+
+    refusedTest() {
+        # the control: the CA is trusted and the certificate is valid for 127.0.0.1
+        hash<auto> r = connect(pki.localhost_cert, pki.localhost_key, sub (Socket c) {
+            c.setSslCaLocations(pki.ca_file);
+        });
+        assertEq(NOTHING, r.err, "control without a pin: " + r.desc);
+        # another certificate of the same CA is pinned
+        r = connect(pki.localhost_cert, pki.localhost_key, sub (Socket c) {
+            c.setSslCaLocations(pki.ca_file);
+            c.setSslPinnedCertificate(pki.other_cert);
+        });
+        checkMismatch(r, "CA-valid certificate, another one pinned");
+    }
+
+    precedenceTest() {
+        foreach TlsVerifyMode mode in (TlsVerifyMode::Strict, TlsVerifyMode::Tolerant) {
+            set_global_tls_verify_mode(mode);
+            hash<auto> r = connect(pki.localhost_cert, pki.localhost_key, sub (Socket c) {
+                c.setSslPinnedCertificate(pki.other_cert);
+            });
+            checkMismatch(r, sprintf("%y, unset", mode));
+            r = connect(pki.localhost_cert, pki.localhost_key, sub (Socket c) {
+                c.setSslVerifyMode(SSL_VERIFY_NONE);
+                c.setSslPinnedCertificate(pki.other_cert);
+            });
+            checkMismatch(r, sprintf("%y, SSL_VERIFY_NONE", mode));
+            r = connect(pki.localhost_cert, pki.localhost_key, sub (Socket c) {
+                c.setSslPinnedCertificate(pki.other_cert);
+                c.acceptAllCertificates();
+            });
+            checkMismatch(r, sprintf("%y, acceptAllCertificates()", mode));
+            r = connect(pki.localhost_cert, pki.localhost_key, sub (Socket c) {
+                c.setSslVerifyMode(SSL_VERIFY_PEER);
+                c.setSslPinnedCertificate(pki.localhost_cert);
+            });
+            assertEq(NOTHING, r.err, sprintf("%y, SSL_VERIFY_PEER, untrusted CA, pinned: %s", mode, r.desc));
+            r = connect(pki.other_cert, pki.other_key, sub (Socket c) {
+                c.setSslPinnedCertificate(pki.other_cert);
+            });
+            assertEq(NOTHING, r.err, sprintf("%y, unset, pinned: %s", mode, r.desc));
+        }
+    }
+
+    noTargetTest() {
+%ifdef Windows
+        testSkip("UNIX-domain sockets are not available on Windows");
+%endif
+        TestSocketDir socket_dir();
+        string path = socket_dir.path + "/tls.sock";
+        Socket server();
+        server.setCertificate(pki.localhost_cert);
+        server.setPrivateKey(pki.localhost_key);
+        server.bindUNIX(path);
+        server.listen();
+
+        code unix_connect = hash<auto> sub (string pin) {
+            Counter done(1);
+            background sub () {
+                on_exit done.dec();
+                try {
+                    Socket s = server.acceptSSL(10s);
+                    s.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the client refused the handshake
+                }
+            }();
+            on_exit done.waitForZero();
+            Socket c();
+            c.setSslPinnedCertificate(pin);
+            try {
+                c.connectUNIXSSL(path);
+                c.close();
+                return {};
+            } catch (hash<ExceptionInfo> ex) {
+                c.close();
+                return {"err": ex.err, "desc": ex.desc, "arg": ex.arg};
+            }
+        };
+
+        # Strict refuses an unset client without a target host name, but a pin needs no host name
+        hash<auto> r = unix_connect(pki.localhost_cert);
+        assertEq(NOTHING, r.err, "Strict, pinned: " + r.desc);
+        r = unix_connect(pki.other_cert);
+        checkMismatch(r, "Strict, another certificate pinned");
+
+        # a session that was set up with a pin keeps it: when the socket's pin is removed afterwards, a later
+        # verification setting is not re-applied to the session, which would be refused under Strict for want of a
+        # target host name
+        {
+            Counter done(1);
+            Queue stop_q();
+            background sub () {
+                on_exit done.dec();
+                try {
+                    Socket s = server.acceptSSL(10s);
+                    stop_q.get(10s);
+                    s.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the client ended the connection
+                }
+            }();
+            on_exit {
+                stop_q.push(True);
+                done.waitForZero();
+            }
+            Socket c();
+            on_exit c.close();
+            c.setSslPinnedCertificate(pki.localhost_cert);
+            c.connectUNIXSSL(path);
+            c.setSslPinnedCertificate();
+            *hash<ExceptionInfo> err;
+            try {
+                c.acceptAllCertificates(False);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            assertEq(NOTHING, err, sprintf("re-apply on a pinned session after the pin was removed: %y", err.desc));
+            assertTrue(c.verifyPeerCertificate() != X509_V_ERR_APPLICATION_VERIFICATION,
+                "the pinned session is not failed closed");
+        }
+    }
+
+    captureTest() {
+        Socket server = makeServer(pki.localhost_cert, pki.localhost_key);
+        int port = server.getPort();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                Socket s = server.acceptSSL(10s);
+                s.close();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }();
+        on_exit done.waitForZero();
+        Socket c();
+        c.captureRemoteCertificates(True);
+        c.setSslPinnedCertificate(pki.localhost_cert);
+        c.connectSSL("127.0.0.1:" + port, 10s);
+        on_exit c.close();
+        assertEq(new SSLCertificate(pki.localhost_cert).getDER(), c.getRemoteCertificate().getDER());
+    }
+
+    clearTest() {
+        hash<auto> r = connect(pki.localhost_cert, pki.localhost_key, sub (Socket c) {
+            c.setSslPinnedCertificate(pki.localhost_cert);
+            c.setSslPinnedCertificate();
+        });
+        # the chain is verified again: the CA is not trusted
+        assertEq("SOCKET-SSL-ERROR", r.err);
+        assertRegex("verify error", r.desc ?? "");
+        assertNeq(X509_V_ERR_APPLICATION_VERIFICATION, r.arg.ssl_verify_error, r.desc);
+        assertFalse(r.desc =~ /pinned/, r.desc);
+    }
+
+    serverTest() {
+        # a pin set on a listening socket does not refuse the clients of the server
+        Socket server = makeServer(pki.localhost_cert, pki.localhost_key);
+        server.setSslPinnedCertificate(pki.other_cert);
+        int port = server.getPort();
+        Counter done(1);
+        *string server_err;
+        background sub () {
+            on_exit done.dec();
+            try {
+                Socket s = server.acceptSSL(10s);
+                s.send(s.recv(4, 10s));
+                s.close();
+            } catch (hash<ExceptionInfo> ex) {
+                server_err = ex.err + ": " + ex.desc;
+            }
+        }();
+        Socket c();
+        c.setSslPinnedCertificate(pki.localhost_cert);
+        c.connectSSL("127.0.0.1:" + port, 10s);
+        c.send("ping");
+        assertEq("ping", c.recv(4, 10s));
+        c.close();
+        done.waitForZero();
+        assertEq(NOTHING, server_err);
+    }
+
+    #! Checks the error of a connection refused because its certificate is not the pinned one
+    private checkMismatch(hash<auto> r, string label) {
+        assertEq("SOCKET-SSL-ERROR", r.err, label);
+        assertRegex("does not match the pinned certificate", r.desc ?? "", label);
+        assertEq(X509_V_ERR_APPLICATION_VERIFICATION, r.arg.ssl_verify_error, label);
+        # no certificate contents are shown
+        assertFalse((r.desc ?? "") =~ /CN=|BEGIN CERTIFICATE|other\.invalid|localhost/, label + ": " + r.desc);
+    }
+
+    #! Returns a listening TLS server socket on 127.0.0.1
+    private Socket makeServer(string cert, string key) {
+        Socket server();
+        server.setCertificate(cert);
+        server.setPrivateKey(key);
+        server.bind("127.0.0.1:0");
+        server.listen();
+        return server;
+    }
+
+    #! Connects a TLS client to a server with the given certificate; returns the error, if any
+    private hash<auto> connect(string cert, string key, *code setup) {
+        Socket server = makeServer(cert, key);
+        int port = server.getPort();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                Socket s = server.acceptSSL(10s);
+                s.close();
+            } catch (hash<ExceptionInfo> ex) {
+                # the client failed the handshake
+            }
+        }();
+        on_exit done.waitForZero();
+        Socket c();
+        if (setup) {
+            setup(c);
+        }
+        try {
+            c.connectSSL("127.0.0.1:" + port, 10s);
+            *string verify = c.verifyPeerCertificate();
+            c.close();
+            return {"verify": verify};
+        } catch (hash<ExceptionInfo> ex) {
+            # the server waits for the handshake until the connection is closed
+            c.close();
+            return {"err": ex.err, "desc": ex.desc, "arg": ex.arg};
+        }
+    }
+}

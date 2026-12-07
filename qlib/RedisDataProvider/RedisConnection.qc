@@ -39,6 +39,13 @@ public namespace RedisDataProvider {
     - \c redis://secret\@localhost/1 - authenticate with password, select db 1
     - \c redis://user:secret\@localhost/0 - ACL auth with username (Redis 6.0+)
     - \c rediss://localhost - TLS connection to localhost
+
+    The \c ssl_verify_cert connection option sets the verification of the server in TLS connections:
+    @ref True "True": the certificate chain and the host name of the server are verified; @ref False "False": the
+    server is not verified; if it is not set, the process-wide TLS verification mode applies (see
+    @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server by default.
+    The option is given to the client only when it is set
+    (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
 */
 public class RedisConnection inherits ConnectionProvider::AbstractConnectionWithInfo {
     #! The connection's clients connect to a network host (qore#6981)
@@ -83,6 +90,8 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
                     "desc": "The password for authentication; only used if no password is set in the URL",
                     "sensitive": True,
                 },
+                # no default value: without it, the process-wide TLS verification mode applies (qore#8744)
+                "ssl_verify_cert": ConnectionProvider::HttpConnection::ConnectionScheme.options.ssl_verify_cert,
                 "timeout": <ConnectionOptionInfo>{
                     "display_name": "I/O timeout",
                     "short_desc": "The I/O timeout in seconds",
@@ -243,6 +252,10 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
         # TLS based on protocol
         if (urlh.protocol == "rediss") {
             client_opts.tls = True;
+        }
+        # only when set: without it, the process-wide TLS verification mode applies (qore#8744)
+        if (exists opts.ssl_verify_cert) {
+            client_opts.ssl_verify_cert = opts.ssl_verify_cert;
         }
 
         # Timeouts from options

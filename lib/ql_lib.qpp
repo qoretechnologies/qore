@@ -2316,7 +2316,13 @@ set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
     name to check; the refusal applies only to verification that comes from
     @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict".
 
-    The mode is read when a connection is set up; it has no effect on connections that are already established.
+    The mode is read when a connection is set up, and again when a verification setting of an established client
+    connection is changed (@ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()",
+    @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()" or
+    @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()" on a connected socket): the session
+    then re-applies the verification that a connection set up at that time would use, for the host name that it was
+    set up with, to any later verification of the peer; the certificate that the peer gave in the handshake is not
+    verified again.  Changing the mode alone has no effect on connections that are already established.
     The setting is atomic and can be changed and read in any thread.
 
     @note This function requires @ref Qore::DOM_PROCESS_CONTROL "DOM_PROCESS_CONTROL" rights (not available with
