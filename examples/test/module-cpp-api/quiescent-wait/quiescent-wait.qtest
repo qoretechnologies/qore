@@ -383,6 +383,8 @@ list<auto> sub mk() { list<Foo> a = (); list<hash<HD>> b = (); list<E> c = (); r
     }
 
     #! the threads that hold back the retired declarations, by TID
+    # debug-builtin-guard: every caller is a test case that calls checkDebug() first (the scanner reads its uses,
+    # "blockers(){tid}", as definitions)
     static hash<auto> blockers() {
         return map {$1.tid.toString(): $1.epoch}, call_function("dbg_type_retirement_blockers");
     }

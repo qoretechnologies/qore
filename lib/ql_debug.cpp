@@ -39715,6 +39715,84 @@ static void ut_ir_redundant_phi_release_dropped(UnitTestCounters& c) {
     UT_ASSERT_EQ(c, (size_t)0, value_releases, "the Phi's release is dropped, not made a release of the value");
 }
 
+//! QoreString::convertEncoding() of a string in a generic Unicode encoding to its own encoding (qore#8709)
+/** A string that starts with a byte order mark is converted: the mark gives the byte order and is removed, and the
+    result is big-endian without a mark; any other string, and a string with a mark in an explicit-endian encoding,
+    is copied unchanged.  No Qore-level function reaches this path: QoreStringNode::convertEncoding() handles the
+    string values.
+*/
+static void ut_generic_bom_same_encoding(UnitTestCounters& c) {
+    // converts the bytes in the encoding to the same encoding; the result, or nullptr with the exception in xsink
+    auto conv = [](const char* bytes, size_t len, const QoreEncoding* enc, ExceptionSink& xsink)
+            -> std::unique_ptr<QoreString> {
+        QoreString s(bytes, len, enc);
+        return std::unique_ptr<QoreString>(s.convertEncoding(enc, &xsink));
+    };
+    // true if the string has the given bytes and encoding
+    auto is = [](const std::unique_ptr<QoreString>& s, const char* bytes, size_t len, const QoreEncoding* enc)
+            -> bool {
+        return s && s->getEncoding() == enc && s->size() == len && !memcmp(s->c_str(), bytes, len);
+    };
+    ExceptionSink xsink;
+
+    // UTF-16 with a byte order mark in either byte order: big-endian text without the mark
+    std::unique_ptr<QoreString> r = conv("\xff\xfe\x41\x00", 4, QCS_UTF16, xsink);
+    UT_ASSERT(c, !xsink && is(r, "\x00\x41", 2, QCS_UTF16), "UTF-16 LE BOM to UTF-16");
+    r = conv("\xfe\xff\x00\x41", 4, QCS_UTF16, xsink);
+    UT_ASSERT(c, !xsink && is(r, "\x00\x41", 2, QCS_UTF16), "UTF-16 BE BOM to UTF-16");
+    // a string that is only a byte order mark is empty
+    r = conv("\xff\xfe", 2, QCS_UTF16, xsink);
+    UT_ASSERT(c, !xsink && is(r, "", 0, QCS_UTF16), "UTF-16 BOM alone to UTF-16");
+    // without a byte order mark, the string is copied unchanged
+    r = conv("\x00\x41", 2, QCS_UTF16, xsink);
+    UT_ASSERT(c, !xsink && is(r, "\x00\x41", 2, QCS_UTF16), "UTF-16 without a BOM to UTF-16");
+    // a byte order mark in an explicit-endian encoding is a character, and the string is copied unchanged
+    r = conv("\xff\xfe\x41\x00", 4, QCS_UTF16LE, xsink);
+    UT_ASSERT(c, !xsink && is(r, "\xff\xfe\x41\x00", 4, QCS_UTF16LE), "UTF-16LE with a BOM to UTF-16LE");
+    // a byte order mark and an odd byte: the conversion fails
+    r = conv("\xff\xfe\x41", 3, QCS_UTF16, xsink);
+    bool conv_error = false;
+    if (xsink.isException()) {
+        QoreStringValueHelper err(xsink.getExceptionErr());
+        conv_error = !strcmp(err->c_str(), "ENCODING-CONVERSION-ERROR");
+    }
+    xsink.clear();
+    UT_ASSERT(c, !r && conv_error, "UTF-16 LE BOM and an odd byte: ENCODING-CONVERSION-ERROR");
+
+    // UTF-32, an encoding created on the fly
+    const QoreEncoding* utf32 = QEM.findCreate("UTF-32");
+    r = conv("\xff\xfe\x00\x00\x41\x00\x00\x00", 8, utf32, xsink);
+    UT_ASSERT(c, !xsink && is(r, "\x00\x00\x00\x41", 4, utf32), "UTF-32 LE BOM to UTF-32");
+    xsink.clear();
+
+    // the value helpers with the encoding of a string with a byte order mark convert it too; one without a mark is
+    // used as it is
+    SimpleRefHolder<QoreStringNode> le(new QoreStringNode("\xff\xfe\x41\x00", 4, QCS_UTF16));
+    QoreValue lev(static_cast<const AbstractQoreNode*>(*le));
+    {
+        QoreStringValueHelper h(lev, QCS_UTF16, &xsink);
+        UT_ASSERT(c, !xsink && h->getEncoding() == QCS_UTF16 && h->size() == 2 && !memcmp(h->c_str(), "\x00\x41", 2),
+            "QoreStringValueHelper: UTF-16 LE BOM to UTF-16");
+    }
+    {
+        QoreStringNodeValueHelper h(lev, QCS_UTF16, &xsink);
+        UT_ASSERT(c, !xsink && h->getEncoding() == QCS_UTF16 && h->size() == 2 && !memcmp(h->c_str(), "\x00\x41", 2),
+            "QoreStringNodeValueHelper: UTF-16 LE BOM to UTF-16");
+    }
+    SimpleRefHolder<QoreStringNode> nb(new QoreStringNode("\x00\x41", 2, QCS_UTF16));
+    QoreValue nbv(static_cast<const AbstractQoreNode*>(*nb));
+    {
+        QoreStringNodeValueHelper h(nbv, QCS_UTF16, &xsink);
+        UT_ASSERT(c, !xsink && *h == *nb, "QoreStringNodeValueHelper: UTF-16 without a BOM is not converted");
+    }
+    {
+        QoreStringValueHelper h(nbv, QCS_UTF16, &xsink);
+        UT_ASSERT(c, !xsink && *h == static_cast<const QoreString*>(*nb),
+            "QoreStringValueHelper: UTF-16 without a BOM is not converted");
+    }
+    xsink.clear();
+}
+
 static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     UnitTestCounters c;
     ut_local_discard(c);
@@ -39730,6 +39808,7 @@ static QoreValue f_run_debug_unit_tests(const QoreListNode* params, RuntimeConfi
     ut_program_system_option_changes(c);
     ut_library_names_encoding(c);
     ut_stateful_string_api(c);
+    ut_generic_bom_same_encoding(c);
     ut_qorefile_timed_read_contract(c);
     ut_qorefile_open_sandbox_policy(c);
 #ifndef _Q_WINDOWS

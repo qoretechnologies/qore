@@ -72,7 +72,10 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         #! Notifier signaled when events are queued
         EventNotifier notifier();
 
-        #! Error info if state is ERROR
+        #! The error of the send that ended the stream, if any
+        /** A send that fails ends the stream (its state is then @ref STATE_DISCONNECTED) and keeps the error here; it
+            is reported in the \c error_info key of @ref getOutput()
+        */
         *hash<ExceptionInfo> error_info;
 
         #! The UTF-8 bytes of the data being written (partial write support)

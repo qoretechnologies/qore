@@ -385,7 +385,11 @@ class ReaderEncodingErrorsTest inherits QUnit::Test {
             assertEq(<0078>, binary(sr.readLine()));
             string l = sr.readLine();
             assertEq(<fffe00410042>, binary(l));
-            assertEq("UTF-16", sr.getEncoding());
+            # the text after the start is read in UTF-16BE, so that the U+FFFE at the start of the line is not taken
+            # for a byte order mark when the line is converted (qore#8686)
+            assertEq("UTF-16BE", l.encoding());
+            assertEq(<efbfbe4142>, binary(convert_encoding(l, "UTF-8")));
+            assertEq("UTF-16BE", sr.getEncoding());
         }
         # a byte order mark at the start is removed and gives the byte order, also when a read raises an exception
         foreach bool buffered in (False, True) {
@@ -527,13 +531,14 @@ class ReaderEncodingErrorsTest inherits QUnit::Test {
             assertEq("\ufeffB", convert_encoding(sr.readLine(), "UTF-8"), label + " line");
 
             # when only one byte of the byte order mark was read before the exception, the byte order is not known:
-            # the reader stays in the generic encoding (big-endian), and the text after the byte is read in it
+            # the text has started, so the text after the byte is read in the byte order of the generic encoding,
+            # UTF-16BE (qore#8686)
             is = new ThrowAfterInputStream(<fffe4100>, 1);
             sr = bs ? new BufferedStreamReader(is, "UTF-16", bs) : new StreamReader(is, "UTF-16");
             assertThrows("STREAM-TEST-ERROR", \sr.readString(), (3), label);
-            assertEq("UTF-16", sr.getEncoding(), label + " one byte");
+            assertEq("UTF-16BE", sr.getEncoding(), label + " one byte");
             s = sr.readString(1);
-            assertEq("UTF-16", s.encoding(), label + " one byte");
+            assertEq("UTF-16BE", s.encoding(), label + " one byte");
             assertEq(<fe41>, binary(s), label + " one byte");
 
             # UTF-32, whose byte order mark has four bytes
