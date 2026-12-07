@@ -411,15 +411,9 @@ class GenericUnicodeBomTest inherits QUnit::Test {
                         inp.label + " File::read(-1)");
                     file.close();
 
-                    if (lead == "LE") {
-                        continue;
-                    }
                     file.open2(path, O_RDONLY, 0, f.enc);
-                    # the byte order mark at the start of the file, if any, then "a" and the line feed
-                    if (lead) {
-                        *string bom = file.getchar();
-                        assertEq(f.bom_be, binary(bom), inp.label + " getchar() BOM");
-                    }
+                    # a byte order mark at the start of the file is resolved and is not a character, then "a" and the
+                    # line feed are read in its byte order (qore#8779)
                     assertEq(<61>, binary(convert_encoding(file.getchar(), "UTF-8")), inp.label + " getchar() a");
                     assertEq(<0a>, binary(convert_encoding(file.getchar(), "UTF-8")), inp.label + " getchar() LF");
                     assertEq(inp.line2.substr(0, 3), binary(convert_encoding(file.getchar(), "UTF-8")),
