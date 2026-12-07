@@ -180,8 +180,8 @@ list<string> sub run(*string arg) {
 }",
     },
 
-    # a lazy registration that is not deferred module initialization fails for a restricted reader, and is run again
-    # by the next reader
+    # a lazy registration that is not deferred module initialization is run for a restricted reader by the catalog
+    # worker, not with the reader's restrictions (qore#8804)
     "late": {
         "trusted_pre": "%requires DataProvider
 %requires ConnectionProvider
