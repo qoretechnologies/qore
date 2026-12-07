@@ -66,6 +66,8 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             "and alignment (qore#8824)", \constraintTriggers());
         addTestCase("ordinary SQL WHEN templates align cleanly without re-creating on second alignment (qore#8824)",
             \whenServerNormalization());
+        addTestCase("server-side WHEN normalization handles autocommit, outside-tx, pool, read-only, and no-TEMP "
+            "(qore#8824)", \whenServerNormalizationModesAndErrors());
         set_return_value(main());
     }
 
@@ -110,7 +112,7 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
     }
 
     #! Returns the alignment SQL of the table for a template with the description, without running it
-    private list<auto> preview(Datasource ds, string table, hash<auto> desc) {
+    private list<auto> preview(AbstractDatasource ds, string table, hash<auto> desc) {
         PgsqlTable template(ds, table);
         template.setupTable(desc);
         PgsqlTable current(ds, table);
@@ -634,17 +636,49 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         assertEq((), preview(ds, "pa_trg_p1", p1_with_parent_clone),
             "partition template declaring matching parent clone aligns cleanly without CREATE");
 
+        # formatting-insensitive match: uppercase keywords, extra whitespace, execute procedure (kills mutant m2)
+        hash<auto> p1_with_parent_clone_fmt = p1_desc + {
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "pa_trg_upd": "  BEFORE   UPDATE OF c3, c1, c2   ON pa_trg_p1  FOR EACH ROW   EXECUTE PROCEDURE pa_tf() ",
+            },
+        };
+        assertEq((), preview(ds, "pa_trg_p1", p1_with_parent_clone_fmt),
+            "differently formatted matching parent clone aligns cleanly without CREATE");
+
         # aligning pa_trg_p1 against a template that uses the parent's cloned trigger name with a different definition
-        # raises TRIGGER-ERROR naming the parent's trigger instead of emitting a CREATE TRIGGER that PG rejects
+        # raises TRIGGER-ERROR naming the partition table, parent table, trigger name, and both definitions
         hash<auto> p1_mismatched_clone = p1_desc + {
             "functions": {"pa_tf()": TriggerFunctionSource},
             "triggers": {
                 "pa_trg_upd": "before update of c1 on pa_trg_p1 for each row execute function pa_tf()",
             },
         };
-        assertThrows("TRIGGER-ERROR", "pa_trg_upd.*cloned from its partitioned parent",
+        assertThrows("TRIGGER-ERROR", "pa_trg_p1.*pa_trg_upd.*\"pa_trg\".*before update of c1.*before update of c3, c1, c2",
             sub () { preview(ds, "pa_trg_p1", p1_mismatched_clone); },
-            NOTHING, "partition template contradicting parent cloned trigger raises TRIGGER-ERROR");
+            NOTHING, "partition template contradicting parent cloned trigger raises TRIGGER-ERROR with both tables and defs");
+
+        # cloned parent trigger WITH a WHEN clause: matching ordinary-SQL WHEN aligns cleanly; different WHEN raises TRIGGER-ERROR
+        ds.execRaw("create trigger pa_trg_when before update on pa_trg for each row "
+            "when (old.c1 != new.c1) execute function pa_tf()");
+        hash<auto> p1_with_when_clone = p1_desc + {
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "pa_trg_when": "before update on pa_trg_p1 for each row when (old.c1 != new.c1) execute function pa_tf()",
+            },
+        };
+        assertEq((), preview(ds, "pa_trg_p1", p1_with_when_clone),
+            "partition template declaring matching parent cloned trigger with ordinary-SQL WHEN aligns cleanly");
+        hash<auto> p1_with_when_mismatch = p1_desc + {
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "pa_trg_when": "before update on pa_trg_p1 for each row when (old.c2 != new.c2) execute function pa_tf()",
+            },
+        };
+        assertThrows("TRIGGER-ERROR", "pa_trg_p1.*pa_trg_when.*\"pa_trg\"",
+            sub () { preview(ds, "pa_trg_p1", p1_with_when_mismatch); },
+            NOTHING, "partition template with mismatched WHEN on cloned trigger raises TRIGGER-ERROR");
+        ds.execRaw("drop trigger pa_trg_when on pa_trg");
 
         # a trigger declared directly on the partition itself is still described, created, and dropped normally
         ds.execRaw("create function pa_p1_tf() " + TriggerFunctionSource);
@@ -884,6 +918,7 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         Datasource ds = datasource(110000);
         on_exit ds.rollback();
         ds.execRaw("create function pa_tf() " + TriggerFunctionSource);
+        ds.execRaw("create table pa_ct_ref (id integer primary key)");
         ds.execRaw("create table pa_ct (id integer not null, a integer)");
         ds.execRaw("create constraint trigger t_ct_def_def after insert or update on pa_ct "
             "deferrable initially deferred for each row execute function pa_tf()");
@@ -891,6 +926,8 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             "deferrable initially immediate for each row execute function pa_tf()");
         ds.execRaw("create constraint trigger t_ct_not_def after insert on pa_ct "
             "not deferrable initially immediate for each row execute function pa_tf()");
+        ds.execRaw("create constraint trigger t_ct_from after insert on pa_ct from pa_ct_ref "
+            "deferrable initially deferred for each row execute function pa_tf()");
 
         Triggers trgs = (new PgsqlTable(ds, "pa_ct")).getTriggers();
         assertEq("constraint after insert or update on pa_ct deferrable initially deferred for each row "
@@ -899,9 +936,11 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             "execute function pa_tf()", trgs.t_ct_def_imm.src, "DEFERRABLE INITIALLY IMMEDIATE described");
         assertEq("constraint after insert on pa_ct not deferrable initially immediate for each row "
             "execute function pa_tf()", trgs.t_ct_not_def.src, "NOT DEFERRABLE INITIALLY IMMEDIATE described");
+        assertEq("constraint after insert on pa_ct from pa_ct_ref deferrable initially deferred for each row "
+            "execute function pa_tf()", trgs.t_ct_from.src, "CONSTRAINT TRIGGER WITH FROM described");
 
         # round-trip via PgsqlTrigger::getCreateSql(): must remain constraint triggers in pg_trigger
-        foreach string tname in (("t_ct_def_def", "t_ct_def_imm", "t_ct_not_def")) {
+        foreach string tname in (("t_ct_def_def", "t_ct_def_imm", "t_ct_not_def", "t_ct_from")) {
             string described = trgs{tname}.src;
             list<string> create_sql = trgs{tname}.getCreateSql("pa_ct");
             assertRegex("^create constraint trigger ", create_sql[0], sprintf("%s uses CREATE CONSTRAINT TRIGGER", tname));
@@ -911,15 +950,16 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
                 sprintf("round-trip %s", tname));
         }
 
-        # confirm catalog flags after round-trip
+        # confirm catalog flags after round-trip (including tgconstrrelid for FROM)
         hash<auto> cat = map {$1.tgname: $1}, ds.select("select tgname, (tgconstraint <> 0) as is_c, "
-            "tgdeferrable, tginitdeferred from pg_catalog.pg_trigger where tgrelid = 'pa_ct'::regclass "
-            "and not tgisinternal").contextIterator();
+            "tgdeferrable, tginitdeferred, (tgconstrrelid <> 0) as has_from from pg_catalog.pg_trigger "
+            "where tgrelid = 'pa_ct'::regclass and not tgisinternal").contextIterator();
         assertTrue(cat.t_ct_def_def.is_c && cat.t_ct_def_def.tgdeferrable && cat.t_ct_def_def.tginitdeferred);
         assertTrue(cat.t_ct_def_imm.is_c && cat.t_ct_def_imm.tgdeferrable && !cat.t_ct_def_imm.tginitdeferred);
         assertTrue(cat.t_ct_not_def.is_c && !cat.t_ct_not_def.tgdeferrable && !cat.t_ct_not_def.tginitdeferred);
+        assertTrue(cat.t_ct_from.is_c && cat.t_ct_from.has_from && cat.t_ct_from.tgdeferrable && cat.t_ct_from.tginitdeferred);
 
-        # aligning against shorthand deferral forms produces no SQL
+        # aligning against all valid deferral shorthands & attribute orders produces no SQL
         hash<auto> base_cols = {
             "id": {"native_type": "integer", "notnull": True},
             "a": {"native_type": "integer"},
@@ -928,13 +968,17 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             "columns": base_cols,
             "functions": {"pa_tf()": TriggerFunctionSource},
             "triggers": {
-                "t_ct_def_def": "constraint after update or insert on pa_ct deferrable initially deferred "
+                "t_ct_def_def": "constraint after update or insert on pa_ct initially deferred "
                     "for each row execute procedure pa_tf()",
-                "t_ct_def_imm": "constraint after delete on pa_ct deferrable for each row execute procedure pa_tf()",
-                "t_ct_not_def": "constraint after insert on pa_ct for each row execute procedure pa_tf()",
+                "t_ct_def_imm": "constraint after delete on pa_ct initially immediate deferrable "
+                    "for each row execute procedure pa_tf()",
+                "t_ct_not_def": "constraint after insert on pa_ct initially immediate not deferrable "
+                    "for each row execute procedure pa_tf()",
+                "t_ct_from": "constraint after insert on pa_ct from pa_ct_ref initially deferred deferrable "
+                    "for each row execute procedure pa_tf()",
             },
         };
-        assertEq((), preview(ds, "pa_ct", desc_shorthand), "shorthand constraint trigger templates align with no SQL");
+        assertEq((), preview(ds, "pa_ct", desc_shorthand), "shorthand & reordered constraint triggers align with no SQL");
 
         # changing deferral attributes aligns cleanly and second alignment produces no SQL
         hash<auto> desc_changed = desc_shorthand;
@@ -995,5 +1039,85 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         assertEq(2, align_chg.size(), sprintf("changed IN list produces drop+create: %y", align_chg));
         run(ds, align_chg);
         assertEq((), preview(ds, "pa_wn", desc2), "alignment after IN-list change produces no SQL");
+    }
+
+    #! Server-side WHEN normalization works cleanly outside a transaction, under autocommit, and on DatasourcePool
+    #! (leaving 0 temp tables), and raises TRIGGER-WHEN-NORMALIZATION-ERROR on read-only sessions and no-TEMP roles
+    #! (qore#8824)
+    whenServerNormalizationModesAndErrors() {
+        Datasource ds = datasource(110000);
+        ds.execRaw("create function pa_wn_tf() " + TriggerFunctionSource);
+        ds.execRaw("create table pa_wn_modes (id integer not null, a integer, msg text)");
+        ds.execRaw("create trigger t_neq before update on pa_wn_modes for each row "
+            "when (old.a != new.a) execute function pa_wn_tf()");
+        ds.commit();
+        on_exit {
+            try {
+                if (ds.getAutoCommit()) {
+                    ds.setAutoCommit(False);
+                }
+                ds.execRaw("drop table if exists pa_wn_modes");
+                ds.execRaw("drop function if exists pa_wn_tf()");
+                ds.commit();
+            } catch () {
+                try { ds.rollback(); } catch () {}
+            }
+        }
+
+        hash<auto> desc = {
+            "columns": {
+                "id": {"native_type": "integer", "notnull": True},
+                "a": {"native_type": "integer"},
+                "msg": {"native_type": "text"},
+            },
+            "functions": {"pa_wn_tf()": TriggerFunctionSource},
+            "triggers": {
+                "t_neq": "before update on pa_wn_modes for each row when (old.a != new.a) execute function pa_wn_tf()",
+            },
+        };
+
+        # 1. Non-autocommit Datasource OUTSIDE a transaction: no SQL, inTransaction remains False, 0 temp tables left
+        #    (kills mutant m4 committing instead of rolling back)
+        assertFalse(ds.inTransaction(), "starts outside a transaction");
+        assertEq((), preview(ds, "pa_wn_modes", desc), "outside-tx non-autocommit aligns with no SQL");
+        assertFalse(ds.inTransaction(), "outside-tx leaves inTransaction() == False");
+        assertEq(0, ds.selectRow("select count(*) as c from pg_catalog.pg_class where relpersistence = 't' "
+            "and pg_catalog.pg_table_is_visible(oid)").c, "outside-tx leaves 0 temp tables");
+
+        # 2. Autocommit Datasource: 2 consecutive alignments both return () and leave 0 temp tables
+        ds.setAutoCommit(True);
+        assertEq((), preview(ds, "pa_wn_modes", desc), "autocommit alignment #1 produces no SQL");
+        assertTrue(ds.getAutoCommit(), "autocommit remains True after alignment #1");
+        assertEq(0, ds.selectRow("select count(*) as c from pg_catalog.pg_class where relpersistence = 't' "
+            "and pg_catalog.pg_table_is_visible(oid)").c, "autocommit leaves 0 temp tables after #1");
+        assertEq((), preview(ds, "pa_wn_modes", desc), "autocommit alignment #2 produces no SQL (no temp collision)");
+        ds.setAutoCommit(False);
+
+        # 3. DatasourcePool: aligns with no SQL
+        DatasourcePool dsp(ds.getConfigHash());
+        assertEq((), preview(dsp, "pa_wn_modes", desc), "DatasourcePool aligns with no SQL");
+
+        # 4. Read-only transaction: raises TRIGGER-WHEN-NORMALIZATION-ERROR instead of silent drop+create
+        ds.beginTransaction();
+        ds.execRaw("set transaction read only");
+        assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR", "pa_wn_modes.*t_neq",
+            sub () { preview(ds, "pa_wn_modes", desc); },
+            NOTHING, "read-only session raises TRIGGER-WHEN-NORMALIZATION-ERROR");
+        ds.rollback();
+
+        # 5. Role without TEMP privilege (when QORE_DB_CONNSTR_PGSQL_NOTEMP is configured): raises error, not silent drop
+        if (ENV.QORE_DB_CONNSTR_PGSQL_NOTEMP) {
+            Datasource nt(ENV.QORE_DB_CONNSTR_PGSQL_NOTEMP);
+            on_exit { try { nt.rollback(); } catch () {} }
+            string cur_schema = ds.selectRow("select current_schema() as s").s;
+            string nt_user = nt.getUserName();
+            ds.execRaw(sprintf("grant usage on schema %s to %s", cur_schema, nt_user));
+            ds.execRaw(sprintf("grant select on %s.pa_wn_modes to %s", cur_schema, nt_user));
+            ds.commit();
+            nt.execRaw(sprintf("set search_path to %s", cur_schema));
+            assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR", "pa_wn_modes.*t_neq",
+                sub () { preview(nt, "pa_wn_modes", desc); },
+                NOTHING, "no-TEMP role raises TRIGGER-WHEN-NORMALIZATION-ERROR");
+        }
     }
 }

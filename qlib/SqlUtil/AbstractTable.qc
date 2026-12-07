@@ -2251,6 +2251,10 @@ table.modifyColumn("name", ("qore_type": Type::String, "size": 240), False);
         @see inDb() for a method that tells if the table is already in the database or not
         @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
         @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
+        @throw TRIGGER-ERROR a partition template declares a trigger whose name matches a trigger cloned from its
+        partitioned parent with a conflicting definition (PostgreSQL 13+)
+        @throw TRIGGER-WHEN-NORMALIZATION-ERROR server-side deparsing of a trigger \c WHEN expression failed (for
+        example, a read-only session or a role lacking \c TEMP privilege on PostgreSQL)
     */
     AbstractColumn modifyColumn(string cname, hash<auto> opt, bool nullable = True, *reference lsql,
             *hash<auto> alignment) {
@@ -2303,6 +2307,10 @@ list l = table.getModifyColumnSql("name", ("qore_type": Type::String, "size": 24
         @see inDb() for a method that tells if the table is already in the database or not
         @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
         @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
+        @throw TRIGGER-ERROR a partition template declares a trigger whose name matches a trigger cloned from its
+        partitioned parent with a conflicting definition (PostgreSQL 13+)
+        @throw TRIGGER-WHEN-NORMALIZATION-ERROR server-side deparsing of a trigger \c WHEN expression failed (for
+        example, a read-only session or a role lacking \c TEMP privilege on PostgreSQL)
     */
     list<auto> getModifyColumnSql(string cname, hash<auto> copt, bool nullable = True, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
@@ -13145,6 +13153,10 @@ list<auto> l = table.getAlignSql(table2);
         more information)
         @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
         @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
+        @throw TRIGGER-ERROR a partition template declares a trigger whose name matches a trigger cloned from its
+        partitioned parent with a conflicting definition (PostgreSQL 13+)
+        @throw TRIGGER-WHEN-NORMALIZATION-ERROR server-side deparsing of a trigger \c WHEN expression failed (for
+        example, a read-only session or a role lacking \c TEMP privilege on PostgreSQL)
     */
     list<auto> getAlignSql(AbstractTable t, *hash<auto> opt) {
         return alignTable(t, opt);
