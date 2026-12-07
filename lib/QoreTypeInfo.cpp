@@ -6635,11 +6635,11 @@ const QoreTypeInfo* qore_get_union_or_nothing_type(const type_vec_t& member_type
 // Helper function to parse a type string into a QoreParseTypeInfo with proper subtypes
 QoreParseTypeInfo* qore_parse_type_string_to_pti(const char* type_str) {
     // Trim whitespace
-    while (*type_str && isspace(*type_str)) ++type_str;
+    while (*type_str && qore_isspace(*type_str)) ++type_str;
     if (!*type_str) return nullptr;
 
     std::string str(type_str);
-    while (!str.empty() && isspace(str.back())) str.pop_back();
+    while (!str.empty() && qore_isspace(str.back())) str.pop_back();
     if (str.empty()) return nullptr;
 
     if (str == "?") {
@@ -6653,7 +6653,7 @@ QoreParseTypeInfo* qore_parse_type_string_to_pti(const char* type_str) {
         QoreWildcardKind kind = str[2] == 'e' ? QoreWildcardKind::Extends : QoreWildcardKind::Super;
         const char* bound_str = str.c_str() + (kind == QoreWildcardKind::Extends
             ? strlen(extends_kw) : strlen(super_kw));
-        while (*bound_str && isspace(*bound_str)) {
+        while (*bound_str && qore_isspace(*bound_str)) {
             ++bound_str;
         }
         QoreParseTypeInfo* bound = qore_parse_type_string_to_pti(bound_str);
@@ -6703,7 +6703,7 @@ QoreParseTypeInfo* qore_parse_type_string_to_pti(const char* type_str) {
     // the parameter list (#6022)
     {
         size_t next = close_pos + 1;
-        while (next < str.size() && isspace(str[next])) {
+        while (next < str.size() && qore_isspace(str[next])) {
             ++next;
         }
         if (next < str.size() && str[next] == '(') {
@@ -6738,8 +6738,8 @@ QoreParseTypeInfo* qore_parse_type_string_to_pti(const char* type_str) {
         } else if ((c == ',' && angle_depth == 0 && paren_depth == 0) || c == '\0') {
             // the last subtype is kept also if its brackets are unbalanced, so that its resolution reports it
             // Trim whitespace
-            while (!current.empty() && isspace(current.back())) current.pop_back();
-            while (!current.empty() && isspace(current.front())) current.erase(0, 1);
+            while (!current.empty() && qore_isspace(current.back())) current.pop_back();
+            while (!current.empty() && qore_isspace(current.front())) current.erase(0, 1);
             if (!current.empty()) {
                 // Recursively parse this subtype
                 QoreParseTypeInfo* sub_pti = qore_parse_type_string_to_pti(current.c_str());
@@ -6812,11 +6812,11 @@ static bool code_sig_type_trailing_text(const std::string& str, std::string& tra
 // This handles complex types like "hash<string, int>" and "list<string>"
 static const QoreTypeInfo* parse_and_resolve_type_string(const char* type_str, const QoreProgramLocation* loc, int& err) {
     // Trim whitespace
-    while (*type_str && isspace(*type_str)) ++type_str;
+    while (*type_str && qore_isspace(*type_str)) ++type_str;
     if (!*type_str) return nullptr;
 
     std::string str(type_str);
-    while (!str.empty() && isspace(str.back())) str.pop_back();
+    while (!str.empty() && qore_isspace(str.back())) str.pop_back();
     if (str.empty()) return nullptr;
 
     // reject parameter names and any other trailing text after the type
@@ -6867,11 +6867,11 @@ static const QoreTypeInfo* parse_and_resolve_type_string(const char* type_str, c
 
 // trims leading and trailing whitespace
 static void qore_trim_type_component(std::string& str) {
-    while (!str.empty() && isspace(str.back())) {
+    while (!str.empty() && qore_isspace(str.back())) {
         str.pop_back();
     }
     size_t i = 0;
-    while (i < str.size() && isspace(str[i])) {
+    while (i < str.size() && qore_isspace(str[i])) {
         ++i;
     }
     str.erase(0, i);
@@ -6939,7 +6939,7 @@ static bool qore_split_code_signature(const char* sig, std::string& return_type,
         return false;
     }
     for (const char* p = close + 1; *p; ++p) {
-        if (!isspace(*p)) {
+        if (!qore_isspace(*p)) {
             error = std::string("unexpected text '") + p + "' after the parameter list";
             return false;
         }

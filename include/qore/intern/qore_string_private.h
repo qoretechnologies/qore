@@ -1856,8 +1856,8 @@ public:
     }
 
     DLLLOCAL static int getHex(const char*& p) {
-        if (*p == '%' && isxdigit(static_cast<unsigned char>(*(p + 1)))
-                && isxdigit(static_cast<unsigned char>(*(p + 2)))) {
+        if (*p == '%' && qore_isxdigit(*(p + 1))
+                && qore_isxdigit(*(p + 2))) {
             char x[3] = { *(p + 1), *(p + 2), '\0' };
             p += 3;
             return strtol(x, 0, 16);
