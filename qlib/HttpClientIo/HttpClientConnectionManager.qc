@@ -231,14 +231,6 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         #! Maximum number of entries in the protocol cache before eviction
         const MAX_PROTOCOL_CACHE_SIZE = 1000;
 
-        #! Timeout for the h2c (HTTP/2 prior knowledge) probe on plain HTTP connections
-        /** The server typically responds within milliseconds — either with a valid
-            HTTP/2 SETTINGS frame or an HTTP/1.1 error response.  The nghttp2 library
-            detects the incompatibility and closes the session, which triggers the
-            fallback.  This timeout is a safety net for servers that don't respond.
-        */
-        const H2C_PROBE_TIMEOUT = 1s;
-
         #! Maximum retry count for connection and capacity errors in request() and submitRequestAsync()
         const MaxRequestRetries = DefaultMaxRequestRetries;
 
@@ -629,6 +621,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         if (self.opts.ssl_trust_store && !exists self.opts.ssl_verify_mode) {
             self.opts.ssl_verify_mode = SSL_VERIFY_PEER;
         }
+        # the pinned certificate is given as an SSLCertificate object or in PEM format, as it is passed in option
+        # hashes, also from other processes; it is kept as an object (qore#8723)
+        if (exists self.opts.ssl_pinned_cert) {
+            self.opts.ssl_pinned_cert = http_client_ssl_pinned_cert(self.opts.ssl_pinned_cert);
+        }
         if (self.opts.logger) {
             log_masker.setLoggerIntern(log_masker_key, self.opts.logger);
             self.logger = log_masker;
@@ -870,6 +867,18 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     *SSLTrustStore getSslTrustStore() {
         return opts.ssl_trust_store;
+    }
+
+    #! Returns the certificate pinned for the servers, if any
+    /** @return the certificate given with the
+        @ref HttpClientIo::HttpClientConnectionManagerOptions::ssl_pinned_cert "ssl_pinned_cert" option, or
+        @ref nothing if no certificate is pinned; a client that shares the manager and gives a pin of its own checks
+        that it is this one, as the connections check the servers with the pin of the manager
+
+        @since %HttpClientIo 1.0 (qore#8723)
+    */
+    *SSLCertificate getSslPinnedCertificate() {
+        return opts.ssl_pinned_cert;
     }
 
     #! Returns the cookie jar (NOTHING if cookies are disabled)
@@ -1153,10 +1162,10 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         path.  Kept optional so existing @c acquireStream(url) callers are
         unaffected.
         @param timeout_ms the most time to wait for a connection: for the happy-eyeballs race of the \c "auto"
-        protocol, for a connection that another request is creating, and for the probe of a plain-HTTP HTTP/2
-        connection; if it runs out, \c HTTPCLIENT-TIMEOUT is raised.  Each connection's own connect phase is bounded
-        by the \c connect_timeout option, also when the wait for it ends first: a happy-eyeballs race that the
-        timeout cuts off goes on in the background, and its winner is pooled for later requests.  Without a value,
+        protocol and for a connection that another request is creating; if it runs out, \c HTTPCLIENT-TIMEOUT is
+        raised.  Each connection's own connect phase is bounded by the \c connect_timeout option, also when the wait
+        for it ends first: a happy-eyeballs race that the timeout cuts off goes on in the background, and its winner
+        is pooled for later requests.  Without a value,
         or with a value of 0 or less, the waits are bounded by the \c connect_timeout option only.  A connection that
         is still connecting can be returned: the stream's request waits for it with its own timeout (see
         @ref HttpClientStreamHandle::request() "request()").
@@ -3407,8 +3416,8 @@ printf("%d connection(s) migrated\n", migrated);
         connection whose connect failed, or that is draining, before its reservation (see below); the caller then
         neither marks nor releases a reservation
         @param deadline the time by which the connection must be acquired, if any, on the monotonic clock in
-        microseconds: it bounds the wait for a connection that another request is creating, the happy-eyeballs race
-        and the h2c probe, and no connection is created once it has passed (#6429)
+        microseconds: it bounds the wait for a connection that another request is creating and the happy-eyeballs
+        race, and no connection is created once it has passed (#6429)
 
         @return the connection; a stream of it is reserved for the caller unless \a unreserved is set
 
@@ -3510,7 +3519,18 @@ printf("%d connection(s) migrated\n", migrated);
             # A positive connect timeout gives the creator the same grace as its own connection wait.
             # Zero takes over immediately. A negative timeout leaves the claim with its creator.
             # It is bounded by the caller's deadline as well, which raises HTTPCLIENT-TIMEOUT (#6429).
+            # A happy-eyeballs race that goes on in the background owns the claim from then on, and releases it when
+            # it ends; otherwise the claim is released when this block is left, if it is still this caller's (a
+            # waiter can have taken the creation over).  The release is set up before the claim is taken, so that no
+            # cancellation point lies between them, and it runs with the cancellation of the thread deferred (see
+            # releaseCreation()), so that a cancellation cannot skip it (qore#8891).
             int claim;
+            bool handed_over = False;
+            on_exit {
+                if (claim && !handed_over) {
+                    releaseCreation(key, claim);
+                }
+            }
             {
                 AutoLock al(create_mutex);
                 if (*int owner_claim = creating{key}) {
@@ -3552,16 +3572,6 @@ printf("%d connection(s) migrated\n", migrated);
                     log(LoggerLevel::DEBUG, "creation wait timed out for %s, taking over", key);
                 }
                 claim = claimCreationLocked(key);
-            }
-            # a happy-eyeballs race that goes on in the background owns the claim from then on, and releases it when
-            # it ends; otherwise the claim is released here, if it is still this caller's (a waiter can have taken
-            # the creation over)
-            bool handed_over = False;
-            on_exit {
-                if (!handed_over) {
-                    AutoLock al(create_mutex);
-                    releaseCreationLocked(key, claim);
-                }
             }
             if (Option::HAVE_LIBRARY_DEBUGGING && dbg_creation_claimed_hook) {
                 callCreationClaimedHook(key);
@@ -3693,53 +3703,6 @@ printf("%d connection(s) migrated\n", migrated);
                 conn = createConnection(url_info, key, protocol);
             }
 
-            # For plain HTTP h2c in auto mode: probe BEFORE adding to the pool
-            # to prevent other threads from acquiring the H2 connection during
-            # the probe window.  The probe connection is submitted to the
-            # controller (for I/O driving) but not exposed in the pool.
-            bool h2c_probed = False;
-            if (protocol == "h2" && url_info.protocol != "https" && opts.protocol == "auto") {
-                h2c_probed = True;
-                conn.setControllerRef(controller);
-                submitConnectionToController(key, conn);
-
-                bool h2c_ok = False;
-                # the probe is bounded by the caller's deadline as well (#6429): a probe that it ends proves nothing
-                # about the server, so no protocol is cached then
-                int probe_ms = H2C_PROBE_TIMEOUT.durationMilliseconds();
-                bool deadline_bound = False;
-                if (deadline) {
-                    int remaining = ceilMs(deadline - clock_get_monotonic_us());
-                    if (remaining < probe_ms) {
-                        probe_ms = remaining;
-                        deadline_bound = True;
-                    }
-                }
-                try {
-                    # at least 1 ms: a wait of 0 returns at once
-                    h2c_ok = conn.waitForReady(timeout_ms: max(1, probe_ms));
-                } catch () {
-                    # Connection closed during probe (server rejected h2c)
-                }
-                if (!h2c_ok && deadline_bound && !conn.isClosed()) {
-                    recordClose(conn, "the HTTP/2 (h2c) probe of the server did not end in time");
-                    try { conn.close(); } catch () {}
-                    throwAcquireTimeout(key, "the HTTP/2 probe of the server did not end");
-                }
-                if (!h2c_ok) {
-                    log(LoggerLevel::DEBUG, "h2c probe failed for %s, falling back to HTTP/1.1", key);
-                    recordClose(conn, "the server refused HTTP/2 (h2c probe)");
-                    try { conn.close(); } catch () {}
-                    {
-                        AutoWriteLock al(pool_lock);
-                        cacheProtocol(key, "h1");
-                    }
-                    # Create H1 replacement — this one hasn't been submitted yet
-                    conn = createConnection(url_info, key, "h1");
-                    h2c_probed = False;
-                }
-            }
-
             {
                 AutoWriteLock al(pool_lock);
                 if (shutdown) {
@@ -3753,11 +3716,8 @@ printf("%d connection(s) migrated\n", migrated);
                 }
                 push pool{key}, conn;
 
-                # Only submit to controller if not already submitted during h2c probe
-                if (!h2c_probed) {
-                    conn.setControllerRef(controller);
-                    submitConnectionToController(key, conn);
-                }
+                conn.setControllerRef(controller);
+                submitConnectionToController(key, conn);
 
                 # Reserve a stream slot for the creator thread under the same lock
                 # so the pool-scan path (holding only the read lock) cannot grab the
@@ -3886,7 +3846,8 @@ printf("%d connection(s) migrated\n", migrated);
         HttpClientCallerExemption exemption = getExemption(url_info, proxy_info);
         return new Http1ClientConnection(target, opts.connect_timeout, logger, 1, opts.ssl_verify_mode,
             opts.accept_all_certs, proxy_info, origin_tls_credentials.cert ?? opts.client_cert,
-            origin_tls_credentials.key ?? opts.client_pk, opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store);
+            origin_tls_credentials.key ?? opts.client_pk, opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store,
+            opts.ssl_pinned_cert);
     }
 
     #! Internal: creates an HTTP/2 connection with the exemption of the manager's own creations (qore#6981)
@@ -3899,7 +3860,7 @@ printf("%d connection(s) migrated\n", migrated);
         return new Http2ClientConnection(target, opts.connect_timeout, logger,
             opts.max_streams_per_connection, opts.ssl_verify_mode, opts.accept_all_certs, proxy_info,
             origin_tls_credentials.cert ?? opts.client_cert, origin_tls_credentials.key ?? opts.client_pk,
-            opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, offer_http11);
+            opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, offer_http11, opts.ssl_pinned_cert);
     }
 
     #! Internal: creates an HTTP/3 connection with the exemption of the manager's own creations (qore#6981)
@@ -3911,7 +3872,7 @@ printf("%d connection(s) migrated\n", migrated);
         return new Http3ClientConnection(target, opts.connect_timeout, logger,
             opts.max_streams_per_connection, opts.ssl_verify_mode, opts.accept_all_certs,
             origin_tls_credentials.cert ?? opts.client_cert, origin_tls_credentials.key ?? opts.client_pk,
-            opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, NOTHING, avoid_families);
+            opts.ssl_ca_file, opts.ssl_ca_path, opts.ssl_trust_store, NOTHING, avoid_families, opts.ssl_pinned_cert);
     }
 
     #! Internal: creates a connection for an explicitly selected or cached protocol
@@ -4043,10 +4004,19 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private static heCloseLegs(*Http3ClientConnection h3conn, *Http2ClientConnection h2conn,
             *Http1ClientConnection h1conn) {
+        # a cleanup, also of a race that a cancellation ended: it completes with a pending cancellation of the thread
+        # deferred, as the loop and the locks of the connections are cancellation points, and a candidate left open
+        # would otherwise stay connected outside the pool (qore#8891)
+        defer_thread_cancel(\HttpClientConnectionManager::heCloseLegsIntern(), h3conn, h2conn, h1conn);
+    }
+
+    #! Internal: closes the given candidates of a happy-eyeballs race; see @ref heCloseLegs()
+    private static heCloseLegsIntern(*Http3ClientConnection h3conn, *Http2ClientConnection h2conn,
+            *Http1ClientConnection h1conn) {
         foreach *HttpClientConnection conn in ((h3conn, h2conn, h1conn)) {
             if (conn) {
                 # a static method: the reason is the connection's own, not the manager's history
-                conn.setCloseReason("its protocol race (happy eyeballs) was abandoned");
+                try { conn.setCloseReason("its protocol race (happy eyeballs) was abandoned"); } catch () {}
                 try { conn.close(); } catch () {}
             }
         }
@@ -4565,9 +4535,21 @@ printf("%d connection(s) migrated\n", migrated);
         until the race ends.  The race keeps the caller's claim of the key's creation (see @ref bg_races) until it
         ends; it is counted in @ref in_flight, so that @ref closeAll() waits for it, and @ref closeAll() closes its
         candidates, which signals the notifier, so that the race ends at once.
+
+        The caller no longer releases the claim once it has handed the race over, so the handover runs with a pending
+        cancellation of the thread deferred: a cancellation raised by its locks would leave the claim to a race that
+        was never registered, and nothing would release it (qore#8891).  The handover does not wait for the network.
     */
     private heHandOverRace(hash<auto> url_info, string key, Http3ClientConnection h3conn, Http2ClientConnection h2conn,
             *Http1ClientConnection h1conn, EventNotifier race_notifier, int race_deadline, int claim) {
+        defer_thread_cancel(\heHandOverRaceIntern(), url_info, key, h3conn, h2conn, h1conn, race_notifier,
+            race_deadline, claim);
+    }
+
+    #! Internal: hands a race over to the I/O controller; see @ref heHandOverRace()
+    private heHandOverRaceIntern(hash<auto> url_info, string key, Http3ClientConnection h3conn,
+            Http2ClientConnection h2conn, *Http1ClientConnection h1conn, EventNotifier race_notifier,
+            int race_deadline, int claim) {
         {
             AutoLock al(create_mutex);
             bg_races{claim} = {
@@ -4771,8 +4753,34 @@ printf("%d connection(s) migrated\n", migrated);
     /** The claim is released only if it is still the race's: a waiter can have taken the creation over
     */
     private heEndBackgroundRace(string key, int claim) {
+        # a cleanup: it completes with a pending cancellation of the thread deferred (see releaseCreation())
+        defer_thread_cancel(\heEndBackgroundRaceIntern(), key, claim);
+    }
+
+    #! Internal: ends a happy-eyeballs race that went on in the background; see @ref heEndBackgroundRace()
+    private heEndBackgroundRaceIntern(string key, int claim) {
         AutoLock al(create_mutex);
         remove bg_races{claim};
+        releaseCreationLocked(key, claim);
+    }
+
+    #! Internal: releases a claim of the creation of a connection for the key, if it is still the claim of the key
+    /** The release is the cleanup of a creation, which also runs when a cancellation of the thread (or an interrupt of
+        its program) ends the creation: it runs with the cancellation deferred, as the lock that it takes is a
+        cancellation point, which raises a pending cancellation again, and the claim would then stay held, and every
+        later request for the key would wait for a creation that nobody makes (qore#8891).  The cancellation is raised
+        at the next cancellation point after the release.
+
+        @param key the pool key
+        @param claim the serial of the claim, as returned by @ref claimCreationLocked()
+    */
+    private releaseCreation(string key, int claim) {
+        defer_thread_cancel(\releaseCreationIntern(), key, claim);
+    }
+
+    #! Internal: releases a claim of the creation of a connection for the key; see @ref releaseCreation()
+    private releaseCreationIntern(string key, int claim) {
+        AutoLock al(create_mutex);
         releaseCreationLocked(key, claim);
     }
 
@@ -5010,20 +5018,37 @@ printf("%d connection(s) migrated\n", migrated);
     */
     abandonAsyncHEByKey(string key) {
         checkStateCaller();
+        # a cleanup (the abandonment of a request's pending work calls it): it completes with a pending cancellation of
+        # the thread deferred, as its lock is a cancellation point, so that the race's candidates are closed and its
+        # claim of the creation is released (qore#8891)
+        defer_thread_cancel(\abandonAsyncHEByKeyIntern(), key);
+    }
+
+    #! Internal: tears down any in-flight async happy-eyeballs race for a key; see @ref abandonAsyncHEByKey()
+    private abandonAsyncHEByKeyIntern(string key) {
         AutoLock al(async_race_lock);
         if (!async_races.hasKey(key)) {
             return;
         }
-        AsyncRace race = async_races{key};
         log(LoggerLevel::DEBUG, "happy eyeballs (async): abandoning race for %s", key);
+        abandonAsyncRaceLocked(key);
+    }
+
+    #! Internal: tears down the in-flight async happy-eyeballs race of a key; see @ref abandonAsyncHEByKey()
+    /** @note Caller holds async_race_lock. */
+    private abandonAsyncRaceLocked(string key) {
+        if (!async_races.hasKey(key)) {
+            return;
+        }
+        AsyncRace race = async_races{key};
+        on_exit removeAsyncRaceLocked(key);
         heAbandonTimers(race);
         heCloseLegs(race.h3conn, race.h2conn, race.h1conn);
-        removeAsyncRaceLocked(key);
     }
 
     #! Internal: starts a single non-blocking connection (cached/forced protocol)
     /** Mirrors the synchronous @ref getConnection() tail (pool-insert + submit)
-        minus the blocking h2c probe and minus the held stream reservation (the
+        minus the held stream reservation (the
         async caller holds no StreamHandle).  @note Caller holds async_race_lock.
     */
     private *EventNotifier startSingleConnectionAsync(hash<auto> url_info, string key,
@@ -5278,8 +5303,9 @@ printf("%d connection(s) migrated\n", migrated);
                 startRaceH1(race);
             }
         } catch (hash<ExceptionInfo> ex) {
-            heCloseLegs(race.h3conn, race.h2conn, race.h1conn);
-            removeAsyncRaceLocked(race.key);
+            # a cleanup: it completes with a pending cancellation of the thread deferred, so that the race's claim of
+            # the creation is released (qore#8891)
+            defer_thread_cancel(\abandonAsyncRaceLocked(), race.key);
             rethrow;
         }
     }
@@ -5477,11 +5503,18 @@ printf("%d connection(s) migrated\n", migrated);
             return;
         }
         AsyncRace race = remove async_races{key};
-        heAbandonTimers(race);
-        if (race.creating_claim) {
+        # a cleanup: it completes with a pending cancellation of the thread deferred, so that the race's claim is
+        # released (see releaseCreation())
+        defer_thread_cancel(\endAsyncRace(), key, race);
+    }
+
+    #! Internal: cancels the timers of a race removed from the map and releases its claim; see removeAsyncRaceLocked()
+    private endAsyncRace(string key, AsyncRace race) {
+        on_exit if (race.creating_claim) {
             AutoLock cl(create_mutex);
             releaseCreationLocked(key, race.creating_claim);
         }
+        heAbandonTimers(race);
     }
 
     #! Returns @ref True if the given connection is a leg of an unresolved happy-eyeballs race

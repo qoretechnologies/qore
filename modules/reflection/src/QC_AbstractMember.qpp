@@ -130,6 +130,13 @@ auto AbstractMember::getDefaultValue() {
             QoreReflectionCaller::Access::MemberDefault, xsink)) {
         return QoreValue();
     }
+    // hold the Program without entering it: the checks below read its declarations (the class and its member, the
+    // namespace of a typed hash), which it frees when it is deleted, and decide as the calling code, in its context
+    // (qore#8856)
+    ReflectionProgramHold hold(xsink, m->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
     // the default value of a class member is its value before the constructor runs: the member's access applies
     if (const QoreReflectionClassMember* cm = dynamic_cast<const QoreReflectionClassMember*>(m)) {
         if (caller.checkClassElementAccess(cm->cls, cm->getAccess(), cm->is_static ? "static member" : "member",

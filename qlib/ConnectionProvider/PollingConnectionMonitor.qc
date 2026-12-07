@@ -819,16 +819,18 @@ if (!info.complete) {
         # Step 1: check eligibility and capture the connection reference under the lock,
         # then release the lock BEFORE calling startPollConnect().
         #
-        # Rationale: startPollConnect() may block for async ping poll operations such as
-        # RestClientIoPingPollOperation, whose constructor calls waitForReady() to wait
-        # for an external TCP/SSL connection to be established (potentially hundreds of
-        # milliseconds for remote servers).  If m is held during that wait, every
-        # DelegatingPollOperation::onComplete() callback queues a worker thread that
-        # immediately blocks on m in handlePingResult(), exhausting the async I/O
-        # controller's callback worker pool and starving all new HTTP request dispatches.
+        # Rationale: startPollConnect() can block until the ping timeout (see @ref pcm_start_contract): an override
+        # can open the connection in the context of the code that owns it and wait for it, and the operation of a
+        # connection can load a schema when it is created.  If m were held during that wait, every
+        # DelegatingPollOperation::onComplete() callback would queue a worker thread that immediately blocks on m in
+        # handlePingResult(), exhausting the async I/O controller's callback worker pool and starving all new HTTP
+        # request dispatches.
         #
-        # We set ping_active = True before releasing the lock so that no concurrent
-        # submitPing() for the same connection can start while we are outside the lock.
+        # We set ping_active = True before releasing the lock so that no concurrent submitPing() for the same
+        # connection can start while we are outside the lock.  It is reset on every path: by the handling of the
+        # outcome of the ping, by the monitor when it cancels the ping, or by abandonPing() when an exception ends
+        # this method first, such as a cancellation of the thread raised at one of its cancellation points (the waits
+        # for m, for example; qore#8892).
         *AbstractConnection conn;
         # the ID of this task in ping_tasks
         string task_id;
@@ -840,7 +842,12 @@ if (!info.complete) {
         date start_timeout;
         date ping_start;
         {
-            AutoLock al(m);
+            # taken with the cancellation of the thread deferred: a cancellation raised by this wait would end the
+            # task of the timer before the ping starts, leaving the ID of the timer that fired set, and no ping would
+            # be scheduled again (qore#8892); a cancellation is raised by the first cancellation point of the ping
+            # instead, which is handled as below
+            defer_thread_cancel(\m.lock());
+            on_exit m.unlock();
             if (!cache{name} || !active || cache{name}.ping_gen != gen || cache{name}.ping_active) {
                 return;
             }
@@ -876,9 +883,21 @@ if (!info.complete) {
             AutoLock al(m);
             remove ping_tasks{task_id};
         });
+        # the operation of the ping
+        AbstractPollOperation spop;
+        # the generation under which the ping is current: that of its start, then that of its submission
+        int cur_gen = gen;
+        # set once the outcome of the ping has been handled, or the ping has been dropped or given to the controller
+        bool settled;
+        # an exception before then, such as a cancellation of the thread at one of its cancellation points (the waits
+        # for m, the steps of the ping, the handlers), would leave the ping active and the connection without pings
+        # (qore#8892): the ping ends without a result and the next one is scheduled (registered before the handlers
+        # that hold m, so it runs after them)
+        on_error if (!settled) {
+            defer_thread_cancel(\abandonPing(), name, cur_gen, spop, $1);
+        }
         # m is NOT held here — startPollConnect() may block for async ping ops
 
-        AbstractPollOperation spop;
         try {
             if (scope_ex) {
                 throw scope_ex.err, scope_ex.desc, scope_ex.arg;
@@ -896,6 +915,7 @@ if (!info.complete) {
             # a start that returns after the monitor cancelled the ping (it was stopped, or the connection was
             # removed or replaced) has no I/O: its operation is aborted, and the task ends
             if (!startEnded(task_id, name, gen)) {
+                settled = True;
                 abortDroppedPing(name, spop);
                 return;
             }
@@ -919,6 +939,7 @@ if (!info.complete) {
                 remove ping_tasks{task_id}.scope;
             }
             if (!cache{name} || cache{name}.ping_gen != gen || !cache{name}.ping_active) {
+                settled = True;
                 return;  # stale or superseded
             }
             cache{name}.ping_active = False;
@@ -931,6 +952,7 @@ if (!info.complete) {
             if (active) {
                 scheduleNextPing(name, ping_repeat);
             }
+            settled = True;
             return;
         }
 
@@ -949,6 +971,7 @@ if (!info.complete) {
             on_exit m.unlock();
             if (!cache{name} || cache{name}.ping_gen != gen || !cache{name}.ping_active) {
                 dropped = True;
+                settled = True;
                 return;  # stale or superseded
             }
             cache{name}.ping_active = False;
@@ -964,6 +987,7 @@ if (!info.complete) {
             if (active) {
                 scheduleNextPing(name, ping_repeat);
             }
+            settled = True;
             return;
         }
 
@@ -983,6 +1007,7 @@ if (!info.complete) {
             # only if the same gen is still valid, so the !ping_active guard covers the
             # case where the entry was deleted and recreated with a fresh (False) state.
             dropped = True;
+            settled = True;
             return;
         }
 
@@ -1006,6 +1031,7 @@ if (!info.complete) {
             if (active) {
                 scheduleNextPing(name, ping_repeat);
             }
+            settled = True;
             return;
         }
 
@@ -1018,7 +1044,7 @@ if (!info.complete) {
         # callbacks inline (stores in cache, notifies I/O thread). Lock ordering is
         # PCM.m -> controller.m (never reverse), so no deadlock is possible.
         # ping_active is already True (set before the first lock release).
-        int submit_gen = ++cache{name}.ping_gen;
+        int submit_gen = cur_gen = ++cache{name}.ping_gen;
         string conn_name = name;
         auto wrapped_spop = new DelegatingPollOperation(spop,
             sub (hash<SocketPollResultInfo> result) {
@@ -1030,6 +1056,8 @@ if (!info.complete) {
             "to": ping_timeout,
             "owner": "pcm:" + name,
         });
+        # the outcome of the ping is handled by handlePingResult()
+        settled = True;
     }
 
     #! Thread-local key under which ping-handler log messages are queued while <tt>m</tt> is held
@@ -1074,9 +1102,18 @@ if (!info.complete) {
         # Pin @c m across this method: see @ref pcm_lock_pin
         Mutex m_pin = m;
         on_exit flushDeferredLogs();
+        # set once the result has been handled
+        bool settled;
+        # an exception before then, such as a cancellation of the worker thread at the wait for m, would leave the
+        # ping active and the connection without pings (qore#8892): the ping ends without a result and the next one
+        # is scheduled (this handler runs after m has been released)
+        on_error if (!settled) {
+            defer_thread_cancel(\abandonPing(), name, gen, NOTHING, $1);
+        }
         m.lock();
         on_exit m.unlock();
         if (!cache{name} || cache{name}.ping_gen != gen) {
+            settled = True;
             return;  # connection removed or replaced; stale result
         }
 
@@ -1087,6 +1124,7 @@ if (!info.complete) {
         if (result.canceled) {
             releasePollOperation(name);
             cache{name}.start = now_us();
+            settled = True;
             return;
         }
 
@@ -1121,6 +1159,7 @@ if (!info.complete) {
         if (active && cache{name}) {
             scheduleNextPing(name, ping_repeat);
         }
+        settled = True;
     }
 
     #! Marks the start of a ping task as ended: called without the lock held, after its scope has been released
@@ -1138,6 +1177,38 @@ if (!info.complete) {
             remove ping_tasks{task_id}.scope;
         }
         return cache{name} && active && cache{name}.ping_gen == gen && cache{name}.ping_active;
+    }
+
+    #! Ends a ping that an exception ended before its outcome was handled; called with the cancellation of the thread deferred, without the lock held
+    /** An exception raised between the start of a ping and the handling of its outcome, such as a cancellation of the
+        thread that runs it (@ref Qore::cancel_thread() "cancel_thread()" or an interrupt of its program) at one of
+        its cancellation points, would otherwise leave the ping active, and the monitor would never ping the
+        connection again (qore#8892).  If the ping is still current, it ends without a result and the next ping is
+        scheduled; its operation, if it was not given to the async I/O controller, is aborted.
+
+        @param name the connection name
+        @param gen the generation under which the ping is current
+        @param spop the operation of the ping if it was not given to the controller
+        @param ex the exception that ended the ping
+    */
+    private:internal abandonPing(string name, int gen, *AbstractPollOperation spop, hash<ExceptionInfo> ex) {
+        {
+            AutoLock al(m);
+            if (cache{name} && cache{name}.ping_gen == gen) {
+                cache{name}.ping_active = False;
+                releasePollOperation(name);
+                deferLog(LoggerLevel::INFO, sprintf("%y: the ping ended without a result: %s: %s", name, ex.err,
+                    ex.desc));
+                if (active) {
+                    scheduleNextPing(name, ping_repeat);
+                }
+            }
+        }
+        if (spop) {
+            abortDroppedPing(name, spop);
+        }
+        # emitted here, as the handlers of the caller that flush its messages have run
+        flushDeferredLogs();
     }
 
     #! Aborts the operation of a ping that the monitor cancelled before giving it to the controller; called without the lock held
@@ -1194,7 +1265,10 @@ if (!info.complete) {
         ping without a result too: the monitor runs none of the operation's I/O and calls its
         @ref Qore::AbstractPollOperation::abort() "abort()".  A ping that the monitor cancels after its start
         returned, while the monitor runs the first step of its I/O (\c continuePoll()) and before it gives the
-        operation to the async I/O controller, is aborted so after that step.
+        operation to the async I/O controller, is aborted so after that step.  A cancellation of the thread that runs
+        the ping (@ref Qore::cancel_thread() "cancel_thread()", or an interrupt of its program), or another exception
+        that ends the ping before its outcome is handled, ends the ping without a result: its operation is aborted if
+        it was not given to the async I/O controller, and the next ping of the connection is scheduled.
 
         @param name the name of the connection in the monitor
         @param conn the connection to ping
@@ -1307,7 +1381,7 @@ hashdecl PollInfo {
     # poll operation (set while in-flight)
     *AbstractPollOperation spop;
 
-    # whether a ping is currently submitted to the controller
+    # whether a ping is in progress: from its start until its outcome is handled
     bool ping_active = False;
 
     # generation counter for invalidating stale async results

@@ -308,6 +308,11 @@ DLLEXPORT int64 qore_get_module_cleanup_timeout();
 //! qore_update_shared_object() (qore#7669)
 #define _QORE_HAS_SHARED_OBJECT_API 1
 
+//! defined when QoreClass::setReleasePrivateDataAfterDestructors() is available: the private data of a builtin class
+//! without a destructor can stay with an object until all the destructors of the object have run (since %Qore 3.0;
+//! qore#8753)
+#define _QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS 1
+
 //! the least default grace period of the work that the module cleanup hands over to other threads, in milliseconds
 #define QORE_DEFAULT_MODULE_CLEANUP_HANDOVER_GRACE_MS 5000
 

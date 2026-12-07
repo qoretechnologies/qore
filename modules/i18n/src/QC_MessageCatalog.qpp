@@ -76,11 +76,11 @@ static const char* i18n_catalog_icu_error_name(UErrorCode status) {
 }
 
 static bool i18n_catalog_is_ascii_ident_start(char c) {
-    return std::isalpha(static_cast<unsigned char>(c)) || c == '_';
+    return qore_isalpha(c) || c == '_';
 }
 
 static bool i18n_catalog_is_ascii_ident_char(char c) {
-    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+    return qore_isalnum(c) || c == '_';
 }
 
 static bool i18n_catalog_is_allowed_state(const std::string& state) {
@@ -122,7 +122,7 @@ static bool i18n_catalog_check_message_id(const std::string& id, ExceptionSink* 
 
 static bool i18n_catalog_trim_ascii(const std::string& s, std::string& out, ExceptionSink* xsink) {
     size_t start = 0;
-    while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) {
+    while (start < s.size() && qore_isspace(s[start])) {
         if (start && !(start % 100) && qore_check_cancel(xsink, "trimming i18n catalog numeric string")) {
             return false;
         }
@@ -130,7 +130,7 @@ static bool i18n_catalog_trim_ascii(const std::string& s, std::string& out, Exce
     }
 
     size_t end = s.size();
-    while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1]))) {
+    while (end > start && qore_isspace(s[end - 1])) {
         if ((s.size() - end) && !((s.size() - end) % 100)
             && qore_check_cancel(xsink, "trimming i18n catalog numeric string")) {
             return false;
@@ -161,7 +161,7 @@ static bool i18n_catalog_parse_decimal_string(const std::string& input, I18nCata
     }
 
     std::string integer;
-    while (pos < s.size() && std::isdigit(static_cast<unsigned char>(s[pos]))) {
+    while (pos < s.size() && qore_isdigit(s[pos])) {
         if (pos && !(pos % 100) && qore_check_cancel(xsink, "parsing i18n catalog numeric string")) {
             return false;
         }
@@ -171,7 +171,7 @@ static bool i18n_catalog_parse_decimal_string(const std::string& input, I18nCata
     std::string fraction;
     if (pos < s.size() && s[pos] == '.') {
         ++pos;
-        while (pos < s.size() && std::isdigit(static_cast<unsigned char>(s[pos]))) {
+        while (pos < s.size() && qore_isdigit(s[pos])) {
             if (pos && !(pos % 100) && qore_check_cancel(xsink, "parsing i18n catalog numeric string")) {
                 return false;
             }
@@ -272,7 +272,7 @@ static std::string i18n_catalog_normalize_locale(const std::string& raw) {
 
     std::string lower = locale;
     std::transform(lower.begin(), lower.end(), lower.begin(),
-        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        [](unsigned char c) { return static_cast<char>(qore_tolower(c)); });
 
     size_t ext = lower.find("-u-");
     if (ext != std::string::npos) {
@@ -287,7 +287,7 @@ static bool i18n_catalog_is_rtl_locale(const std::string& raw) {
     size_t pos = locale.find('-');
     std::string language = pos == std::string::npos ? locale : locale.substr(0, pos);
     std::transform(language.begin(), language.end(), language.begin(),
-        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        [](unsigned char c) { return static_cast<char>(qore_tolower(c)); });
 
     return language == "ar" || language == "dv" || language == "fa" || language == "he" || language == "iw"
         || language == "ks" || language == "ku" || language == "nqo" || language == "ps" || language == "sd"
