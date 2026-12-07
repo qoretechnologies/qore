@@ -497,7 +497,9 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server by default
       (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
     - the \c ssl_verify_cert option of @ref ConnectionProvider::FtpConnection "FtpConnection" applies to its clients,
-      its \c ftps file locations and its \c "ftppoller" data provider; it was ignored
+      its \c ftps file locations and its \c "ftppoller" data provider; it was ignored; neither a \c conn:// location
+      option nor an \c "ftppoller" option can set another verification than the connection's, which the new
+      \c fixed_opts member of @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect" declares
       (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
 
     @section connectionprovider_2_0_1 ConnectionProvider 2.0.1
