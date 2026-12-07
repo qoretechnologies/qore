@@ -98,6 +98,9 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
         string project_id;
         string region = DefaultRegion;
         *string sa_json_path;
+        #! the client supplied to the provider, when the provider re-creates it with other credentials: it keeps the
+        #! owner of its connection manager, which the re-created client shares
+        *GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo source_rest;
     }
 
     constructor(GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo rest,
@@ -112,8 +115,7 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
         GoogleDocumentAiRestClientBase::normalizeEndpoint(rest.getUrl(), self.region);
         if (sa_json_path.val()) {
             # Preserve the legacy injected-client constructor's explicit credential selection.
-            self.rest = new GoogleDocumentAiRestClientIo(rest.getConstructorOptions()
-                + {"gcp_sa_json_path": sa_json_path});
+            self.rest = recreateClient(rest, {"gcp_sa_json_path": sa_json_path});
         }
     }
 
@@ -132,8 +134,7 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
         if (copts.restclient) {
             rest = copts.restclient;
             if (copts.hasKey("gcp_sa_json_path") || copts.hasKey("gcp_quota_project_id")) {
-                rest = new GoogleDocumentAiRestClientIo(rest.getConstructorOptions()
-                    + copts{"gcp_sa_json_path", "gcp_quota_project_id"});
+                rest = recreateClient(rest, copts{"gcp_sa_json_path", "gcp_quota_project_id"});
             }
         } else {
             # the options of the provider take precedence over those of the client
@@ -141,6 +142,21 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
                 + copts{"url", "gcp_sa_json_path", "gcp_quota_project_id"} + {"gcp_region": region});
         }
         GoogleDocumentAiRestClientBase::normalizeEndpoint(rest.getUrl(), region);
+    }
+
+    #! Re-creates a supplied client with other credentials
+    /** The new client shares the connection manager of the supplied client, which checks its servers with the TLS
+        settings of the manager: without it, a client whose shared manager pins the server's certificate would be
+        re-created with a manager of its own without the pin, and with the client's verification opt-outs, which rely
+        on the pin (qore#8723)
+
+        @param rest the supplied client
+        @param opts the options that replace those of the supplied client
+    */
+    private:internal GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo recreateClient(
+            GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo rest, hash<auto> opts) {
+        source_rest = rest;
+        return new GoogleDocumentAiRestClientIo(rest.getConstructorOptions() + opts, rest.getConnectionManager());
     }
 
     #! Posts a Document AI request through the authenticated client

@@ -444,6 +444,41 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
                     label + ": the Hub's origin has the manager's pin");
             }
         }
+        # a Document AI provider that re-creates a supplied client with other credentials keeps the connection
+        # manager of the client, which checks the servers with its pin: a client without a pin of its own, whose
+        # manager pins the certificate of the "other" server, with ssl_verify_cert False, is not re-created with a
+        # manager of its own without the pin, which would not verify the server at all
+        {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_pinned_cert": pki.other_cert,
+            });
+            on_exit mgr.closeAll();
+            foreach hash<auto> i in ({"gcp_quota_project_id": "q"}, {"gcp_sa_json_path": sa_files.trusted},
+                    {"gcp_quota_project_id": "q", "gcp_sa_json_path": sa_files.trusted}) {
+                string label = sprintf("Document AI provider with %y", keys i);
+                # the token endpoint of the credential is verified with the client's trust options
+                GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo given({"url": ep.trusted.url,
+                    "gcp_region": "us", "ssl_verify_cert": False, "ssl_ca_file": pki.ca_file,
+                    "gcp_sa_json_path": sa_files.trusted}, mgr);
+                DocumentAiProbe dp({"restclient": given, "gcp_project_id": "p"} + i);
+                *string err;
+                try {
+                    dp.client().restPost("/v1/projects/p/locations/us/processors/x:process", {});
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err + ": " + ex.desc;
+                }
+                assertRegex("pinned certificate", err ?? "", label + ": the server whose certificate is not pinned "
+                    "is refused");
+                assertTrue(dp.client() != given, label + ": the client is re-created");
+                assertTrue(dp.client().getConnectionManager() == mgr, label + ": the manager is kept");
+            }
+            # a supplied client with the same pin of its own shares the manager too
+            GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo given({"url": ep.trusted.url,
+                "gcp_region": "us", "ssl_pinned_cert": pki.other_cert, "gcp_sa_json_path": sa_files.trusted,
+                "ssl_ca_file": pki.ca_file}, mgr);
+            DocumentAiProbe dp({"restclient": given, "gcp_project_id": "p", "gcp_quota_project_id": "q"});
+            assertTrue(dp.client().getConnectionManager() == mgr, "a pinned client: the manager is kept");
+        }
         # an unpinned Hub client's opt-out is its choice, and is given as before
         hf = new HfInferenceProbe({"apikey": "k", "restclient_options": {"ssl_verify_cert": False}});
         assertEq(False, hf.inference().getConstructorOptions().ssl_verify_cert, "unpinned Hub client, opt-out");
