@@ -152,7 +152,12 @@ class ParallelToolDispatcherCloseTest inherits QUnit::Test {
 
     private ParallelToolDispatcher makeDispatcher(TestHost host, *hash<auto> opts) {
         ThreadCapabilityScope scope(host.caps());
-        return new ParallelToolDispatcher({"max_concurrent": 2} + opts);
+        # only the close request ends the wait for the tools, unless a case sets a timeout
+        return new ParallelToolDispatcher({
+            "max_concurrent": 2,
+            "tool_timeout_ms": 3600000,
+            "max_total_time_ms": 3600000,
+        } + opts);
     }
 
     #! releases the tools held on a gate
