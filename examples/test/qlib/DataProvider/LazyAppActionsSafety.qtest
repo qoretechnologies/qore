@@ -189,6 +189,8 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         addTestCase("sandboxed code cannot set or clear a process-wide callback", \callbackSetterTest());
         addTestCase("an action that sandboxed code registers is refused before its callbacks run",
             \governedActionCallbacksTest());
+        addTestCase("what the callbacks of a duplicate registration build under a sandbox is not published",
+            \governedDuplicateCallbacksTest());
         addTestCase("a module that sandboxed code loads first sets its callbacks only from the module path",
             \sandboxedCallbackModuleLoadTest());
         addTestCase("a module whose load fails removes its lazy values", \failedLoadValueTest());
@@ -1431,6 +1433,8 @@ hash<DataProviderActionInfo> flaky_action = <DataProviderActionInfo>{\"app\": ap
 };
 DataProviderActionCatalog::registerAction(flaky_action);
 printf(\"reader flaky: %s\\n\", reader.callFunction(\"read_error\", app, \"flaky\"));
+printf(\"flaky failures: %y\\n\", (map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)),
+    $1.action == \"flaky\"));
 flaky = False;
 DataProviderActionCatalog::registerAction(flaky_action);
 hash<DataProviderActionInfo> flaky_now = (map $1, DataProviderActionCatalog::getActionsNoInit(app),
@@ -1438,6 +1442,8 @@ hash<DataProviderActionInfo> flaky_now = (map $1, DataProviderActionCatalog::get
 printf(\"flaky again: %y %y %y %y\\n\", flaky_now.output_type instanceof HashDataType,
     exists flaky_now.get_output_type, flaky_now.desc, exists flaky_now.get_dynamic_options);
 printf(\"reader flaky again: %s\\n\", reader.callFunction(\"read_error\", app, \"flaky\"));
+printf(\"flaky failures again: %y\\n\", (map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)),
+    $1.action == \"flaky\"));
 DataProviderActionCatalog::registerAction(flaky_action);
 printf(\"flaky duplicate: %y\\n\", (map $1.desc, DataProviderActionCatalog::getActionsNoInit(app),
     $1.action == \"flaky\")[0]);
@@ -1462,8 +1468,9 @@ printf(\"badopts: %y %y\\n\", exists badopts.get_dynamic_options, err);
         assertLines(("registered: [1, 2] True False \"built\" False", "reader: True \"built\" [1, 2]",
             "reader bad: ACTION-OUTPUT-TYPE-ERROR \"BAD-TYPE\"", "bad: False True True \"ACTION-OUTPUT-TYPE-ERROR\"",
             "bad again: 0", "reader bad again: ACTION-OUTPUT-TYPE-ERROR \"BAD-TYPE\"",
-            "reader flaky: ACTION-OUTPUT-TYPE-ERROR \"FLAKY-TYPE\"", "flaky again: True False \"built\" False",
-            "reader flaky again: no error", "flaky duplicate: \"built\"",
+            "reader flaky: ACTION-OUTPUT-TYPE-ERROR \"FLAKY-TYPE\"", "flaky failures: [\"FLAKY-TYPE\"]",
+            "flaky again: True False \"built\" False", "reader flaky again: no error", "flaky failures again: []",
+            "flaky duplicate: \"built\"",
             "reader badopts: BAD-OPTIONS null", "badopts: True \"BAD-OPTIONS\""), r.output);
     }
 
@@ -1964,6 +1971,52 @@ starter.setValue(start);
         assertNothing(rv.output_type, "the output type callback did not run");
         assertNothing(rv.options, "the options callback did not run");
         assertEq((), DataProviderActionCatalog::getActionsNoInit(app) ?? ());
+    }
+
+    #! A duplicate registration that trusted governed code makes runs the action's callbacks under its sandbox
+    /** What they build is not published in the catalog, which every caller reads: a reader has the callbacks run as
+        when the action was registered (qore#8861)
+    */
+    governedDuplicateCallbacksTest() {
+        string app = registerApp("SafeGovernedDuplicate");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        list<bool> sandboxed = ();
+        hash<DataProviderActionInfo> action = <DataProviderActionInfo>{"app": app, "action": "dup",
+            "path": "/dup", "display_name": "dup", "short_desc": "dup", "desc": "dup",
+            "action_code": DPAT_API,
+            "get_output_type": AbstractDataProviderType sub () {
+                sandboxed += SandboxManager::isSandboxed();
+                return new HashDataType(sprintf("SafeGovernedDuplicate%s",
+                    SandboxManager::isSandboxed() ? "Sandboxed" : "Trusted"));
+            },
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                info.desc = SandboxManager::isSandboxed() ? "sandboxed" : "trusted";
+            },
+        };
+        # trusted code registers the action: its callbacks are left to a reader, as a worker can run them
+        DataProviderActionCatalog::registerAction(action);
+        assertEq((), sandboxed, "the callbacks did not run when the action was registered");
+        # trusted governed code registers the same action again, as code that injects it does
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        tenant.parse("%requires DataProvider\n"
+            "sub reg(hash<DataProviderActionInfo> action) { DataProviderActionCatalog::registerAction(action); }\n",
+            "tenant-duplicate-callbacks");
+        tenant.setSandboxManager(sm);
+        tenant.callFunction("reg", action);
+        assertEq((True,), sandboxed, "the callbacks ran under the tenant's sandbox");
+        # nothing that they built is in the catalog: the action keeps its callbacks
+        hash<DataProviderActionInfo> registered = (map $1, DataProviderActionCatalog::getActionsNoInit(app),
+            $1.action == "dup")[0];
+        assertTrue(exists registered.get_output_type, "the output type callback is kept");
+        assertTrue(exists registered.get_dynamic_options, "the options callback is kept");
+        assertEq("dup", registered.desc);
+        # a trusted reader has them run as for the registration
+        hash<DataProviderActionInfo> read = DataProviderActionCatalog::checkAppActionOptions(app, "dup");
+        assertEq("trusted", read.desc);
+        assertEq("SafeGovernedDuplicateTrusted", DataProviderActionCatalog::getAppActionEx(app, "dup").output_type
+            .getName());
     }
 
     failedLoadValueTest() {

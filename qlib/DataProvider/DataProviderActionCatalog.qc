@@ -4284,7 +4284,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         the completed action came from; when the callbacks of a registration run at once (without a catalog worker),
         they also run for a registration that is then ignored, and what they build is published into the action
         registered if it still has the callbacks, which failed when it was registered, as when a reader has them
-        called, so that a failure retained for them is gone
+        called, so that a failure retained for them is gone; what they build for code that a sandbox governs, whose
+        callbacks run at once as well, is not published, as for a reader that may not publish what it builds
 
         @param action the action to register
 
@@ -4556,8 +4557,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                     DataProviderActionCatalog::retainRegistrationFailures(act, output_type_failure, options_failure);
                 }
                 # a callback that the registered action still carries completed this registration: what it built is
-                # published, as when a reader has it built, which drops the failure retained for it
-                if (completed_registration) {
+                # published, as when a reader has it built, which drops the failure retained for it; not what code
+                # that may not publish a value it built (a sandbox governs it, see mayPublishBuiltValue()) built: the
+                # action keeps its callbacks, which run for a reader as they do for the action as registered
+                if (completed_registration && DataProviderActionCatalog::mayPublishBuiltValue()) {
                     if (!output_type_failure && act.get_output_type && !action.get_output_type) {
                         DataProviderActionCatalog::publishOutputType(action.app, action.action, act.get_output_type,
                             action.output_type);
