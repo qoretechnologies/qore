@@ -1,0 +1,431 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires QUnit
+
+%exec-class LocalLookupCacheTest
+
+#! The lookup of a local variable gives its newest instance on the stack of the thread (#7936)
+/** The runtime looks up a local variable that it does not keep in native storage on the local variable stack of the
+    thread, through a cache of the entries found (ThreadLocalVariableData::findMaybe()); each case reads and writes
+    locals whose entries the cache can hold while the stack changes under them: recursion that instantiates the same
+    variables again, more locals than a block of the stack holds, exceptions that unwind frames, on_exit code, closures
+    and references, other threads, and the parameters that the IR interpreter binds on the stack for its inlined calls,
+    which the ir, jit and tiered modes look up through the cache.  A debug build checks every hit of the cache against
+    a search of the stack.
+*/
+class LocalLookupCacheTest inherits QUnit::Test {
+    constructor() : Test("LocalLookupCacheTest", "1.0", \ARGV) {
+        addTestCase("recursion", \recursion());
+        addTestCase("deep recursion across stack blocks", \deepRecursion());
+        addTestCase("locals in the previous stack block", \previousBlock());
+        addTestCase("references to shadowed locals", \references());
+        addTestCase("exceptions unwinding frames", \exceptions());
+        addTestCase("on_exit", \onExit());
+        addTestCase("closures capturing loop locals", \closures());
+        addTestCase("threads", \threads());
+        addTestCase("entries of released instances reused", \reusedEntries());
+        addTestCase("instances below the cached entry of the caller", \ownInstances());
+        addTestCase("parameters bound on the stack by inlined recursive calls", \stackBoundParams());
+        set_return_value(main());
+    }
+
+    #! Each level reads its own locals before and after the recursive call, which instantiates them again
+    static int rec(int n) {
+        int a = n;
+        string s = sprintf("%d", n);
+        if (n > 0) {
+            int sub_result = LocalLookupCacheTest::rec(n - 1);
+            # the locals of this level, not those of the level that returned
+            if (a != n || s != sprintf("%d", n)) {
+                throw "BAD-LOCAL", sprintf("level %d: a: %d s: %y", n, a, s);
+            }
+            a += sub_result;
+        }
+        return a;
+    }
+
+    recursion() {
+        # n + (n - 1) + ... + 0
+        for (int n = 0; n < 12; ++n) {
+            assertEq(n * (n + 1) / 2, LocalLookupCacheTest::rec(n));
+        }
+    }
+
+    #! A frame with more locals than a block of the stack holds (64), recursively
+    static int wide(int n) {
+        int v0 = n; int v1 = n + 1; int v2 = n + 2; int v3 = n + 3; int v4 = n + 4; int v5 = n + 5; int v6 = n + 6;
+        int v7 = n + 7; int v8 = n + 8; int v9 = n + 9; int v10 = n + 10; int v11 = n + 11; int v12 = n + 12;
+        int v13 = n + 13; int v14 = n + 14; int v15 = n + 15; int v16 = n + 16; int v17 = n + 17; int v18 = n + 18;
+        int v19 = n + 19; int v20 = n + 20; int v21 = n + 21; int v22 = n + 22; int v23 = n + 23; int v24 = n + 24;
+        int v25 = n + 25; int v26 = n + 26; int v27 = n + 27; int v28 = n + 28; int v29 = n + 29;
+        int total = 0;
+        if (n > 0) {
+            total = LocalLookupCacheTest::wide(n - 1);
+        }
+        list<int> l = (v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19,
+            v20, v21, v22, v23, v24, v25, v26, v27, v28, v29);
+        for (int i = 0; i < l.size(); ++i) {
+            if (l[i] != n + i) {
+                throw "BAD-LOCAL", sprintf("level %d: v%d: %d", n, i, l[i]);
+            }
+        }
+        return total + v0 + v29;
+    }
+
+    deepRecursion() {
+        # sum of (2 * k + 29) for k in 0..n
+        for (int n = 0; n < 40; n += 7) {
+            assertEq((n + 1) * (n + 29), LocalLookupCacheTest::wide(n));
+        }
+    }
+
+    #! Calls wide() below \a pad frames of one local each, so that the block boundaries of the stack fall in turn at
+    #! each position of its frames
+    static int padded(int pad, int n) {
+        int p = pad;
+        if (pad > 0) {
+            int rv = LocalLookupCacheTest::padded(pad - 1, n);
+            if (p != pad) {
+                throw "BAD-LOCAL", sprintf("pad %d: p: %d", pad, p);
+            }
+            return rv;
+        }
+        return LocalLookupCacheTest::wide(n);
+    }
+
+    #! The locals of a frame whose entries are in the block before the current one, which the cache holds as well
+    previousBlock() {
+        for (int pad = 0; pad < 70; ++pad) {
+            for (int n = 0; n < 4; ++n) {
+                assertEq((n + 1) * (n + 29), LocalLookupCacheTest::padded(pad, n), sprintf("pad %d n %d", pad, n));
+            }
+        }
+    }
+
+    static inc(reference<int> r, int n) {
+        int local_n = n;
+        r += local_n;
+        if (n > 0) {
+            int inner = 0;
+            LocalLookupCacheTest::inc(\inner, n - 1);
+            r += inner;
+        }
+    }
+
+    references() {
+        int x = 0;
+        LocalLookupCacheTest::inc(\x, 5);
+        # 5 + 4 + ... + 0
+        assertEq(15, x);
+        # the reference is to the local of this frame, which the levels of the recursion shadow with their own
+        int inner = 100;
+        LocalLookupCacheTest::inc(\inner, 3);
+        assertEq(106, inner);
+    }
+
+    static throwAt(int n) {
+        int level = n;
+        if (n == 0) {
+            throw "UNWIND", "bottom";
+        }
+        LocalLookupCacheTest::throwAt(n - 1);
+        # not reached
+        level = -1;
+    }
+
+    static int catchAt(int n, int depth) {
+        int mine = n * 10;
+        try {
+            LocalLookupCacheTest::throwAt(depth);
+        } catch (hash<ExceptionInfo> ex) {
+            # the frames of throwAt() were unwound; the locals of this frame are the ones looked up
+            if (ex.err != "UNWIND") {
+                rethrow;
+            }
+        }
+        mine += 1;
+        if (n > 0) {
+            return mine + LocalLookupCacheTest::catchAt(n - 1, depth);
+        }
+        return mine;
+    }
+
+    exceptions() {
+        for (int depth = 0; depth < 70; depth += 23) {
+            # (n * 10 + 1) for n in 0..4
+            assertEq(105, LocalLookupCacheTest::catchAt(4, depth), "depth " + depth);
+        }
+        # exceptions in loops: the locals of each iteration are instantiated again
+        int ok = 0;
+        for (int i = 0; i < 20; ++i) {
+            int iteration = i;
+            try {
+                LocalLookupCacheTest::throwAt(i);
+            } catch (hash<ExceptionInfo> ex) {
+                if (iteration == i) {
+                    ++ok;
+                }
+            }
+        }
+        assertEq(20, ok);
+    }
+
+    static int exitRec(int n, reference<list<int>> log) {
+        int v = n;
+        on_exit {
+            # the locals of this frame, after the frames of the recursion below it returned
+            log += v;
+        }
+        if (n > 0) {
+            int below = LocalLookupCacheTest::exitRec(n - 1, \log);
+            v += below;
+        }
+        return v;
+    }
+
+    static int exitThrow(int n, reference<list<int>> log) {
+        int v = n;
+        on_exit {
+            log += v;
+        }
+        if (n == 0) {
+            throw "UNWIND";
+        }
+        return LocalLookupCacheTest::exitThrow(n - 1, \log);
+    }
+
+    onExit() {
+        list<int> log = ();
+        assertEq(10, LocalLookupCacheTest::exitRec(4, \log));
+        assertEq((0, 1, 3, 6, 10), log);
+
+        log = ();
+        try {
+            LocalLookupCacheTest::exitThrow(5, \log);
+            assertTrue(False);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UNWIND", ex.err);
+        }
+        assertEq((0, 1, 2, 3, 4, 5), log);
+    }
+
+    closures() {
+        list<code> l = ();
+        for (int i = 0; i < 10; ++i) {
+            # one captured local and one that is not, in each iteration
+            int captured = i * 2;
+            int plain = i * 3;
+            l += int sub () { return captured; };
+            assertEq(i * 3, plain);
+        }
+        for (int i = 0; i < 10; ++i) {
+            int plain = i;
+            assertEq(i * 2, l[i]());
+            assertEq(i, plain);
+        }
+
+        # a closure that recurses through a function with locals of its own
+        code f = int sub (int n) {
+            int base = n;
+            return LocalLookupCacheTest::rec(n) + base;
+        };
+        assertEq(15 + 5, f(5));
+    }
+
+    #! A recursive function whose parameters are bound on the local variable stack (\c any parameters)
+    /** The IR interpreter runs a call of a function that it has the IR of in the caller's frame (an inlined call),
+        and binds the parameters that it cannot keep in slots of the callee's frame (an \c any parameter, for example)
+        on the local variable stack of the thread, where the callee looks them up; every level of a recursion then has
+        an entry of each parameter in the same frame of the stack.  Each level reads its parameters, whose values
+        depend on the level, past the top entries of the stack, before and after the recursive call, which reads its
+        own (qore#7936, qore#8763).
+    */
+    static any recAny(any n, any p1, any p2, any p3, any p4, any p5) {
+        if (n > 0) {
+            any r = LocalLookupCacheTest::recAny(n - 1, p1 - 1, p2 - 1, p3 - 1, p4 - 1, p5 - 1);
+            if (r != n - 1) {
+                throw "BAD-LOCAL", sprintf("level %d: the call returned %y", n, r);
+            }
+        }
+        if (p1 != n + 1 || p2 != n + 2 || p3 != n + 3 || p4 != n + 4 || p5 != n + 5) {
+            throw "BAD-LOCAL", sprintf("level %d: p1..p5: %y", n, (p1, p2, p3, p4, p5));
+        }
+        return n;
+    }
+
+    #! As recAny(), with parameters of both kinds: \c int parameters, which the IR interpreter can keep in slots, and
+    #! \c any parameters, which it binds on the stack
+    static int recMixed(int n, any p1, int p2, any p3, any p4, any p5) {
+        if (n > 0) {
+            int r = LocalLookupCacheTest::recMixed(n - 1, p1 - 1, p2 - 1, p3 - 1, p4 - 1, p5 - 1);
+            if (r != n - 1) {
+                throw "BAD-LOCAL", sprintf("level %d: the call returned %y", n, r);
+            }
+        }
+        if (p1 != n + 1 || p2 != n + 2 || p3 != n + 3 || p4 != n + 4 || p5 != n + 5) {
+            throw "BAD-LOCAL", sprintf("level %d: p1..p5: %y", n, (p1, p2, p3, p4, p5));
+        }
+        return n;
+    }
+
+    stackBoundParams() {
+        # a function, a static method and a closure that call themselves; each is called many times, so that the
+        # tiered mode also runs them after it has compiled them
+        code fa = any sub (any n, any p1, any p2, any p3, any p4, any p5) {
+            return local_lookup_cache_rec_any(n, p1, p2, p3, p4, p5);
+        };
+        code c;
+        c = any sub (any n, any p1, any p2, any p3, any p4, any p5) {
+            if (n > 0) {
+                any r = c(n - 1, p1 - 1, p2 - 1, p3 - 1, p4 - 1, p5 - 1);
+                if (r != n - 1) {
+                    throw "BAD-LOCAL", sprintf("closure level %d: the call returned %y", n, r);
+                }
+            }
+            if (p1 != n + 1 || p2 != n + 2 || p3 != n + 3 || p4 != n + 4 || p5 != n + 5) {
+                throw "BAD-LOCAL", sprintf("closure level %d: p1..p5: %y", n, (p1, p2, p3, p4, p5));
+            }
+            return n;
+        };
+        for (int i = 0; i < 300; ++i) {
+            assertEq(5, fa(5, 6, 7, 8, 9, 10));
+            assertEq(5, LocalLookupCacheTest::recAny(5, 6, 7, 8, 9, 10));
+            assertEq(5, LocalLookupCacheTest::recMixed(5, 6, 7, 8, 9, 10));
+            assertEq(5, c(5, 6, 7, 8, 9, 10));
+        }
+    }
+
+    threads() {
+        Counter c();
+        list<int> results = ();
+        Mutex m();
+        for (int t = 0; t < 8; ++t) {
+            c.inc();
+            background sub (int n) {
+                on_exit c.dec();
+                int mine = n;
+                int r = LocalLookupCacheTest::rec(10 + mine) + LocalLookupCacheTest::wide(mine);
+                m.lock();
+                on_exit m.unlock();
+                results += r - (mine + 1) * (mine + 29);
+            }(t);
+        }
+        c.waitForZero();
+        assertEq(8, results.size());
+        assertEq((55, 66, 78, 91, 105, 120, 136, 153), sort(results));
+    }
+
+    #! The lookup of a local whose cache entry gives the entry of an instance that a call made and released, which the
+    #! locals declared after the call reuse (more of them than findMaybe() tries at the top of the stack)
+    /** A cache that accepted such an entry without checking that it is still the variable's would read another local
+        here.  The locals are strings, which every execution mode reads from the stack in the AST interpreter, and
+        each read of \c a has more than four entries of the stack above it (findMaybe() tries the top four before the
+        cache), so that the reads go through the lookup cache in a release build too.  The compiled modes keep the
+        locals of a frame in native storage, so that this case's locals are not looked up there; the parameters that
+        the IR interpreter binds on the stack for an inlined call are, through the cache, in the ir, jit and tiered
+        modes (see recAny()); a debug build checks every hit of the cache against a search of the stack in all modes.
+    */
+    static string reuse(int n) {
+        string a = sprintf("a%d", n);
+        {
+            # a lookup past the top entries of the stack, which creates the lookup cache if it does not exist yet
+            string w1 = "1"; string w2 = "2"; string w3 = "3"; string w4 = "4"; string w5 = "5";
+            if (a != sprintf("a%d", n) || w1 + w2 + w3 + w4 + w5 != "12345") {
+                throw "BAD-LOCAL", sprintf("level %d: a: %y", n, a);
+            }
+        }
+        if (n > 0) {
+            LocalLookupCacheTest::reuse(n - 1);
+            {
+                # the entries of the locals of the call that returned, among them its "a"
+                string y1 = "7"; string y2 = "8"; string y3 = "9"; string y4 = "10"; string y5 = "11"; string y6 = "12";
+                if (a != sprintf("a%d", n)) {
+                    throw "BAD-LOCAL", sprintf("level %d: a: %y", n, a);
+                }
+                if (y1 + y2 + y3 + y4 + y5 + y6 != "789101112") {
+                    throw "BAD-LOCAL", sprintf("level %d: y1..y6: %y", n, (y1, y2, y3, y4, y5, y6));
+                }
+            }
+        }
+        return a;
+    }
+
+    #! The lookup of a local of a call below the entry of the instance of the calling frame that the cache holds
+    /** Each level reads its own \c a past the top entries of the stack after the level that called it has read its
+        \c a the same way: the cache holds the caller's entry, which is still on the stack and the variable's, below
+        the entry of the new instance.  A cache that kept that entry after the new instance (with no record of the
+        instantiation, or a frame check that accepts the caller's frame) would read the caller's \c a here.  The
+        locals are strings for the same reason as in reuse().
+    */
+    static string ownInstance(int n) {
+        string a = sprintf("a%d", n);
+        string w1 = "1"; string w2 = "2"; string w3 = "3"; string w4 = "4"; string w5 = "5";
+        auto got = a;
+        if (got != sprintf("a%d", n)) {
+            throw "BAD-LOCAL", sprintf("level %d: a: %y", n, got);
+        }
+        if (n > 0) {
+            string rv = LocalLookupCacheTest::ownInstance(n - 1);
+            # this level's "a" again, after the call
+            got = a;
+            if (got != sprintf("a%d", n)) {
+                throw "BAD-LOCAL", sprintf("level %d after the call: a: %y", n, got);
+            }
+            return rv;
+        }
+        return w1 + w2 + w3 + w4 + w5;
+    }
+
+    #! Calls \a f below \a pad frames of one local each, so that the block boundaries of the stack fall in turn at each
+    #! position of the frames that \a f makes
+    static auto padCall(int pad, code f) {
+        int p = pad;
+        if (pad > 0) {
+            auto rv = LocalLookupCacheTest::padCall(pad - 1, f);
+            if (p != pad) {
+                throw "BAD-LOCAL", sprintf("pad %d: p: %d", pad, p);
+            }
+            return rv;
+        }
+        return f();
+    }
+
+    reusedEntries() {
+        for (int pad = 0; pad < 70; ++pad) {
+            for (int n = 1; n < 4; ++n) {
+                assertEq(sprintf("a%d", n), LocalLookupCacheTest::padCall(pad, string sub () {
+                    return LocalLookupCacheTest::reuse(n);
+                }), sprintf("pad %d n %d", pad, n));
+            }
+        }
+    }
+
+    ownInstances() {
+        for (int pad = 0; pad < 70; ++pad) {
+            for (int n = 1; n < 5; ++n) {
+                assertEq("12345", LocalLookupCacheTest::padCall(pad, string sub () {
+                    return LocalLookupCacheTest::ownInstance(n);
+                }), sprintf("pad %d n %d", pad, n));
+            }
+        }
+    }
+}
+
+#! A recursive function whose parameters are bound on the local variable stack; see LocalLookupCacheTest::recAny()
+any sub local_lookup_cache_rec_any(any n, any p1, any p2, any p3, any p4, any p5) {
+    if (n > 0) {
+        any r = local_lookup_cache_rec_any(n - 1, p1 - 1, p2 - 1, p3 - 1, p4 - 1, p5 - 1);
+        if (r != n - 1) {
+            throw "BAD-LOCAL", sprintf("function level %d: the call returned %y", n, r);
+        }
+    }
+    if (p1 != n + 1 || p2 != n + 2 || p3 != n + 3 || p4 != n + 4 || p5 != n + 5) {
+        throw "BAD-LOCAL", sprintf("function level %d: p1..p5: %y", n, (p1, p2, p3, p4, p5));
+    }
+    return n;
+}

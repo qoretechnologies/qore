@@ -1030,6 +1030,7 @@ public class LlmProviderRegistry {
         }
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the factory for the given mode, lazy-loading its module if needed
     /** When no factory is registered for \a mode, this consults
         @ref ProviderModuleMap and attempts to load the named module.  The
@@ -1059,6 +1060,7 @@ public class LlmProviderRegistry {
         return factory_cache{mode};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the factory for the given mode or throws an exception
     /** @param mode the @ref LlmBackendConfig::mode value to resolve
 

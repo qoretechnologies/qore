@@ -363,12 +363,14 @@ WKEuKQ7xuGuAiIESuSDBsSg=
     optionErrorTest() {
         assertThrows("HTTPCLIENT-OPTION-ERROR", "unsupported scheme", sub () {
             new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+                "ssl_verify_mode": SSL_VERIFY_NONE,
                 "proxy_url": "socks5://127.0.0.1:1080",
             });
         });
         # a proxy URL that cannot be parsed is not given in the error, since it can contain a password
         try {
             new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+                "ssl_verify_mode": SSL_VERIFY_NONE,
                 "proxy_url": "http://user:secret@host:abc",
             });
             fail("the proxy URL is not valid");

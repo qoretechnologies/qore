@@ -1,0 +1,467 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%requires QUnit
+%requires json
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestHandler
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerUnsupportedContentEncodingTest
+
+#! HttpServer subclass that can route requests through handleRequest()'s synchronous sendRequestError() branch
+class SyncTestHttpServer inherits HttpServer {
+    public {
+        bool force_sync = False;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        code<nothing(...)> orig = \handleRequest();
+        code<nothing(...)> wrapped = sub (auto rh, HttpListener l, Socket s, reference<hash<auto>> cx,
+                hash<auto> hdr, bool head, auto phi, hash<auto> rinfo,
+                *reference<auto> async_response_out,
+                auto thread_contexts, *hash<auto> route) {
+            if (self.force_sync) {
+                orig(rh, l, s, \cx, hdr, head, phi, rinfo, NOTHING, thread_contexts, route);
+                remove async_response_out;
+            } else {
+                orig(rh, l, s, \cx, hdr, head, phi, rinfo, \async_response_out, thread_contexts, route);
+            }
+        };
+        return new HttpListener(server, wrapped, id, seqSessions, info);
+    }
+}
+
+#! Echoes the request body received by the handler
+class EchoHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": b.typeCode() == NT_BINARY ? b.toString("UTF-8") : (b ?? ""),
+            "hdr": {"Content-Type": MimeTypeText},
+        };
+    }
+}
+
+#! Handler that raises UNSUPPORTED-CONTENT-ENCODING from its own decodeBody()/encodeBody() call (NOT request decoding)
+class HandlerOwnErrorHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        if (hdr.path =~ /encode/) {
+            AbstractHttpRequestHandler::encodeBody("lz4", "own payload");
+        }
+        AbstractHttpRequestHandler::decodeBody("lz4", binary("own payload"));
+        return <HttpResponseInfo>{"code": 200, "body": "unreachable"};
+    }
+}
+
+#! Simple REST class for testing RestHandler chunked, buffered, and handler-own-error paths
+class TestRestClass inherits AbstractRestClass {
+    string name() {
+        return "restitem";
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        # handler's own encodeBody() error must NOT be mapped to 415
+        AbstractHttpRequestHandler::encodeBody("lz4", "own rest payload");
+        return RestHandler::makeResponse(200, {"ok": True});
+    }
+
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, {"received": cx.body});
+    }
+}
+
+class TestRestHandler inherits RestHandler {
+    constructor() : RestHandler() {
+        addClass(new TestRestClass());
+    }
+
+    private *hash<auto> errorResponseHeaders(hash<auto> cx) {
+        return {"X-Rest-Error": "1"};
+    }
+}
+
+class HttpServerUnsupportedContentEncodingTest inherits QUnit::Test {
+    public {
+        const ExpectedAcceptEncoding = "zstd, br, gzip, deflate, bzip2, identity";
+    }
+
+    private {
+        SyncTestHttpServer server;
+        int port;
+        int ssl_port;
+    }
+
+    constructor() : Test("HttpServerUnsupportedContentEncodingTest", "1.0", \ARGV) {
+        Logger logger("unsupported-ce-test", LoggerLevel::getLevelInfo());
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+        server = new SyncTestHttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setHandler("echo", "/echo", NOTHING, new EchoHandler());
+        server.setHandler("own-err", "/handler-own-err", NOTHING, new HandlerOwnErrorHandler());
+        server.setHandler("rest", "/restitem", NOTHING, new TestRestHandler());
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        ssl_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+
+        addTestCase("HTTP/1.1 buffered: unknown and list Content-Encoding return 415 with Accept-Encoding",
+            \testHttp1BufferedUnsupported());
+        addTestCase("HTTP/1.1 sync sendRequestError path: unsupported Content-Encoding returns 415 with Accept-Encoding",
+            \testHttp1SyncErrorPath());
+        addTestCase("HTTP/1.1 buffered: supported, case-insensitive, x-alias, and empty Content-Encoding decode with 200",
+            \testHttp1BufferedSupported());
+        addTestCase("HTTP/1.1 chunked: unsupported Content-Encoding returns 415 with Accept-Encoding",
+            \testHttp1Chunked());
+        addTestCase("HTTP/2: unsupported Content-Encoding returns 415 with Accept-Encoding",
+            \testHttp2());
+        addTestCase("HTTP/3: unsupported Content-Encoding returns 415 with Accept-Encoding",
+            \testHttp3());
+        addTestCase("RestHandler: chunked and buffered unsupported Content-Encoding return 415 with Accept-Encoding",
+            \testRestHandler());
+        addTestCase("Negative: handler's own decodeBody/encodeBody UNSUPPORTED-CONTENT-ENCODING is not mapped to 415",
+            \testHandlerOwnErrorNot415());
+        addTestCase("SupportedRequestContentEncodings matches every coding accepted by decodeBody()",
+            \testConstantMatchesDecodeBody());
+        set_return_value(main());
+    }
+
+    destructor() {
+        delete server;
+    }
+
+    private hash<auto> sendRawHttp1(data req) {
+        Socket s();
+        s.connect("127.0.0.1:" + port, 10s);
+        on_exit s.close();
+        s.send(req, 10s);
+        hash<auto> hdr = s.readHTTPHeader(10s);
+        *binary body;
+        if (exists hdr."content-length") {
+            int len = hdr."content-length".toInt();
+            if (len > 0) {
+                body = s.recvBinary(len, 10s);
+            }
+        } else if (hdr."transfer-encoding" == "chunked") {
+            body = s.readHTTPChunkedBodyBinary(10s).body;
+        }
+        return {
+            "status_code": hdr.status_code,
+            "hdr": hdr,
+            "body": body ? body.toString("UTF-8") : "",
+        };
+    }
+
+    private static data buildBufferedRequest(string path, list<string> extra_hdrs, binary body) {
+        string head = sprintf("POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: %d\r\n",
+            path, body.size());
+        foreach string h in (extra_hdrs) {
+            head += h + "\r\n";
+        }
+        head += "\r\n";
+        return binary(head) + body;
+    }
+
+    private static data buildGetRequest(string path, list<string> extra_hdrs = ()) {
+        string head = sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n", path);
+        foreach string h in (extra_hdrs) {
+            head += h + "\r\n";
+        }
+        head += "\r\n";
+        return binary(head);
+    }
+
+    private static data buildChunkedRequest(string path, list<string> extra_hdrs, binary body) {
+        string head = sprintf("POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n"
+            "Transfer-Encoding: chunked\r\n", path);
+        foreach string h in (extra_hdrs) {
+            head += h + "\r\n";
+        }
+        head += "\r\n";
+        binary chunk = binary(sprintf("%x\r\n", body.size())) + body + binary("\r\n0\r\n\r\n");
+        return binary(head) + chunk;
+    }
+
+    testHttp1BufferedUnsupported() {
+        binary payload = binary("hello world");
+        string expected_ae = ExpectedAcceptEncoding;
+
+        # Unknown coding
+        foreach string ce in (("lz4", "x-bogus")) {
+            hash<auto> resp = sendRawHttp1(buildBufferedRequest("/echo", (
+                "Content-Type: text/plain",
+                "Content-Encoding: " + ce,
+            ), payload));
+            assertEq(415, resp.status_code, sprintf("unknown coding %y", ce));
+            assertEq(expected_ae, resp.hdr."accept-encoding", sprintf("Accept-Encoding for %y", ce));
+            assertRegex("HTTP-UNSUPPORTED-CONTENT-ENCODING", resp.body, sprintf("body for %y", ce));
+        }
+
+        # Coding list in a single header line
+        hash<auto> list_resp = sendRawHttp1(buildBufferedRequest("/echo", (
+            "Content-Type: text/plain",
+            "Content-Encoding: identity, gzip",
+        ), gzip("hello world")));
+        assertEq(415, list_resp.status_code, "coding list returns 415");
+        assertEq(expected_ae, list_resp.hdr."accept-encoding", "coding list Accept-Encoding");
+        assertRegex("HTTP-UNSUPPORTED-CONTENT-ENCODING", list_resp.body);
+
+        # Repeated Content-Encoding header lines
+        hash<auto> rep_resp = sendRawHttp1(buildBufferedRequest("/echo", (
+            "Content-Type: text/plain",
+            "Content-Encoding: identity",
+            "Content-Encoding: gzip",
+        ), gzip("hello world")));
+        assertEq(415, rep_resp.status_code, "repeated Content-Encoding lines return 415");
+        assertEq(expected_ae, rep_resp.hdr."accept-encoding", "repeated Content-Encoding Accept-Encoding");
+        assertRegex("HTTP-UNSUPPORTED-CONTENT-ENCODING", rep_resp.body);
+    }
+
+    testHttp1SyncErrorPath() {
+        server.force_sync = True;
+        on_exit server.force_sync = False;
+
+        hash<auto> resp = sendRawHttp1(buildBufferedRequest("/echo", (
+            "Content-Type: text/plain",
+            "Content-Encoding: lz4",
+        ), binary("sync path payload")));
+        assertEq(415, resp.status_code, "sync sendRequestError path returns 415");
+        assertEq(ExpectedAcceptEncoding, resp.hdr."accept-encoding", "sync sendRequestError path sends Accept-Encoding");
+        assertRegex("HTTP-UNSUPPORTED-CONTENT-ENCODING", resp.body, "sync sendRequestError body");
+    }
+
+    testHttp1BufferedSupported() {
+        string plain = "hello supported encoding";
+        hash<string, binary> cases = {
+            "gzip": gzip(plain),
+            "GZIP": gzip(plain),
+            "x-gzip": gzip(plain),
+            "X-GZIP": gzip(plain),
+            "deflate": compress(plain),
+            "Deflate": compress(plain),
+            "x-deflate": compress(plain),
+            "br": brotli(plain),
+            "Br": brotli(plain),
+            "zstd": zstd(plain),
+            "ZSTD": zstd(plain),
+            "bzip2": bzip2(plain),
+            "x-bzip2": bzip2(plain),
+            "identity": binary(plain),
+            "IDENTITY": binary(plain),
+        };
+        foreach hash<auto> kv in (cases.pairIterator()) {
+            hash<auto> resp = sendRawHttp1(buildBufferedRequest("/echo", (
+                "Content-Type: text/plain",
+                "Content-Encoding: " + kv.key,
+            ), kv.value));
+            assertEq(200, resp.status_code, sprintf("supported coding %y", kv.key));
+            assertEq(plain, resp.body, sprintf("decoded body for %y", kv.key));
+        }
+
+        # Empty Content-Encoding header value is ignored (no coding applied)
+        hash<auto> empty_resp = sendRawHttp1(buildBufferedRequest("/echo", (
+            "Content-Type: text/plain",
+            "Content-Encoding: ",
+        ), binary(plain)));
+        assertEq(200, empty_resp.status_code, "empty Content-Encoding returns 200");
+        assertEq(plain, empty_resp.body, "empty Content-Encoding passes body through");
+    }
+
+    testHttp1Chunked() {
+        string expected_ae = ExpectedAcceptEncoding;
+
+        # Chunked with unknown coding -> 415 + Accept-Encoding
+        hash<auto> resp = sendRawHttp1(buildChunkedRequest("/echo", (
+            "Content-Type: text/plain",
+            "Content-Encoding: lz4",
+        ), binary("chunked payload")));
+        assertEq(415, resp.status_code, "chunked unknown coding returns 415");
+        assertEq(expected_ae, resp.hdr."accept-encoding", "chunked Accept-Encoding");
+        assertRegex("HTTP-UNSUPPORTED-CONTENT-ENCODING", resp.body);
+
+        # Chunked with coding list -> 415 + Accept-Encoding
+        hash<auto> list_resp = sendRawHttp1(buildChunkedRequest("/echo", (
+            "Content-Type: text/plain",
+            "Content-Encoding: identity, gzip",
+        ), gzip("chunked list")));
+        assertEq(415, list_resp.status_code, "chunked coding list returns 415");
+        assertEq(expected_ae, list_resp.hdr."accept-encoding", "chunked coding list Accept-Encoding");
+
+        # Chunked with supported coding (gzip and uppercase GZIP) -> 200
+        foreach string ce in (("gzip", "GZIP")) {
+            hash<auto> ok_resp = sendRawHttp1(buildChunkedRequest("/echo", (
+                "Content-Type: text/plain",
+                "Content-Encoding: " + ce,
+            ), gzip("chunked gzip ok")));
+            assertEq(200, ok_resp.status_code, sprintf("chunked %y returns 200", ce));
+            assertEq("chunked gzip ok", ok_resp.body);
+        }
+    }
+
+    testHttp2() {
+        string expected_ae = ExpectedAcceptEncoding;
+        HTTPClient hc({
+            "url": sprintf("https://127.0.0.1:%d", ssl_port),
+            "ssl_verify_cert": False,
+            "http_version": "2.0",
+            "error_passthru": True,
+        });
+        on_exit hc.disconnect();
+
+        # Unknown coding over HTTP/2 -> 415 + Accept-Encoding (exercises buildAsyncErrorResponse)
+        hash<auto> info;
+        hash<auto> resp = hc.send(binary("h2 payload"), "POST", "/echo", {
+            "Content-Type": MimeTypeText,
+            "Content-Encoding": "lz4",
+        }, False, \info);
+        assertEq(415, resp.status_code, "HTTP/2 unknown coding returns 415");
+        assertEq(expected_ae, resp."accept-encoding", "HTTP/2 Accept-Encoding");
+        assertRegex("HTTP-UNSUPPORTED-CONTENT-ENCODING", resp.body.toString());
+
+        # Coding list over HTTP/2 -> 415 + Accept-Encoding
+        hash<auto> list_info;
+        hash<auto> list_resp = hc.send(gzip("h2 list"), "POST", "/echo", {
+            "Content-Type": MimeTypeText,
+            "Content-Encoding": "identity, gzip",
+        }, False, \list_info);
+        assertEq(415, list_resp.status_code, "HTTP/2 coding list returns 415");
+        assertEq(expected_ae, list_resp."accept-encoding", "HTTP/2 coding list Accept-Encoding");
+
+        # Supported coding (gzip) over HTTP/2 -> 200
+        hash<auto> ok_info;
+        hash<auto> ok_resp = hc.send(gzip("h2 gzip ok"), "POST", "/echo", {
+            "Content-Type": MimeTypeText,
+            "Content-Encoding": "gzip",
+        }, False, \ok_info);
+        assertEq(200, ok_resp.status_code, "HTTP/2 gzip returns 200");
+        assertEq("h2 gzip ok", ok_resp.body);
+    }
+
+    testHttp3() {
+        string tls_url = sprintf("https://127.0.0.1:%d", ssl_port);
+        HTTPClient hc({
+            "url": tls_url,
+            "ssl_verify_cert": False,
+            "http_version": "3",
+            "error_passthru": True,
+        });
+        on_exit hc.disconnect();
+        try {
+            hc.connect();
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("HTTP/3 is not available: %s: %s", ex.err, ex.desc));
+        }
+        if (hc.getHttpVersion() != "HTTP/3") {
+            testSkip("HTTP/3 was not negotiated: " + hc.getHttpVersion());
+        }
+
+        hash<auto> info;
+        hash<auto> resp = hc.send(binary("h3 payload"), "POST", "/echo", {
+            "Content-Type": MimeTypeText,
+            "Content-Encoding": "lz4",
+        }, False, \info);
+        assertEq(415, resp.status_code, "HTTP/3 unknown coding returns 415");
+        assertEq(ExpectedAcceptEncoding, resp."accept-encoding", "HTTP/3 Accept-Encoding");
+        assertRegex("HTTP-UNSUPPORTED-CONTENT-ENCODING", resp.body.toString());
+
+        hash<auto> ok_info;
+        hash<auto> ok_resp = hc.send(gzip("h3 gzip ok"), "POST", "/echo", {
+            "Content-Type": MimeTypeText,
+            "Content-Encoding": "gzip",
+        }, False, \ok_info);
+        assertEq(200, ok_resp.status_code, "HTTP/3 gzip returns 200");
+        assertEq("h3 gzip ok", ok_resp.body);
+    }
+
+    testRestHandler() {
+        string expected_ae = ExpectedAcceptEncoding;
+        string json_body = make_json({"msg": "hello"});
+
+        # Chunked POST to RestHandler with unknown coding -> 415 + Accept-Encoding (exercises RestHandler catch)
+        hash<auto> chunk_resp = sendRawHttp1(buildChunkedRequest("/restitem", (
+            "Content-Type: application/json",
+            "Accept: application/json",
+            "Content-Encoding: lz4",
+        ), binary(json_body)));
+        assertEq(415, chunk_resp.status_code, "RestHandler chunked unknown coding returns 415");
+        assertEq(expected_ae, chunk_resp.hdr."accept-encoding", "RestHandler chunked Accept-Encoding");
+        assertEq("1", chunk_resp.hdr."x-rest-error", "RestHandler chunked preserves errorResponseHeaders");
+        assertRegex("HTTP-UNSUPPORTED-CONTENT-ENCODING", chunk_resp.body);
+
+        # Buffered POST to RestHandler with unknown coding -> 415 + Accept-Encoding
+        hash<auto> buf_resp = sendRawHttp1(buildBufferedRequest("/restitem", (
+            "Content-Type: application/json",
+            "Accept: application/json",
+            "Content-Encoding: identity, gzip",
+        ), gzip(json_body)));
+        assertEq(415, buf_resp.status_code, "RestHandler buffered coding list returns 415");
+        assertEq(expected_ae, buf_resp.hdr."accept-encoding", "RestHandler buffered Accept-Encoding");
+
+        # Chunked POST to RestHandler with supported coding (gzip) -> 200
+        hash<auto> ok_resp = sendRawHttp1(buildChunkedRequest("/restitem", (
+            "Content-Type: application/json",
+            "Accept: application/json",
+            "Content-Encoding: gzip",
+        ), gzip(json_body)));
+        assertEq(200, ok_resp.status_code, "RestHandler chunked gzip returns 200");
+        assertEq({"received": {"msg": "hello"}}, parse_json(ok_resp.body));
+    }
+
+    testHandlerOwnErrorNot415() {
+        # HttpServer handler calling decodeBody("lz4") on a GET without body -> 500 (NOT 415)
+        hash<auto> dec_resp = sendRawHttp1(buildGetRequest("/handler-own-err"));
+        assertEq(500, dec_resp.status_code, "handler's own decodeBody() error stays 500");
+        assertNothing(dec_resp.hdr."accept-encoding", "handler's own decodeBody() error sends no Accept-Encoding");
+        assertRegex("UNSUPPORTED-CONTENT-ENCODING", dec_resp.body);
+
+        # HttpServer handler calling encodeBody("lz4") on a GET without body -> 500 (NOT 415)
+        hash<auto> enc_resp = sendRawHttp1(buildGetRequest("/handler-own-err/encode"));
+        assertEq(500, enc_resp.status_code, "handler's own encodeBody() error stays 500");
+        assertNothing(enc_resp.hdr."accept-encoding", "handler's own encodeBody() error sends no Accept-Encoding");
+        assertRegex("UNSUPPORTED-CONTENT-ENCODING", enc_resp.body);
+
+        # RestHandler method calling encodeBody("lz4") on a GET without body -> 409 (NOT 415)
+        hash<auto> rest_resp = sendRawHttp1(buildGetRequest("/restitem", ("Accept: application/json",)));
+        assertEq(409, rest_resp.status_code, "RestHandler method's own encodeBody() error stays 409");
+        assertNothing(rest_resp.hdr."accept-encoding", "RestHandler method's own error sends no Accept-Encoding");
+    }
+
+    testConstantMatchesDecodeBody() {
+        string plain = "drift check payload";
+        hash<string, binary> encoded = {
+            "zstd": zstd(plain),
+            "br": brotli(plain),
+            "gzip": gzip(plain),
+            "deflate": compress(plain),
+            "bzip2": bzip2(plain),
+            "identity": binary(plain),
+        };
+        list<string> advertised = map trim($1), AbstractHttpRequestHandler::SupportedRequestContentEncodings.split(",");
+        assertEq(sort(keys encoded), sort(advertised), "SupportedRequestContentEncodings matches supported table");
+        foreach string coding in (advertised) {
+            assertEq(plain, AbstractHttpRequestHandler::decodeBody(coding, encoded{coding}, "UTF-8"),
+                sprintf("decodeBody accepts advertised coding %y", coding));
+            assertEq(plain, AbstractHttpRequestHandler::decodeBody(coding.upr(), encoded{coding}, "UTF-8"),
+                sprintf("decodeBody accepts uppercase advertised coding %y", coding.upr()));
+        }
+        assertThrows("UNSUPPORTED-CONTENT-ENCODING", \AbstractHttpRequestHandler::decodeBody(),
+            ("lz4", binary(plain)));
+        assertThrows("HTTP-UNSUPPORTED-CONTENT-ENCODING", \AbstractHttpRequestHandler::decodeRequestBody(),
+            ("lz4", binary(plain), NOTHING, 1024));
+    }
+}

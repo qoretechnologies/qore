@@ -227,17 +227,21 @@ try {
     }
 
     #! a FIFO is written to directly; the data read from it is the whole Parquet file
-    /** The reader opens the FIFO for reading and writing, which does not wait for the writer, so that the test does
-        not block if the writer fails before it opens the FIFO; it then opens a reader of its own, which sees the end
-        of the file when the writer closes the FIFO, and each wait has a time limit; when the writer writes nothing
-        within the limit, the reader keeps its descriptor until the writer has ended
-        (DataFrameTestChild::drain_fifo()).
+    /** The reader opens the FIFO for reading and writing before the writer starts, which does not wait for the
+        writer, so that the writer finds a reader (it opens the FIFO without waiting for one) and the test does not
+        block if the writer fails; it then opens a reader of its own, which sees the end of the file when the writer
+        closes the FIFO, and each wait has a time limit; when the writer writes nothing within the limit, the reader
+        keeps its descriptor until the writer has ended (DataFrameTestChild::drain_fifo()).
     */
     fifoRoundTripTest() {
         TmpDir tmp("dataframe-parquet-atomic-fifo");
         string fifo = tmp.path + DirSep + "out.fifo";
         assertEq(0, mkfifo(fifo, 0600), "the FIFO is made");
         DataFrame::DataFrame df = makeFrame(20000);
+        # the reader opens the FIFO first, for reading and writing, which does not wait for the writer: the writer
+        # opens a FIFO without waiting for a reader, and a FIFO that no process reads is an error (qore#8548)
+        File rw();
+        rw.open2(fifo, O_RDWR);
         Queue result();
         background sub () {
             try {
@@ -249,8 +253,6 @@ try {
         }();
         binary data;
         {
-            File rw();
-            rw.open2(fifo, O_RDWR);
             *binary b;
             try {
                 b = rw.readBinary(4, FifoTimeout);
@@ -287,6 +289,10 @@ try {
         Queue result();
         # some 4 MiB of uncompressed strings, much more than a pipe holds
         DataFrame::DataFrame df({"v": map sprintf("value-%08d-abcdefghijklmnopqrstuvwxyz", $1), xrange(120000)});
+        # the reader opens the FIFO first, for reading and writing, which does not wait for the writer: the writer
+        # opens a FIFO without waiting for a reader, and a FIFO that no process reads is an error (qore#8548)
+        File f();
+        f.open2(fifo, O_RDWR);
         background sub () {
             try {
                 df.writeParquet(fifo, <DataFrame::ParquetWriteOptions>{"compression": "none",
@@ -298,8 +304,6 @@ try {
         }();
         # the reader reads the start of the file and closes the FIFO, so that the writer has no reader any more
         {
-            File f();
-            f.open2(fifo, O_RDWR);
             *binary b;
             try {
                 b = f.readBinary(4, FifoTimeout);

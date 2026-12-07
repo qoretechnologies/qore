@@ -1,0 +1,529 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes or as qcc executables
+# test-platform: macos - threads, thread pool tasks, asynchronous I/O timers and operations, fork and debugger callbacks whose captured call-chain origin decides, and JIT and AOT code generation of the calls into module Programs and closures
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%exec-class HostAttestationTest
+
+#! The host attestation (HostAttestation, SandboxManager::createHostAttestation(), qore#8257)
+/** A host service asks its attestation whether the code that calls it runs for the host.  It is attested for the
+    host's own code on the main thread, through library code, on threads and in tasks and asynchronous I/O timers that
+    attested code started, and in host-owned queues with capture() and runWith(); it is refused for every way in which
+    a tenant (restricted by its options, sandboxed by a restricting or a trusting sandbox, or unrestricted but not in
+    the allowed set) reaches the service: directly, through library code, on threads and in tasks it started, through
+    services of the host that start threads, tasks or timers for it, through closures and call references that it
+    created and the host replays (also copies and bindings of them), through host closures created on its threads,
+    through snapshots captured for it, by holding the attestation itself; and for work captured before the attestation
+    existed, trusted builds and foreign-language code.  A reused pool worker carries nothing from one item to the next.
+    The checks are in host-attestation/host-attestation-worker.q (and, for a process without restricted code and for
+    the other ways in which code reaches a service, host-attestation-unrestricted-worker.q and
+    host-attestation-paths-worker.q), run in each execution mode, on the IR tier and as a
+    program compiled with qcc.
+*/
+class HostAttestationTest inherits QUnit::Test {
+    public {
+        #! the output of the worker
+        const Expected = (
+            # the host's registration of a callback bound to its own object before the attestation exists (qore#7882)
+            "registration-main-before=host",
+            "registration-restricted-thread-before=host",
+            "registration-unrestricted-thread-before=host",
+            "module-create-before=HOST-ATTESTATION-ERROR",
+            "module-create-after=HOST-ATTESTATION-ERROR",
+            "early-thread=UNKNOWN-ROOT",
+            "early-thread-create=HOST-ATTESTATION-ERROR",
+            "early-thread-child=UNKNOWN-ROOT",
+            "early-ref-replay=UNTRUSTED-FRAME",
+            # the host's registration of a callback bound to its own object keeps the object the host's (qore#7882):
+            # the attestation's tag of a reference that the host created on a tenant's thread is no provenance
+            "registration-main-after=host",
+            "registration-restricted-thread-after=host",
+            "registration-unrestricted-thread-after=host",
+            "registration-restricted-thread-early=host",
+            "registration-unrestricted-thread-early=host",
+            # a method of the host's library object that a host reference calls under a reference to library code
+            # that restricted code created runs for the restricted code; the attestation's tag of the host reference
+            # does not change that
+            "lent-modref-clean-ref=1",
+            "lent-modref-tagged-ref=1",
+            "host-direct=OK",
+            "host-free=1",
+            "host-module=OK",
+            "host-thread=OK",
+            "host-thread-nested=OK",
+            "host-task=OK",
+            "host-timer=OK",
+            "host-module-thread=OK",
+            "host-system-policy=OK",
+            "host-system-policy-thread=OK",
+            "host-system-policy-task=OK",
+            "host-system-policy-timer=OK",
+            "host-listener=OK",
+            "host-made-closure=OK",
+            "runwith-clean-thread=OK",
+            "runwith-clean-main=OK",
+            "reused-worker-1=OK",
+            "reused-worker-2=INHERITED-CONTEXT",
+            "reused-worker-3=OK",
+            "reused-worker-same-thread=1",
+            "restricted-call=UNTRUSTED-FRAME",
+            "restricted-free=0",
+            "restricted-module=UNTRUSTED-FRAME",
+            "restricted-thread=UNTRUSTED-FRAME",
+            "restricted-thread-module=UNTRUSTED-FRAME",
+            "restricted-task=UNTRUSTED-FRAME",
+            "restricted-svc-thread=STARTER-CHAIN",
+            "restricted-svc-task=STARTER-CHAIN",
+            "restricted-svc-timer=STARTER-CHAIN",
+            "restricted-closure-replay=UNTRUSTED-FRAME",
+            "restricted-closure-replay-thread=UNTRUSTED-FRAME",
+            "restricted-ref-replay=UNTRUSTED-FRAME",
+            "restricted-ref-copy-replay=UNTRUSTED-FRAME,UNTRUSTED-FRAME",
+            "restricted-ref-bound-replay=UNTRUSTED-FRAME",
+            "restricted-ref-replay-thread=UNTRUSTED-FRAME",
+            "restricted-method-ref-replay=TAINTED-PROVENANCE",
+            "restricted-method-ref-replay-thread=TAINTED-PROVENANCE",
+            "restricted-host-closure-from-tenant-thread=TAINTED-PROVENANCE",
+            "restricted-hold-check=NOT-OWNER",
+            "restricted-hold-runwith-leaked=PERMISSION-DENIED",
+            "restricted-snapshot-replay=UNKNOWN-ROOT",
+            "restricted-snapshot-replay-thread=UNKNOWN-ROOT",
+            "restricted-svc-create=HOST-ATTESTATION-ERROR",
+            "restricted-host-object-replay=OK",
+            "restricted-module-object-replay=OK",
+            "restricted-global-ref-replay=UNTRUSTED-FRAME",
+            "restricted-tld-ref-replay=UNTRUSTED-FRAME",
+            "restricted-exception-arg-replay=UNTRUSTED-FRAME",
+            "restricted-get-call-reference=UNTRUSTED-FRAME",
+            "restricted-tenant-destructor=UNTRUSTED-FRAME",
+            "restricted-host-destructor-by-tenant=UNTRUSTED-FRAME",
+            "sandboxed-call=UNTRUSTED-FRAME",
+            "sandboxed-free=0",
+            "sandboxed-module=UNTRUSTED-FRAME",
+            "sandboxed-thread=UNTRUSTED-FRAME",
+            "sandboxed-thread-module=UNTRUSTED-FRAME",
+            "sandboxed-task=UNTRUSTED-FRAME",
+            "sandboxed-svc-thread=INHERITED-CONTEXT",
+            "sandboxed-svc-task=TAINTED-PROVENANCE",
+            "sandboxed-svc-timer=TAINTED-PROVENANCE",
+            "sandboxed-closure-replay=UNTRUSTED-FRAME",
+            "sandboxed-closure-replay-thread=UNTRUSTED-FRAME",
+            "sandboxed-ref-replay=UNTRUSTED-FRAME",
+            "sandboxed-ref-copy-replay=UNTRUSTED-FRAME,UNTRUSTED-FRAME",
+            "sandboxed-ref-bound-replay=UNTRUSTED-FRAME",
+            "sandboxed-ref-replay-thread=UNTRUSTED-FRAME",
+            "sandboxed-method-ref-replay=TAINTED-PROVENANCE",
+            "sandboxed-method-ref-replay-thread=TAINTED-PROVENANCE",
+            "sandboxed-host-closure-from-tenant-thread=TAINTED-PROVENANCE",
+            "sandboxed-hold-check=NOT-OWNER",
+            "sandboxed-hold-runwith-leaked=PERMISSION-DENIED",
+            "sandboxed-snapshot-replay=UNKNOWN-ROOT",
+            "sandboxed-snapshot-replay-thread=UNKNOWN-ROOT",
+            "sandboxed-svc-create=INVALID-FUNCTION-ACCESS",
+            "sandboxed-host-object-replay=TAINTED-PROVENANCE",
+            "sandboxed-module-object-replay=TAINTED-PROVENANCE",
+            "sandboxed-global-ref-replay=UNTRUSTED-FRAME",
+            "sandboxed-tld-ref-replay=UNTRUSTED-FRAME",
+            "sandboxed-exception-arg-replay=UNTRUSTED-FRAME",
+            "sandboxed-get-call-reference=UNTRUSTED-FRAME",
+            "sandboxed-tenant-destructor=UNTRUSTED-FRAME",
+            "sandboxed-host-destructor-by-tenant=SANDBOX-OBJECT-ACCESS-ERROR",
+            "trusting-call=UNTRUSTED-FRAME",
+            "trusting-free=0",
+            "trusting-module=UNTRUSTED-FRAME",
+            "trusting-thread=UNTRUSTED-FRAME",
+            "trusting-thread-module=UNTRUSTED-FRAME",
+            "trusting-task=UNTRUSTED-FRAME",
+            "trusting-svc-thread=INHERITED-CONTEXT",
+            "trusting-svc-task=TAINTED-PROVENANCE",
+            "trusting-svc-timer=TAINTED-PROVENANCE",
+            "trusting-closure-replay=UNTRUSTED-FRAME",
+            "trusting-closure-replay-thread=UNTRUSTED-FRAME",
+            "trusting-ref-replay=UNTRUSTED-FRAME",
+            "trusting-ref-copy-replay=UNTRUSTED-FRAME,UNTRUSTED-FRAME",
+            "trusting-ref-bound-replay=UNTRUSTED-FRAME",
+            "trusting-ref-replay-thread=UNTRUSTED-FRAME",
+            "trusting-method-ref-replay=TAINTED-PROVENANCE",
+            "trusting-method-ref-replay-thread=TAINTED-PROVENANCE",
+            "trusting-host-closure-from-tenant-thread=TAINTED-PROVENANCE",
+            "trusting-hold-check=NOT-OWNER",
+            "trusting-hold-runwith-leaked=PERMISSION-DENIED",
+            "trusting-snapshot-replay=UNKNOWN-ROOT",
+            "trusting-snapshot-replay-thread=UNKNOWN-ROOT",
+            "trusting-svc-create=HOST-ATTESTATION-ERROR",
+            "trusting-host-object-replay=TAINTED-PROVENANCE",
+            "trusting-module-object-replay=TAINTED-PROVENANCE",
+            "trusting-global-ref-replay=UNTRUSTED-FRAME",
+            "trusting-tld-ref-replay=UNTRUSTED-FRAME",
+            "trusting-exception-arg-replay=UNTRUSTED-FRAME",
+            "trusting-get-call-reference=UNTRUSTED-FRAME",
+            "trusting-tenant-destructor=UNTRUSTED-FRAME",
+            "trusting-host-destructor-by-tenant=SANDBOX-OBJECT-ACCESS-ERROR",
+            "unrestricted-call=DISALLOWED-FRAME",
+            "unrestricted-free=1",
+            "unrestricted-module=DISALLOWED-FRAME",
+            "unrestricted-thread=DISALLOWED-FRAME",
+            "unrestricted-thread-module=DISALLOWED-FRAME",
+            "unrestricted-task=DISALLOWED-FRAME",
+            "unrestricted-svc-thread=DISALLOWED-FRAME",
+            "unrestricted-svc-task=DISALLOWED-FRAME",
+            "unrestricted-svc-timer=DISALLOWED-FRAME",
+            "unrestricted-closure-replay=DISALLOWED-FRAME",
+            "unrestricted-closure-replay-thread=DISALLOWED-FRAME",
+            "unrestricted-ref-replay=DISALLOWED-FRAME",
+            "unrestricted-ref-copy-replay=DISALLOWED-FRAME,DISALLOWED-FRAME",
+            "unrestricted-ref-bound-replay=DISALLOWED-FRAME",
+            "unrestricted-ref-replay-thread=DISALLOWED-FRAME",
+            "unrestricted-method-ref-replay=DISALLOWED-FRAME",
+            "unrestricted-method-ref-replay-thread=DISALLOWED-FRAME",
+            "unrestricted-host-closure-from-tenant-thread=DISALLOWED-FRAME",
+            "unrestricted-hold-check=NOT-OWNER",
+            "unrestricted-hold-runwith-leaked=PERMISSION-DENIED",
+            "unrestricted-snapshot-replay=UNKNOWN-ROOT",
+            "unrestricted-snapshot-replay-thread=UNKNOWN-ROOT",
+            "unrestricted-svc-create=HOST-ATTESTATION-ERROR",
+            "unrestricted-host-object-replay=OK",
+            "unrestricted-module-object-replay=OK",
+            "unrestricted-global-ref-replay=DISALLOWED-FRAME",
+            "unrestricted-tld-ref-replay=DISALLOWED-FRAME",
+            "unrestricted-exception-arg-replay=DISALLOWED-FRAME",
+            "unrestricted-get-call-reference=DISALLOWED-FRAME",
+            "unrestricted-tenant-destructor=DISALLOWED-FRAME",
+            "unrestricted-host-destructor-by-tenant=DISALLOWED-FRAME",
+            "deleted-allowed-before=OK",
+            "deleted-allowed-ref-before=OK",
+            "deleted-allowed-closure-before=OK",
+            "deleted-allowed-ref-replay=PROGRAM-ERROR",
+            "deleted-allowed-closure-replay=OK",
+            "deleted-allowed-closure-replay-thread=OK",
+            "deleted-allowed-new-program=DISALLOWED-FRAME",
+            "allowed-host=OK",
+            "allowed-unrestricted-call=OK",
+            "allowed-unrestricted-thread=OK",
+            "allowed-unrestricted-call-other=DISALLOWED-FRAME",
+            "allowed-restricted-call=UNTRUSTED-FRAME",
+            "runwith-other-attestation=HOST-ATTESTATION-ERROR",
+            "identity-two-attestations-ref=DISALLOWED-FRAME",
+            "identity-allowed-direct=OK",
+            "runwith-clean-dirty=UNKNOWN-ROOT",
+            "runwith-dirty-clean=PERMISSION-DENIED",
+            "untrusted-direct=TAINTED-PROVENANCE",
+            "untrusted-listener=TAINTED-PROVENANCE",
+            "untrusted-bound=TAINTED-PROVENANCE",
+            "untrusted-bound-twice=TAINTED-PROVENANCE",
+            "untrusted-system-policy=TAINTED-PROVENANCE",
+            "untrusted-thread=TAINTED-PROVENANCE",
+            "trusted-build=BARRIER",
+            "copy=HOST-ATTESTATION-COPY-ERROR",
+            "serialize=SERIALIZATION-ERROR",
+            "serialize-snapshot=SERIALIZATION-ERROR",
+            "assert-host=OK",
+            "assert-tenant=PERMISSION-DENIED",
+        );
+
+        #! the output of the worker for a process without restricted or sandboxed code (sorted by case)
+        const ExpectedUnrestricted = (
+            "cap-host-created=63",
+            "cap-host-exhausted=HOST-ATTESTATION-ERROR",
+            "cap-host-thread=created",
+            "cap-tenant-direct=HOST-ATTESTATION-ERROR",
+            "cap-tenant-svc=HOST-ATTESTATION-ERROR",
+            "cap-tenant-thread=HOST-ATTESTATION-ERROR",
+            "post-host-thread-closure=OK",
+            "post-host-thread-closure-bound-now=OK",
+            "post-host-thread-closure-host-thread=OK",
+            "post-main-closure=OK",
+            "post-main-closure-bound-now=OK",
+            "post-main-closure-host-thread=OK",
+            "post-u-ref=DISALLOWED-FRAME",
+            "post-u-ref-bound-now=DISALLOWED-FRAME",
+            "post-u-ref-host-thread=DISALLOWED-FRAME",
+            "post-u-thread-closure=DISALLOWED-FRAME",
+            "post-u-thread-closure-bound-now=DISALLOWED-FRAME",
+            "post-u-thread-closure-host-thread=DISALLOWED-FRAME",
+            "pre-host-thread-closure=TAINTED-PROVENANCE",
+            "pre-host-thread-closure-bound-now=TAINTED-PROVENANCE",
+            "pre-host-thread-closure-host-thread=TAINTED-PROVENANCE",
+            "pre-main-closure=OK",
+            "pre-main-closure-bound-now=OK",
+            "pre-main-closure-host-thread=OK",
+            "pre-main-ref=OK",
+            "pre-main-ref-bound-now=OK",
+            "pre-main-ref-host-thread=OK",
+            "pre-u-ref=DISALLOWED-FRAME",
+            "pre-u-ref-bound-now=DISALLOWED-FRAME",
+            "pre-u-ref-host-thread=DISALLOWED-FRAME",
+            "pre-u-thread-closure=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-bound=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-bound-bound-now=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-bound-host-thread=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-bound-now=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-cap=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-cap-again=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-cap-again-bound-now=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-cap-again-host-thread=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-cap-bound-now=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-cap-host-thread=TAINTED-PROVENANCE",
+            "pre-u-thread-closure-host-thread=TAINTED-PROVENANCE",
+        );
+
+%ifdef QoreDebug
+        #! the output of the cases of that worker that need the debug hooks of a debug build
+        const ExpectedUnrestrictedDebug = (
+            "pre-embedder-mark-library-thread=-1",
+            "staged-host-thread-closure=TAINTED-PROVENANCE",
+            "staged-host-thread-closure-bound-now=TAINTED-PROVENANCE",
+            "staged-host-thread-closure-host-thread=TAINTED-PROVENANCE",
+            "staged-main-closure=OK",
+            "staged-main-closure-bound-now=OK",
+            "staged-main-closure-host-thread=OK",
+            "staged-u-ref=DISALLOWED-FRAME",
+            "staged-u-ref-bound-now=DISALLOWED-FRAME",
+            "staged-u-ref-host-thread=DISALLOWED-FRAME",
+            "staged-u-thread-closure=TAINTED-PROVENANCE",
+            "staged-u-thread-closure-bound-now=TAINTED-PROVENANCE",
+            "staged-u-thread-closure-host-thread=TAINTED-PROVENANCE",
+        );
+%else
+        const ExpectedUnrestrictedDebug = ();
+%endif
+
+        #! the output of the worker of the other ways in which code reaches a host service
+        /** asynchronous I/O completions, code of a tenant that runs in another Program, module initialization, a call
+            site that could not be recorded, destructors of objects in cycles, a debugger's callbacks, a Program that a
+            library module creates from a tenant's code and a child process; the worker makes the checks that need a
+            debug build, deterministic GC or fork() only where they can be made: their lines are ExpectedPathsDebug,
+            ExpectedPathsCycles and ExpectedPathsFork
+        */
+        const ExpectedPaths = (
+            "asyncio-host-timer-after-tenant=OK",
+            "asyncio-io-host=OK",
+            "asyncio-io-tenant=UNTRUSTED-FRAME",
+            "debugger-callback=UNTRUSTED-FRAME",
+            "module-init-listener=BARRIER",
+            "module-program-from-tenant-code=DISALLOWED-FRAME",
+            "restricted-foreign-code-closure-replay=UNTRUSTED-FRAME",
+            "restricted-foreign-code-direct=NOT-OWNER",
+            "restricted-foreign-code-host-call=UNTRUSTED-FRAME",
+            "sandboxed-foreign-code-closure-replay=UNTRUSTED-FRAME",
+            "sandboxed-foreign-code-direct=NOT-OWNER",
+            "sandboxed-foreign-code-host-call=UNTRUSTED-FRAME",
+        );
+
+        #! the output of the worker's checks of the other paths that need the debug hooks of a debug build
+%ifdef QoreDebug
+        const ExpectedPathsDebug = (
+            "call-site-lost=BROKEN-NESTING",
+            "module-init-barrier-unrecorded=BARRIER",
+            "module-init-barrier=BARRIER",
+        );
+%else
+        const ExpectedPathsDebug = ();
+%endif
+
+        #! the output of the worker's checks of destructors of objects in cycles, made only with deterministic GC
+        const ExpectedPathsCycles = (
+            "host-cycle-destructor=OK,OK",
+            "restricted-cycle-destructor=UNTRUSTED-FRAME,UNTRUSTED-FRAME",
+            "sandboxed-cycle-destructor=UNTRUSTED-FRAME,UNTRUSTED-FRAME",
+        );
+
+        #! the output of the worker's check of a child process, made only where fork() is available
+        const ExpectedPathsFork = (
+            "fork-child=OK",
+        );
+
+%ifdef QoreDebug
+        #! the output of the worker's checks that need the debug hooks of a debug build
+        const ExpectedDebug = (
+            "foreign-external-frame=FOREIGN-CODE",
+            "foreign-runtime-frame-host=OK",
+            "foreign-runtime-frame-tenant=FOREIGN-CODE",
+            "foreign-runtime-frame-unknown=FOREIGN-CODE",
+            "embedder-marked=mark=0 after=-1 attested=True",
+            "embedder-unmarked=attested=False",
+            "embedder-mark-from-qore=-1",
+            "embedder-mark-library-thread=-1",
+            "embedder-mark-library-thread-tenant=-1",
+            "sandboxed-caller-hidden=UNTRUSTED-FRAME",
+            "class-restricted=UNTRUSTED-FRAME",
+            "class-sandboxed=UNTRUSTED-FRAME",
+            "class-unlisted=DISALLOWED-FRAME",
+            "class-host=OK",
+            "governed-closure-tagged=TAINTED-PROVENANCE,tagged:True",
+        );
+
+        #! the output of the worker of a first creation that fails after captures compute origins (a debug build)
+        const ExpectedCreationFailure = (
+            "first-creation=TEST-CREATION-FAILURE",
+            "first-creation-object=False",
+            "used-after-failure=True",
+            "retry=created",
+            "retry-check=OK",
+            "tenant-create=HOST-ATTESTATION-ERROR:NOT-OWNER",
+        );
+%else
+        const ExpectedDebug = ();
+%endif
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string dir = get_script_dir() + DirSep + "host-attestation";
+    }
+
+    constructor() : QUnit::Test("HostAttestationTest", "1.0", \ARGV) {
+        addTestCase("each execution mode", \testModes());
+        addTestCase("process without restricted code", \testUnrestrictedOnly());
+        addTestCase("other paths", \testPaths());
+        addTestCase("failed first creation", \testCreationFailure());
+        addTestCase("qcc executables", \testCompiled());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the expected output of the worker
+    private static string expected() {
+        return (map $1 + "\n", (Expected + ExpectedDebug)).join("");
+    }
+
+    #! the expected output of the worker for a process without restricted or sandboxed code
+    /** @param stage the stage of the creation of the attestation at which the worker's debug hook runs: the state of
+        the publication that it sees there (a debug build only): the lookup tags a closure made on a thread that is not
+        clean from QACS_LOOKUP_NOTED (1) on, the Program has the bit of the first attestation (index 0) from
+        QACS_MASKS_SET (2) on, and captures compute origins only after the creation
+    */
+    private static string expectedUnrestricted(int stage = 0) {
+        list<string> lines = ExpectedUnrestricted + ExpectedUnrestrictedDebug;
+%ifdef QoreDebug
+        lines += sprintf("publication-state=tagged:%y,mask:%d,used:%y", stage >= 1, stage >= 2 ? 1 : 0, False);
+%endif
+        return (map $1 + "\n", sort(lines)).join("");
+    }
+
+    #! the expected output of the worker of the other paths
+    /** The worker makes the checks that need a debug build, deterministic GC or fork() only where they can be made, and
+        prints nothing for them otherwise
+    */
+    private static string expectedPaths(*bool no_debugger) {
+        list<string> lines = ExpectedPaths + ExpectedPathsDebug;
+        if (HAVE_DETERMINISTIC_GC) {
+            lines += ExpectedPathsCycles;
+        }
+        if (Option::HAVE_FORK) {
+            lines += ExpectedPathsFork;
+%ifdef QoreDebug
+            # the worker reaps the child with a debug hook
+            lines += "fork-child-exit=0";
+%endif
+        }
+        return (map $1 + "\n", sort(lines), !no_debugger || !$1.equalPartial("debugger-")).join("");
+    }
+
+    #! the environment of a run, with \a lib as a trusted module directory
+    private string makePrefix(string lib) {
+        return "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR="
+            + quote(libdir) + " QORE_MODULE_DIR=" + quote(lib) + ":$QORE_MODULE_DIR ";
+    }
+
+    testModes() {
+        string prefix = makePrefix(dir + DirSep + "lib");
+        string worker = quote(dir + DirSep + "host-attestation-worker.q");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # the tenant Programs run in the same execution mode
+            assertEq(expected(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + worker + " " + mode, ExecModeHarness::NativeCheck::None), mode);
+        }
+        assertEq(expected(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + worker + " ir"), ExecModeHarness::IRTierName);
+    }
+
+    #! a process in which no restricted or sandboxed code ever exists: host closures created before the attestation
+    #! or while it is created (at each stage of the creation, with a debug hook) on a thread that is not a clean root,
+    #! and the cap of attestations
+    testUnrestrictedOnly() {
+        string prefix = makePrefix(dir + DirSep + "lib");
+        string worker = quote(dir + DirSep + "host-attestation-unrestricted-worker.q");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expectedUnrestricted(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + worker + " " + mode, ExecModeHarness::NativeCheck::None), mode);
+        }
+        assertEq(expectedUnrestricted(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + worker + " ir"), ExecModeHarness::IRTierName);
+        # the other stages of the creation at which the debug hook creates the closures and references
+        foreach int stage in (1, 2) {
+            assertEq(expectedUnrestricted(stage), ExecModeHarness::run(prefix + quote(qore_bin)
+                + " -b --enable-debug --exec-mode=ast " + worker + " ast " + stage, ExecModeHarness::NativeCheck::None),
+                "stage " + stage);
+        }
+    }
+
+    #! the other ways in which code reaches a host service
+    testPaths() {
+        string prefix = makePrefix(dir + DirSep + "lib");
+        string worker = quote(dir + DirSep + "host-attestation-paths-worker.q");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expectedPaths(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + worker + " " + mode, ExecModeHarness::NativeCheck::None), mode);
+        }
+        # a debugged Program runs on the AST interpreter: the IR tier run leaves out the debugger's case
+        assertEq(expectedPaths(True), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + worker + " ir no-debugger"), ExecModeHarness::IRTierName);
+    }
+
+    #! a first creation that fails after captures compute origins (as on an allocation failure): its owner can create
+    #! the attestation again, a tenant cannot (a debug build: the failure is made by a debug hook)
+    testCreationFailure() {
+%ifdef QoreDebug
+        string prefix = makePrefix(dir + DirSep + "lib");
+        string worker = quote(dir + DirSep + "host-attestation-creation-failure-worker.q");
+        string expected = (map $1 + "\n", ExpectedCreationFailure).join("");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected, ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + worker + " " + mode, ExecModeHarness::NativeCheck::None), mode);
+        }
+%else
+        testSkip("the failure is made by a debug hook of a debug build");
+%endif
+    }
+
+    #! the worker compiled with qcc
+    testCompiled() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string prefix = makePrefix(dir + DirSep + "lib");
+        TmpDir tmp("qore-host-attestation-exe-");
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + DirSep + "host-attestation" + opt;
+            ExecModeHarness::run_any(prefix + quote(qcc_bin) + " " + opt + " -o " + quote(exe) + " "
+                + quote(dir + DirSep + "host-attestation-worker.q"));
+            assertTrue(is_file(exe), "qcc " + opt + " produced the executable");
+            assertEq(expected(), ExecModeHarness::run_any(prefix + quote(exe) + " -b"), "qcc " + opt);
+            string uexe = tmp.path + DirSep + "host-attestation-unrestricted" + opt;
+            ExecModeHarness::run_any(prefix + quote(qcc_bin) + " " + opt + " -o " + quote(uexe) + " "
+                + quote(dir + DirSep + "host-attestation-unrestricted-worker.q"));
+            assertTrue(is_file(uexe), "qcc " + opt + " produced the executable of the unrestricted-only worker");
+            assertEq(expectedUnrestricted(), ExecModeHarness::run_any(prefix + quote(uexe) + " -b"),
+                "qcc " + opt + " unrestricted-only");
+            string pexe = tmp.path + DirSep + "host-attestation-paths" + opt;
+            ExecModeHarness::run_any(prefix + quote(qcc_bin) + " " + opt + " -o " + quote(pexe) + " "
+                + quote(dir + DirSep + "host-attestation-paths-worker.q"));
+            assertTrue(is_file(pexe), "qcc " + opt + " produced the executable of the worker of the other paths");
+            assertEq(expectedPaths(), ExecModeHarness::run_any(prefix + quote(pexe) + " -b"), "qcc " + opt + " paths");
+        }
+    }
+}

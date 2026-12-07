@@ -682,7 +682,10 @@ sub rethrowCancellation(hash<ExceptionInfo> ex) {
 }
 
 #! Clears the entire token cache (for tests)
+/** @throw SANDBOX-REGISTRATION-ERROR called from code governed by a sandbox (qore#8834)
+*/
 public sub clearTokenCache() {
+    SandboxManager::checkProcessWideRegistration("clear the GcpAuth token cache");
     TokenCache::clear();
 }
 

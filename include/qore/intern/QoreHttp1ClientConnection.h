@@ -53,7 +53,9 @@ class Http1ClientPollOperationPriv;
     @since %Qore 3.0
 */
 struct Http1SslConfig {
-    int verify_mode = 0;        //!< SSL_VERIFY_NONE or SSL_VERIFY_PEER etc.
+    //! SSL_VERIFY_NONE or SSL_VERIFY_PEER etc., or QORE_SSL_VERIFY_MODE_UNSET to follow the process-wide TLS
+    //! verification mode (qore#8721)
+    int verify_mode = QORE_SSL_VERIFY_MODE_UNSET;
     bool accept_all = false;    //!< accept self-signed certificates
     QoreSSLCertificate* cert = nullptr;  //!< client cert for mutual TLS (NOT ref'd by this struct)
     QoreSSLPrivateKey* key = nullptr;    //!< client key for mutual TLS (NOT ref'd by this struct)
@@ -389,7 +391,9 @@ private:
     bool proxy_ssl = false;
 
     //! SSL certificate verification mode for connections created by this object
-    int ssl_verify_mode = 0;  // SSL_VERIFY_NONE
+    /** QORE_SSL_VERIFY_MODE_UNSET: the connections follow the process-wide TLS verification mode (qore#8721)
+    */
+    int ssl_verify_mode = QORE_SSL_VERIFY_MODE_UNSET;
 
     //! Accept all SSL certificates including self-signed
     bool accept_all_certs = false;

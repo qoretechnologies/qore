@@ -1598,8 +1598,11 @@ authenticate();
       registers them or the registry caches them (qore#7683)
     - the release schemas of the process-wide registry of the \c EdifactUtil module, marked when trusted code places
       them in the registry (qore#7685)
-    - the process-wide async I/O controller wrapper of the \c AsyncSocketIo module, marked when the module creates it;
-      it has no logger for code that is sandboxed or acts for sandboxed code (qore#7666)
+    - the two process-wide async I/O controller wrappers of the \c AsyncSocketIo module, marked when the module
+      creates them; \c getGlobalAsyncIoController() gives trusted code the one with the logger that trusted code sets
+      and code that is sandboxed or acts for sandboxed code the one that never has a logger, so that such code, which
+      can read the private members of a shared object under @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", has no
+      logger to read (qore#7666, qore#8816)
     - the entries that the process-wide type cache of the \c DataProvider module creates for the fields of a
       registered type, which sandboxed code cannot change, as it cannot change the cache's other entries (qore#7674)
 
@@ -1737,7 +1740,7 @@ authenticate();
     object, as long as no code that a sandbox governs has been entered since the scope opened.  What code that no
     sandbox governs adds to a registered object is marked in full before the change stores it, waiting for any lock
     that another thread holds on an object of it; if it cannot be marked in full (the thread holds the lock of one
-    of its objects itself, the data of an object cannot be read now, such as a logger that another thread uses, memory
+    of its objects itself, the data of an object cannot be read now, memory
     runs out, or the thread is cancelled or interrupted), the change is not made and \c SANDBOX-REGISTRATION-ERROR
     says why; the objects marked before stay marked, and code that a sandbox governs cannot use them as registered
     objects, and changes one only once its contents are read (its builtin methods and member writes read them on
@@ -1745,7 +1748,7 @@ authenticate();
     refuse; a store of host code that reaches the object marks it then, such as assigning the same value to the
     member that holds it again; an object whose graph holds the private data of an I/O object other than a file,
     which no walk can read, cannot be marked in full, so the governed changes of it stay refused).  A host should not store into a registered
-    graph an object that a tenant can lock, such as a logger that it uses: the store can be refused as busy (it is not made, and can be made again).  The marking is library work: the sandbox call
+    graph an object that a tenant can keep locked: the store can be refused as busy (it is not made, and can be made again).  The marking is library work: the sandbox call
     budget and the memory limit of the governed code that called the host code do not stop it, while a cancellation
     or an interrupt of the thread does; a marking for code that a sandbox governs stops at the limits of its sandbox.
     It uses about 100 bytes of memory for each object that it marks, and 70 for each list or hash.  To find out which
@@ -3322,11 +3325,12 @@ sm.addFilesystemAllowedPath("/bin/sh", QSEC_EXECUTE);
     The functions that change settings that every %Program of the process shares are refused to restricted code in
     the same way, with \c PROCESS-ACCESS-DENIED: the environment (setenv(), unsetenv()), the file mode creation mask
     (umask()), the working directory (chdir()), the seed of the random number generator (srand()), the library
-    options (qore_set_library_options()) and the HTTP/2 mode of new connections (set_global_http2_mode()).  The
-    process-wide registries refuse code that is restricted or acts for restricted code; trusted code that a trusting
-    sandbox governs registers only values that record no sandbox provenance there, so it may remove a signal handler
-    but not register one that it created (see @ref sandbox_process_wide_registries).  The module parse option masks
-    refuse every caller that is sandboxed or acts for sandboxed code (see @ref module_parse_option_masks).
+    options (qore_set_library_options()), the HTTP/2 mode of new connections (set_global_http2_mode()) and the TLS
+    verification mode of new client connections (set_global_tls_verify_mode()).  The process-wide registries refuse
+    code that is restricted or acts for restricted code; trusted code that a trusting sandbox governs registers only
+    values that record no sandbox provenance there, so it may remove a signal handler but not register one that it
+    created (see @ref sandbox_process_wide_registries).  The module parse option masks refuse every caller that is
+    sandboxed or acts for sandboxed code (see @ref module_parse_option_masks).
 
     system(), exec(), backquote() and the @ref backquote_operator "backquote operator" are governed by the filesystem
     policy instead, which must allow the program that they run to be executed (see @ref sandbox_fs_shell).

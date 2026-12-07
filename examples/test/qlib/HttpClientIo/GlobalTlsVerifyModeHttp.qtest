@@ -1,0 +1,241 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - TLS chain and hostname verification of HTTP, WebSocket and REST client connections
+# test-loopback: localhost - TLS hostname verification needs a DNS name the certificates are issued for; the TLS servers listen on both loopback addresses with the same port
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires RestClient
+%requires ../../TestCertificates.qm
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class GlobalTlsVerifyModeHttpTest
+
+#! Tests the process-wide TLS verification mode with the HTTP, WebSocket and REST clients (qore#8721)
+/** With TlsVerifyMode::Strict (the default), a client that does not set verification verifies the certificate chain
+    and the host name of the server; \c ssl_verify_cert False (now honored by HTTPClient) turns verification off.  With
+    TlsVerifyMode::Tolerant, a client that does not set verification does not verify the server, and
+    \c ssl_verify_cert True verifies it.  The cloud and AI service clients (rest_service_tls_options()) follow the
+    same rule.
+*/
+class GlobalTlsVerifyModeHttpTest inherits QUnit::Test {
+    private {
+        *TmpDir tmp;
+        *ServiceTlsPki pki;
+        hash<string, TlsTestEndpoint> ep;
+        *HttpServer ws_server;
+        WebSocketHandler ws_handler();
+        string ws_url;
+    }
+
+    constructor() : QUnit::Test("GlobalTlsVerifyModeHttpTest", "1.0") {
+        addTestCase("HTTPClient over HTTP/1.1", \httpClientTest(), ("1.1",));
+        addTestCase("HTTPClient with HTTP/2 negotiation", \httpClientTest(), ("auto",));
+        addTestCase("HTTPClient serialization keeps an explicit False", \serializationTest());
+        addTestCase("HttpClientConnectionManager", \connectionManagerTest());
+        addTestCase("HTTP/3: a QUIC session of Tolerant is not resumed under Strict", \quicTicketTest());
+        addTestCase("WebSocketClient", \webSocketTest());
+        addTestCase("cloud and AI service clients", \serviceClientTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (ServiceTlsPki::unavailable()) {
+            return;
+        }
+        tmp = new TmpDir("http-tls-mode-");
+        pki = new ServiceTlsPki(tmp.path);
+        foreach string kind in (("trusted", "other", "unknown")) {
+            ep{kind} = new TlsTestEndpoint(kind, pki);
+        }
+        ws_server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("ws-tls-mode",
+            LoggerLevel::getLevelInfo())});
+        ws_server.setDefaultHandler("ws", ws_handler);
+        int port = add_loopback_listeners(ws_server, {"cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem)});
+        ws_url = sprintf("wss://localhost:%d", port);
+    }
+
+    globalTearDown() {
+        remove ws_server;
+        remove ep;
+        remove pki;
+        remove tmp;
+    }
+
+    setUp() {
+        if (!pki) {
+            testSkip(ServiceTlsPki::unavailable());
+        }
+    }
+
+    tearDown() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+    }
+
+    #! Returns the error of a request with HTTPClient, or NOTHING if it succeeds
+    private *string httpClient(string kind, hash<auto> opts, string version) {
+        try {
+            HTTPClient hc({"url": ep{kind}.url, "connect_timeout": 10s, "timeout": 20s} + opts);
+            if (version == "1.1") {
+                hc.setHttp2Mode(HTTP2Mode::Disabled);
+            }
+            hc.get("/");
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    httpClientTest(string version) {
+        # Strict: an unset client verifies the chain and the host name
+        assertRegex("verify", httpClient("unknown", {}, version) ?? "", "Strict, unset, unknown issuer");
+        assertRegex("verify", httpClient("other", {"ssl_ca_file": pki.ca_file}, version) ?? "",
+            "Strict, unset, host name mismatch");
+        assertNothing(httpClient("trusted", {"ssl_ca_file": pki.ca_file}, version), "Strict, unset, trusted");
+        # Strict: an explicit opt-out wins
+        assertNothing(httpClient("unknown", {"ssl_verify_cert": False}, version), "Strict, False, unknown issuer");
+        assertNothing(httpClient("other", {"ssl_verify_cert": False, "ssl_trust_store": pki.trustStore()},
+            version), "Strict, False with a trust store, host name mismatch");
+
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        # Tolerant: an unset client does not verify
+        assertNothing(httpClient("unknown", {}, version), "Tolerant, unset, unknown issuer");
+        assertNothing(httpClient("other", {}, version), "Tolerant, unset, host name mismatch");
+        # Tolerant: an explicit opt-in wins
+        assertRegex("verify", httpClient("unknown", {"ssl_verify_cert": True}, version) ?? "",
+            "Tolerant, True, unknown issuer");
+        # a trust store implies verification unless ssl_verify_cert is False
+        assertRegex("verify", httpClient("other", {"ssl_trust_store": pki.trustStore()}, version) ?? "",
+            "Tolerant, trust store, host name mismatch");
+    }
+
+    serializationTest() {
+        HTTPClient opt_out({"url": ep.unknown.url, "connect_timeout": 10s, "timeout": 20s, "ssl_verify_cert": False});
+        HTTPClient unset({"url": ep.unknown.url, "connect_timeout": 10s, "timeout": 20s});
+        HTTPClient opt_out2 = Serializable::deserialize(Serializable::serialize(opt_out));
+        HTTPClient unset2 = Serializable::deserialize(Serializable::serialize(unset));
+        # under Strict, the deserialized opt-out does not verify, and the unset client does
+        opt_out2.get("/");
+        assertThrows("SOCKET-SSL-ERROR", \unset2.get(), "/");
+    }
+
+    #! Returns the error of a request with a connection manager, or NOTHING if it succeeds
+    private *string manager(string kind, hash<auto> opts) {
+        try {
+            HttpClientConnectionManager mgr(cast<hash<HttpClientConnectionManagerOptions>>({"protocol": "auto",
+                "connect_timeout": 10s, "max_request_retries": 0} + opts));
+            on_exit delete mgr;
+            mgr.request(ep{kind}.url, "GET", "/", NOTHING);
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    connectionManagerTest() {
+        assertRegex("verify", manager("unknown", {}) ?? "", "Strict, unset");
+        assertNothing(manager("unknown", {"ssl_verify_mode": SSL_VERIFY_NONE}), "Strict, SSL_VERIFY_NONE");
+        assertNothing(manager("unknown", {"accept_all_certs": True}), "Strict, accept_all_certs");
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        assertNothing(manager("unknown", {}), "Tolerant, unset");
+        assertRegex("verify", manager("unknown", {"ssl_verify_mode": SSL_VERIFY_PEER}) ?? "",
+            "Tolerant, SSL_VERIFY_PEER");
+    }
+
+    #! Makes an HTTP/3 request; returns the number of requests that reached the server and the error, if any
+    private list<auto> h3Request(hash<auto> opts) {
+        int before = ep.unknown.getHits();
+        *string err;
+        try {
+            HttpClientConnectionManager mgr(cast<hash<HttpClientConnectionManagerOptions>>({"protocol": "h3",
+                "connect_timeout": 10s, "request_timeout": 15s, "max_request_retries": 0} + opts));
+            on_exit mgr.closeAll();
+            # one address: a connection to a name with several addresses races them without 0-RTT
+            mgr.request(sprintf("https://127.0.0.1:%d", ep.unknown.port), "GET", "/", NOTHING);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err + ": " + ex.desc;
+        }
+        return (ep.unknown.getHits() - before, err);
+    }
+
+    quicTicketTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("this build has no HTTP/3 support");
+        }
+        int hits;
+        *string err;
+        # Tolerant: an unset client connects without verification, and the server gives it session tickets
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        (hits, err) = h3Request({});
+        assertEq(1, hits, "Tolerant, unset: " + (err ?? ""));
+        (hits, err) = h3Request({});
+        assertEq(1, hits, "Tolerant, unset, again: " + (err ?? ""));
+        # Strict: an unset client must not resume a session that was not verified, which would skip the verification
+        # of the server; the effective verification mode is part of the key of the session tickets
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        (hits, err) = h3Request({});
+        assertEq(0, hits, "Strict, unset: the server is verified");
+        assertTrue(exists err, "Strict, unset: the connection fails");
+        # the control: an explicit opt-out connects
+        (hits, err) = h3Request({"ssl_verify_mode": SSL_VERIFY_NONE});
+        assertEq(1, hits, "Strict, SSL_VERIFY_NONE: " + (err ?? ""));
+    }
+
+    #! Returns the error of a WebSocket connection, or NOTHING if it succeeds
+    private *string webSocket(hash<auto> opts) {
+        try {
+            WebSocketClient ws(sub (*data msg) {}, {"url": ws_url, "connect_timeout": 10s, "timeout": 20s,
+                "max_request_retries": 0} + opts);
+            on_exit ws.disconnect();
+            ws.connect();
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    webSocketTest() {
+        assertRegex("verify", webSocket({}) ?? "", "Strict, unset");
+        assertNothing(webSocket({"ssl_verify_cert": False}), "Strict, False");
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        assertNothing(webSocket({}), "Tolerant, unset");
+        assertRegex("verify", webSocket({"ssl_verify_cert": True}) ?? "", "Tolerant, True");
+    }
+
+    #! Returns the error of a request of a service client, or NOTHING if it succeeds
+    private *string serviceClient(hash<auto> opts) {
+        try {
+            RestClient rest(rest_service_tls_options({"url": ep.unknown.url, "connect_timeout": 10s,
+                "timeout": 20s} + opts), True);
+            rest.get("/");
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    serviceClientTest() {
+        # unset stays unset: the client follows the process-wide mode
+        assertEq({"url": "https://x.invalid"}, rest_service_tls_options({"url": "https://x.invalid"}));
+        assertRegex("verify", serviceClient({}) ?? "", "Strict, unset");
+        assertNothing(serviceClient({"ssl_verify_cert": False}), "Strict, False");
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        assertNothing(serviceClient({}), "Tolerant, unset");
+        assertRegex("verify", serviceClient({"ssl_verify_cert": True}) ?? "", "Tolerant, True");
+        # forced verification verifies under Tolerant as well
+        assertEq(True, rest_service_tls_options({}, NOTHING, True).ssl_verify_cert);
+    }
+}
