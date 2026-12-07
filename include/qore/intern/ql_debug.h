@@ -600,7 +600,7 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! an HTTP/1.1 or HTTP/3 client poll operation dispatched the end of a request's response and released the
     //! reference to the request's action that the dispatch held: on the I/O thread, or for an HTTP/3 response that
     //! arrived before its request was registered, on the thread that registered it (armed with a release Counter of
-    //! 0, the point only reports it)
+    //! 0, the point only reports it; with another, it holds the thread with no lock held; qore#8819)
     StreamEndDispatched,
     //! an I/O thread of the asynchronous I/O controller is about to continue a C++ poll operation on the thread
     //! (call its continuePoll()); the point is armed for the operation's object
@@ -610,11 +610,12 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! request is registered
     Http3Register,
     //! an HTTP/3 client poll operation received the response of a request that is not registered yet and kept it for
-    //! the registration (the I/O thread; armed with a release Counter of 0, the point only reports it)
+    //! the registration (the I/O thread; armed with a release Counter of 0, the point only reports it; with another,
+    //! it holds the thread with no lock held; qore#8819)
     Http3ResponseBuffered,
     //! a read pass of an HTTP/3 client poll operation found the connection closed, recorded the error, and released
     //! the state of the requests that are not registered (the I/O thread; armed with a release Counter of 0, the point
-    //! only reports it; qore#8200)
+    //! only reports it; with another, it holds the thread with no lock held; qore#8200, qore#8819)
     Http3ReadClosed,
     //! an HTTP/3 client poll operation registered a request that took buffered responses and is about to dispatch them
     //! (the registering thread, after registerStream() released stream_lock; a later response or a reset of the stream
@@ -695,8 +696,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! not released its lock yet (the thread that delivered the error); armed for the Channel's object (qore#8675)
     ChannelErrorDelivered,
     //! an HTTP/3 client poll operation read the end of a stream whose request has ended already (with an error or a
-    //! cancellation), so that no action takes it, and released the stream (the polling thread, within its poll pass:
-    //! dbg_http_hold_at() accepts only a release Counter of 0, so the point only reports it; qore#8527)
+    //! cancellation), so that no action takes it, and released the stream (the polling thread, within its poll pass;
+    //! armed with a release Counter of 0, the point only reports it; with another, it holds the thread with no lock
+    //! held; qore#8527, qore#8819)
     Http3EndUnclaimed,
     //! the number of hold points
     Count,

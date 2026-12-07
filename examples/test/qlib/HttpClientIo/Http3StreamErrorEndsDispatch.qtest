@@ -108,7 +108,7 @@ class Http3StreamErrorEndsDispatchTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("Http3StreamErrorEndsDispatch", "1.0") {
-        addTestCase("the hold points of the HTTP/3 client dispatch accept a release Counter unless they only report",
+        addTestCase("the HTTP hold points accept a release Counter unless they only report",
             \testHoldPointArming());
         addTestCase("an HTTP/3 error output that the I/O thread dispatches ends the stream",
             \testIoDispatchedErrorEndsStream());
