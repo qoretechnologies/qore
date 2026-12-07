@@ -53,8 +53,17 @@ Class cls = con.getClass();
     @endcode
 
     @return the class for the constant
+
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
  */
-Class ClassConstant::getClass() [flags=CONSTANT] {
+Class ClassConstant::getClass() [flags=RET_VALUE_ONLY] {
+    // the class belongs to the Program and is freed when it is deleted: no reflection object is made for it then, as
+    // for the class's other accessors (qore#8836)
+    QoreExternalProgramContextHelper tch(xsink, c->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
+
     return new QoreObject(QC_CLASS, c->pgm, new QoreReflectionClass(c->pgm, c->cls));
 }
 

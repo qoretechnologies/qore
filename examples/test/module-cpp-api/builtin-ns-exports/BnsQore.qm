@@ -1,0 +1,100 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module that declares public and private code of every declaration kind in the builtin namespace Qore and in the
+# builtin namespace Qore::ExpProbeQ added by the binary module exportprobe (qore#8708)
+
+%modern
+%requires exportprobe
+
+module BnsQore {
+    version = "1.0";
+    desc = "declares public code in builtin namespaces under Qore";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        Qore::qgv = 14;
+    };
+}
+
+public namespace Qore {
+    public class QK {
+        int v() {
+            return 3;
+        }
+    }
+
+    #! private declarations: must not be exported
+    class Hidden {
+    }
+
+    public const QC = 4;
+    const QHiddenC = 44;
+
+    public int sub qf() {
+        return 5;
+    }
+    int sub qHiddenF() {
+        return 55;
+    }
+    int sub qMixed(int x) {
+        return x;
+    }
+    public string sub qMixed(string s) {
+        return s;
+    }
+
+    public hashdecl QHd {
+        int a = 11;
+    }
+    hashdecl QHiddenHd {
+        int a = 111;
+    }
+
+    public enum QEnum : int {
+        A = 12,
+        B = 13,
+    }
+    enum QHiddenEnum : int {
+        H = 120,
+    }
+
+    public typedef QInt = int;
+    typedef QHiddenInt = int;
+
+    public our int qgv;
+    our int qHiddenGv;
+
+    public namespace NewQ {
+        public class K {
+            int v() {
+                return 6;
+            }
+        }
+    }
+
+    namespace HiddenNewQ {
+        public class K {
+        }
+    }
+
+    public namespace ExpProbeQ {
+        public int sub g() {
+            # calls the builtin function of the namespace
+            return f() + 5;
+        }
+
+        int sub hiddenG() {
+            return 99;
+        }
+
+        public hashdecl QProbeHd {
+            int b = 21;
+        }
+
+        public enum QProbeEnum : int {
+            P = 22,
+        }
+    }
+}

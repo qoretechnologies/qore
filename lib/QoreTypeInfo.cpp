@@ -1670,7 +1670,15 @@ static void type_owner_keep(QoreTypeOwner* keeper, QoreTypeOwner* n) {
 }
 
 //! Releases what a declaration keeps; the caller holds ctl
+/** What a retired declaration held and keeps without references (QoreTypeOwner::type_owner_retired_held) is referenced
+    again first, while it is kept: it is then freed after the declaration, which releases it when it is destroyed, and
+    not by a scan that finds it no longer kept before that (qore#8817)
+*/
 static void type_owner_release_keeps(QoreTypeOwner* keeper) {
+    for (QoreTypeOwner* n : keeper->type_owner_retired_held) {
+        n->refTypeOwner();
+    }
+    keeper->type_owner_retired_held.clear();
     for (QoreTypeOwner* n : keeper->type_owner_keeps) {
         assert(n->type_owner_kept_by);
         if (!--n->type_owner_kept_by) {
@@ -1727,8 +1735,71 @@ static bool type_owner_group_referenced(const QoreTypeOwner* m) {
     return !m->type_owner_retired && m->getTypeOwnerReferenceCount() > (m->type_owner_group_hold ? 1 : 0);
 }
 
-//! Returns the members of a group that its live members, or the members referenced otherwise, name, transitively,
-//! with those roots; the caller holds ctl
+//! Takes again the references to other members of its group that a member held without a reference
+//! (QoreTypeOwner::type_owner_group_held), when it leaves the group or before it is destroyed; the
+//! caller holds ctl (qore#8817)
+/** Each of them is a member of the group, or a former member that the declaration kept alive with the group until now:
+    it is referenced (live), held for the group, or being decided by the caller (qore_type_owner_released())
+*/
+static void type_owner_group_retake_held(QoreTypeOwner* o) {
+    for (QoreTypeOwner* n : o->type_owner_group_held) {
+        n->refTypeOwner();
+    }
+    o->type_owner_group_held.clear();
+}
+
+//! Makes a retired declaration keep what it holds without references (QoreTypeOwner::type_owner_retired_held); the
+//! caller holds ctl (qore#8817)
+/** The references that it held are given to \a release_list, to be released by the caller after the lock is released;
+    those that it held without a reference as a member of a group are kept the same way.  A declaration that is not
+    mortal (a builtin one, or one of a Program that is not deleted before library cleanup) keeps its reference.
+    Without memory for the lists, it keeps its references, which keep what it holds until it is freed
+*/
+static void type_owner_retire_held(QoreTypeOwner* o, std::vector<QoreTypeOwner*>& release_list) {
+    std::vector<QoreTypeOwner*> refs;
+    try {
+        o->getTypeOwnerHeldRefs(refs);
+        // the members of its group that it holds without a reference are not referenced
+        for (QoreTypeOwner* n : o->type_owner_group_held) {
+            auto i = std::find(refs.begin(), refs.end(), n);
+            assert(i != refs.end());
+            refs.erase(i);
+        }
+        for (auto i = refs.begin(); i != refs.end();) {
+            if (!(*i)->type_owner_deletable_pgm || (*i)->isTypeOwnerSystem()) {
+                i = refs.erase(i);
+            } else {
+                ++i;
+            }
+        }
+        size_t n = o->type_owner_group_held.size() + refs.size();
+        o->type_owner_retired_held.reserve(o->type_owner_retired_held.size() + n);
+        o->type_owner_keeps.reserve(o->type_owner_keeps.size() + n);
+        release_list.reserve(release_list.size() + refs.size());
+    } catch (std::bad_alloc&) {
+        type_owner_group_retake_held(o);
+        return;
+    }
+    // no allocation from here on: the capacity is reserved
+    auto keep = [o] (QoreTypeOwner* n) {
+        o->type_owner_retired_held.push_back(n);
+        if (std::find(o->type_owner_keeps.begin(), o->type_owner_keeps.end(), n) == o->type_owner_keeps.end()) {
+            o->type_owner_keeps.push_back(n);
+            ++n->type_owner_kept_by;
+        }
+    };
+    for (QoreTypeOwner* n : o->type_owner_group_held) {
+        keep(n);
+    }
+    o->type_owner_group_held.clear();
+    for (QoreTypeOwner* n : refs) {
+        keep(n);
+        release_list.push_back(n);
+    }
+}
+
+//! Returns the members of a group that its live members, or the members referenced otherwise, name or hold,
+//! transitively, with those roots; the caller holds ctl
 static std::set<QoreTypeOwner*> type_owner_group_reach(QoreTypeOwnerGroup* g) {
     std::set<QoreTypeOwner*> reach;
     std::vector<QoreTypeOwner*> work;
@@ -1755,6 +1826,11 @@ static std::set<QoreTypeOwner*> type_owner_group_reach(QoreTypeOwnerGroup* g) {
                 work.push_back(n);
             }
         }
+        // the members that it holds without a reference: its base classes, for example (qore#8817)
+        for (QoreTypeOwner* n : m->type_owner_group_held) {
+            assert(n->type_owner_group == g);
+            work.push_back(n);
+        }
     }
     return reach;
 }
@@ -1774,6 +1850,7 @@ static void type_owner_group_sweep(QoreTypeOwnerGroup* g, const std::set<QoreTyp
             continue;
         }
         m->type_owner_group = nullptr;
+        type_owner_group_retake_held(m);
         if (m->type_owner_group_hold) {
             m->type_owner_group_hold = false;
             release_list.push_back(m);
@@ -1822,6 +1899,7 @@ static void type_owner_collect_group(QoreTypeOwnerGroup* g, std::vector<QoreType
     for (QoreTypeOwner* m : g->members) {
         m->type_owner_group = nullptr;
         m->type_owner_group_live = false;
+        type_owner_group_retake_held(m);
         if (m->type_owner_group_hold) {
             m->type_owner_group_hold = false;
             release_list.push_back(m);
@@ -2357,6 +2435,10 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
                     // a referenced member keeps the group, and this one is kept for it
                     type_owner_group_hold(g, owner, release_list);
                     rv = true;
+                } else if (owner->hasTypeOwnerReferences()) {
+                    // a former member that held it without a reference (a subclass, for example) references it
+                    // again: the release of that reference decides it (qore#8817)
+                    rv = true;
                 } else {
                     rv = false;
                 }
@@ -2368,6 +2450,9 @@ bool qore_type_owner_released(QoreTypeOwner* owner) {
             return false;
         }
         owner->type_owner_retired = true;
+        // a retired declaration keeps what it holds until it is freed, without references: its type checks read its
+        // base classes, for example (qore#8817)
+        type_owner_retire_held(owner, release_list);
         // every mortal derived type built on it is retired with it: no cache validated by the method dispatch epoch
         // is filled with one from now on (issue #6419)
         for (QoreDerivedTypeLink* l = owner->type_owner_derived_head; l; l = l->next) {
@@ -2435,6 +2520,26 @@ release:
     return rv;
 }
 
+void qore_type_owner_destroying(QoreTypeOwner* owner) {
+    // what a retired declaration keeps (type_owner_retired_held) is not freed before it is (type_owner_kept_by)
+    auto retake = [owner] () {
+        type_owner_group_retake_held(owner);
+        for (QoreTypeOwner* n : owner->type_owner_retired_held) {
+            n->refTypeOwner();
+        }
+        owner->type_owner_retired_held.clear();
+    };
+    // at library cleanup, the groups were dissolved and the retired declarations referenced again what they kept
+    // (delete_qore_types()), and the lock may be gone
+    if (type_owner_cleanup.load(std::memory_order_acquire)) {
+        assert(owner->type_owner_group_held.empty());
+        assert(owner->type_owner_retired_held.empty());
+        return;
+    }
+    AutoLocker al(ctl);
+    retake();
+}
+
 void qore_type_owner_destroyed(QoreTypeOwner* owner) {
     if (type_owner_cleanup.load(std::memory_order_acquire)) {
         // at library cleanup (or after it, at static destruction), the declarations that this one referenced are
@@ -2480,6 +2585,9 @@ void qore_type_owner_destroyed(QoreTypeOwner* owner) {
         xrefs.swap(owner->type_owner_xrefs);
         // a member of a group is freed only when the group has been collected, unless it is deleted with its class
         // object (qore_class_private::deref() with in_del): it leaves its group then
+        // what it held without a reference for its group was referenced again before its destructor released it
+        // (qore_type_owner_destroying())
+        assert(owner->type_owner_group_held.empty());
         QoreTypeOwnerGroup* g = owner->type_owner_group;
         if (g) {
             auto i = std::find(g->members.begin(), g->members.end(), owner);
@@ -3626,10 +3734,29 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
         // what it names with a reference, and a declaration of the Program kept so survives in turn; the others are
         // destroyed together and do not keep each other
         std::set<QoreTypeOwner*> batch(owners.begin(), owners.end());
+        // the references that the declarations of the batch hold on each other beyond their names (the base classes of
+        // a class, for example) are not references from outside: a class that only its subclasses of the same Program
+        // reference does not survive it, as they do not (qore#8817)
+        std::map<QoreTypeOwner*, std::vector<QoreTypeOwner*>> held;
+        std::map<QoreTypeOwner*, int> internal;
+        {
+            std::vector<QoreTypeOwner*> refs;
+            for (QoreTypeOwner* o : owners) {
+                refs.clear();
+                o->getTypeOwnerHeldRefs(refs);
+                for (QoreTypeOwner* n : refs) {
+                    if (batch.count(n)) {
+                        held[o].push_back(n);
+                        ++internal[n];
+                    }
+                }
+            }
+        }
         std::set<QoreTypeOwner*> survivors;
         std::vector<QoreTypeOwner*> work;
         for (QoreTypeOwner* o : owners) {
-            if (o->getTypeOwnerReferenceCount() > 1) {
+            auto i = internal.find(o);
+            if (o->getTypeOwnerReferenceCount() > 1 + (i == internal.end() ? 0 : i->second)) {
                 survivors.insert(o);
                 work.push_back(o);
             } else if (o->keepsTypeOwnerMembers() && (o->type_owner_forever_named || type_owner_derived(o))) {
@@ -3641,6 +3768,15 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
         while (!work.empty()) {
             QoreTypeOwner* o = work.back();
             work.pop_back();
+            // what a survivor holds survives with it (qore#8817)
+            auto hi = held.find(o);
+            if (hi != held.end()) {
+                for (QoreTypeOwner* n : hi->second) {
+                    if (survivors.insert(n).second) {
+                        work.push_back(n);
+                    }
+                }
+            }
             if (o->type_owner_names_counted) {
                 continue;
             }
@@ -3675,6 +3811,34 @@ QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {
             o->type_owner_group = g;
             o->type_owner_group_live = true;
             ++g->live;
+        }
+        // the members hold each other without references, as they name each other: the group keeps what a live or
+        // referenced member holds (type_owner_group_reach()), and the references are taken again when a member leaves
+        // the group (qore#8817); the batch references every member, so their release below frees none of them
+        if (g) {
+            for (QoreTypeOwner* o : g->members) {
+                auto hi = held.find(o);
+                if (hi == held.end()) {
+                    continue;
+                }
+                for (QoreTypeOwner* n : hi->second) {
+                    if (n->type_owner_group != g) {
+                        continue;
+                    }
+                    // without memory for the lists, the member keeps the reference, which keeps the group until
+                    // library cleanup, as a reference from outside would
+                    try {
+                        o->type_owner_group_held.push_back(n);
+                    } catch (std::bad_alloc&) {
+                        continue;
+                    }
+                    try {
+                        release_list.push_back(n);
+                    } catch (std::bad_alloc&) {
+                        o->type_owner_group_held.pop_back();
+                    }
+                }
+            }
         }
         for (QoreTypeOwner* o : survivors) {
             type_owner_count_names(o);
@@ -4418,6 +4582,12 @@ static void type_owner_find_cyclic_survivors(std::vector<QoreTypeOwner*>& garbag
     for (QoreTypeOwner* o : counted) {
         std::vector<QoreTypeOwner*> refs(o->type_owner_refs);
         o->getTypeOwnerHeldRefs(refs);
+        // except those that it holds without a reference as a member of a group (qore#8817)
+        for (QoreTypeOwner* n : o->type_owner_group_held) {
+            auto i = std::find(refs.begin(), refs.end(), n);
+            assert(i != refs.end());
+            refs.erase(i);
+        }
         // the references to the declarations of other Programs, and to a builtin declaration that became mortal after
         // this one referenced it as a module's: two Programs whose declarations name each other keep each other's
         // until library cleanup, which frees them (qore#7680)
@@ -4538,11 +4708,21 @@ void delete_qore_types() {
             type_owner_cleanup.store(true, std::memory_order_release);
             owners.swap(retired_type_owners);
             qore_type_retirement_pending.store(false, std::memory_order_relaxed);
+            // what a retired declaration keeps without references (its base classes, for example) is referenced again,
+            // as the freeing below does not respect type_owner_kept_by: a declaration that it keeps is then freed after
+            // it, when it releases them (qore#8817)
+            for (QoreTypeOwner* o : owners) {
+                for (QoreTypeOwner* n : o->type_owner_retired_held) {
+                    n->refTypeOwner();
+                }
+                o->type_owner_retired_held.clear();
+            }
             // the groups not collected yet are dissolved, and the holds of their members released below
             for (QoreTypeOwnerGroup* g : type_owner_groups) {
                 for (QoreTypeOwner* m : g->members) {
                     m->type_owner_group = nullptr;
                     m->type_owner_group_live = false;
+                    type_owner_group_retake_held(m);
                     if (m->type_owner_group_hold) {
                         m->type_owner_group_hold = false;
                         holds.push_back(m);
@@ -6655,11 +6835,11 @@ const QoreTypeInfo* qore_get_union_or_nothing_type(const type_vec_t& member_type
 // Helper function to parse a type string into a QoreParseTypeInfo with proper subtypes
 QoreParseTypeInfo* qore_parse_type_string_to_pti(const char* type_str) {
     // Trim whitespace
-    while (*type_str && isspace(*type_str)) ++type_str;
+    while (*type_str && qore_isspace(*type_str)) ++type_str;
     if (!*type_str) return nullptr;
 
     std::string str(type_str);
-    while (!str.empty() && isspace(str.back())) str.pop_back();
+    while (!str.empty() && qore_isspace(str.back())) str.pop_back();
     if (str.empty()) return nullptr;
 
     if (str == "?") {
@@ -6673,7 +6853,7 @@ QoreParseTypeInfo* qore_parse_type_string_to_pti(const char* type_str) {
         QoreWildcardKind kind = str[2] == 'e' ? QoreWildcardKind::Extends : QoreWildcardKind::Super;
         const char* bound_str = str.c_str() + (kind == QoreWildcardKind::Extends
             ? strlen(extends_kw) : strlen(super_kw));
-        while (*bound_str && isspace(*bound_str)) {
+        while (*bound_str && qore_isspace(*bound_str)) {
             ++bound_str;
         }
         QoreParseTypeInfo* bound = qore_parse_type_string_to_pti(bound_str);
@@ -6723,7 +6903,7 @@ QoreParseTypeInfo* qore_parse_type_string_to_pti(const char* type_str) {
     // the parameter list (#6022)
     {
         size_t next = close_pos + 1;
-        while (next < str.size() && isspace(str[next])) {
+        while (next < str.size() && qore_isspace(str[next])) {
             ++next;
         }
         if (next < str.size() && str[next] == '(') {
@@ -6758,8 +6938,8 @@ QoreParseTypeInfo* qore_parse_type_string_to_pti(const char* type_str) {
         } else if ((c == ',' && angle_depth == 0 && paren_depth == 0) || c == '\0') {
             // the last subtype is kept also if its brackets are unbalanced, so that its resolution reports it
             // Trim whitespace
-            while (!current.empty() && isspace(current.back())) current.pop_back();
-            while (!current.empty() && isspace(current.front())) current.erase(0, 1);
+            while (!current.empty() && qore_isspace(current.back())) current.pop_back();
+            while (!current.empty() && qore_isspace(current.front())) current.erase(0, 1);
             if (!current.empty()) {
                 // Recursively parse this subtype
                 QoreParseTypeInfo* sub_pti = qore_parse_type_string_to_pti(current.c_str());
@@ -6832,11 +7012,11 @@ static bool code_sig_type_trailing_text(const std::string& str, std::string& tra
 // This handles complex types like "hash<string, int>" and "list<string>"
 static const QoreTypeInfo* parse_and_resolve_type_string(const char* type_str, const QoreProgramLocation* loc, int& err) {
     // Trim whitespace
-    while (*type_str && isspace(*type_str)) ++type_str;
+    while (*type_str && qore_isspace(*type_str)) ++type_str;
     if (!*type_str) return nullptr;
 
     std::string str(type_str);
-    while (!str.empty() && isspace(str.back())) str.pop_back();
+    while (!str.empty() && qore_isspace(str.back())) str.pop_back();
     if (str.empty()) return nullptr;
 
     // reject parameter names and any other trailing text after the type
@@ -6887,11 +7067,11 @@ static const QoreTypeInfo* parse_and_resolve_type_string(const char* type_str, c
 
 // trims leading and trailing whitespace
 static void qore_trim_type_component(std::string& str) {
-    while (!str.empty() && isspace(str.back())) {
+    while (!str.empty() && qore_isspace(str.back())) {
         str.pop_back();
     }
     size_t i = 0;
-    while (i < str.size() && isspace(str[i])) {
+    while (i < str.size() && qore_isspace(str[i])) {
         ++i;
     }
     str.erase(0, i);
@@ -6959,7 +7139,7 @@ static bool qore_split_code_signature(const char* sig, std::string& return_type,
         return false;
     }
     for (const char* p = close + 1; *p; ++p) {
-        if (!isspace(*p)) {
+        if (!qore_isspace(*p)) {
             error = std::string("unexpected text '") + p + "' after the parameter list";
             return false;
         }

@@ -394,6 +394,28 @@ if (CMAKE_HOST_APPLE)
     target_link_options(tdpgmowner PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module with builtin namespaces that user modules declare into -------------------------------------
+# (see builtin-ns-exports/exportprobe-module.cpp and builtin-ns-exports/builtin-ns-exports.qtest; qore#8708)
+
+add_library(exportprobe MODULE builtin-ns-exports/exportprobe-module.cpp)
+add_dependencies(exportprobe libqore)
+target_include_directories(exportprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(exportprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(exportprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/exportprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(exportprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # --- the module that creates builtin classes at run time while their parent classes get base classes ---------
 # (see builtin-ancestry/ancestryprobe-module.cpp and builtin-ancestry/builtin-ancestry.qtest; qore#7614)
 
@@ -437,6 +459,32 @@ set_target_properties(aotparentprobe PROPERTIES
 if (CMAKE_HOST_APPLE)
     target_link_options(aotparentprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
+
+# --- the modules whose namespaces are created with short paths and added to other namespaces -------
+# (see aot-short-path-ns/aotspnprobe-module.cpp and aot-short-path-ns/*.qtest; qore#8665): one source built twice,
+# aotspnconflict with AOTSPN_CONFLICT, which adds copies of one of its namespaces to two locations
+
+foreach(_spn_module aotspnprobe aotspnconflict)
+    add_library(${_spn_module} MODULE aot-short-path-ns/aotspnprobe-module.cpp)
+    add_dependencies(${_spn_module} libqore)
+    target_include_directories(${_spn_module} PRIVATE
+        ${CMAKE_BINARY_DIR}
+        ${CMAKE_BINARY_DIR}/include
+        ${CMAKE_SOURCE_DIR}/include)
+    target_compile_definitions(${_spn_module} PRIVATE
+        BUILDING_DLL=1
+        HAVE_UNIX_CONFIG_H
+        PACKAGE_VERSION="${VERSION}"
+        $<$<STREQUAL:${_spn_module},aotspnconflict>:AOTSPN_CONFLICT=1>
+        $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+    set_target_properties(${_spn_module} PROPERTIES
+        PREFIX ""
+        SUFFIX "${_cppapi_test_module_suffix}"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/${_spn_module}")
+    if (CMAKE_HOST_APPLE)
+        target_link_options(${_spn_module} PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+    endif()
+endforeach()
 
 # --- the module that uses pending class types in the declarations of its classes -------------------
 # (see pending-class/pendingprobe-module.cpp and pending-class/*.qtest; qore#7703)
@@ -647,10 +695,33 @@ if (CMAKE_HOST_APPLE)
     target_link_options(quiescentwaitprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module whose builtin class keeps its private data until the destructors of the object have run -----------
+# (see private-data-dtor/privdtorprobe-module.cpp and private-data-dtor/private-data-dtor.qtest; qore#8753)
+
+add_library(privdtorprobe MODULE private-data-dtor/privdtorprobe-module.cpp)
+add_dependencies(privdtorprobe libqore)
+target_include_directories(privdtorprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(privdtorprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(privdtorprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/privdtorprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(privdtorprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())
 foreach(_cppapi_test_module cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe dsoptprobe dbitargetprobe
         restrictedbuiltinprobe callsiteprobe
         tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
-        ancestryprobe aotparentprobe pendingprobe quiescentwaitprobe moddepbase moddepuser ${_isomod_modules})
+        ancestryprobe aotparentprobe pendingprobe quiescentwaitprobe privdtorprobe moddepbase moddepuser exportprobe
+        ${_isomod_modules})
     qore_remove_stale_module_api_files(${_cppapi_test_module})
 endforeach()

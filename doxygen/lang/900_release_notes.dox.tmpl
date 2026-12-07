@@ -1429,6 +1429,12 @@
     that is not a boolean value, including an empty string, raises \c HTTP-CLIENT-OPTION-ERROR instead of being
     converted leniently; see @ref httpclient_bool_strings (issue #8875).
 
+    @par Boolean File Location Options Accept Only Boolean Values, Integers and Strings
+    A \c bool file location option accepts a \c bool, an \c int or a boolean string (such as \c "true", \c "no" or
+    \c "1"), and raises \c LOCATION-ERROR for a value of any other type (a list, a hash, a float, a number, a binary,
+    a date or @ref NULL), which was taken as @ref True "True" or @ref False "False"; see
+    @ref filelocationhandler_v3_0 (issue #8897).
+
     @par Character Encoding Changes
     @parblock
     - strings in stateful encodings (such as UTF-7 and ISO-2022-JP) are handled by their characters and are not
@@ -1726,6 +1732,11 @@
     server with temporary objects that it rolls back, so it needs \c TEMP privilege and a writable session, and raises
     \c TRIGGER-WHEN-NORMALIZATION-ERROR without them (see @ref pgsql_triggers).
 
+    @par File::read() Removes a Byte Order Mark Only at the Start of the Text
+    @ref Qore::ReadOnlyFile::read() "ReadOnlyFile::read()" in UTF-16 or UTF-32 (also \c "UTF-16LE" and
+    \c "UTF-16BE") keeps a U+FEFF at the start of a read after the first as a character, where it was removed from
+    every read (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
@@ -1752,6 +1763,12 @@
     \c QoreClassOwnerModuleHelper (C++ API, \c _QORE_HAS_CLASS_OWNER_MODULE_HELPER) lets a binary module give the classes
     that it creates for any %Program an owner of its own, so that compiled modules refer to them independently of the
     order in which modules are loaded (<a href="https://github.com/qoretechnologies/qore/issues/7858">issue 7858</a>).
+
+    @par The Destructors of Base Classes Can Call the Methods of a Builtin Subclass
+    \c QoreClass::setReleasePrivateDataAfterDestructors() (C++ API, \c _QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS)
+    keeps a builtin class's private data until all of an object's destructors have run, so a base class's destructor
+    can call the class's methods instead of getting \c OBJECT-ALREADY-DELETED (see Destructor Methods in the C++ API
+    docs; <a href="https://github.com/qoretechnologies/qore/issues/8753">issue 8753</a>).
 
     @par DBI Drivers Check Their Own Reconnects Against the Sandbox
     \c qore_dbi_check_reconnect() (C++ API, \c QORE_HAS_DBI_CHECK_RECONNECT) lets a DBI driver check a reconnect that it
@@ -1912,6 +1929,12 @@
     Binary modules that write a data format append a float as \c "%.*g" writes it in the C locale, whatever numeric
     locale is set, with \c q_concat_float_g() (\c QORE_HAS_CONCAT_FLOAT_G;
     <a href="https://github.com/qoretechnologies/qore/issues/8421">issue 8421</a>).
+
+    @par Holding a Program Without Entering It in the C++ API
+    Binary modules keep a @ref Qore::Program "Program" from being deleted while they read its declarations in the
+    context of the calling code with the new \c QoreExternalProgramHold class (\c _QORE_HAS_EXTERNAL_PROGRAM_HOLD;
+    additive in module API 2.4;
+    <a href="https://github.com/qoretechnologies/qore/issues/8856">issue 8856</a>).
 
     @par Waiting in an Asynchronous I/O Callback
     @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()" reports whether the caller is in a callback that a flush waits for, and
@@ -2847,6 +2870,9 @@
       - a \c bool connection option or attribute given a string that is not a boolean value, including an empty
         string, raises an error instead of being taken as @ref False "False" (see
         @ref connectionprovider_bool_options; <a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
+      - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" bounds and cancels the start of
+        a ping and can be stopped with a timeout that reports the ping tasks still running (see
+        @ref pcm_start_contract; <a href="https://github.com/qoretechnologies/qore/issues/8842">issue 8842</a>)
       - see @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
@@ -2961,6 +2987,10 @@
       - a \c bool location option given a string that is not a boolean value, including an empty string, raises
         \c LOCATION-ERROR instead of being taken as @ref False "False" (see @ref filelocationhandler_v3_0;
         <a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
+      - a \c bool location option given a value that is neither a \c bool, an \c int nor a string (such as a list,
+        a float, a date or @ref NULL) raises \c LOCATION-ERROR instead of being taken as @ref True "True" or
+        @ref False "False" (see @ref filelocationhandler_v3_0;
+        <a href="https://github.com/qoretechnologies/qore/issues/8897">issue 8897</a>)
       - see @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module
@@ -3069,6 +3099,10 @@
         @ref HttpServer::HttpServerOptionInfo::request_query_log_masking "request_query_log_masking" selects
         (see @ref httpserverutil_query_log_masking;
         <a href="https://github.com/qoretechnologies/qore/issues/8627">issue 8627</a>)
+      - @ref HttpServer::HttpServer::log() "HttpServer::log()", @ref HttpServer::HttpServer::logError() "logError()" and
+        @ref HttpServer::HttpServer::isLogInfoEnabled() "isLogInfoEnabled()" drop the logger's errors, so a failing
+        logger no longer interrupts the server
+        (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
       - see @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
@@ -3273,11 +3307,15 @@
       - last-resort errors on @ref Qore::stderr "stderr" are left out for code without terminal I/O
         (@ref sandbox_terminal_io; <a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>)
+      - a host can close a client and know when its last event callback has returned (see
+        @ref serversenteventclient_close; <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
       - see @ref serversenteventclient_v1_1 for all changes
 
     - @ref serversenteventhandlerintro "ServerSentEventHandler" module
       - every SSE stream bounds the data held for its client, and a slow client is dropped instead of making the
         publisher wait or the server's memory grow (see @ref httpserverasyncio_sse_buffer)
+      - the \c heartbeat_msg option, which was refused as unknown, sets the heartbeat message: comment lines that end
+        with an empty line, checked when the handler is created
       - see @ref serversenteventhandler_v1_2_0 for all changes
 
     - @ref servicenowrestdataproviderintro "ServiceNowRestDataProvider" module
@@ -3359,6 +3397,8 @@
       - see @ref vda_v0_3 for all changes
 
     - @ref websocketclientintro "WebSocketClient" module
+      - a host can close a client and know when its last callback has returned (see @ref websocketclient_close;
+        <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
       - honors \c ssl_verify_cert and the CA and trust-store options on every protocol, as
         @ref restclientiointro "RestClientIo" does (see @ref websocketclient_relnotes)
       - HTTP/3 WebSocket support (<a href="https://datatracker.ietf.org/doc/html/rfc9220">RFC 9220</a>) and
@@ -3750,6 +3790,25 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - the builtin classes of a binary module's namespace added to Programs at another path than it was created with
+      report their location in @ref Qore::Reflection::Class::getPathName() "Class::getPathName()" and
+      @ref Qore::Reflection::Class::getNamespace() "Class::getNamespace()", and same-named such classes are no
+      longer taken for one another (<a href="https://github.com/qoretechnologies/qore/issues/8665">issue 8665</a>)
+
+    - @ref Qore::convert_encoding() "convert_encoding()" and @ref Qore::string() "string()" of a string in the
+      generic \c "UTF-16" or \c "UTF-32" encoding that starts with a byte order mark to its own encoding returned it
+      unchanged, with the byte order mark and in its byte order (see @ref utf16_byte_order)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
+
+    - the @ref reflectionintro "reflection" accessors that look up, navigate or compare the namespaces, classes,
+      methods, constants, global variables, enums and typed hashes of a deleted @ref Qore::Program "Program" read freed
+      memory and could crash; they now raise \c PROGRAM-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8836">issue 8836</a>)
+
+    - serializing a @ref Qore::Reflection::Class "Class" object of a deleted @ref Qore::Program "Program" read the
+      freed class and could crash; it now raises \c PROGRAM-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8836">issue 8836</a>)
+
     - fixed @ref Qore::Socket::startPollConnectSsl() "Socket::startPollConnectSsl()" and
       @ref Qore::Socket::startPollUpgradeClientToSSL() "Socket::startPollUpgradeClientToSSL()" on a UNIX domain
       socket, which always failed because an empty server name was sent
@@ -3760,9 +3819,9 @@
       @ref Qore::Reflection::Namespace::getPathName() "Namespace::getPathName()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8785">issue 8785</a>)
 
-    - Server-Sent Events streams are always sent in UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the
-      \c Accept-Charset of the request; an HTTP/1.x stream whose event could not be converted to the socket's encoding
-      ended without an error (see @ref httpserverasyncio_sse_encoding)
+    - the Server-Sent Events streams of the HTTP server and the responses of its event sources are always sent in
+      UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the \c Accept-Charset of the request; before, an
+      event was sent in the encoding of the connection's socket (see @ref httpserverasyncio_sse_encoding)
       (<a href="https://github.com/qoretechnologies/qore/issues/8793">issue 8793</a>)
 
     - @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()" published the
@@ -4967,6 +5026,10 @@
     - @ref FilePoller::FilePoller::stopNoWait() "FilePoller::stopNoWait()" and
       @ref FtpPoller::FtpPoller::stopNoWait() "FtpPoller::stopNoWait()" called in a file event no longer deadlock with
       a concurrent \c stop() (<a href="https://github.com/qoretechnologies/qore/issues/8832">issue 8832</a>)
+    - an @ref FtpPoller::FtpPoller::startInline() "FtpPoller::startInline()" run that an error of the post-transfer
+      code ended no longer leaves the poller marked as running, so a later \c start() starts a new polling thread
+      instead of returning the ended run's thread ID
+      (<a href="https://github.com/qoretechnologies/qore/issues/8852">issue 8852</a>)
     - a @ref background "background expression" nested in another one that calls methods of the object no longer
       crashes the AST interpreter: the calls are made on the object of the code that started the outer one (issue
       #5971)

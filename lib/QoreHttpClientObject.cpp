@@ -3567,9 +3567,9 @@ struct qore_httpclient_priv {
 
         // Normalize scheme to title case
         if (!result.scheme.empty()) {
-            result.scheme[0] = toupper(result.scheme[0]);
+            result.scheme[0] = qore_toupper(result.scheme[0]);
             for (size_t i = 1; i < result.scheme.size(); ++i) {
-                result.scheme[i] = tolower(result.scheme[i]);
+                result.scheme[i] = qore_tolower(result.scheme[i]);
             }
         }
 
@@ -3597,7 +3597,7 @@ struct qore_httpclient_priv {
 
             // Lowercase the key
             for (auto& c : key) {
-                c = tolower(c);
+                c = qore_tolower(c);
             }
 
             if (*p != '=') {
@@ -5815,7 +5815,7 @@ void qore_httpclient_priv::parseAltSvc(const char* value, const char* host, int 
     const char* p = value;
     while (*p) {
         // Skip whitespace
-        while (*p && isspace(*p)) {
+        while (*p && qore_isspace(*p)) {
             ++p;
         }
         if (!*p) {
@@ -5905,7 +5905,7 @@ void qore_httpclient_priv::parseAltSvc(const char* value, const char* host, int 
         int64 max_age = 86400; // default: 24 hours per RFC 7838
         while (*p && *p != ',') {
             // Skip whitespace and semicolons
-            while (*p && (*p == ';' || isspace(*p))) {
+            while (*p && (*p == ';' || qore_isspace(*p))) {
                 ++p;
             }
             if (!strncmp(p, "ma=", 3)) {

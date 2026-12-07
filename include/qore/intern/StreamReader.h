@@ -101,6 +101,7 @@ public:
         byte_order_checked = false;
         // and it can start with a byte order mark
         text_started = false;
+        check_enc = nullptr;
         std::string().swap(sample);
     }
 
@@ -170,6 +171,14 @@ public:
         // an exception was raised for it
         if (text_enc != enc) {
             enc = text_enc;
+        } else if (str) {
+            // without a byte order mark, text in a generic Unicode encoding (ex: "UTF-16") is read in its explicit
+            // big-endian encoding (ex: "UTF-16BE"), as a line is (qore#8686)
+            const QoreEncoding* start_enc = enc;
+            setFragmentEncoding();
+            if (str->getEncoding() == start_enc) {
+                str->setEncoding(enc);
+            }
         }
         return checkByteOrderAfter(str, xsink);
     }
@@ -287,6 +296,13 @@ private:
             if (reader.consumed != start) {
                 reader.text_started = true;
             }
+            // after the start of the text, text in a generic Unicode encoding (ex: "UTF-16") is read in the explicit
+            // big-endian encoding (ex: "UTF-16BE") when no byte order mark gave another one: a later line or chunk
+            // is not the start of a text, and U+FEFF or U+FFFE at its start is a character, not a byte order mark
+            // (qore#8686)
+            if (reader.text_started) {
+                reader.setFragmentEncoding();
+            }
         }
 
     private:
@@ -387,13 +403,18 @@ private:
         size_t start_len = 0;
         if (text_started) {
             // a byte order mark is resolved only at the start of the text: after it, U+FEFF is a character
-        } else if (enc == QCS_UTF16) {
-            if (resolveUtf16ByteOrder(start, start_len, xsink)) {
+        } else {
+            if (enc == QCS_UTF16) {
+                if (resolveUtf16ByteOrder(start, start_len, xsink)) {
+                    return nullptr;
+                }
+            } else if (!qore_encoding_private::get(*enc)->swapped_bom.empty()
+                    && resolveByteOrder(start, start_len, xsink)) {
                 return nullptr;
             }
-        } else if (!qore_encoding_private::get(*enc)->swapped_bom.empty()
-                && resolveByteOrder(start, start_len, xsink)) {
-            return nullptr;
+            // without a byte order mark, the text is read in the explicit big-endian encoding of a generic Unicode
+            // encoding (qore#8686)
+            setFragmentEncoding();
         }
 
         int width = setWideLineEnds(xsink);
@@ -497,13 +518,18 @@ private:
             start_len = pre_len;
         } else if (text_started) {
             // a byte order mark is resolved only at the start of the text: after it, U+FEFF is a character
-        } else if (enc == QCS_UTF16) {
-            if (resolveUtf16ByteOrder(start, start_len, xsink)) {
+        } else {
+            if (enc == QCS_UTF16) {
+                if (resolveUtf16ByteOrder(start, start_len, xsink)) {
+                    return nullptr;
+                }
+            } else if (!qore_encoding_private::get(*enc)->swapped_bom.empty()
+                    && resolveByteOrder(start, start_len, xsink)) {
                 return nullptr;
             }
-        } else if (!qore_encoding_private::get(*enc)->swapped_bom.empty()
-                && resolveByteOrder(start, start_len, xsink)) {
-            return nullptr;
+            // without a byte order mark, the text is read in the explicit big-endian encoding of a generic Unicode
+            // encoding (qore#8686)
+            setFragmentEncoding();
         }
 
         TempEncodingHelper eolstr(eol, enc, xsink);
@@ -801,6 +827,32 @@ protected:
     //! Encoding of the source input stream.
     const QoreEncoding* enc;
 
+    //! the generic Unicode encoding of the text (ex: \c "UTF-16") when it is read in its explicit big-endian
+    //! encoding (see setFragmentEncoding()), or nullptr
+    /** The byte order of the text is checked as declared (see checkByteOrderBefore()): a later part of the text,
+        which the check can sample, can start with U+FFFE, which is a byte order mark only in the generic encoding
+    */
+    const QoreEncoding* check_enc = nullptr;
+
+    //! returns the encoding that the byte order of the text is checked against
+    DLLLOCAL const QoreEncoding* getCheckEncoding() const {
+        return check_enc ? check_enc : enc;
+    }
+
+    //! reads the text in the explicit big-endian encoding of a generic Unicode encoding (ex: \c "UTF-16BE")
+    /** Called once the byte order of the text is known to be the one of the generic encoding: when no byte order
+        mark is at its start, or after its start: text read then is not the start of a text, and U+FEFF or U+FFFE at
+        its start is a character, not a byte order mark, as its encoding says (qore#8686); any other encoding is
+        left
+    */
+    DLLLOCAL void setFragmentEncoding() {
+        const QoreEncoding* frag = qore_encoding_private::get(*enc)->getFragmentEncoding(enc);
+        if (frag != enc) {
+            check_enc = enc;
+            enc = frag;
+        }
+    }
+
     //! what text read that is not valid in the encoding gives (the encoding_errors option; qore#6604)
     qore_encoding_errors_t encoding_errors;
 
@@ -893,7 +945,7 @@ protected:
         if (byte_order_checked) {
             return 0;
         }
-        const char* code = enc->getCode();
+        const char* code = getCheckEncoding()->getCode();
         if (!isUnicodeWide(code)) {
             byte_order_checked = true;
             return 0;
@@ -921,7 +973,7 @@ protected:
         if (!str || byte_order_checked) {
             return holder.release();
         }
-        const char* code = enc->getCode();
+        const char* code = getCheckEncoding()->getCode();
         if (!isUnicodeWide(code)) {
             byte_order_checked = true;
             return holder.release();
@@ -950,8 +1002,9 @@ protected:
 private:
     //! Resolves the byte order of a stream in the generic UTF-16 encoding from a byte order mark
     /** If the next bytes are a UTF-16 byte order mark, they are consumed, and the encoding of the stream is set to
-        UTF-16LE or UTF-16BE accordingly; otherwise the stream stays in the generic (big-endian) UTF-16 encoding, and
-        the bytes read are returned to the caller as content.
+        UTF-16LE or UTF-16BE accordingly; otherwise the bytes read are returned to the caller as content, the text
+        read at the start is in the generic (big-endian) UTF-16 encoding, and the text read after it in UTF-16BE (see
+        TextStartHelper).
 
         @param start receives the bytes read that are not a byte order mark
         @param start_len receives the number of bytes in \a start (0 - 2)

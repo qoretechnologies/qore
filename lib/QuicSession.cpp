@@ -3820,7 +3820,7 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
         }
         std::string lower_key = h.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return std::tolower(c); });
+                       [](unsigned char c) { return qore_tolower(c); });
         // Skip HTTP/1.x hop-by-hop headers forbidden in HTTP/3
         if (h3_forbidden_headers.count(lower_key)) {
             continue;
@@ -3971,7 +3971,7 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
         }
         std::string lower_key = h.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return std::tolower(c); });
+                       [](unsigned char c) { return qore_tolower(c); });
         if (h3_forbidden_headers.count(lower_key)) {
             continue;
         }
@@ -4060,7 +4060,7 @@ int QuicSession::submitTrailers(int64_t stream_id, const qore_http_header_pairs_
         }
         std::string lower_key = t.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return std::tolower(c); });
+                       [](unsigned char c) { return qore_tolower(c); });
         lower_keys.push_back(std::move(lower_key));
         nva.push_back({
             const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(lower_keys.back().c_str())),
@@ -4178,7 +4178,7 @@ int QuicSession::submitResponse(int64_t stream_id, int status_code,
         }
         std::string lower_key = h.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return std::tolower(c); });
+                       [](unsigned char c) { return qore_tolower(c); });
         // Skip HTTP/1.x hop-by-hop headers forbidden in HTTP/3
         if (isForbiddenResponseHeader(lower_key)) {
             continue;
@@ -4315,7 +4315,7 @@ int QuicSession::submitResponseStreaming(int64_t stream_id, int status_code,
         }
         std::string lower_key = h.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return std::tolower(c); });
+                       [](unsigned char c) { return qore_tolower(c); });
         if (isForbiddenResponseHeader(lower_key)) {
             continue;
         }
@@ -4823,7 +4823,7 @@ int QuicSession::submitConnectResponse(int64_t stream_id, int status_code,
         }
         std::string lower_key = h.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return std::tolower(c); });
+                       [](unsigned char c) { return qore_tolower(c); });
         if (isForbiddenResponseHeader(lower_key)) {
             continue;
         }

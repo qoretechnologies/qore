@@ -36,6 +36,10 @@ module HttpClientIo {
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
     license = "MIT";
+    # the module's own code defers thread cancellation while it ends a request's submission or the start of a stream
+    # whose wait for its connection a cancellation ended, and while it releases the claim of the creation of a
+    # connection (defer_thread_cancel())
+    domains = "THREAD_CONTROL";
     init = sub () {
         # Module initialization
     };

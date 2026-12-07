@@ -2090,7 +2090,7 @@ DLLLOCAL inline QoreHashNode* httpMultiHeadersToQoreHash(
         if (lowercase) {
             name.reserve(h.first.size());
             for (unsigned char ch : h.first) {
-                name.push_back(std::tolower(ch));
+                name.push_back(qore_tolower(ch));
             }
         } else {
             name = h.first;

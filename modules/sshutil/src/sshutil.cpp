@@ -56,7 +56,7 @@ static bool sshutil_check_name(const char* name, ExceptionSink* xsink) {
         if (count && !(count % 100) && qore_check_cancel(xsink, "validating SSH utility registry name")) {
             return false;
         }
-        if (isspace(static_cast<unsigned char>(*p))) {
+        if (qore_isspace(*p)) {
             xsink->raiseException("SSHUTIL-REGISTRY-ERROR", "invalid provider/store registry name: '%s'", name);
             return false;
         }

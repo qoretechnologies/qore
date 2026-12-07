@@ -130,6 +130,7 @@ const Refused = {
     "resetSslVerifyMode": sub (Socket s) { s.resetSslVerifyMode(); },
     "setSslPinnedCertificate": sub (Socket s) { s.setSslPinnedCertificate(); },
     "setSslPinnedCertificate-string": sub (Socket s) { s.setSslPinnedCertificate("x"); },
+    "setSslPinnedCertificate-binary": sub (Socket s) { s.setSslPinnedCertificate(<00>); },
     "startPollRecvData": sub (Socket s) { s.startPollRecvData(); },
     "startPollSend": sub (Socket s) { s.startPollSend("x"); },
     "startPollSendHttpResponse": sub (Socket s) { s.startPollSendHttpResponse(200, "OK", "1.1", NOTHING, "x"); },
