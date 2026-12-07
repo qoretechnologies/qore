@@ -1,0 +1,124 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%no-child-restrictions
+%allow-injection
+
+%exec-class InjectedBuiltinClassModuleExportTest
+
+#! the class injected in place of a system class into the Program of a user module
+public class InjectedLineIteratorFake {
+    string fakeId() {
+        return "fake";
+    }
+}
+
+#! A class injected into a builtin namespace of a user module's Program is not exported by the module
+/** A user module loaded into a Program with Program::loadApplyToUserModule() after a class was injected into a
+    builtin namespace of that Program in place of a system class (Program::importClass() with \c inject, as
+    QUnit::DependencyInjectedTest does) replaces the system class for the module only.  The module exports the public
+    declarations that it makes itself in a builtin namespace (qore#8708), but not the injected class, which a Program
+    that requires the module would otherwise get beside its own system class: the module then failed to load with
+    "duplicate class Qore::InputStreamLineIterator".  A class injected into a namespace of the module's own is
+    exported as before, and so is a class injected into the root namespace.
+*/
+class InjectedBuiltinClassModuleExportTest inherits QUnit::Test {
+    private {
+        string dir;
+    }
+
+    constructor() : QUnit::Test("InjectedBuiltinClassModuleExportTest", "1.0", \ARGV) {
+        addTestCase("an injected builtin class only", \testInjectedOnly());
+        addTestCase("an injected builtin class beside the module's own builtin namespace class",
+            \testInjectedAndOwn());
+        addTestCase("an injected class in a namespace of the module is exported", \testInjectedUserNamespace());
+        addTestCase("an injected class in the root namespace is exported", \testInjectedRoot());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir();
+    }
+
+    globalTearDown() {
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    #! writes a user module and returns its path
+    private string writeModule(string name, string body) {
+        string path = dir + DirSep + name + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%new-style\n%%require-types\n%%strict-args\n\nmodule %s {\n    version = \"1.0\";\n"
+            "    desc = \"test\";\n    author = \"Qore Technologies\";\n    url = \"https://qore.org\";\n}\n\n%s",
+            name, body));
+        f.close();
+        return path;
+    }
+
+    #! loads the module into a Program with an injected class and returns a Program that requires it
+    /** @param inject_as the name the class is injected as into the module's Program
+    */
+    private Program loadInjected(string name, string body, string inject_as, string code) {
+        string path = writeModule(name, body);
+        Program mod_pgm(PO_NO_API | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_INJECTION);
+        mod_pgm.importClass("InjectedLineIteratorFake", inject_as, True);
+        mod_pgm.importSystemApi();
+        mod_pgm.loadApplyToUserModule(path, True);
+
+        Program child(PO_NO_API | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_INJECTION);
+        child.importSystemApi();
+        child.parse(sprintf("%%new-style\n%%require-types\n%%strict-args\n%%requires %s\n%s", name, code),
+            name + "-child");
+        return child;
+    }
+
+    testInjectedOnly() {
+        Program child = loadInjected("InjBnsOnly", "public class InjBnsOnlyUser {\n    string v() {\n"
+            "        return \"user\";\n    }\n}\n", "Qore::InputStreamLineIterator",
+            "string sub line() { InputStreamLineIterator i(new StringInputStream(\"a\\nb\\n\")); i.next(); "
+            "return i.getValue(); }\nstring sub user() { return (new InjBnsOnlyUser()).v(); }\n");
+        # the system class of the Program that requires the module
+        assertEq("a", child.callFunction("line"));
+        assertEq("user", child.callFunction("user"));
+    }
+
+    testInjectedAndOwn() {
+        Program child = loadInjected("InjBnsOwn", "public namespace Qore {\n    public class InjBnsOwnClass {\n"
+            "        string v() {\n            return \"own\";\n        }\n    }\n}\n",
+            "Qore::InputStreamLineIterator",
+            "string sub line() { InputStreamLineIterator i(new StringInputStream(\"a\\nb\\n\")); i.next(); "
+            "return i.getValue(); }\nstring sub own() { return (new Qore::InjBnsOwnClass()).v(); }\n");
+        assertEq("a", child.callFunction("line"));
+        # the module's own declaration in the builtin namespace is exported (qore#8708)
+        assertEq("own", child.callFunction("own"));
+    }
+
+    testInjectedUserNamespace() {
+        Program child = loadInjected("InjUserNs", "public namespace InjUserNs {\n    public class Own {\n"
+            "        string v() {\n            return \"own\";\n        }\n    }\n}\n", "InjUserNs::Injected",
+            "string sub fake() { return (new InjUserNs::Injected()).fakeId(); }\n"
+            "string sub own() { return (new InjUserNs::Own()).v(); }\n");
+        assertEq("fake", child.callFunction("fake"));
+        assertEq("own", child.callFunction("own"));
+    }
+
+    testInjectedRoot() {
+        Program child = loadInjected("InjRoot", "public class InjRootOwn {\n    string v() {\n"
+            "        return \"own\";\n    }\n}\n", "InjRootInjected",
+            "string sub fake() { return (new InjRootInjected()).fakeId(); }\n"
+            "string sub own() { return (new InjRootOwn()).v(); }\n");
+        assertEq("fake", child.callFunction("fake"));
+        assertEq("own", child.callFunction("own"));
+    }
+}
