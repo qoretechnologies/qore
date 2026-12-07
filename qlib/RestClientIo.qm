@@ -1869,6 +1869,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             is not valid for the new URL, the copy will refresh on the first
             request via the normal 401 retry path.
 
+            @note The copy of a @ref RestClientIo::RestClientIoPool "RestClientIoPool" is a pool of the same class with
+            the same pool options, which shares this pool's connection manager (qore#8876)
+
             @note When this client owns an internally created connection manager, the copy shares
                 its lifetime owner and can safely outlive this client.  Calling @ref close()
                 explicitly on this owning client still shuts down the manager immediately and
@@ -6568,6 +6571,9 @@ hash<RestResponseInfo> resp = pool.restGet("/api/data");
         private {
             #! Saved client options for potential future pool expansion
             hash<auto> saved_client_opts;
+
+            #! The pool options given to the constructor, for the copies made with copyWithUrl() (qore#8876)
+            *hash<Qore::Thread::ConnectionPoolOptions> saved_pool_opts;
         }
 
         #! Creates a new pool/client with the given options
@@ -6589,6 +6595,34 @@ hash<RestResponseInfo> resp = pool.restGet("/api/data");
                 : RestClientIo(client_opts, shared_mgr),
                   AbstractConnectionPool(options: pool_opts) {
             saved_client_opts = client_opts;
+            saved_pool_opts = pool_opts;
+        }
+
+        #! Returns the pool options given to the constructor, if any
+        /** @return the pool options given to the constructor, or @ref nothing if none were given
+
+            @since %RestClientIo 1.0
+        */
+        *hash<Qore::Thread::ConnectionPoolOptions> getPoolOptions() {
+            return saved_pool_opts;
+        }
+
+        #! Constructs a pool of this object's class for another URL with the same pool options
+        /** Used by @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()": the copy is a pool of this object's
+            class, created through the <tt>(client_opts, pool_opts, shared_mgr)</tt> constructor with the pool options
+            of this pool, and shares this pool's connection manager, whose TLS settings, including a pinned
+            certificate, apply to its requests (qore#8876).  A subclass whose constructor does not take those arguments
+            must override this method.
+
+            @param opts the resolved constructor options, including the new URL and any inherited OAuth2 token state
+
+            @return a new pool of this object's class
+
+            @throw RUNTIME-OVERLOAD-ERROR this object's class has no <tt>(client_opts, pool_opts, shared_mgr)</tt>
+            constructor; such a subclass must override this method
+        */
+        private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+            return cast<RestClient::AbstractRestClient>(Class::getClass(self).newObject(opts, saved_pool_opts, mgr));
         }
 
         #! Returns the statistics of the connection pool
