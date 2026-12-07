@@ -895,6 +895,68 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         return opts.ssl_pinned_cert;
     }
 
+    #! Returns the TLS options of the manager, which select how the servers are verified
+    /** @return the options that are set of \c ssl_verify_mode, \c accept_all_certs (only if @ref True "True"),
+        \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store and \c ssl_pinned_cert (see
+        @ref HttpClientIo::HttpClientConnectionManagerOptions "HttpClientConnectionManagerOptions"); no private key is
+        given out, and a trust store gives out no certificate (see @ref Qore::SSLTrustStore "SSLTrustStore")
+
+        @since %HttpClientIo 1.0 (qore#8723)
+    */
+    hash<auto> getTlsOptions() {
+        hash<auto> rv = {};
+        if (exists opts.ssl_verify_mode) {
+            rv.ssl_verify_mode = opts.ssl_verify_mode;
+        }
+        if (opts.accept_all_certs) {
+            rv.accept_all_certs = True;
+        }
+        foreach string opt in (("ssl_ca_file", "ssl_ca_path", "ssl_trust_store", "ssl_pinned_cert")) {
+            if (exists opts{opt}) {
+                rv{opt} = opts{opt};
+            }
+        }
+        return rv;
+    }
+
+    #! Returns a new connection manager with the options of this manager and the given TLS options
+    /** For the clients of a server that the TLS options of this manager are not for, such as a server whose
+        certificate is not the one that this manager pins (\c ssl_pinned_cert): the new manager has the options of
+        this manager (the protocol, the timeouts, the connection and stream limits, the retry, redirect, body, encoding
+        and cookie settings, the proxy with its credentials, the client certificate and key, and the logger), with
+        their current values, except:
+        - its TLS options (\c ssl_verify_mode, \c accept_all_certs, \c ssl_ca_file, \c ssl_ca_path,
+          \c ssl_trust_store and \c ssl_pinned_cert), which are those of \a tls_opts
+        - the client credentials bound to the origins of this manager's client (the \c origin_tls_credentials
+          option), which are not given to another server
+
+        The new manager has its own connections and cookie jar, and is created by the calling code, which owns it.
+
+        @param tls_opts the TLS options of the new manager, as taken by
+        @ref HttpClientIo::http_client_tls_manager_options() "http_client_tls_manager_options()" (\c ssl_verify_cert
+        is accepted for \c ssl_verify_mode); other keys are ignored
+
+        @return the new connection manager
+
+        @throw PERMISSION-DENIED the calling code is restricted or a tenant and does not own this manager, which has
+        secrets (proxy credentials, the client key); or it may not create a connection manager (see
+        @ref constructor(*hash<HttpClientConnectionManagerOptions>) "constructor()")
+
+        @since %HttpClientIo 1.0 (qore#8723)
+    */
+    HttpClientConnectionManager copyWithTlsOptions(hash<auto> tls_opts) {
+        SandboxManager::checkSecretAccess(owner_pgm_id, "options");
+        hash<HttpClientConnectionManagerOptions> new_opts = opts;
+        remove new_opts.ssl_verify_mode;
+        new_opts.accept_all_certs = False;
+        remove new_opts.ssl_ca_file;
+        remove new_opts.ssl_ca_path;
+        remove new_opts.ssl_trust_store;
+        remove new_opts.ssl_pinned_cert;
+        new_opts += http_client_tls_manager_options(tls_opts);
+        return new HttpClientConnectionManager(new_opts);
+    }
+
     #! Returns the cookie jar (NOTHING if cookies are disabled)
     /** @return the CookieJar instance, or NOTHING if \c enable_cookies is False
     */

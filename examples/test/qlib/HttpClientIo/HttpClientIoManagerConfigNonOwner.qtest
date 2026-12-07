@@ -19,7 +19,8 @@
 #! A sandboxed borrower of a connection manager that other code shares cannot change its options, logger and callback, or
 #! take its cookie jar and proxy credentials (qore#7830)
 /** The manager's methods that set its logger, its first connection callback and its timeouts, or that give its cookie
-    jar and its proxy authenticator, or that change the proxy authentication, are refused for code that a sandbox
+    jar and its proxy authenticator, or that change the proxy authentication, or that copy its options with its proxy
+    credentials and client key into a new manager (copyWithTlsOptions(), qore#8723), are refused for code that a sandbox
     restricts and that does not own the manager (PERMISSION-DENIED), as the methods that lease, pin, acquire or close
     connections are (qore#7570, qore#7813, qore#7828): the host's requests use them, the logger would receive the host's
     log messages, the callback would run on the host's connections, and the cookies and the proxy credentials are the
@@ -96,6 +97,7 @@ string sub change(HttpClientConnectionManager mgr, string what) {
             case \"getCookieJar\": mgr.getCookieJar(); break;
             case \"getProxyAuthenticator\": mgr.getProxyAuthenticator(); break;
             case \"processProxyConnectFailure\": mgr.processProxyConnectFailure(\"http://127.0.0.1\", {}); break;
+            case \"copyWithTlsOptions\": mgr.copyWithTlsOptions({}); break;
             default: throw \"UNKNOWN\", what;
         }
         return \"done\";
@@ -126,6 +128,7 @@ string sub own(string url) {
         m.getCookieJar();
         m.getProxyAuthenticator();
         m.processProxyConnectFailure(url, {});
+        m.copyWithTlsOptions({}).closeAll();
         m.requestAsync(url, \"GET\", \"/ok\").get(20s);
         m.closeAll();
         return \"done\";
@@ -229,7 +232,7 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         on_exit mgr.closeAll();
         Program p = getBorrower(srv.port);
         foreach string what in ("setLogger", "setFirstConnectionCallback", "setConnectTimeout", "setRequestTimeout",
-                "getCookieJar", "getProxyAuthenticator", "processProxyConnectFailure") {
+                "getCookieJar", "getProxyAuthenticator", "processProxyConnectFailure", "copyWithTlsOptions") {
             assertEq("PERMISSION-DENIED", p.callFunction("change", mgr, what), what);
         }
         # the options of the host are unchanged
@@ -261,6 +264,9 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         assertEq(9000, mgr.getConnectTimeout(), "the owner's connect timeout");
         mgr.getCookieJar();
         mgr.getProxyAuthenticator();
+        HttpClientConnectionManager copy = mgr.copyWithTlsOptions({});
+        on_exit copy.closeAll();
+        assertEq(9000, copy.getConnectTimeout(), "the owner's copy");
         HttpClientStreamHandle sh = mgr.acquireStream(srv.url);
         assertEq(200, sh.submitAsync("GET", "/ok").future.get(HangGuard).status_code, "the owner's request");
         assertEq(1, called, "the owner's callback was called by the first connection");
