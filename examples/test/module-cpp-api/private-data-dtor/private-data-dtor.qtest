@@ -153,6 +153,7 @@ class PrivateDataDtorTest inherits QUnit::Test {
         addTestCase("a call from another thread while the destructors run", \threadTest());
         addTestCase("a subclass in a child Program", \childProgramTest());
         addTestCase("an object that outlives its Program", \outlivesProgramTest());
+        addTestCase("an object of the builtin class that outlives its Program", \builtinOutlivesProgramTest());
         set_return_value(main());
     }
 
@@ -287,6 +288,10 @@ class PrivateDataDtorTest inherits QUnit::Test {
         *string after;
         # the other thread ends also if an assertion fails
         on_exit {
+            # the other thread waits for the destructor; release it also if the destructor has not run
+            if (Handshake::in_dtor.getCount()) {
+                Handshake::in_dtor.dec();
+            }
             if (deleted.getCount()) {
                 deleted.dec();
             }
@@ -355,9 +360,25 @@ PrivDtorProbe::Kept sub mk() {
         assertEq("Kept", o.name());
         assertEq(2, PrivDtorProbe::DtorBase::live());
         delete p;
-        # the destructors cannot run code of the deleted Program, but the private data is released
+        # the destructors cannot run code of the deleted Program (the class of the object is in it), but the private
+        # data is released
         assertThrows("PROGRAM-ERROR", sub () { delete o; });
         assertEq(("DtorBase destructor: PROGRAM-ERROR",), Log::take());
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+    }
+
+    builtinOutlivesProgramTest() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("privdtorprobe");
+        p.parse("PrivDtorProbe::Kept sub mk() {
+    return new PrivDtorProbe::Kept();
+}", "child");
+        object o = p.callFunction("mk");
+        assertEq(2, PrivDtorProbe::DtorBase::live());
+        delete p;
+        # no code of the deleted Program runs: the destructor of the base class calls the method of the class
+        delete o;
+        assertEq(("DtorBase destructor: Kept",), Log::take());
         assertEq(0, PrivDtorProbe::DtorBase::live());
     }
 }
