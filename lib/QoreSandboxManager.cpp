@@ -47,6 +47,7 @@
 #include "qore/intern/ThreadPool.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreSandboxPollOps.h"
+#include "qore/intern/QoreSandboxNetworkLease.h"
 #include "qore/intern/QoreEpochReclaimer.h"
 #include "qore/intern/QoreAOTMethodDispatchReclaim.h"
 
@@ -355,6 +356,7 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
 
     // Check if path is in denied list
     bool isDenied(const std::string& canon_path) const {
+        readCheck();
         for (const auto& denied : denied_paths) {
             if (pathStartsWith(canon_path, denied)) {
                 return true;
@@ -365,6 +367,7 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
 
     // Check if path is in allowed list with required mode
     bool isAllowed(const std::string& canon_path, int mode) const {
+        readCheck();
         for (const auto& rule : allowed_paths) {
             if (pathStartsWith(canon_path, rule.path)) {
                 // Check if all required modes are allowed
@@ -378,6 +381,7 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
 
     // Check sandbox root containment
     bool isInSandboxRoot(const std::string& canon_path) const {
+        readCheck();
         if (sandbox_root.empty()) return true;
         return pathStartsWith(canon_path, sandbox_root);
     }
@@ -1122,6 +1126,21 @@ struct QoreNetworkRules : public QoreSandboxRulesBase {
     //! set by blockPrivateNetworks(): an IPv6 address outside the global unicast range 2000::/3 that embeds no IPv4
     //! address is denied (issue #6858)
     bool block_non_global_ipv6 = false;
+    //! the grants of the network fixture leases of the policy (qore#8854): each allows connections to one address,
+    //! port and protocol while its lease is active (QoreNetworkLeaseState::isActive()), whatever the other rules say;
+    //! the state is shared with the copies of the manager and with the lease object, so a revocation applies to all
+    std::vector<std::shared_ptr<const QoreNetworkLeaseState>> leases;
+
+    //! Returns true if an active lease allows a connection to the (normalized) address and port with the protocol
+    bool leaseAllows(const struct sockaddr* addr, int port, int proto) const {
+        readCheck();
+        for (const auto& lease : leases) {
+            if (lease->allows(addr, port, proto)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     // Returns the host name in the form that is compared: DNS names are case-insensitive (RFC 4343), and a
     // trailing dot only marks the name as fully qualified
@@ -1177,6 +1196,7 @@ struct QoreNetworkRules : public QoreSandboxRulesBase {
 
     // Returns true if the address is in an allowed range
     bool inAllowedRange(const struct sockaddr* addr) const {
+        readCheck();
         for (const auto& range : allowed_ranges) {
             if (range.matches(addr)) {
                 return true;
@@ -1214,6 +1234,7 @@ struct QoreNetworkRules : public QoreSandboxRulesBase {
 
     // Check if address is in denied ranges
     bool isDenied(const struct sockaddr* addr) const {
+        readCheck();
         for (const auto& range : denied_ranges) {
             if (range.matches(addr)) {
                 return true;
@@ -1652,6 +1673,255 @@ bool qore_network_security_manager_ops::allowsPortImpl(QoreNetworkSecurityManage
     return b->priv->read()->isPortAllowed(port, proto);
 }
 
+// ---- network fixture leases (qore#8854) ----
+#ifdef DEBUG
+//! the offset of the lease clock (debug builds: dbg_sandbox_network_lease_clock_advance())
+static std::atomic<int64_t> qore_sandbox_network_lease_clock_offset{0};
+
+int64_t qore_dbg_sandbox_network_lease_clock_advance(int64_t us) {
+    return qore_sandbox_network_lease_clock_offset.fetch_add(us, std::memory_order_relaxed) + us;
+}
+#endif
+
+int64_t qore_sandbox_network_lease_now_us() {
+    int64_t now = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+#ifdef DEBUG
+    now += qore_sandbox_network_lease_clock_offset.load(std::memory_order_relaxed);
+#endif
+    return now;
+}
+
+bool QoreNetworkLeaseState::allows(const struct sockaddr* a, int p, int pr) const {
+    // the one protocol of the lease: a check for several protocols at once is not for this lease
+    if (p != port || pr != proto || a->sa_family != addr.ss_family) {
+        return false;
+    }
+    if (a->sa_family == AF_INET) {
+        if (memcmp(&reinterpret_cast<const struct sockaddr_in*>(a)->sin_addr,
+                &reinterpret_cast<const struct sockaddr_in*>(&addr)->sin_addr, sizeof(struct in_addr))) {
+            return false;
+        }
+    } else if (a->sa_family == AF_INET6) {
+        if (memcmp(&reinterpret_cast<const struct sockaddr_in6*>(a)->sin6_addr,
+                &reinterpret_cast<const struct sockaddr_in6*>(&addr)->sin6_addr, sizeof(struct in6_addr))) {
+            return false;
+        }
+    } else {
+        return false;
+    }
+    // checked last: it reads the clock
+    return isActive();
+}
+
+int qore_network_security_manager_ops::addLeaseImpl(QoreNetworkSecurityManager* b,
+        std::shared_ptr<const QoreNetworkLeaseState> state, ExceptionSink* xsink) {
+    // Qore code never holds a composition (Program::getSandboxManager() returns a Program's own manager); refused
+    // for the C++ callers all the same, as a composition has no rules of its own to hold the grant
+    if (b->priv->composition) {
+        xsink->raiseException("SANDBOX-ERROR", "SandboxManager::leaseNetworkFixture(): a composition of sandbox "
+            "managers holds no network rules of its own; grant the lease on the member manager that governs the code");
+        return -1;
+    }
+    return b->priv->change([&state](QoreNetworkRules& rules) -> int {
+        rules.leases.push_back(state);
+        return 0;
+    });
+}
+
+void qore_network_security_manager_ops::removeLeaseImpl(QoreNetworkSecurityManager* b,
+        const QoreNetworkLeaseState* state) {
+    b->priv->change([state](QoreNetworkRules& rules) -> int {
+        auto i = std::find_if(rules.leases.begin(), rules.leases.end(),
+            [state](const std::shared_ptr<const QoreNetworkLeaseState>& l) { return l.get() == state; });
+        if (i == rules.leases.end()) {
+            // not held: nothing to publish
+            return -1;
+        }
+        rules.leases.erase(i);
+        return 0;
+    });
+}
+
+int64 qore_network_security_manager_ops::revokeLeasesImpl(QoreNetworkSecurityManager* b) {
+    int64 count = 0;
+    // revoked first, in a read, so that they end even if the change below cannot be made
+    {
+        auto rules = b->priv->read();
+        rules->readCheck();
+        for (const auto& lease : rules->leases) {
+            // only an active lease is counted: an expired one ends nothing
+            bool active = lease->isActive();
+            if (lease->revoke() && active) {
+                ++count;
+            }
+        }
+    }
+    try {
+        b->priv->change([&count](QoreNetworkRules& rules) -> int {
+            if (rules.leases.empty()) {
+                return -1;
+            }
+            // also the leases granted since the read
+            for (const auto& lease : rules.leases) {
+                bool active = lease->isActive();
+                if (lease->revoke() && active) {
+                    ++count;
+                }
+            }
+            rules.leases.clear();
+            return 0;
+        });
+    } catch (std::bad_alloc&) {
+        // the grants stay in the rules, revoked, which is only a cleanup that did not happen
+    }
+    return count;
+}
+
+int qore_sandbox_network_lease_check_caller(const char* what, ExceptionSink* xsink) {
+    if (!qore_calling_code_is_untrusted()) {
+        return 0;
+    }
+    xsink->raiseException("SANDBOX-ACCESS-ERROR", "%s: sandboxed code, or code whose functional domains are "
+        "restricted, cannot create, inspect or use a network fixture lease", what);
+    return -1;
+}
+
+bool QoreSandboxNetworkLease::revoke() {
+    bool rv = state->revoke();
+    try {
+        qore_network_security_manager_ops(sm->network()).removeLease(state.get());
+    } catch (std::bad_alloc&) {
+        // the grant stays in the rules, revoked: inert
+    }
+    return rv;
+}
+
+QoreSandboxNetworkLease::~QoreSandboxNetworkLease() {
+    // revoked by deref() before; this only makes sure, without the manager, which may be gone
+    state->revoke();
+}
+
+void QoreSandboxNetworkLease::deref(ExceptionSink* xsink) {
+    if (ROdereference()) {
+        revoke();
+        sm->deref(xsink);
+        delete this;
+    }
+}
+
+void QoreSandboxNetworkLease::deref() {
+    if (ROdereference()) {
+        revoke();
+        sm->deref();
+        delete this;
+    }
+}
+
+QoreObject* qore_sandbox_grant_network_lease(QoreSandboxManager* sm, const QoreHashNode* fixture, int64 timeout_ms,
+        ExceptionSink* xsink) {
+    static const char* what = "SandboxManager::leaseNetworkFixture()";
+    if (qore_sandbox_network_lease_check_caller(what, xsink)) {
+        return nullptr;
+    }
+    // every member of the fixture must be given (qorus#1741)
+    QoreValue address = fixture->getKeyValue("address");
+    QoreValue port = fixture->getKeyValue("port");
+    QoreValue proto = fixture->getKeyValue("proto");
+    if (address.getType() != NT_STRING || port.getType() != NT_INT || proto.getType() != NT_INT) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the fixture must give its address, port and proto", what);
+        return nullptr;
+    }
+    int64 port_value = port.getAsBigInt();
+    if (port_value < 1 || port_value > 65535) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the port of the fixture (" QLLD ") is not in the range 1 - 65535",
+            what, port_value);
+        return nullptr;
+    }
+    int64 proto_value = proto.getAsBigInt();
+    if (proto_value != QSEC_NET_TCP && proto_value != QSEC_NET_UDP) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the proto of the fixture (" QLLD ") must be QSEC_NET_TCP or "
+            "QSEC_NET_UDP: a lease allows one protocol", what, proto_value);
+        return nullptr;
+    }
+    if (timeout_ms <= 0) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the timeout of a lease must be positive (got " QLLD " ms): a "
+            "lease always expires", what, timeout_ms);
+        return nullptr;
+    }
+    // a numeric IPv4 or IPv6 address, normalized as the addresses of connections are
+    QoreStringValueHelper str(address);
+    struct sockaddr_storage parsed = {};
+    if (inet_pton(AF_INET, str->c_str(), &reinterpret_cast<struct sockaddr_in*>(&parsed)->sin_addr) == 1) {
+        parsed.ss_family = AF_INET;
+    } else if (inet_pton(AF_INET6, str->c_str(), &reinterpret_cast<struct sockaddr_in6*>(&parsed)->sin6_addr)
+            == 1) {
+        parsed.ss_family = AF_INET6;
+    } else {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture ('%s') is not a numeric IPv4 or IPv6 "
+            "address", what, str->c_str());
+        return nullptr;
+    }
+    std::shared_ptr<QoreNetworkLeaseState> state;
+    try {
+        state = std::make_shared<QoreNetworkLeaseState>();
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return nullptr;
+    }
+    const struct sockaddr* norm = qore_net_security_private::normalizeAddr(
+        reinterpret_cast<const struct sockaddr*>(&parsed), state->addr, false);
+    if (norm != reinterpret_cast<const struct sockaddr*>(&state->addr)) {
+        memcpy(&state->addr, &parsed, sizeof(parsed));
+    }
+    if ((state->addr.ss_family == AF_INET
+            && reinterpret_cast<const struct sockaddr_in*>(&state->addr)->sin_addr.s_addr == htonl(INADDR_ANY))
+        || (state->addr.ss_family == AF_INET6
+            && IN6_IS_ADDR_UNSPECIFIED(&reinterpret_cast<const struct sockaddr_in6*>(&state->addr)->sin6_addr))) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture ('%s') is the unspecified address, "
+            "which names no host", what, str->c_str());
+        return nullptr;
+    }
+    state->port = (int)port_value;
+    state->proto = (int)proto_value;
+    state->pid = getpid();
+    int64_t now = qore_sandbox_network_lease_now_us();
+    state->deadline_us = timeout_ms > (INT64_MAX - now) / 1000 ? INT64_MAX : now + timeout_ms * 1000;
+
+    try {
+        if (qore_network_security_manager_ops(sm->network()).addLease(state, xsink)) {
+            return nullptr;
+        }
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return nullptr;
+    }
+    // the lease object owns the lease from here; if it cannot be created, the lease is revoked
+    QoreSandboxNetworkLease* lease = nullptr;
+    try {
+        sm->ref();
+        lease = new QoreSandboxNetworkLease(sm, state);
+    } catch (std::bad_alloc&) {
+        sm->deref(xsink);
+        state->revoke();
+        try {
+            qore_network_security_manager_ops(sm->network()).removeLease(state.get());
+        } catch (std::bad_alloc&) {
+        }
+        xsink->outOfMemory();
+        return nullptr;
+    }
+    try {
+        return new QoreObject(QC_SANDBOXNETWORKLEASE, getProgram(), lease);
+    } catch (std::bad_alloc&) {
+        // revokes the lease and releases the manager
+        lease->deref(xsink);
+        xsink->outOfMemory();
+        return nullptr;
+    }
+}
+// ---- end of network fixture leases ----
+
 void QoreNetworkSecurityManager::setDefaultPolicy(bool allow) {
     priv->change([allow](QoreNetworkRules& rules) -> int {
         rules.default_allow = allow;
@@ -1752,7 +2022,10 @@ bool QoreNetworkSecurityManager::checkConnect(const char* hostname, const struct
     QoreNetDecision decision;
     {
         auto rules = priv->read();
-        if (rules->isDeniedAny(orig, addr)) {
+        if (rules->leaseAllows(addr, port, proto)) {
+            // an active network fixture lease allows its one address, port and protocol, and nothing else (qore#8854)
+            decision = QoreNetDecision::Allowed;
+        } else if (rules->isDeniedAny(orig, addr)) {
             // denied ranges always take precedence, also over an allowed host name
             decision = QoreNetDecision::DeniedRange;
         } else if (port > 0 && !rules->isPortAllowed(port, proto)) {
@@ -1882,6 +2155,9 @@ QoreNetworkSecurityManager* QoreNetworkSecurityManager::copy() const {
 }
 
 void QoreNetworkSecurityManager::reset() {
+    // the network fixture leases of the manager are revoked, which also ends them in its copies: revoked first, so
+    // that they end even if the change cannot be made (qore#8854)
+    qore_network_security_manager_ops::revokeLeasesImpl(this);
     priv->change([](QoreNetworkRules& rules) -> int {
         rules = QoreNetworkRules();
         return 0;

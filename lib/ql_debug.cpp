@@ -137,6 +137,7 @@
 #include "qore/intern/FileStreamIo.h"
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreSandboxNetworkLease.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
@@ -33032,6 +33033,13 @@ static QoreValue f_dbg_sandbox_held_rule_read(const QoreListNode* params, Runtim
     each of which is an error), so that a test that drives a check shows that the check reads the rules in a read
     section
 */
+//! Moves the clock of the network fixture lease deadlines forward by the given number of microseconds; returns the
+//! total offset (qore#8854)
+static QoreValue f_dbg_sandbox_network_lease_clock_advance(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_sandbox_network_lease_clock_advance(get_param_value(params, 0).getAsBigInt());
+}
+
 static QoreValue f_dbg_sandbox_rule_read_stats(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     QoreSandboxComposition::RuleReadStats stats = QoreSandboxComposition::dbgRuleReadStats();
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
@@ -54774,6 +54782,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_held_rule_read", f_dbg_sandbox_held_rule_read, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 2, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm", codeTypeInfo,
         QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_sandbox_network_lease_clock_advance", f_dbg_sandbox_network_lease_clock_advance,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "us");
     qns.addBuiltinVariant("dbg_sandbox_rule_read_stats", f_dbg_sandbox_rule_read_stats, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are
