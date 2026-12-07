@@ -53,8 +53,9 @@ of the walk.
   not affected otherwise.
 - A child Program of the target cannot be made during the call either (`qore_lent_call_check_child_program()`, called
   by both `Program` constructors before the child is created): a child inherits the public functions, classes, global
-  variables, constants and hashdecls of its parent, which would answer for the target in the child as an import
-  would.  A child with `PO_NO_USER_API`, which inherits none of them, and an independent Program are allowed.
+  variables, constants and hashdecls of its parent, and, whatever its options (`PO_NO_USER_API` included), the
+  typedefs and enums of the root namespace (qore#8910), which can name a class that is not public; they would answer
+  for the target in the child as an import would.  Only an independent Program, which has no parent, is allowed.
 
 ## Work and callables
 

@@ -2643,8 +2643,9 @@ pgm.setTempDir(tmp);
     its own, where it would answer for the host outside of the call.  For the same reason, a child %Program of the
     lent %Program cannot be created in the call (<tt>hp.callFunction("create_object", "Program")</tt>, or
     <tt>new Program()</tt> in its own code): a child inherits the public functions, classes, global variables,
-    constants and hashdecls of its parent, and the constructor raises \c PROGRAM-ERROR, unless the child inherits none
-    of them (@ref PO_NO_USER_API) or is independent.  The imports and the children of the borrower's own code, and the
+    constants and hashdecls of its parent, and, also with @ref PO_NO_USER_API, the typedefs and enums of its root
+    namespace, which can name a class that is not public, so the constructor raises \c PROGRAM-ERROR unless the new
+    %Program is independent.  The imports and the children of the borrower's own code, and the
     imports of module code, are not affected; while the record of a call cannot be made, however, no import and no
     such child is made in any code of the thread, as the %Program that the call was lent from is not known (fails
     closed).

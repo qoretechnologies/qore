@@ -13461,15 +13461,14 @@ int qore_lent_call_check_import(const QoreProgram* source, const char* err, cons
     return -1;
 }
 
-int qore_lent_call_check_child_program(const QoreProgram* parent, const QoreParseOptions& po, ExceptionSink* xsink) {
-    // a child that inherits none of the code and the data of its parent's own code gets nothing of it
-    if (po.hasAll(QoreParseOptions(PO_NO_USER_API)) || !qore_lent_call_refuses_grant(parent)) {
+int qore_lent_call_check_child_program(const QoreProgram* parent, ExceptionSink* xsink) {
+    if (!qore_lent_call_refuses_grant(parent)) {
         return 0;
     }
     xsink->raiseException("PROGRAM-ERROR", "cannot create a child Program of a Program in a call of that Program for "
-        "code restricted from external information (see Program::callFunction()): the child would inherit the public "
-        "code and data of that Program and give them to the code of the call outside of it; create an independent "
-        "Program, or one with PO_NO_USER_API");
+        "code restricted from external information (see Program::callFunction()): the child would inherit the code "
+        "and the data of that Program and give them to the code of the call outside of it; create an independent "
+        "Program");
     return -1;
 }
 
