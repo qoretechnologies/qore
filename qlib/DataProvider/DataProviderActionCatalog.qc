@@ -1589,6 +1589,14 @@ public class DataProviderActionCatalog {
         */
         static hash<string, hash<string, code>> resolved_output_type_callbacks = {};
 
+        #! The registrations of actions completed by their callbacks: app -> action -> registration
+        /** A registration of an action equal to the one that its completed action came from is the same action: the
+            registration is kept when a \c get_dynamic_options callback completes the action (see
+            publishDynamicOptions()), and when registerAction() runs its callbacks at once; it keeps its callbacks, and
+            what they reference, until the action is replaced or removed, as @ref resolved_output_type_callbacks does
+        */
+        static hash<string, hash<string, hash<DataProviderActionInfo>>> completed_registrations = {};
+
         #! Pending application init handler map: app -> init handler
         static hash<string, hash<auto>> initmap = {};
 
@@ -3639,6 +3647,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                             remove app_actionmap{app.name}{mac_name};
                             remove top_actionmap{app.name + "/" + mac_name};
                             DataProviderActionCatalog::setOptionsGeneration(app.name, mac_name, False);
+                            remove completed_registrations{app.name}{mac_name};
+                            remove resolved_output_type_callbacks{app.name}{mac_name};
                             remove actionmodmap{app.name}{mac_name};
                             if (existing_app.scheme && smap{existing_app.scheme}) {
                                 smap{existing_app.scheme} = map $1, smap{existing_app.scheme},
@@ -4159,6 +4169,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         remove app_serials{name};
         remove resolve_output_types{name};
         remove resolved_output_type_callbacks{name};
+        remove completed_registrations{name};
         DataProviderActionCatalog::removeOptionsGenerations(name);
         DataProviderActionCatalog::removeExternalIoModuleApp(name);
         remove app_sandbox_state{name};
@@ -4258,9 +4269,13 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         to (see @ref dataprovider_external_io), so an action that sandboxed code added to an app that it does not own
         would be decided by that app's declarations
 
+        A registration equal to the action already registered is ignored, also after the action's
+        \c get_output_type or \c get_dynamic_options callback completed it: it is compared with the registration that
+        the completed action came from
+
         @param action the action to register
 
-        @throw ACTION-ERROR missing or invalid attributes, action already registered
+        @throw ACTION-ERROR missing or invalid attributes, another action already registered with the same name
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
@@ -4350,43 +4365,6 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             action.has_dynamic_options = True;
         }
 
-        # code that a sandbox governs: the action's callbacks run now, on this thread, so that none runs later on the
-        # thread of another reader, where it could block other tenants or trusted code, and their failure fails the
-        # registration; without a catalog worker (see initLazyWorker()) they run now as well, as a reader that may not
-        # build them (see mayPublishBuiltValue()) could not have them built later, but a callback that fails is kept,
-        # and its failure is reported when a reader needs what it builds, as for a deferred callback
-        bool governed = DataProviderActionCatalog::isGoverned();
-        if (!lazy_worker_start || governed) {
-            if (has_get_output_type) {
-                if (*code get_output_type = action.get_output_type) {
-                    try {
-                        action.output_type = get_output_type();
-                        remove action.get_output_type;
-                        has_get_output_type = False;
-                    } catch (hash<ExceptionInfo> ex) {
-                        if (governed) {
-                            rethrow;
-                        }
-                    }
-                } else {
-                    remove action.get_output_type;
-                    has_get_output_type = False;
-                }
-            }
-            if (*code get_dynamic_options = action.get_dynamic_options) {
-                hash<DataProviderActionInfo> built = action;
-                remove built.get_dynamic_options;
-                try {
-                    get_dynamic_options(\built);
-                    action = built;
-                } catch (hash<ExceptionInfo> ex) {
-                    if (governed) {
-                        rethrow;
-                    }
-                }
-            }
-        }
-
         # auto-detect the module providing the class so callers can load it before Class::forName()
         if (action.cls && !action.cls_mod) {
             action.cls_mod = DataProviderActionCatalog::registrationModuleName();
@@ -4438,6 +4416,50 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             }
         }
 
+        # code that a sandbox governs: the action's callbacks run now, on this thread, so that none runs later on the
+        # thread of another reader, where it could block other tenants or trusted code, and their failure fails the
+        # registration; without a catalog worker (see initLazyWorker()) they run now as well, as a reader that may not
+        # build them (see mayPublishBuiltValue()) could not have them built later, but a callback that fails is kept,
+        # and its failure is reported when a reader needs what it builds, as for a deferred callback; they run on the
+        # action with its defaults set, as they do later
+        bool governed = DataProviderActionCatalog::isGoverned();
+        # the registration as given, if a callback completed it now: registering it again is a duplicate registration
+        *hash<DataProviderActionInfo> completed_registration;
+        if (!lazy_worker_start || governed) {
+            hash<DataProviderActionInfo> given = action;
+            if (has_get_output_type) {
+                if (*code get_output_type = action.get_output_type) {
+                    try {
+                        action.output_type = get_output_type();
+                        remove action.get_output_type;
+                        has_get_output_type = False;
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (governed) {
+                            rethrow;
+                        }
+                    }
+                } else {
+                    remove action.get_output_type;
+                    has_get_output_type = False;
+                }
+            }
+            if (*code get_dynamic_options = action.get_dynamic_options) {
+                hash<DataProviderActionInfo> built = action;
+                remove built.get_dynamic_options;
+                try {
+                    get_dynamic_options(\built);
+                    action = built;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (governed) {
+                        rethrow;
+                    }
+                }
+            }
+            if (action != given) {
+                completed_registration = given;
+            }
+        }
+
         string key = sprintf("%s/%s", action.app, action.action);
 
         # a pending app is initialized before the catalog lock is taken: its initialization registers through the
@@ -4460,18 +4482,40 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             # a lazy registration that runs again replaces what its stopped run registered
             if (exists _lazy_reg_id && lazy_action_regs{action.app}{action.action} == _lazy_reg_id) {
                 DataProviderActionCatalog::replaceAction(app, key, action, has_get_output_type);
+                if (completed_registration) {
+                    completed_registrations{action.app}{action.action} = completed_registration;
+                }
                 return;
+            }
+            # the definition of an action that a callback completed is compared with the registration that the
+            # completed action came from; a registration that its callbacks completed now is compared as it was given,
+            # as what they built again need not be equal to what they built before (ex: a new type object)
+            hash<DataProviderActionInfo> registered = action;
+            hash<DataProviderActionInfo> current = act;
+            *hash<DataProviderActionInfo> completed = completed_registrations{action.app}{action.action};
+            if (completed) {
+                if (completed_registration) {
+                    registered = completed_registration;
+                    current = completed;
+                } else if ((exists action.get_dynamic_options && !exists act.get_dynamic_options)
+                        || (has_get_output_type && !exists act.get_output_type)) {
+                    current = completed;
+                }
             }
             # the definition of an action whose deferred output type was resolved carries the callback that
             # resolved it, and is the same action
-            hash<DataProviderActionInfo> registered = action;
-            if (has_get_output_type && !act.get_output_type
-                    && action.get_output_type == resolved_output_type_callbacks{action.app}{action.action}) {
+            if (registered.get_output_type && !act.get_output_type
+                    && registered.get_output_type == resolved_output_type_callbacks{action.app}{action.action}) {
                 remove registered.get_output_type;
-                registered.output_type = act.output_type;
+                if (current.get_output_type == resolved_output_type_callbacks{action.app}{action.action}) {
+                    remove current.get_output_type;
+                    current.output_type = act.output_type;
+                }
+                # the output type that the callback resolved, not one that a dynamic-options callback set later
+                registered.output_type = current.output_type;
             }
             # ignore duplicates to cover injection scenarios
-            if (!DataProviderActionCatalog::compareActions(registered, act)) {
+            if (!DataProviderActionCatalog::compareActions(registered, current)) {
                 if (module_path) {
                     bool new_owner = !actionmodmap{action.app}{action.action}{module_path};
                     actionmodmap{action.app}{action.action}{module_path} = True;
@@ -4484,7 +4528,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 return;
             }
             list<string> diff = ();
-            foreach hash<auto> elem in (act.pairIterator()) {
+            foreach hash<auto> elem in (current.pairIterator()) {
                 if (elem.value != registered{elem.key}) {
                     diff += elem.key;
                 }
@@ -4496,6 +4540,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         top_actionmap{key} = action;
         app_actionmap{action.app}{action.action} = action;
         DataProviderActionCatalog::setOptionsGeneration(action.app, action.action, exists action.get_dynamic_options);
+        if (completed_registration) {
+            completed_registrations{action.app}{action.action} = completed_registration;
+        }
         ++catalog_revision;
         if (exists _lazy_reg_id) {
             lazy_action_regs{action.app}{action.action} = _lazy_reg_id;
@@ -4528,6 +4575,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 smap{app.scheme};
         }
         remove resolved_output_type_callbacks{action.app}{action.action};
+        remove completed_registrations{action.app}{action.action};
         if (has_get_output_type) {
             resolve_output_types{action.app}{action.action} = True;
         } else {
@@ -6631,7 +6679,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Publishes the action that a dynamic-options callback completed; the catalog lock must be held
     /** Nothing is published into an action that was completed, removed, changed or registered again while the
         callback ran: the action in the catalog must still be the one that the callback completed.  The whole action
-        is compared, as a registration made again with the same call reference has an equal callback.
+        is compared, as a registration made again with the same call reference has an equal callback.  The
+        registration that the completed action replaces is kept, so that registering it again is a duplicate
+        registration (qore#8861).
     */
     private:internal static publishDynamicOptions(string app, string action, hash<DataProviderActionInfo> registered,
             hash<DataProviderActionInfo> info) {
@@ -6643,6 +6693,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         top_actionmap{key} = info;
         app_actionmap{app}{action} = info;
+        # a registration kept already is the one that the action came from: every change of the action drops it
+        if (!completed_registrations{app}{action}) {
+            completed_registrations{app}{action} = registered;
+        }
         ++catalog_revision;
         DataProviderActionCatalog::replaceSchemeAction(info);
         # the completed action has no callback: no failure is retained for it, also from a callback that is still
@@ -6727,6 +6781,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         remove unregistered_init_map{name};
         remove resolve_output_types{name};
         remove resolved_output_type_callbacks{name};
+        remove completed_registrations{name};
         DataProviderActionCatalog::removeOptionsGenerations(name);
         DataProviderActionCatalog::removeExternalIoModuleApp(name);
         remove app_sandbox_state{name};

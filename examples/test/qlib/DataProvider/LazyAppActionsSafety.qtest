@@ -169,6 +169,8 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         addTestCase("a reader restricted with PO_NO_UNCONTROLLED_APIS has a worker run trusted registrations",
             \restrictedWorkerTest());
         addTestCase("without a worker, an action's callbacks run when it is registered", \noWorkerCallbacksTest());
+        addTestCase("the definition of an action completed when it was registered is a duplicate",
+            \noWorkerDuplicateTest());
         addTestCase("a change that restricted code makes is delivered by a worker", \restrictedChangeDeliveryTest());
         addTestCase("a listener runs under no tenant's policy", \listenerPolicyTest());
         addTestCase("sandboxed code makes no catalog change", \governedChangeDeliveryTest());
@@ -1387,6 +1389,75 @@ printf(\"badopts: %y %y\\n\", exists badopts.get_dynamic_options, err);
         assertEq(0, r.rc, r.output);
         assertLines(("registered: [1, 2] True False \"built\" False", "reader: True \"built\" [1, 2]",
             "bad: False True True \"ACTION-OUTPUT-TYPE-ERROR\"", "badopts: True \"BAD-OPTIONS\""), r.output);
+    }
+
+    # an action whose callbacks ran when it was registered, as no worker could run them later, is the same action as
+    # its definition registered again when a worker can run them (qore#8861)
+    noWorkerDuplicateTest() {
+        hash<auto> r = runChild("no-worker-duplicate", "
+%requires reflection
+StaticMember starter = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_worker_start\");
+auto start = starter.getValue();
+string app = register_lazy(\"NoWorkerDuplicate\");
+list<int> calls = ();
+code get_output_type = AbstractDataProviderType sub () { calls += 1; return new HashDataType(); };
+code get_dynamic_options = sub (reference<hash<DataProviderActionInfo>> info) { calls += 2; info.desc = \"built\"; };
+sub reg(string app, code get_output_type, code get_dynamic_options, string desc = \"registered\") {
+    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"act\",
+        \"path\": \"/act\", \"display_name\": \"act\", \"short_desc\": \"act\", \"desc\": desc,
+        \"action_code\": DPAT_API, \"get_output_type\": get_output_type,
+        \"get_dynamic_options\": get_dynamic_options,
+    });
+}
+# the action is registered when the process has no worker
+starter.setValue();
+reg(app, get_output_type, get_dynamic_options);
+starter.setValue(start);
+printf(\"registered: %y\\n\", calls);
+# its definition is registered again when it has one
+reg(app, get_output_type, get_dynamic_options);
+hash<DataProviderActionInfo> act = (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == \"act\")[0];
+printf(\"again: %y %y %y\\n\", calls, act.desc, exists act.get_dynamic_options);
+string err;
+try {
+    reg(app, get_output_type, get_dynamic_options, \"other\");
+} catch (hash<ExceptionInfo> ex) {
+    err = ex.err;
+}
+printf(\"other: %y\\n\", err);
+
+# both registrations are made when the process has no worker: the callbacks run for each, and build a new type
+starter.setValue();
+app = register_lazy(\"NoWorkerDuplicateBoth\");
+calls = ();
+reg(app, get_output_type, get_dynamic_options);
+reg(app, get_output_type, get_dynamic_options);
+act = (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == \"act\")[0];
+printf(\"both: %y %y\\n\", calls, act.desc);
+
+# the options callback fails when the action is registered; a reader builds the options later
+app = register_lazy(\"NoWorkerDuplicateLater\");
+calls = ();
+bool fail = True;
+code get_failing_options = sub (reference<hash<DataProviderActionInfo>> info) {
+    calls += 2;
+    if (fail) {
+        fail = False;
+        throw \"OPTIONS-ERROR\", \"the first build fails\";
+    }
+    info.desc = \"built later\";
+};
+reg(app, get_output_type, get_failing_options);
+printf(\"later: %y\\n\", DataProviderActionCatalog::checkAppActionOptions(app, \"act\").desc);
+reg(app, get_output_type, get_failing_options);
+act = (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == \"act\")[0];
+printf(\"later again: %y %y\\n\", calls, act.desc);
+starter.setValue(start);
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("registered: [1, 2]", "again: [1, 2] \"built\" False", "other: \"ACTION-ERROR\"",
+            "both: [1, 2, 1, 2] \"built\"", "later: \"built later\"",
+            "later again: [1, 2, 2, 1, 2] \"built later\""), r.output);
     }
 
     listenerPolicyTest() {

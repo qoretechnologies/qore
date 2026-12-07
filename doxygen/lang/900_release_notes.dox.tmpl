@@ -3655,6 +3655,11 @@
       registered again meanwhile (see @ref dataprovider_v3_14)
       (<a href="https://github.com/qoretechnologies/qore/issues/8803">issue 8803</a>)
 
+    - @ref DataProvider::DataProviderActionCatalog::registerAction() "registerAction()" raised \c ACTION-ERROR for a
+      registration of an action whose dynamic options or output type were already built, instead of ignoring it as a
+      duplicate registration (see @ref dataprovider_v3_14)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8861">issue 8861</a>)
+
     - Server-Sent Events streams are always sent in UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the
       \c Accept-Charset of the request; an HTTP/1.x stream whose event could not be converted to the socket's encoding
       ended without an error (see @ref httpserverasyncio_sse_encoding)

@@ -131,6 +131,13 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
             \equalRegistrationFailureTest());
         addTestCase("a failure is not retained for an action registered again while its callback ran",
             \replacedFailureTest());
+        addTestCase("the definition of an action whose options were built is a duplicate",
+            \duplicateAfterOptionsTest());
+        addTestCase("the definition of an action whose output type and options were built is a duplicate",
+            \duplicateAfterOutputTypeAndOptionsTest());
+        addTestCase("an output type set by an options callback does not change the definition of the action",
+            \duplicateOptionsSetOutputTypeTest());
+        addTestCase("the definition of a removed action is not a duplicate", \duplicateAfterRemovalTest());
         set_return_value(main());
     }
 
@@ -250,6 +257,90 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
         assertEq("options of the replaced action", info.desc);
         assertPublished(app, "options of the replaced action");
+    }
+
+    # registering the definition that the completed action came from again (as a module loaded into another Program
+    # does) is ignored like any other duplicate registration; a different definition still fails (qore#8861)
+    duplicateAfterOptionsTest() {
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        code get_dynamic_options = Calls::get(app, "act");
+        registerAction(app, get_dynamic_options);
+        assertEq("options built for trusted code", DataProviderActionCatalog::checkAppActionOptions(app, "act").desc);
+
+        registerAction(app, get_dynamic_options);
+        assertPublished(app, "options built for trusted code");
+        assertEq(1, Calls::count{app + "/act"}, "the options are not built again");
+
+        # a different definition, and the same definition with another callback, are not the registered action
+        assertThrows("ACTION-ERROR", "diff: \\[\"desc\"\\]", \DynamicActionOptionsTest::registerAction(),
+            (app, get_dynamic_options, "other"));
+        assertThrows("ACTION-ERROR", "diff: \\[\"get_dynamic_options\"\\]",
+            \DynamicActionOptionsTest::registerAction(), (app, Calls::get(app, "act")));
+        assertPublished(app, "options built for trusted code");
+    }
+
+    # the definition of an action whose options callback set the output type that its deferred output type callback
+    # had resolved is the same action (qore#8861)
+    duplicateOptionsSetOutputTypeTest() {
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        AbstractDataProviderType built_type = AbstractDataProviderType::get(IntType);
+        code get_dynamic_options = sub (reference<hash<DataProviderActionInfo>> info) {
+            info.desc = "options built";
+            info.output_type = built_type;
+        };
+        code get_output_type = *AbstractDataProviderType sub () {
+            return AbstractDataProviderType::get(StringType);
+        };
+        registerAction(app, get_dynamic_options, Registered, get_output_type);
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+        assertEq("options built", info.desc);
+        assertEq(built_type, info.output_type);
+
+        registerAction(app, get_dynamic_options, Registered, get_output_type);
+        assertPublished(app, "options built");
+        assertEq(built_type, DataProviderActionCatalog::getAppActionEx(app, "act").output_type);
+    }
+
+    # a registration kept for an action whose options were built goes with the action (qore#8861)
+    duplicateAfterRemovalTest() {
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        code get_dynamic_options = Calls::get(app, "act");
+        registerAction(app, get_dynamic_options);
+        assertEq("options built for trusted code", DataProviderActionCatalog::checkAppActionOptions(app, "act").desc);
+
+        # the application is registered again with another action of the same name
+        DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerApp(app);
+        registerAction(app, NOTHING, "replacement");
+        assertThrows("ACTION-ERROR", \DynamicActionOptionsTest::registerAction(), (app, get_dynamic_options));
+        assertPublished(app, "replacement");
+    }
+
+    # as above, for an action whose deferred output type was resolved before its options were built (qore#8861)
+    duplicateAfterOutputTypeAndOptionsTest() {
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        code get_dynamic_options = Calls::get(app, "act");
+        code get_output_type = *AbstractDataProviderType sub () {
+            return AbstractDataProviderType::get(StringType);
+        };
+        registerAction(app, get_dynamic_options, Registered, get_output_type);
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+        assertEq("options built for trusted code", info.desc);
+        assertNothing(info.get_output_type, "the output type was resolved");
+
+        registerAction(app, get_dynamic_options, Registered, get_output_type);
+        assertPublished(app, "options built for trusted code");
+        assertEq(1, Calls::count{app + "/act"}, "the options are not built again");
+        assertThrows("ACTION-ERROR", \DynamicActionOptionsTest::registerAction(), (app, get_dynamic_options,
+            Registered, *AbstractDataProviderType sub () { return AbstractDataProviderType::get(StringType); }));
     }
 
     #! Checks that a caller whose sandbox cannot be determined publishes nothing (it fails closed)
@@ -541,7 +632,7 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
     }
 
     #! Registers the action \c "act" of an application
-    static registerAction(string app, *code get_dynamic_options, string desc = Registered) {
+    static registerAction(string app, *code get_dynamic_options, string desc = Registered, *code get_output_type) {
         hash<DataProviderActionInfo> action = <DataProviderActionInfo>{
             "app": app,
             "action": "act",
@@ -553,6 +644,9 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         };
         if (get_dynamic_options) {
             action.get_dynamic_options = get_dynamic_options;
+        }
+        if (get_output_type) {
+            action.get_output_type = get_output_type;
         }
         DataProviderActionCatalog::registerAction(action);
     }

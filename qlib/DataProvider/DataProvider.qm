@@ -1903,6 +1903,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       sandbox governs cannot deregister a shutdown handler; loading a module that checks static initialization into a
       container that a sandbox governs, while initializers are pending, now raises \c DATA-PROVIDER-LAZY-INIT-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/8831">issue 8831</a>)
+    - fixed @ref DataProvider::DataProviderActionCatalog::registerAction() "registerAction()" to ignore a
+      registration of an action that its \c get_output_type or \c get_dynamic_options callback already completed, as
+      for any other duplicate registration, instead of raising \c ACTION-ERROR, as when a module that registers the
+      action is loaded into another Program
+      (<a href="https://github.com/qoretechnologies/qore/issues/8861">issue 8861</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13
     - @ref DataProvider::AbstractDataProvider::doRequestObserved() "doRequestObserved()" reports the effective
