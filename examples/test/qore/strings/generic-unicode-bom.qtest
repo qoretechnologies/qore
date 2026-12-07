@@ -529,8 +529,9 @@ class GenericUnicodeBomTest inherits QUnit::Test {
     #! a byte order mark is removed only at the start of the text in an encoding with an explicit byte order too
     /** File::read() of a regular file or a pipe in UTF-16LE, UTF-16BE, UTF-32LE or UTF-32BE removes the byte order
         mark at the start of the file, and keeps a U+FEFF at the start of a later read as a character, so that the
-        text read does not depend on how it is split into reads; release 2.2.1 removed it from every read (qore#8686
-        fix-up 3)
+        text read does not depend on how it is split into reads; release 2.2.1 removed it from every read of a number
+        of characters in UTF-16LE and UTF-16BE, and read UTF-32LE and UTF-32BE text a byte at a time, without removing
+        a mark (qore#8686 fix-up 3)
     */
     testLaterExplicitText() {
         TmpDir tmp("qore-generic-unicode-bom-");
