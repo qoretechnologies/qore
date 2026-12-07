@@ -64,7 +64,10 @@ module ProducerClose {
 code<nothing()> sub register_producer_close(code<nothing()> request_close) { ... }
     @endcode
 
-    The host calls \a request_close (once or more) to close the run; the producer calls the returned code once.  A
+    The host calls \a request_close (once or more) to close the run; the producer calls the returned code once.  The
+    host must bound its wait for a completion: a run completes only when its threads have ended and its callbacks
+    have returned, so a callback that blocks delays it, and a sandboxed caller that holds a closure of trusted code
+    which opens runs can register a run that the host's request does not close.  A
     producer takes the capability with @ref ProducerClose::ProducerCloseControl "ProducerCloseControl" when it is
     created, as it takes the \c "start_thread" capability; without it, the contract is kept locally only: closing,
     the admission of callbacks and @ref ProducerClose::ProducerCloseRun::waitClosed() "ProducerCloseRun::waitClosed()"
@@ -89,7 +92,9 @@ code<nothing()> sub register_producer_close(code<nothing()> request_close) { ...
       producer is still destroyed when its owner releases it.  The request is what the host calls: the host's
       capability runs only code that may control threads and that no sandbox governs, and a call reference is
       refused (it would have the host call a method of any object that the caller chose), so a sandboxed caller
-      cannot have the host run its code, and the module keeps no code that a caller could set for the host to run
+      cannot have the host run its code, and the module keeps no code that a caller could set for the host to run;
+      make the request in a private static method of the producer, and never call from the request or the close
+      signal a method that a subclass or a caller's object can override
     - count each thread of the run with @ref ProducerClose::ProducerCloseRun::threadStarted() "threadStarted()" before
       it is started (@ref ProducerClose::ProducerCloseRun::threadNotStarted() "threadNotStarted()" if it cannot be
       started); in the thread, call @ref ProducerClose::ProducerCloseRun::threadRunning() "threadRunning()" first and
@@ -157,7 +162,8 @@ public class ProducerCloseControl {
         @return the run
 
         @throw the host's admission exception, unchanged (\c LOCK-ERROR with Qorus): the host refuses a registration
-        while it is closing, and the producer must not start the run then
+        while it is closing, and the producer must not start the run then; any exception of the host's registration
+        closes the run, so that a request that the host kept signals nothing
         @throw THREAD-CAPABILITY-ERROR the request is not code that may control threads, or a sandbox governs it: the
         host's capability runs no code of sandboxed callers
         @throw PRODUCER-CLOSE-ERROR the request is not a closure (a call reference, which would have the host call a
@@ -210,7 +216,8 @@ public class ProducerCloseRun {
     /** Runs are opened with ProducerCloseControl::open(); a run created directly keeps the contract locally only
 
         @param take_capability True: takes the \c "register_producer_close" capability of the current thread, if
-        any, so that openRun() registers the runs that it opens (used by ProducerCloseControl)
+        any, so that openRun() registers the runs that it opens; internal to ProducerCloseControl, which a producer
+        uses instead
     */
     constructor(bool take_capability = False) {
         if (take_capability) {
@@ -218,14 +225,17 @@ public class ProducerCloseRun {
         }
     }
 
-    #! Returns True if the run opens runs that are registered with a host (see ProducerCloseControl::hasHost())
+    #! Returns True if the run opens runs that are registered with a host; internal to ProducerCloseControl
+    /** A producer calls ProducerCloseControl::hasHost(); a run that open() returns always returns False
+    */
     bool hasHost() {
         return exists reg;
     }
 
-    #! Opens a run; see ProducerCloseControl::open()
+    #! Opens a run; internal to ProducerCloseControl: a producer calls ProducerCloseControl::open()
     /** The registration is the capability taken by the constructor: a run created without it opens runs that are not
-        registered
+        registered; if the host's registration raises an exception, the run is closed and the exception is raised
+        unchanged
 
         @throw PRODUCER-CLOSE-ERROR the request is not a closure, or the host's registration returned no code
     */
@@ -242,7 +252,16 @@ public class ProducerCloseRun {
             return run;
         }
         # the host checks the request: it must be the producer's code, not code of a sandboxed caller
-        auto d = call_function(reg, request);
+        auto d;
+        try {
+            d = call_function(reg, request);
+        } catch () {
+            # the host may have kept the request before it raised its exception: the run is closed, so that a later
+            # call of the request signals nothing for a run that open() never returned (the host's exception, such
+            # as LOCK-ERROR, is raised unchanged)
+            run.abandonIntern();
+            rethrow;
+        }
         if (d.typeCode() != NT_CLOSURE && d.typeCode() != NT_CALLREF) {
             run.abandonIntern();
             throw "PRODUCER-CLOSE-ERROR", sprintf("the host's registration returned type %y; expecting code",

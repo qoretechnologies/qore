@@ -714,7 +714,8 @@ hash<auto> get_all_thread_data() [flags=RET_VALUE_ONLY,OWN_PROGRAM_STATE;dom=THR
     a module that starts threads or wraps callbacks for its caller looks them up when its caller does not give them
     as options.
 
-    @param name the name of the capability, such as \c "start_thread" or \c "call_wrapper"
+    @param name the name of the capability, such as \c "start_thread", \c "call_wrapper" or
+    \c "register_producer_close"
 
     @return the guard of the capability: a call reference that calls the capability's code with the arguments given,
     once each argument that is code has been checked: it must be code of a Program that may control threads and that
