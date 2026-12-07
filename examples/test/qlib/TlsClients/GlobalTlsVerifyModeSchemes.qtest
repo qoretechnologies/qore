@@ -101,6 +101,9 @@ class TestFtpPoller inherits FtpPoller {
     constructor(hash<auto> conf) : FtpPoller(conf) {
     }
 
+    constructor(FtpClient ftp, hash<auto> conf) : FtpPoller(ftp, conf) {
+    }
+
     singleFileEvent(hash<FtpPollerFileEventInfo> event) {
     }
 
@@ -138,6 +141,7 @@ class GlobalTlsVerifyModeSchemesTest inherits QUnit::Test {
         addTestCase("FtpConnection file locations", \ftpLocationTest());
         addTestCase("FtpConnection ftppoller data provider", \ftpPollerDataProviderTest());
         addTestCase("FtpPoller", \ftpPollerTest());
+        addTestCase("FtpPoller with an FtpClient", \ftpPollerClientTest());
         addTestCase("invalid option values", \invalidOptionTest());
         set_return_value(main());
     }
@@ -176,6 +180,10 @@ class GlobalTlsVerifyModeSchemesTest inherits QUnit::Test {
             assertFalse(exists opt.default_value, i.key + ": no default value");
             assertEq(HttpConnection::ConnectionScheme.options.ssl_verify_cert.desc, opt.desc, i.key);
         }
+        # the text says what False and an absent option do (qore#8744)
+        string desc = HttpConnection::ConnectionScheme.options.ssl_verify_cert.desc;
+        assertRegex("if `False`, the server is not verified", desc);
+        assertRegex("if not set, the process-wide TLS verification mode applies", desc);
     }
 
     #! Runs the four cases with a client factory; the factory takes the connection's options
@@ -307,8 +315,37 @@ class GlobalTlsVerifyModeSchemesTest inherits QUnit::Test {
         }, FtpGreeting, FtpUpgradeReply);
     }
 
+    #! The poller takes the TLS verification of the client that it is given, and refuses the option (qore#8744)
+    ftpPollerClientTest() {
+        checkClient("FtpPoller with an FtpClient", sub (int port, hash<auto> opts) {
+            FtpClient ftp("ftps://u:p@127.0.0.1:" + port);
+            if (exists opts.ssl_verify_cert) {
+                ftp.setSslVerifyCert(opts.ssl_verify_cert);
+            }
+            TestFtpPoller poller(ftp, {});
+        }, FtpGreeting, FtpUpgradeReply);
+
+        # the option would be ignored, as the client's own verification applies: it is refused, whatever its value,
+        # before any connection is made
+        foreach auto v in ((False, True, "false")) {
+            RecordingTlsServer server(pki.localhost_cert, pki.localhost_key);
+            FtpClient ftp("ftps://u:p@127.0.0.1:" + server.getPort());
+            ftp.setSslVerifyCert(True);
+            assertThrows("FTPPOLLER-CONSTRUCTOR-ARG-ERROR",
+                sprintf("^the \"ssl_verify_cert\" option \\(%s\\) cannot be given with an FtpClient object, whose own "
+                    "TLS verification applies", sprintf("%y", v)),
+                sub () { TestFtpPoller poller(ftp, {"ssl_verify_cert": v}); }, NOTHING, sprintf("%y", v));
+            assertFalse(server.connectionPending(), sprintf("%y: no connection was made", v));
+        }
+    }
+
     invalidOptionTest() {
         assertThrows("FTPPOLLER-CONSTRUCTOR-ERROR", "ssl_verify_cert.*boolean", sub () {
+            TestFtpPoller poller({"protocol": "ftps", "host": "127.0.0.1", "port": 1, "ssl_verify_cert": 1});
+        });
+        # the message names the option and the value (qore#8744)
+        assertThrows("FTPPOLLER-CONSTRUCTOR-ERROR", "^FtpPoller option \"ssl_verify_cert\" was passed with integer 1, "
+            "which is not a boolean value; expecting True or False$", sub () {
             TestFtpPoller poller({"protocol": "ftps", "host": "127.0.0.1", "port": 1, "ssl_verify_cert": 1});
         });
         # a connection option given as a string is converted to a boolean
@@ -377,6 +414,9 @@ class GlobalTlsVerifyModeSchemesTest inherits QUnit::Test {
                 }
                 assertEq(err, ex.err, label + ": " + (ex ? ex.err + ": " + ex.desc : "no error"));
                 assertRegex("ssl_verify_cert", ex.desc ?? "", label + ": the error names the option");
+                # the message names the option and the value in the same words (qore#8744)
+                assertNeq(-1, (ex.desc ?? "").find(sprintf("option \"ssl_verify_cert\" was passed with string %y, "
+                    "which is not a boolean value", str)), label + ": " + (ex.desc ?? "no error"));
                 assertFalse(server.connectionPending(), label + ": no connection was made");
             }
         }

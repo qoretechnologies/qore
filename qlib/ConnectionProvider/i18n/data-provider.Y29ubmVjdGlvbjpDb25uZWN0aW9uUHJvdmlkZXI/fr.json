@@ -356,8 +356,8 @@
           "message": "Le certificat épinglé pour le serveur"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
-          "source": "if `True` then the server's certificate will only be accepted if it's verified",
-          "message": "si `True` alors le certificat du serveur ne sera accepté que s'il est vérifié"
+          "source": "If `True`, the certificate chain and the host name of the server are verified; if `False`, the server is not verified; if not set, the process-wide TLS verification mode applies, which verifies the server by default",
+          "message": "Si `True`, la chaîne de certificats et le nom d'hôte du serveur sont vérifiés ; si `False`, le serveur n'est pas vérifié ; si l'option n'est pas définie, le mode de vérification TLS de l'ensemble du processus s'applique, lequel vérifie le serveur par défaut"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.display_name": {
           "source": "SSL verify certificate",

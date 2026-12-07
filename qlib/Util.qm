@@ -2361,8 +2361,9 @@ const string RE_FLOAT = '^\s*[-+]?('
     as strings (in URLs, forms, configuration files and so on) uses it so that an empty or misspelled value is not
     taken as @ref False "False", which, for an option such as \c ssl_verify_cert, turns a security feature off.
 
-    @param str the string to parse; letters are compared without regard to case, and the string is not trimmed: a
-    string with leading or trailing whitespace is not a boolean value
+    @param str the string to parse; ASCII letters are compared without regard to case, and any other letter is not
+    one of the letters of a boolean value; the string is not trimmed: a string with leading or trailing whitespace is
+    not a boolean value
 
     @return
     - @ref True "True" for \c "true", \c "on", \c "yes", \c "y", \c "enable" followed by ASCII letters only (ex:
@@ -2385,11 +2386,13 @@ b = parse_boolean_strict("");               # NOTHING
     @since Util 3.0
 */
 public *bool sub parse_boolean_strict(string str) {
-    # \z and not $, which also matches before a newline at the end of the string
-    if (str =~ /^(true|on|yes|y|enable[a-z]*)\z/i) {
+    # \z and not $, which also matches before a newline at the end of the string; explicit ASCII character classes
+    # and not /i, as a caseless match of a UTF-8 string also folds non-ASCII letters to ASCII ones, such as LATIN
+    # SMALL LETTER LONG S (U+017F) to "s" and KELVIN SIGN (U+212A) to "k" (qore#8744)
+    if (str =~ /^([tT][rR][uU][eE]|[oO][nN]|[yY][eE][sS]|[yY]|[eE][nN][aA][bB][lL][eE][a-zA-Z]*)\z/) {
         return True;
     }
-    if (str =~ /^(false|off|no|n|disable[a-z]*)\z/i) {
+    if (str =~ /^([fF][aA][lL][sS][eE]|[oO][fF][fF]|[nN][oO]|[nN]|[dD][iI][sS][aA][bB][lL][eE][a-zA-Z]*)\z/) {
         return False;
     }
     if (str =~ /^[-+]?[0-9]+\z/) {

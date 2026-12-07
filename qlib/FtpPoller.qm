@@ -263,7 +263,9 @@ poller.waitStop();
     @section ftppollerv2_2 Version 2.2
     - the new \c ssl_verify_cert option of @ref FtpPoller::FtpPoller::constructor(hash<auto>) "FtpPoller::constructor()"
       and of the data providers sets the verification of an \c ftps server; without it, the process-wide TLS
-      verification mode applies (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+      verification mode applies; the constructor that takes an @ref Qore::FtpClient "FtpClient" object refuses
+      it, as the verification of that client applies
+      (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
     - a host can close a poller and know when its last file event has returned: each start is registered with the
       host's \c "register_producer_close" capability (see @ref ftppoller_close;
       <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
@@ -712,7 +714,9 @@ public class FtpPoller {
         they are in the remote FTP server, unless they are removed or moved during polling processing. Only one of
         these options may be set at one time; setting both will result in an error
 
-        @throw FTPPOLLER-CONSTRUCTOR-ARG-ERROR error with poller options
+        @throw FTPPOLLER-CONSTRUCTOR-ARG-ERROR error with poller options; the \c ssl_verify_cert option is given: the
+        TLS verification of the @ref Qore::FtpClient "FtpClient" object applies (see
+        @ref Qore::FtpClient::setSslVerifyCert() "FtpClient::setSslVerifyCert()")
         @throw FTPCLIENT-PARAMETER-ERROR empty hostname passed
         @throw SOCKET-CONNECT-ERROR error establishing socket connection (no listener, port blocked, etc); timeout
         establishing socket connection
@@ -723,6 +727,12 @@ public class FtpPoller {
             <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     constructor(Qore::FtpClient n_ftp, hash<auto> nconf) [dom=NETWORK] {
+        # the client's own TLS verification applies; an option that would be ignored is refused (qore#8744)
+        if (exists nconf.ssl_verify_cert) {
+            throw "FTPPOLLER-CONSTRUCTOR-ARG-ERROR", sprintf("the \"ssl_verify_cert\" option (%y) cannot be given "
+                "with an FtpClient object, whose own TLS verification applies; set it on the FtpClient with "
+                "FtpClient::setSslVerifyCert() instead", nconf.ssl_verify_cert);
+        }
         # create hash of keys with only valid options in argument hash
         hash<auto> conf += Defaults + nconf{AllKeys};
         # without the option, the capability of the code that the host runs, if any (qorus#867)
@@ -875,8 +885,9 @@ public class FtpPoller {
         # the TLS verification of the client; without it, the process-wide TLS verification mode applies
         # (qore#8744)
         if (exists nconf.ssl_verify_cert && nconf.ssl_verify_cert.typeCode() != NT_BOOLEAN) {
-            throw "FTPPOLLER-CONSTRUCTOR-ERROR", sprintf("the ssl_verify_cert option must be a boolean; got type %y",
-                nconf.ssl_verify_cert.type());
+            throw "FTPPOLLER-CONSTRUCTOR-ERROR", sprintf("FtpPoller option \"ssl_verify_cert\" was passed with %s %y, "
+                "which is not a boolean value; expecting True or False", nconf.ssl_verify_cert.type(),
+                nconf.ssl_verify_cert);
         }
         *bool ssl_verify_cert = nconf.ssl_verify_cert;
 

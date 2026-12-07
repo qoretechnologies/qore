@@ -42,6 +42,11 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
         #! strings that are not boolean values
         const BadStrings = (
             "", " ", "  ", "\t", "ture", "verify", " true", "true ", "maybe", "1.0", "tru", "0x1",
+            # strings that parse_boolean() reads as True (qore#8744)
+            " 1", "1abc", "enable_x", "enable1",
+            # non-ASCII letters that a caseless UTF-8 match folds to ASCII ones: LATIN SMALL LETTER LONG S (U+017F) and
+            # KELVIN SIGN (U+212A) (qore#8744)
+            "yeſ", "enableK",
         );
     }
 

@@ -232,6 +232,28 @@ string sub try_poller(object conn, *hash<auto> opts) {
         conn = getConnection(getUrl(dir, False), {"username": "user", "password": Password, "ssl_verify_cert": False});
         checkPolls(conn.getDataProvider("ftppoller", getOptions({"ssl_verify_cert": False})), "the connection's");
         assertRegex("^DATA-PROVIDER-ERROR: ", tryPoller(conn, {"ssl_verify_cert": True}), "another one");
+
+        # a string is converted as that of a bool connection option is: the spelling of the connection's setting is
+        # accepted, that of another one is refused (qore#8744)
+        checkPolls(conn.getDataProvider("ftppoller", getOptions({"ssl_verify_cert": "no"})), "\"no\"");
+        foreach string v in (("true", "1")) {
+            string err = tryPoller(conn, {"ssl_verify_cert": v});
+            assertRegex("^DATA-PROVIDER-ERROR: ", err, sprintf("%y", v));
+            assertRegex("TLS verification of the connection", err, sprintf("%y", v));
+        }
+
+        # a string that is not a boolean value, including an empty or whitespace-only one, raises the error of a bool
+        # connection option, which names the option and the value (qore#8744, qore#8857)
+        hash<string, FtpConnection> conns = {"no setting": getConnection(), "False": conn};
+        foreach hash<auto> i in (conns.pairIterator()) {
+            foreach string v in (("", " ", "ture")) {
+                string label = sprintf("%y with connection setting %s", v, i.key);
+                assertEq(sprintf("CONNECTION-OPTION-ERROR: Connection \"ftp\" (type \"FTP connection\") data provider "
+                    "\"ftppoller\" option \"ssl_verify_cert\" was passed with string %y, which is not a boolean value; "
+                    "expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", v),
+                    tryPoller(i.value, {"ssl_verify_cert": v}), label);
+            }
+        }
     }
 
     sameLoginTest() {
