@@ -1515,14 +1515,18 @@ qore_ns_private* QoreNamespaceEntry::enterDeclNamespace(std::mutex& m,
                 return nullptr;
             }
             const qore_root_ns_private* root = n->getRoot();
-            // no Program destroys a namespace that no Program owns, and a Program destroys its namespaces only once no
-            // thread is in it
-            if (!root || !root->pgm || root->pgm == ::getProgram()) {
+            // no Program destroys a namespace that no Program owns
+            if (!root || !root->pgm) {
                 return n;
             }
-            // a thread unknown to Qore can neither be in the Program nor take the runtime namespace lock
+            // a thread unknown to Qore can neither be in the Program nor take the runtime namespace lock; tested before
+            // the current Program, which only a thread known to Qore has
             if (!is_valid_qore_thread()) {
                 return nullptr;
+            }
+            // a Program destroys its namespaces only once no thread is in it
+            if (root->pgm == ::getProgram()) {
+                return n;
             }
             l = root->runtime_ns_lock;
             l->ref();
