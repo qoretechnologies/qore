@@ -30,10 +30,11 @@
 
     The borrower cannot make the host Program grant its own code or data in the call: an import from it
     (importFunction(), importClass(), importGlobalVariable(), importHashDecl()) by a builtin that a method of its
-    Program object runs in it or by its own code, and a child Program of it that would inherit its public code, are
-    refused (also with PO_NO_USER_API, as a child still inherits the typedefs and enums of its parent's root
-    namespace), also in a nested lent call of another host Program; an independent Program and the import of module
-    code from its module's Program are allowed.
+    Program object runs in it or by its own code, and a child Program of it, which would inherit its public code
+    (also with PO_NO_USER_API, as a child still inherits the typedefs and enums of its parent's root namespace) or,
+    through ProgramControl::createEvalProgram() of a host that allows the debugger, all of its code, are refused, also
+    in a nested lent call of another host Program; an independent Program and the import of module code from its
+    module's Program are allowed.
 
     The worker (\c lent-program-imports/cases.q) prints each case for a sandboxed and for a restricted caller; every
     execution mode of the Programs, the IR tier and qcc executables must print \c lent-program-imports/expected.txt.

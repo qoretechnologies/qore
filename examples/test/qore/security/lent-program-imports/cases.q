@@ -9,6 +9,8 @@
 # args: <sandboxed|restricted> <execution mode of the Programs or "default">
 
 %modern
+# a host Program that allows the debugger is created (ProgramControl::createEvalProgram())
+%allow-debugger
 
 %prepend-module-path "${SCRIPT_DIR}"
 %requires LentImportsModule
@@ -90,6 +92,16 @@ string sub own_makes_child_no_user_api() {
 string sub nested_import(Program h2, Program x) { return h2.callFunction(\"own_imports_into\", x); }
 ";
 
+#! the code of a host Program that allows the debugger: ProgramControl::createEvalProgram() makes a child of it that
+#! inherits all of its code
+const DebugHostCode = "%new-style
+string sub dpriv() { return \"debug host private\"; }
+string sub own_eval_child() {
+    Program c = ProgramControl::getProgram().createEvalProgram(PO_NEW_STYLE);
+    return c.callFunction(\"dpriv\");
+}
+";
+
 #! the code of a second host Program, which the first one calls in a lent call of it
 const Host2Code = "%new-style
 string sub own() { return \"host2 own\"; }
@@ -100,7 +112,7 @@ string sub own_imports_into(Program x) { x.importFunction(\"own\", \"own_h2\"); 
 const CallerCode = "%new-style
 string sub t(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
 string sub borrower_own() { return \"borrower own\"; }
-hash<auto> sub run(Program hp, Program h2) {
+hash<auto> sub run(Program hp, Program h2, Program hd) {
     hash<auto> rv;
     rv.\"the host Program's own code\" = t(string sub () { return hp.callFunction(\"own\"); });
     rv.\"the imported function, called directly\" = t(string sub () { return hp.callFunction(\"trusted_info\"); });
@@ -234,6 +246,15 @@ hash<auto> sub run(Program hp, Program h2) {
         Program c = hp.callFunction(\"create_object\", \"Program\", PO_NEW_STYLE, True);
         try { return c.callFunction(\"pub_own\"); } catch (hash<ExceptionInfo> ex) { return \"child \" + ex.err; }
     });
+    # a child of the Program of a host Program that allows the debugger, which inherits all of its code
+    rv.\"ProgramControl::createEvalProgram() of the host by name in the call\" = t(string sub () {
+        object pc = hd.callFunction(\"call_static_method\", \"ProgramControl\", \"getProgram\");
+        Program c = hd.callFunction(\"call_object_method\", pc, \"createEvalProgram\", PO_NEW_STYLE);
+        return c.callFunction(\"dpriv\");
+    });
+    rv.\"ProgramControl::createEvalProgram() by the host Program's own code in the call\" = t(string sub () {
+        return hd.callFunction(\"own_eval_child\");
+    });
     # module code imports from its module's Program, which is not the Program of the call
     Program x12(PO_NEW_STYLE);
     rv.\"importFunction() by module code from its own Program in the call\" = t(string sub () {
@@ -286,7 +307,14 @@ if (Modes{mode}) {
     h2.setExecMode(Modes{mode});
 }
 h2.parse(Host2Code, "h2");
-hash<auto> rv = p.callFunction("run", hp, h2);
+Program hd(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+if (Modes{mode}) {
+    hd.setExecMode(Modes{mode});
+}
+hd.parse(DebugHostCode, "hd");
+printf("host, a child Program made by its own code with ProgramControl::createEvalProgram(): %s\n",
+    hd.callFunction("own_eval_child"));
+hash<auto> rv = p.callFunction("run", hp, h2, hd);
 foreach hash<auto> i in (rv.pairIterator()) {
     printf("borrower, %s: %s\n", i.key, i.value);
 }
