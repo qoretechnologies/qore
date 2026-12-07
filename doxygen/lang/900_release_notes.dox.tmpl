@@ -1741,6 +1741,12 @@
     makes on its own with the sandbox policies in force then, as an open of the connection is checked (see
     @ref sandbox_dbi_reconnect; issue #8669).
 
+    @par Blocking Waits of Binary Modules No Longer Keep the Declarations of Deleted Programs
+    \c QoreQuiescentWaitHelper (C++ API, \c _QORE_HAS_QUIESCENT_WAIT_HELPER) lets the blocking waits of a binary module
+    free the classes, hashdecls and enums of deleted %Programs, as the waits of %Qore's builtins do; before, a thread in
+    a module's wait kept them, so a process that loaded and deleted %Programs grew without bound (see
+    @ref interruptible_io_quiescent; <a href="https://github.com/qoretechnologies/qore/issues/8758">issue 8758</a>).
+
     @par Debuggers Can Move a Thread to Another Statement
     At a step event in an AST frame, @ref Qore::DebugProgram::jumpThread() "DebugProgram::jumpThread()" can move
     execution to another statement in the current block or an enclosing block of the same function (\c thread/jump
@@ -3730,6 +3736,11 @@
       @ref Qore::Socket::startPollUpgradeClientToSSL() "Socket::startPollUpgradeClientToSSL()" on a UNIX domain
       socket, which always failed because an empty server name was sent
       (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
+
+    - a namespace created with a short name and added to another (\c Qore::Xml::Option, \c Qore::Sysconf, \c Qore::odbc,
+      \c Qore::Pathconf, \c Qore::Confstr, \c Qore::Markdown, \c Qore::Option without the system API) had a short path in
+      @ref Qore::Reflection::Namespace::getPathName() "Namespace::getPathName()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8785">issue 8785</a>)
 
     - Server-Sent Events streams are always sent in UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the
       \c Accept-Charset of the request; an HTTP/1.x stream whose event could not be converted to the socket's encoding
