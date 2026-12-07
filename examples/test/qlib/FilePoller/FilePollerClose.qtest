@@ -99,6 +99,13 @@ class TestHost {
 
 #! A poller whose file event is logged and can be held until it is released
 class ClosePoller inherits FilePoller {
+    public {
+        #! parks the next caller of requestCloseUnlocked() (stop(), stopNoWait()) after its request, once
+        *Counter stop_park;
+        #! gets a value when a caller is parked
+        Queue parked();
+    }
+
     private {
         TestHost host;
         *Counter release;
@@ -119,6 +126,21 @@ class ClosePoller inherits FilePoller {
 
     unlockPoller() {
         m.unlock();
+    }
+
+    #! sets the hook that the thread of each run started from now on calls once it released the stop wait, before
+    #! its run ends
+    setRunEndHook(*code<nothing()> hook) {
+        run_end_hook = hook;
+    }
+
+    private requestCloseUnlocked() {
+        FilePoller::requestCloseUnlocked();
+        *Counter park = remove stop_park;
+        if (park) {
+            parked.push(True);
+            park.waitForZero();
+        }
     }
 
     singleFileEvent(hash<FilePollerFileEventInfo> event) {
@@ -166,6 +188,9 @@ class FilePollerCloseTest inherits QUnit::Test {
         addTestCase("a file event stops its poller while the poller's lock is held (issue 8832)",
             \stopNoWaitLockTest());
         addTestCase("each start is a run: a late request of a run does not stop the next one", \restartTest());
+        addTestCase("a late request of a run that ended by itself does not stop the next run", \lateRequestTest());
+        addTestCase("a stop waits only for a thread that it stopped, also when a start runs before it takes the "
+            "poller's lock", \stopStartRaceTest());
         addTestCase("an inline run is closed by the host's request", \inlineTest());
         addTestCase("a poll in the caller's thread after a run delivers its files", \runOnceAfterRunTest());
         addTestCase("a poller data provider keeps the contract of the host in which it is created",
@@ -380,6 +405,92 @@ class FilePollerCloseTest inherits QUnit::Test {
         assertEq("returned close-a", host.log.get(HangGuard));
         assertEq("completed 2", host.log.get(HangGuard));
         assertEq(1, host.completed(1));
+    }
+
+    #! the run ends by itself (its poll fails); before it has ended, a new run is started, and the host's request of
+    #! the first run is made: only the first run is closed
+    lateRequestTest() {
+        TmpDir dir("FilePollerClose-");
+        TestHost host();
+        Counter end_gate(1);
+        # a failed case releases the end of the runs
+        on_exit FilePollerCloseTest::openGate(end_gate);
+        Counter release(1);
+        on_exit FilePollerCloseTest::openGate(release);
+        ClosePoller fp = makePoller(host, dir.path, release);
+        on_exit fp.stop();
+        fp.setRunEndHook(sub () {
+            host.log.push("run ending");
+            end_gate.waitForZero();
+        });
+        fp.start();
+        assertRegistered(host, 1);
+        # the poll of the first run fails: the run ends by itself
+        rmdir(dir.path);
+        assertEq("run ending", host.log.get(HangGuard), "the thread of the run released the stop wait");
+        assertEq(0, host.completed(1), "the run has not ended yet");
+        mkdir(dir.path);
+        # the second run's first poll is held in the event of close-0, so that the request below is made while it
+        # polls: the next poll is made only if the request did not stop the run
+        touch(dir.path + "/close-0");
+        fp.start();
+        assertRegistered(host, 2);
+        assertEq("event close-0", host.log.get(HangGuard));
+        # a delivered file is not removed by the poller: it would be delivered again by the next poll
+        unlink(dir.path + "/close-0");
+        # the host's request of the first run, made before it ended, does not stop the second run
+        host.request(1);
+        FilePollerCloseTest::openGate(end_gate);
+        assertEq("completed 1", host.log.get(HangGuard), "the first run ends");
+        FilePollerCloseTest::openGate(release);
+        assertEq("returned close-0", host.log.get(HangGuard));
+        touch(dir.path + "/close-a");
+        assertEq("event close-a", host.log.get(HangGuard), "the second run still polls");
+        assertEq("returned close-a", host.log.get(HangGuard));
+        assertEq(0, host.completed(2));
+        fp.stopNoWait();
+        assertEq("run ending", host.log.get(HangGuard));
+        assertEq("completed 2", host.log.get(HangGuard), "the second run ends at its own stop");
+        assertEq(0, host.log.size());
+    }
+
+    #! a stop() that made its request is parked before it takes the poller's lock; the run's thread ends, and another
+    #! thread starts a new run: the stop() stops the new run too, and returns
+    stopStartRaceTest() {
+        TmpDir dir("FilePollerClose-");
+        TestHost host();
+        ClosePoller fp = makePoller(host, dir.path);
+        Counter park(1);
+        on_exit FilePollerCloseTest::openGate(park);
+        fp.start();
+        assertRegistered(host, 1);
+        fp.stop_park = park;
+        Queue stopped();
+        background sub () {
+            try {
+                fp.stop();
+                stopped.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                stopped.push(ex.err);
+            }
+        }();
+        bool stop_returned;
+        # a failed case stops the run that the parked stop() waits for, so that it returns and its thread ends
+        on_exit if (!stop_returned) {
+            FilePollerCloseTest::openGate(park);
+            fp.stopNoWait();
+            stopped.get(HangGuard);
+        }
+        assertTrue(fp.parked.get(HangGuard), "the stop is parked after its request");
+        fp.waitStop();
+        assertEq("completed 1", host.log.get(HangGuard), "the stopped run ended");
+        fp.start();
+        assertRegistered(host, 2);
+        FilePollerCloseTest::openGate(park);
+        assertEq("returned", stopped.get(HangGuard), "the stop returns: it stopped the new run too");
+        stop_returned = True;
+        assertEq("completed 2", host.log.get(HangGuard), "the new run ended");
+        assertEq(0, host.log.size());
     }
 
     inlineTest() {

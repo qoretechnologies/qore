@@ -102,6 +102,12 @@ class ClosePoller inherits FtpPoller {
     public {
         #! the names of the files that singleFileEvent() got
         list<string> got = ();
+        #! parks the next caller of requestCloseUnlocked() (stop(), stopNoWait()) after its request, once
+        *Counter stop_park;
+        #! gets a value when a caller is parked
+        Queue parked();
+        #! the post-transfer code raises an error, which stops polling
+        bool post_error = False;
     }
 
     private {
@@ -131,6 +137,26 @@ class ClosePoller inherits FtpPoller {
         m.unlock();
     }
 
+    #! sets the gate that holds the file events from now on
+    setRelease(*Counter release) {
+        self.release = release;
+    }
+
+    #! sets the hook that the thread of each run started from now on calls once it released the stop wait, before
+    #! its run ends
+    setRunEndHook(*code<nothing()> hook) {
+        run_end_hook = hook;
+    }
+
+    private requestCloseUnlocked() {
+        FtpPoller::requestCloseUnlocked();
+        *Counter park = remove stop_park;
+        if (park) {
+            parked.push(True);
+            park.waitForZero();
+        }
+    }
+
     singleFileEvent(hash<FtpPollerFileEventInfo> event) {
         got += event.name;
         test_host.log.push("event " + event.name);
@@ -144,6 +170,9 @@ class ClosePoller inherits FtpPoller {
     }
 
     postSingleFileEvent(hash<FtpPollerFileEventInfo> event) {
+        if (post_error) {
+            throw "POST-ERROR", "the post-transfer code failed";
+        }
     }
 }
 
@@ -185,6 +214,9 @@ class FtpPollerCloseTest inherits QUnit::Test {
         addTestCase("a file event stops its poller while the poller's lock is held (issue 8832)",
             \stopNoWaitLockTest());
         addTestCase("each start is a run: a late request of a run does not stop the next one", \restartTest());
+        addTestCase("a late request of a run that ended by itself does not stop the next run", \lateRequestTest());
+        addTestCase("a stop waits only for a thread that it stopped, also when a start runs before it takes the "
+            "poller's lock", \stopStartRaceTest());
         addTestCase("an inline run is closed by the host's request", \inlineTest());
         addTestCase("a poll in the caller's thread after a run delivers its files", \runOnceAfterRunTest());
         addTestCase("a poller data provider keeps the contract of the host in which it is created",
@@ -266,6 +298,110 @@ class FtpPollerCloseTest inherits QUnit::Test {
         assertEq((name,), fp.got);
         assertEq(0, host.log.size(), "no other file event");
         fp.waitStop();
+    }
+
+    #! the run ends by itself (an error of the post-transfer code stops polling); before it has ended, a new run is
+    #! started, and the host's request of the first run is made: only the first run is closed
+    lateRequestTest() {
+        TmpDir dir("FtpPollerClose-");
+        touch(dir.path + "/close-a");
+        TestHost host();
+        Counter end_gate(1);
+        # a failed case releases the end of the runs
+        on_exit FtpPollerCloseTest::openGate(end_gate);
+        Counter release(1);
+        on_exit FtpPollerCloseTest::openGate(release);
+        # the polling thread's error that ends the run is logged, not left unhandled
+        ClosePoller fp = makePoller(host, dir, release, NOTHING, {
+            "start_thread": int sub (code c) {
+                return background FtpPollerCloseTest::runLoggingError(c, host);
+            },
+        });
+        on_exit fp.stop();
+        fp.setRunEndHook(sub () {
+            host.log.push("run ending");
+            end_gate.waitForZero();
+        });
+        fp.post_error = True;
+        FtpPollerCloseTest::openGate(release);
+        fp.start();
+        assertRegistered(host, 1);
+        assertEq("event close-a", host.log.get(HangGuard));
+        assertEq("returned close-a", host.log.get(HangGuard));
+        assertEq("run ending", host.log.get(HangGuard), "the thread of the run released the stop wait");
+        assertEq(0, host.completed(1), "the run has not ended yet");
+        fp.post_error = False;
+        # the second run's first poll is held in the event of close-0, so that the request below is made while it
+        # polls: the next poll is made only if the request did not stop the run
+        touch(dir.path + "/close-0");
+        release = new Counter(1);
+        fp.setRelease(release);
+        fp.start();
+        assertRegistered(host, 2);
+        assertEq("event close-0", host.log.get(HangGuard));
+        # the host's request of the first run, made before it ended, does not stop the second run
+        host.request(1);
+        FtpPollerCloseTest::openGate(end_gate);
+        assertEq("completed 1", host.log.get(HangGuard), "the first run ends");
+        assertEq("thread error POST-ERROR", host.log.get(HangGuard));
+        FtpPollerCloseTest::openGate(release);
+        assertEq("returned close-0", host.log.get(HangGuard));
+        touch(dir.path + "/close-b");
+        assertEq("event close-b", host.log.get(HangGuard), "the second run still polls");
+        assertEq("returned close-b", host.log.get(HangGuard));
+        assertEq(0, host.completed(2));
+        fp.stopNoWait();
+        assertEq("run ending", host.log.get(HangGuard));
+        assertEq("completed 2", host.log.get(HangGuard), "the second run ends at its own stop");
+        assertEq(0, host.log.size());
+    }
+
+    #! runs the code of a polling thread, and logs the error that ends it
+    static runLoggingError(code c, TestHost host) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            host.log.push("thread error " + ex.err);
+        }
+    }
+
+    #! a stop() that made its request is parked before it takes the poller's lock; the run's thread ends, and another
+    #! thread starts a new run: the stop() stops the new run too, and returns
+    stopStartRaceTest() {
+        TmpDir dir("FtpPollerClose-");
+        TestHost host();
+        ClosePoller fp = makePoller(host, dir);
+        Counter park(1);
+        on_exit FtpPollerCloseTest::openGate(park);
+        fp.start();
+        assertRegistered(host, 1);
+        fp.stop_park = park;
+        Queue stopped();
+        background sub () {
+            try {
+                fp.stop();
+                stopped.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                stopped.push(ex.err);
+            }
+        }();
+        bool stop_returned;
+        # a failed case stops the run that the parked stop() waits for, so that it returns and its thread ends
+        on_exit if (!stop_returned) {
+            FtpPollerCloseTest::openGate(park);
+            fp.stopNoWait();
+            stopped.get(HangGuard);
+        }
+        assertTrue(fp.parked.get(HangGuard), "the stop is parked after its request");
+        fp.waitStop();
+        assertEq("completed 1", host.log.get(HangGuard), "the stopped run ended");
+        fp.start();
+        assertRegistered(host, 2);
+        FtpPollerCloseTest::openGate(park);
+        assertEq("returned", stopped.get(HangGuard), "the stop returns: it stopped the new run too");
+        stop_returned = True;
+        assertEq("completed 2", host.log.get(HangGuard), "the new run ended");
+        assertEq(0, host.log.size());
     }
 
     hostClosingTest() {
