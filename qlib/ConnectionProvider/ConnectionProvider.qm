@@ -212,6 +212,34 @@ set QORE_CONNECTION_PROVIDERS=MyConnectionProvider;OtherConnectionProvider
 $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
     @endverbatim
 
+    @subsection connectionprovider_bool_options Boolean Connection Options and Attributes Given as Strings
+
+    A connection option of type \c bool, and the \c monitor, \c enabled, \c locked and \c debug_data attributes of a
+    connection, can be given as a string, for example from a form field or a configuration file; the string is
+    converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()", which accepts only the following
+    spellings (letters in any case, without surrounding whitespace):
+
+    |!Value|!Accepted strings
+    |@ref True "True"|\c "true", \c "on", \c "yes", \c "y", \c "enable" followed by ASCII letters only (ex: \
+     \c "enabled"), or a decimal integer (with an optional sign) other than zero (ex: \c "1")
+    |@ref False "False"|\c "false", \c "off", \c "no", \c "n", \c "disable" followed by ASCII letters only (ex: \
+     \c "disabled"), or a decimal integer (with an optional sign) equal to zero (ex: \c "0")
+
+    Any other string, including an empty string and a string that contains only whitespace, is never taken as
+    @ref False "False", which, for an option such as \c ssl_verify_cert, would turn TLS verification off: for an
+    option, it raises \c CONNECTION-OPTION-ERROR, which names the option and, unless the option is \c sensitive, the
+    value, and for an attribute, \c OPTION-ARG-ERROR, which names the attribute but not the value.  To leave an option
+    or attribute without a value, so that it takes its default value or, for \c ssl_verify_cert, the process-wide
+    TLS verification mode (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), leave it out
+    or give it no value (@ref nothing).
+
+    A \c bool connection option given a value of another type than \c bool or a string, including an \c int and
+    @ref NULL, raises \c CONNECTION-OPTION-ERROR; a value read with
+    @ref ConnectionProvider::OptionHelper::getBool() "OptionHelper::getBool()" raises \c OPTION-ARG-ERROR for an
+    \c int too, but takes @ref NULL as a missing value.  A \c bool option of a file location, by contrast, accepts an
+    \c int, which the options of a location string are parsed to, and raises an error for @ref NULL (see
+    \c FileLocationHandler::checkOptions() in the FileLocationHandler module).
+
     @subsection connectionprovider_presentation Connection Form Translations
 
     Define scheme constants with @ref connection_scheme_presentation() before reusing their options:
@@ -251,6 +279,17 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 
 
     @section connectionprovider_3_1 ConnectionProvider 3.1
+    - @ref ConnectionProvider::HttpConnection "HttpConnection" and the connections based on its options take the
+      \c ssl_pinned_cert option, which pins the certificate of the server, also for the \c conn:// file locations of
+      the connection (issue #8723)
+    - a connection option of type \c bool or a \c monitor, \c enabled, \c locked or \c debug_data connection
+      attribute given as a string that is not one of the spellings of a boolean value (see
+      @ref connectionprovider_bool_options), including an empty or whitespace-only string, raises an error instead of
+      being taken as @ref False "False", which, for \c ssl_verify_cert, turned TLS verification off
+      (<a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
+    - @ref ConnectionProvider::OptionHelper::getBool() "OptionHelper::getBool()" raises \c OPTION-ARG-ERROR for a
+      string that is not one of the spellings of a boolean value instead of returning @ref False "False"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
     - English @ref connectionprovider_presentation "connection option labels" use sentence case,
       for example, "Kerberos service principal" (issue #8120)
     - a connection records whether the code that created it may load Java and Python classes and native code, and
@@ -474,6 +513,11 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       connections based on it has no default value: without it, the process-wide TLS verification mode applies (see
       @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server by default
       (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
+    - the \c ssl_verify_cert option of @ref ConnectionProvider::FtpConnection "FtpConnection" applies to its clients,
+      its \c ftps file locations and its \c "ftppoller" data provider; it was ignored; neither a \c conn:// location
+      option nor an \c "ftppoller" option can set another verification than the connection's, which the new
+      \c fixed_opts member of @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect" declares
+      (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
 
     @section connectionprovider_2_0_1 ConnectionProvider 2.0.1
     - make the original connection status available when pings are made so that status changes can be detected
@@ -907,6 +951,20 @@ public hashdecl FileLocationRedirect {
 
     #! Options to merge into the request options, if any
     *hash<auto> opts;
+
+    #! Options of the connection that the options of a \c conn:// location cannot change
+    /** A location option with one of these names is accepted only if its value, after the option's conversion, is
+        the one that \c opts gives; if \c opts gives no value for it, a location option with a value is refused (one
+        without a value is accepted), as the default that applies without it is the connection's setting as well.
+        The \c conn:// location handler raises \c LOCATION-ERROR for any other value.
+
+        @ref ConnectionProvider::FtpConnection "FtpConnection" fixes \c ssl_verify_cert in this way, so that a
+        location cannot turn off the TLS verification of the connection
+        (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+
+        @since ConnectionProvider 3.1
+    */
+    *list<string> fixed_opts;
 }
 
 #! config informaton

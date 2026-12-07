@@ -1592,7 +1592,20 @@ getHandlerNames
 
         @return the normalized options
 
-        @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option
+        An option of type \c bool accepts a \c bool, an \c int (converted with @ref Qore::boolean() "boolean()") or a
+        string, which is converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()"; a string that is
+        not a boolean value, including an empty or whitespace-only string, and a value of any other type (such as a
+        list, a hash, a float, a binary, a date or @ref NULL) raise \c LOCATION-ERROR, which names the option and the
+        type but not the value
+
+        Unlike a \c bool connection option of the ConnectionProvider module, which refuses an \c int, a \c bool
+        location option accepts an \c int, as the options of a location string are parsed with
+        @ref Util::parse_to_qore_value() "parse_to_qore_value()", which gives \c 1 and \c 0 as integers;
+        @ref NULL is a value of another type and raises, while an option that is left out takes its default value
+
+        @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option;
+        a \c bool option given a string that is not a boolean value or a value that is neither a \c bool, an \c int
+        nor a string
 
         @since FileLocationHandler 3.0
     */
@@ -1619,7 +1632,36 @@ getHandlerNames
                         opts{i.key} = opts{i.key}.toInt();
                         break;
                     case "bool":
-                        opts{i.key} = parse_boolean(opts{i.key});
+                        switch (opts{i.key}.typeCode()) {
+                            case NT_BOOLEAN:
+                                break;
+                            case NT_INT:
+                                opts{i.key} = boolean(opts{i.key});
+                                break;
+                            case NT_STRING: {
+                                # only the spellings of a boolean value are accepted; any other string, including an
+                                # empty one, raises an error: taking it as False would, for example, turn off the TLS
+                                # verification of an ssl_verify_cert option (qore#8857)
+                                *bool b = parse_boolean_strict(opts{i.key});
+                                if (!exists b) {
+                                    # the value is not given, as for a value of another type below
+                                    throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a "
+                                        "string that is not a boolean value; expecting for example \"true\", "
+                                        "\"false\", \"yes\", \"no\", \"1\" or \"0\"", get_masked_url(location),
+                                        i.key);
+                                }
+                                opts{i.key} = b;
+                                break;
+                            }
+                            default:
+                                # any other type, such as a list, a hash, a float, a binary or a date, is refused: the
+                                # lax conversion took an empty list or hash or 0.0 as False, which turned off the TLS
+                                # verification of an ssl_verify_cert option (qore#8897)
+                                throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a value "
+                                    "of type %y, which is not a boolean value; expecting a bool, an int or a string "
+                                    "such as \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"",
+                                    get_masked_url(location), i.key, opts{i.key}.type());
+                        }
                         break;
                 }
             } else {

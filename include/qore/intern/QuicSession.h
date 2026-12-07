@@ -2132,6 +2132,15 @@ private:
     */
     DLLLOCAL static int clientVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx);
 
+    //! The certificate verification callback of a client with a pinned certificate (qore#8723)
+    /** Replaces the verification of the certificate chain and of the host name: the server is accepted if and only
+        if its leaf certificate is the pinned certificate (see q_ssl_check_pinned_cert()); records the reason of a
+        refusal in verify_error_.  Called by OpenSSL: no C++ exception propagates from it.
+
+        @param arg the QuicSession
+    */
+    DLLLOCAL static int pinnedCertVerifyCallback(X509_STORE_CTX* x509_ctx, void* arg);
+
     //! TLS early data rejected callback (for 0-RTT rejection handling)
     DLLLOCAL static int earlyDataRejectedCallback(ngtcp2_conn* conn, void* user_data);
 
@@ -2433,6 +2442,9 @@ private:
     //! why the server certificate failed verification (see clientVerifyCallback()); protected by mtx_
     /** written by OpenSSL's certificate verification, which runs in ngtcp2_conn_read_pkt() under mtx_ */
     std::string verify_error_;
+    //! the DER bytes of the certificate pinned for this client connection; empty = no pin (qore#8723)
+    /** copied from the socket when the TLS context is set up, and read by pinnedCertVerifyCallback() */
+    std::string pinned_cert_der_;
     //! the key of this client's session tickets in QuicSessionTicketCache: the origin and the trust configuration
     /** a resumed TLS session is not verified again, so a ticket obtained with one trust configuration (for example
         with all certificates accepted) must never be used by a client with another one

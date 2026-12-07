@@ -1418,6 +1418,18 @@
     @ref httpserverintro "HttpServer" module decodes only the resource path of a request, so a handler that splits
     the query string itself must decode its parameters.
 
+    @par Boolean Connection and Location Options Given Invalid Strings Raise Errors
+    A \c bool connection option, connection attribute (such as \c enabled), file location option or value read with
+    @ref ConnectionProvider::OptionHelper::getBool() "OptionHelper::getBool()" given a string that is not a boolean
+    value raises an error, both one that was taken as @ref False "False" (\c "", \c "ture") and one that was taken
+    as True (\c " 1", \c "1.0", \c "1abc", \c "enable1"); see @ref connectionprovider_bool_options (issue #8857).
+
+    @par Boolean File Location Options Accept Only Boolean Values, Integers and Strings
+    A \c bool file location option accepts a \c bool, an \c int or a boolean string (such as \c "true", \c "no" or
+    \c "1"), and raises \c LOCATION-ERROR for a value of any other type (a list, a hash, a float, a number, a binary,
+    a date or @ref NULL), which was taken as @ref True "True" or @ref False "False"; see
+    @ref filelocationhandler_v3_0 (issue #8897).
+
     @par Character Encoding Changes
     @parblock
     - strings in stateful encodings (such as UTF-7 and ISO-2022-JP) are handled by their characters and are not
@@ -1722,10 +1734,16 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
-    @ref Qore::FtpClient::setSslVerifyCert() "FtpClient::setSslVerifyCert()", the \c ssl_verify_cert option of the
-    Pop3Client, ImapClient, RedisClient, MemcachedClient, MllpClient and FtpClientIo clients, and
-    @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()" set the verification of the server (see
-    @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+    @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
+    "FtpClient::setSslVerifyCert()" and the \c ssl_verify_cert option of the POP3, IMAP, Redis, Memcached, MLLP and FTP
+    clients, connections and pollers set the verification of the server (see @ref Qore::set_global_tls_verify_mode()
+    "set_global_tls_verify_mode()"; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+
+    @par TLS Certificate Pinning
+    @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate()" and the
+    \c ssl_pinned_cert option of @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" and of the HTTP, REST and
+    WebSocket clients and connections accept a TLS server only if its certificate is the pinned one
+    (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>).
 
     @par Pinned Paths for Binary Modules
     Binary modules can pin a path checked with the sandbox filesystem policy and create, write, rename and remove files
@@ -1740,6 +1758,12 @@
     \c QoreClassOwnerModuleHelper (C++ API, \c _QORE_HAS_CLASS_OWNER_MODULE_HELPER) lets a binary module give the classes
     that it creates for any %Program an owner of its own, so that compiled modules refer to them independently of the
     order in which modules are loaded (<a href="https://github.com/qoretechnologies/qore/issues/7858">issue 7858</a>).
+
+    @par The Destructors of Base Classes Can Call the Methods of a Builtin Subclass
+    \c QoreClass::setReleasePrivateDataAfterDestructors() (C++ API, \c _QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS)
+    keeps a builtin class's private data until all of an object's destructors have run, so a base class's destructor
+    can call the class's methods instead of getting \c OBJECT-ALREADY-DELETED (see Destructor Methods in the C++ API
+    docs; <a href="https://github.com/qoretechnologies/qore/issues/8753">issue 8753</a>).
 
     @par DBI Drivers Check Their Own Reconnects Against the Sandbox
     \c qore_dbi_check_reconnect() (C++ API, \c QORE_HAS_DBI_CHECK_RECONNECT) lets a DBI driver check a reconnect that it
@@ -2838,6 +2862,9 @@
         clients, async clients, data providers, pings and poll operations of its FTP, HTTP and file system connections
         only by calling a connection that the host lent it, not through library code (see @ref sandbox_caller_domains;
         <a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
+      - a \c bool connection option or attribute given a string that is not a boolean value, including an empty
+        string, raises an error instead of being taken as @ref False "False" (see
+        @ref connectionprovider_bool_options; <a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
       - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" bounds and cancels the start of
         a ping and can be stopped with a timeout that reports the ping tasks still running (see
         @ref pcm_start_contract; <a href="https://github.com/qoretechnologies/qore/issues/8842">issue 8842</a>)
@@ -2952,6 +2979,13 @@
       - text reads check the text in its encoding, with the \c encoding_errors read option (see
         @ref filelocationhandler_encoding_errors)
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
+      - a \c bool location option given a string that is not a boolean value, including an empty string, raises
+        \c LOCATION-ERROR instead of being taken as @ref False "False" (see @ref filelocationhandler_v3_0;
+        <a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
+      - a \c bool location option given a value that is neither a \c bool, an \c int nor a string (such as a list,
+        a float, a date or @ref NULL) raises \c LOCATION-ERROR instead of being taken as @ref True "True" or
+        @ref False "False" (see @ref filelocationhandler_v3_0;
+        <a href="https://github.com/qoretechnologies/qore/issues/8897">issue 8897</a>)
       - see @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module
@@ -3266,6 +3300,8 @@
       - last-resort errors on @ref Qore::stderr "stderr" are left out for code without terminal I/O
         (@ref sandbox_terminal_io; <a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>)
+      - a host can close a client and know when its last event callback has returned (see
+        @ref serversenteventclient_close; <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
       - see @ref serversenteventclient_v1_1 for all changes
 
     - @ref serversenteventhandlerintro "ServerSentEventHandler" module
@@ -3325,6 +3361,8 @@
     - @ref utilintro "Util" module
       - added @ref Util::format_url_host() "format_url_host()", which gives an IPv6 address literal in brackets for
         the authority of a URL (see @ref util_3_0)
+      - added @ref Util::parse_boolean_strict() "parse_boolean_strict()", which returns @ref nothing for a string that
+        is not a boolean value (see @ref util_3_0)
       - a %Program restricted from the network, the file system, external information, embedded logic or reflection
         can load the module first, as it declares those functional domains (see @ref util_3_0)
       - @ref Util::serialize_to_string() "serialize_to_string()" quotes the strings and hash keys that
@@ -3352,6 +3390,8 @@
       - see @ref vda_v0_3 for all changes
 
     - @ref websocketclientintro "WebSocketClient" module
+      - a host can close a client and know when its last callback has returned (see @ref websocketclient_close;
+        <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
       - honors \c ssl_verify_cert and the CA and trust-store options on every protocol, as
         @ref restclientiointro "RestClientIo" does (see @ref websocketclient_relnotes)
       - HTTP/3 WebSocket support (<a href="https://datatracker.ietf.org/doc/html/rfc9220">RFC 9220</a>) and
@@ -3740,6 +3780,11 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
+
+    - the builtin classes of a binary module's namespace added to Programs at another path than it was created with
+      report their location in @ref Qore::Reflection::Class::getPathName() "Class::getPathName()" and
+      @ref Qore::Reflection::Class::getNamespace() "Class::getNamespace()", and same-named such classes are no
+      longer taken for one another (<a href="https://github.com/qoretechnologies/qore/issues/8665">issue 8665</a>)
 
     - @ref Qore::convert_encoding() "convert_encoding()" and @ref Qore::string() "string()" of a string in the
       generic \c "UTF-16" or \c "UTF-32" encoding that starts with a byte order mark to its own encoding returned it
@@ -4972,6 +5017,10 @@
     - @ref FilePoller::FilePoller::stopNoWait() "FilePoller::stopNoWait()" and
       @ref FtpPoller::FtpPoller::stopNoWait() "FtpPoller::stopNoWait()" called in a file event no longer deadlock with
       a concurrent \c stop() (<a href="https://github.com/qoretechnologies/qore/issues/8832">issue 8832</a>)
+    - an @ref FtpPoller::FtpPoller::startInline() "FtpPoller::startInline()" run that an error of the post-transfer
+      code ended no longer leaves the poller marked as running, so a later \c start() starts a new polling thread
+      instead of returning the ended run's thread ID
+      (<a href="https://github.com/qoretechnologies/qore/issues/8852">issue 8852</a>)
     - a @ref background "background expression" nested in another one that calls methods of the object no longer
       crashes the AST interpreter: the calls are made on the object of the code that started the outer one (issue
       #5971)

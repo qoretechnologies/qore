@@ -1,0 +1,51 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module using out-of-line scoped declarations directly into builtin namespaces Qore, Qore::ExpProbeQ, and ExpProbe
+# (qore#8708)
+
+%new-style
+%require-types
+%strict-args
+%requires exportprobe
+
+module BnsScoped {
+    version = "1.0";
+    desc = "declares public code in Qore using out-of-line scoped syntax";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        Qore::scopedGv = 45;
+    };
+}
+
+public class Qore::ScopedK {
+    int v() {
+        return 40;
+    }
+}
+
+public const Qore::SCOPED_C = 41;
+
+public int sub Qore::scopedFn() {
+    return 42;
+}
+
+public hashdecl Qore::ScopedHd {
+    int s = 43;
+}
+
+public enum Qore::ScopedEnum : int {
+    S1 = 44,
+}
+
+public typedef Qore::ScopedInt = int;
+
+public our int Qore::scopedGv;
+
+public int sub ExpProbe::scopedBinFn() {
+    return 47;
+}
+
+public const Qore::ExpProbeQ::SCOPED_QP_C = 48;
