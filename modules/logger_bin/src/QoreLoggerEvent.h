@@ -180,20 +180,20 @@ protected:
     SimpleRefHolder<QoreStringNode> fqcn;
 
     //! Logger reference
-    QoreObject* logger = nullptr;
+    QoreObject* const logger = nullptr;
 
     //! The category (logger) name.
     SimpleRefHolder<QoreStringNode> categoryName;
 
-    //! Level of the logging event.
-    QoreObject* level = nullptr;
+    //! Level of the logging event; changed only with values_m held once the event is published (qore#8061)
+    QoreLoggerVisitedField<QoreObject*> level;
     QoreLoggerLevel* lvl = nullptr;
 
     //! The application supplied message of logging event (not rendered)
     SimpleRefHolder<QoreStringNode> messageFmt;
 
     //! arguments to be rendered
-    QoreListNode* messageArgs = nullptr;
+    QoreListNode* const messageArgs = nullptr;
 
     //! Starting argument element in messageArgs
     size_t offset = 0;
@@ -208,10 +208,10 @@ protected:
     SimpleRefHolder<DateTimeNode> timeStamp;
 
     //! location information where the logging was performed.
-    QoreHashNode* locationInfo = nullptr;
+    QoreHashNode* const locationInfo = nullptr;
 
     //! internal representation of throwable
-    QoreHashNode* throwableInfo = nullptr;
+    QoreHashNode* const throwableInfo = nullptr;
 
     //! unique id
     int uniqueId = sequence.next();

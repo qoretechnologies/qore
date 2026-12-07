@@ -174,12 +174,13 @@ protected:
     //! An inactive appender won't accept any logging request
     bool active = false;
 
-    //! Filter chain; referenced by the filters internal member, or here after the object is destroyed (owns_refs)
-    QoreListNode* filters = nullptr;
+    //! Filter chain; referenced by the filters internal member, or here after the object is destroyed (owns_refs);
+    //! changed only with values_m held (qore#8061)
+    QoreLoggerVisitedField<QoreListNode*> filters;
 
     //! Async queue (LoggerAppenderQueue object); referenced by the q internal member, or here after the object is
-    //! destroyed (owns_refs)
-    QoreObject* queue = nullptr;
+    //! destroyed (owns_refs); changed only with values_m held (qore#8061)
+    QoreLoggerVisitedField<QoreObject*> queue;
 
     //! True if the references to filters, queue and layout are held by the private data
     bool owns_refs = false;

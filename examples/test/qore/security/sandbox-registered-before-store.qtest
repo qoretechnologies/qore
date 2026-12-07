@@ -1013,7 +1013,7 @@ int sub decision_of(code c) {
         loggerBusyCheck("LoggerEvent", new LoggerEvent("fqcn", "category", LoggerLevel::getLevel("INFO"),
             "message"));
 
-        # a logger with a parent and an appender, whose layout and queue are marked through it
+        # a logger with a parent and an appender, whose layout, queue and filter are marked through it
         loggerLockedCheck("Logger", hash<auto> sub () {
             Logger parent("locked-parent");
             LoggerLayoutPattern lp("%m");
@@ -1021,18 +1021,22 @@ int sub decision_of(code c) {
             # the appender is not opened: no file is written
             LoggerAppenderFile app("locked", lp, "/dev/null");
             app.setQueue(aq);
+            HostFilter flt();
+            app.addFilter(flt);
             Logger lg("locked");
             lg.setParent(parent);
             lg.addAppender(app);
-            return {"o": lg, "held": (parent, app, lp, aq)};
+            return {"o": lg, "held": (parent, app, lp, aq, flt)};
         });
-        # an appender with a layout and a queue
+        # an appender with a layout, a queue and a filter
         loggerLockedCheck("LoggerAppenderFile", hash<auto> sub () {
             LoggerLayoutPattern lp("%m");
             LoggerAppenderQueue aq();
             LoggerAppenderFile app("locked", lp, "/dev/null");
             app.setQueue(aq);
-            return {"o": app, "held": (lp, aq)};
+            HostFilter flt();
+            app.addFilter(flt);
+            return {"o": app, "held": (lp, aq, flt)};
         });
         # an event with its level object made (the field that changes after the event is made; a LoggerLevel holds no
         # values, so the walk does not mark it) and an object in its arguments

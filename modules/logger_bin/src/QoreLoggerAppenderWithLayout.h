@@ -68,8 +68,9 @@ public:
     DLLLOCAL QoreValue serializeImpl(ExceptionSink* xsink, const QoreObject* event, QoreLoggerEvent* e);
 
 protected:
-    //! The layout object; referenced by the layout internal member, or here after the object is destroyed
-    QoreObject* layout = nullptr;
+    //! The layout object; referenced by the layout internal member, or here after the object is destroyed; changed
+    //! only with values_m held (qore#8061)
+    QoreLoggerVisitedField<QoreObject*> layout;
     QoreLoggerLayoutPattern* llp = nullptr;
     //! if the layout may format the values of the host (%h, %P, %E) for this appender
     /** Decided for the code that sets the layout (when the appender is created, or with setLayout()): not if it

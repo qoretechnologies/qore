@@ -86,11 +86,9 @@ QoreObject* QoreLoggerEvent::getLevel(ExceptionSink* xsink) {
                 return nullptr;
             }
             // the field that the visitor of the registration walks reads (qore#8061)
-            AutoLocker al2(values_m);
-            level = *holder;
+            level.exchange(values_m, *holder);
         } else {
-            AutoLocker al2(values_m);
-            level = holder.release();
+            level.exchange(values_m, holder.release());
         }
     }
     return level ? level->objectRefSelf() : nullptr;

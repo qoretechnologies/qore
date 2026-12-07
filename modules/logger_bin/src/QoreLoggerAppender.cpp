@@ -129,11 +129,8 @@ void QoreLoggerAppender::setQueueLocked(ExceptionSink* xsink, const QoreObject* 
         qqueue->deref(xsink);
         qqueue = nullptr;
     }
-    {
-        // the field that the visitor of the registration walks reads (qore#8061)
-        AutoLocker al(values_m);
-        this->queue = const_cast<QoreObject*>(queue);
-    }
+    // the field that the visitor of the registration walks reads (qore#8061)
+    this->queue.exchange(values_m, const_cast<QoreObject*>(queue));
     if (queue) {
         qqueue = holder.release();
     }
@@ -259,8 +256,7 @@ int QoreLoggerAppender::setFiltersLocked(ExceptionSink* xsink, QoreListNode* l,
         return -1;
     }
     // the field that the visitor of the registration walks reads (qore#8061)
-    AutoLocker al(values_m);
-    filters = l;
+    filters.exchange(values_m, l);
     return 0;
 }
 
@@ -332,8 +328,7 @@ void QoreLoggerAppender::removeAllFilters(ExceptionSink* xsink) {
             return;
         }
         // the field that the visitor of the registration walks reads (qore#8061)
-        AutoLocker al(values_m);
-        filters = nullptr;
+        filters.exchange(values_m, nullptr);
     }
 }
 

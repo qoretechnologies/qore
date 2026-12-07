@@ -134,10 +134,14 @@ public:
             if (currentLevel) {
                 currentLevel->deref(xsink);
             }
-            if (parent) {
-                parent->deref(xsink);
+            // no visitor can reach the object at its last reference; the fields are taken out as every write of them
+            // is made (see QoreLoggerVisitedField), and released after the lock
+            QoreLogger* p = parent.exchange(values_m, nullptr);
+            if (p) {
+                p->deref(xsink);
             }
-            for (auto& i : appenders) {
+            app_vec_t apps = appenders.exchange(values_m, app_vec_t());
+            for (auto& i : apps) {
                 i.deref(xsink, owns_apps);
             }
             delete this;
@@ -214,12 +218,13 @@ protected:
     //! The assigned Logger level. If @ref nothing, the parent level is used
     QoreLoggerLevel* currentLevel = nullptr;
 
-    //! The parent logger. Unassigned if this is the root logger.
-    QoreLogger* parent = nullptr;
+    //! The parent logger. Unassigned if this is the root logger; changed only with values_m held (qore#8061)
+    QoreLoggerVisitedField<QoreLogger*> parent;
 
-    //! Appender list; the appender objects are referenced by the \c appenders internal member, see AppenderInfo
+    //! Appender list; the appender objects are referenced by the \c appenders internal member, see AppenderInfo;
+    //! changed only with values_m held (qore#8061)
     typedef std::vector<AppenderInfo> app_vec_t;
-    app_vec_t appenders;
+    QoreLoggerVisitedField<app_vec_t> appenders;
 
     //! True if the references to the appender objects are held by the list (after the Logger object is destroyed)
     bool owns_apps = false;

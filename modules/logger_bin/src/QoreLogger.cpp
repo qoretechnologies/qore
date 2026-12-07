@@ -263,9 +263,9 @@ void QoreLogger::addAppender(ExceptionSink* xsink, const QoreObject* appender,
         // fail once the member has it (amortized: doubled when full); a larger list is made beside the current one,
         // which the visitor of the registration walks can read meanwhile, and swapped in below (qore#8061)
         app_vec_t grown;
-        bool grow = appenders.size() == appenders.capacity();
+        bool grow = appenders.size() == appenders->capacity();
         if (grow) {
-            grown.reserve(appenders.empty() ? 4 : appenders.size() * 2);
+            grown.reserve(appenders->empty() ? 4 : appenders.size() * 2);
             grown.assign(appenders.begin(), appenders.end());
         }
         // the reference to the appender object is held by the appenders internal member: the member is written
@@ -274,12 +274,13 @@ void QoreLogger::addAppender(ExceptionSink* xsink, const QoreObject* appender,
         if (setAppenderMember(xsink, displaced, nullptr, appender)) {
             return;
         }
-        AutoLocker al(values_m);
-        if (grow) {
-            appenders.swap(grown);
-        }
-        assert(appenders.size() < appenders.capacity());
-        appenders.push_back(AppenderInfo(const_cast<QoreObject*>(appender), use_appender ? a.release() : nullptr));
+        appenders.update(values_m, [&](app_vec_t& v) noexcept {
+            if (grow) {
+                v.swap(grown);
+            }
+            assert(v.size() < v.capacity());
+            v.push_back(AppenderInfo(const_cast<QoreObject*>(appender), use_appender ? a.release() : nullptr));
+        });
         return;
     }
 }
@@ -329,7 +330,7 @@ void QoreLogger::removeAppender(ExceptionSink* xsink, const QoreObject* appender
         if (sm.registeredMeanwhile()) {
             continue;
         }
-        for (app_vec_t::iterator i = appenders.begin(), e = appenders.end(); i != e; ++i) {
+        for (app_vec_t::const_iterator i = appenders.begin(), e = appenders.end(); i != e; ++i) {
             if ((*i).app == appender) {
                 // the member is written first: a write that is refused leaves the list as it was, and the appender
                 // stays (qore#7882, qore#7950)
@@ -341,10 +342,9 @@ void QoreLogger::removeAppender(ExceptionSink* xsink, const QoreObject* appender
                 // the entry leaves the list with the lock of the visitor's fields held, and its references are
                 // released after it (qore#8061)
                 AppenderInfo ai = *i;
-                {
-                    AutoLocker al(values_m);
-                    appenders.erase(i);
-                }
+                appenders.update(values_m, [i](app_vec_t& v) noexcept {
+                    v.erase(i);
+                });
                 ai.deref(xsink, owns_apps);
                 break;
             }
@@ -372,11 +372,7 @@ void QoreLogger::removeAllAppenders(ExceptionSink* xsink) {
         removed = old.release();
         // the list is emptied with the lock of the visitor's fields held, and the references of its entries are
         // released after it (qore#8061)
-        app_vec_t old_apps;
-        {
-            AutoLocker al(values_m);
-            appenders.swap(old_apps);
-        }
+        app_vec_t old_apps = appenders.exchange(values_m, app_vec_t());
         for (auto& i : old_apps) {
             i.deref(xsink, owns_apps);
         }
@@ -507,12 +503,7 @@ void QoreLogger::setParentIntern(ExceptionSink* xsink, ReferenceHolder<QoreObjec
     }
     // the pointer is changed with the lock of the visitor's fields held, and the parent that it pointed to is
     // released after it (qore#8061)
-    QoreLogger* old_parent;
-    {
-        AutoLocker al(values_m);
-        old_parent = this->parent;
-        this->parent = p.release();
-    }
+    QoreLogger* old_parent = parent.exchange(values_m, p.release());
     if (old_parent) {
         old_parent->deref(xsink);
     }

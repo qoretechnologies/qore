@@ -27,8 +27,8 @@ class ResettingPattern inherits LoggerPattern {
     }
 }
 
-#! a pattern whose field resolution runs code that another thread runs with the pattern
-class SlowPattern inherits LoggerPattern {
+#! a pattern that resolves each field to its key, in Qore code that runs while the pattern is formatted
+class KeyPattern inherits LoggerPattern {
     constructor() : LoggerPattern("%a%b") {
     }
 
@@ -57,7 +57,7 @@ public class LoggerPatternSetDuringFormatTest inherits QUnit::Test {
     #! format() and setPattern() of the same pattern in different threads: each format() gives the text of one of the
     #! patterns
     setInOtherThreadsTest() {
-        SlowPattern p();
+        KeyPattern p();
         Counter start(1);
         Counter done(2);
         list<string> results = ();

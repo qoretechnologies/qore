@@ -82,11 +82,8 @@ void QoreLoggerAppenderWithLayout::setLayoutLocked(ExceptionSink* xsink, const Q
     if (self->setMemberValue("layout", QC_LOGGERAPPENDERWITHLAYOUT, layout->objectRefSelf(), xsink)) {
         return;
     }
-    {
-        // the field that the visitor of the registration walks reads (qore#8061)
-        AutoLocker al(values_m);
-        this->layout = const_cast<QoreObject*>(layout);
-    }
+    // the field that the visitor of the registration walks reads (qore#8061)
+    this->layout.exchange(values_m, const_cast<QoreObject*>(layout));
     if (llp) {
         llp->deref(xsink);
     }

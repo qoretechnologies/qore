@@ -36,10 +36,84 @@
 #include "qore/Qore.h"
 
 #include <atomic>
+#include <type_traits>
+#include <utility>
 
 #ifndef HOSTNAMEBUFSIZE
 #define HOSTNAMEBUFSIZE 512
 #endif
+
+//! A field that the visitor of a logger class reads with the lock of its fields (values_m) held (qore#8061)
+/** The field cannot be assigned: it is changed only by exchange() and update(), which take the lock that they are
+    given, so that no setter can change it without that lock.  It is read without that lock by the code that the lock
+    of the setters serializes, and by the visitor with values_m held.  Nothing that runs under the lock may throw, take
+    another lock, call Qore code or release a value: the old value that exchange() returns is released by the caller
+    after the lock.
+*/
+template <typename T>
+class QoreLoggerVisitedField {
+public:
+    DLLLOCAL QoreLoggerVisitedField() = default;
+
+    //! Creates the field with its value before the object is published (no lock is needed then)
+    DLLLOCAL explicit QoreLoggerVisitedField(T v) : v(std::move(v)) {
+    }
+
+    QoreLoggerVisitedField(const QoreLoggerVisitedField&) = delete;
+    QoreLoggerVisitedField& operator=(const QoreLoggerVisitedField&) = delete;
+
+    //! Returns the value
+    DLLLOCAL operator const T&() const {
+        return v;
+    }
+
+    //! Returns the value
+    DLLLOCAL const T& get() const {
+        return v;
+    }
+
+    //! Accesses the value: the pointer for a pointer field, the value otherwise
+    DLLLOCAL auto operator->() const {
+        if constexpr (std::is_pointer_v<T>) {
+            return v;
+        } else {
+            return &v;
+        }
+    }
+
+    //! Returns an iterator to the first element of a container field
+    DLLLOCAL auto begin() const {
+        return v.begin();
+    }
+
+    //! Returns an iterator past the last element of a container field
+    DLLLOCAL auto end() const {
+        return v.end();
+    }
+
+    //! Returns the number of elements of a container field
+    DLLLOCAL auto size() const {
+        return v.size();
+    }
+
+    //! Sets the value with \a m held and returns the old value, which the caller releases after the lock
+    DLLLOCAL T exchange(QoreThreadLock& m, T nv) {
+        AutoLocker al(m);
+        std::swap(v, nv);
+        return nv;
+    }
+
+    //! Changes the value in place with \a m held; \a f must not throw, take a lock, call Qore code or release a value
+    template <typename F>
+    DLLLOCAL void update(QoreThreadLock& m, F&& f) {
+        static_assert(std::is_nothrow_invocable_v<F&, T&>, "the change made with the lock held must not throw");
+        AutoLocker al(m);
+        f(v);
+    }
+
+private:
+    T v{};
+};
 
 //! Marks the values that a setter of a logger class stores in a member of \a self (or keeps) before the setter takes
 //! its own lock, as qore_registered_object_mark_store() requires (qore#7882)
