@@ -5024,7 +5024,8 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     finished boolean := false;
     unchanged_source pls_integer := 1;
     had_mvlog pls_integer;
-    -- the object id of the log's MLOG$ table when the failure was handled
+    created_mvlog boolean := false;
+    -- the object id of the MLOG$ table of the log that this plan created; null if it created none
     log_id number;
     failure varchar2(1024);
     -- the object id of the MLOG$ table of the original table's materialized view log, if it has one
@@ -5077,11 +5078,24 @@ begin
         execute immediate 'comment on column ' || %s || '.' || sys.dbms_assert.enquote_name(r.column_name,false)
             || ' is ' || chr(39) || replace(r.comments,chr(39),chr(39)||chr(39)) || chr(39);
     end loop;
-    -- START creates a materialized view log on the original table unless it has one. Remember which.
+    -- A table has at most one materialized view log, and START needs one. A table without one gets the log of this
+    -- plan before START, so that the log that the failure handler may drop is known to be this plan's: the CREATE
+    -- fails with ORA-12000 when a log exists, also one that another session created after the count, and then
+    -- nothing of another session's is touched.
     select count(*) into had_mvlog from all_mview_logs where log_owner=own and master=src;
+    if had_mvlog=0 then
+        execute immediate 'create materialized view log on ' || sys.dbms_assert.enquote_name(own,false) || '.'
+            || sys.dbms_assert.enquote_name(src,false)
+            || case when mode_=sys.dbms_redefinition.cons_use_rowid then ' with rowid' else ' with primary key' end;
+        created_mvlog := true;
+        log_id := mvlog_id;
+    end if;
     attempted_start := true;
     sys.dbms_redefinition.start_redef_table(own,src,tmp,mapping,mode_);
-    sys.dbms_redefinition.copy_table_dependents(own,src,tmp,num_errors=>errors,copy_statistics=>true,copy_mvlog=>true);
+    -- the log of this plan moves to the interim table at FINISH and is dropped with it; a log that the table had
+    -- is copied to the interim, which keeps the log on the table
+    sys.dbms_redefinition.copy_table_dependents(own,src,tmp,num_errors=>errors,copy_statistics=>true,
+        copy_mvlog=>not created_mvlog);
     if errors <> 0 then raise_application_error(-20001,'Oracle could not copy every table dependency'); end if;
     attempted_finish := true;
     sys.dbms_redefinition.finish_redef_table(own,src,tmp);
@@ -5097,12 +5111,6 @@ exception when others then
     if created_interim and not finished then
         failure := substr(sqlerrm,1,1000);
         begin
-            -- START creates a log only if the table had none. A log present now is the one that START
-            -- created; its object id is recorded before anything else, so that a log another session
-            -- creates later (when START failed before creating its own) is never taken for it.
-            if attempted_start and had_mvlog=0 then
-                log_id := mvlog_id;
-            end if;
             -- FINISH may fail during synchronization. Only discard the interim when the live
             -- column still has its original type. Preserve the old copy if cutover already happened.
             if attempted_finish then
@@ -5118,11 +5126,10 @@ exception when others then
                     end;
                 end if;
                 execute immediate %s;
-                -- A START that fails after creating the log (ORA-42045, for example) is not registered, so
-                -- ABORT_REDEF_TABLE leaves the log on the live table. Oracle keeps the table locked until the
-                -- call that ran START ends, so the drop fails here with ORA-04020: ORA-20014 names the drop
-                -- that must run as a separate call (OracleTable::execSql() runs it).
-                -- Only the log recorded above is dropped, and only if it is still the same object.
+                -- Only the log that this plan created is dropped, and only if it is still the same object (log_id
+                -- is set only by the plan's own CREATE). If Oracle keeps the table locked until the call that ran
+                -- START ends, the drop fails with ORA-04020: ORA-20014 then names the drop that must run as a
+                -- separate call (OracleTable::execSql() runs it).
                 if log_id is not null and mvlog_id = log_id then
                     begin
                         execute immediate 'drop materialized view log on '
@@ -5141,7 +5148,7 @@ exception when others then
             end if;
         exception when others then
             if sqlcode = -20014 then raise; end if;
-            -- A log recorded as this operation's may remain: the statement to drop it comes first, so that
+            -- The log that this plan created may remain: the statement to drop it comes first, so that
             -- truncation cannot cut it.
             raise_application_error(-20005,substrb(case when log_id is not null then
                 'the materialized view log that this operation created may remain: check ALL_MVIEW_LOGS and drop it '

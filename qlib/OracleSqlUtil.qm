@@ -89,6 +89,11 @@ module OracleSqlUtil {
       documented list is not enough: @c DBMS_METADATA needs the role and the interim's comments need
       COMMENT ANY TABLE).
 
+    The module's tests migrate tables with users that hold exactly these privileges, and check that the preflight
+    names each missing one. Where the administrator that the tests use (@c SYSTEM) cannot grant EXECUTE on
+    @c SYS.DBMS_REDEFINITION (ORA-01031), the tests grant the role @c EXECUTE_CATALOG_ROLE instead, so they show that
+    the sets are sufficient, not that this item is minimal.
+
     The preflight refuses a session that lacks one of the system privileges or the role with
     @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED, naming the missing ones; without EXECUTE on @c DBMS_REDEFINITION the
     refusal gives Oracle's error. The schema needs space for both copies. Online redefinition is available on
@@ -132,13 +137,15 @@ module OracleSqlUtil {
 
     @par Recovery after an interruption
     A conversion error before cutover aborts the operation and removes its own interim table. If the
-    operation created the materialized view log on the original table, it is removed too. The log is identified by
-    the object id that it has when the failure is handled, so a log that another session creates afterwards is
-    kept; a log that another session creates between the check before the redefinition starts and the handling of
-    a failure that came before the redefinition created its own cannot be told apart, so keep schema changes of
-    the table out of the migration window. When Oracle
-    fails the redefinition after creating the log, it keeps the table locked until the failed call ends,
-    so the plan cannot drop the log itself and raises ORA-20014 with the original error and the statement
+    operation created the materialized view log on the original table, it is removed too. A table has at most one
+    log and Oracle's redefinition needs one, so when the table has none, the operation creates the log itself
+    before it starts the redefinition: if another session creates a log at the same moment, the operation's
+    @c CREATE @c MATERIALIZED @c VIEW @c LOG fails with ORA-12000, the operation removes its interim table and the
+    other session's log is kept. The operation only ever drops a log that it created itself, and only if the table's
+    log is still that object (a log that another session replaced is kept). A log that the operation created is not
+    copied to the table that replaces the original; it goes away with the old copy.
+    If a failure leaves the log that the operation created and the table is locked until the failed call ends, the
+    plan cannot drop the log itself and raises ORA-20014 with the original error and the statement
     to run: <tt>DROP MATERIALIZED VIEW LOG ON "OWNER"."TABLE"</tt>. When SqlUtil executes the change
     itself (for example @ref SqlUtil::AbstractTable::modifyColumn() "modifyColumn()"), it runs that drop as a
     separate call, if the log is still the object that the operation created when it checks it just before the
