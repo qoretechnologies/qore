@@ -634,6 +634,18 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         assertEq((), preview(ds, "pa_trg_p1", p1_with_parent_clone),
             "partition template declaring matching parent clone aligns cleanly without CREATE");
 
+        # aligning pa_trg_p1 against a template that uses the parent's cloned trigger name with a different definition
+        # raises TRIGGER-ERROR naming the parent's trigger instead of emitting a CREATE TRIGGER that PG rejects
+        hash<auto> p1_mismatched_clone = p1_desc + {
+            "functions": {"pa_tf()": TriggerFunctionSource},
+            "triggers": {
+                "pa_trg_upd": "before update of c1 on pa_trg_p1 for each row execute function pa_tf()",
+            },
+        };
+        assertThrows("TRIGGER-ERROR", "pa_trg_upd.*cloned from its partitioned parent",
+            sub () { preview(ds, "pa_trg_p1", p1_mismatched_clone); },
+            NOTHING, "partition template contradicting parent cloned trigger raises TRIGGER-ERROR");
+
         # a trigger declared directly on the partition itself is still described, created, and dropped normally
         ds.execRaw("create function pa_p1_tf() " + TriggerFunctionSource);
         ds.execRaw("create trigger pa_p1_own before update of c1 on pa_trg_p1 for each row "

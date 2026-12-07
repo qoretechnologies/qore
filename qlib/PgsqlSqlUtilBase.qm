@@ -272,10 +272,14 @@ $function$
       (<a href="https://github.com/qoretechnologies/qore/issues/8775">issue 8775</a>)
     - fixed describing multi-event triggers with an <tt>UPDATE OF</tt> column list, which attached the column list to
       the first event instead of to <tt>UPDATE</tt>, producing invalid SQL and recreating unchanged triggers on every
-      alignment (<a href="https://github.com/qoretechnologies/qore/issues/8790">issue 8790</a>)
+      alignment; also quoted <tt>UPDATE OF</tt> column identifiers as needed and decoded trigger events directly from
+      <tt>pg_catalog.pg_trigger.tgtype</tt> so <tt>TRUNCATE</tt> triggers are preserved
+      (<a href="https://github.com/qoretechnologies/qore/issues/8790">issue 8790</a>)
     - fixed describing triggers on a partition on PostgreSQL 13+, which included the clones of its partitioned parent's
       row triggers (<tt>pg_trigger.tgparentid &lt;&gt; 0</tt>), causing standalone partition alignment to generate
-      <tt>DROP TRIGGER</tt> statements that PostgreSQL refuses
+      <tt>DROP TRIGGER</tt> statements that PostgreSQL refuses; a partition template may now also declare the parent's
+      trigger (matching definitions align cleanly without SQL, while conflicting definitions raise
+      <tt>TRIGGER-ERROR</tt>)
       (<a href="https://github.com/qoretechnologies/qore/issues/8788">issue 8788</a>)
     - fixed describing and normalizing PostgreSQL triggers with <tt>WHEN</tt> conditions, <tt>REFERENCING</tt>
       transition table clauses, and <tt>CONSTRAINT</tt> / deferral attributes (<tt>DEFERRABLE</tt>,
@@ -6720,8 +6724,19 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     #! returns @ref True if a cloned trigger on this partition satisfies the template trigger \a trig (qore#8788)
+    /** @throw TRIGGER-ERROR the partition already has a trigger of the same name cloned from its partitioned parent
+        with a different definition
+    */
     private bool hasClonedTriggerImpl(AbstractTrigger trig) {
-        return clonedTriggers.hasKey(trig.name) && triggersEqualImpl(trig, clonedTriggers{trig.name});
+        if (!clonedTriggers.hasKey(trig.name)) {
+            return False;
+        }
+        if (trig.equal(clonedTriggers{trig.name})) {
+            return True;
+        }
+        throw "TRIGGER-ERROR", sprintf("table %y already has trigger %y cloned from its partitioned parent with "
+            "a different definition (%y != %y); modify the trigger on the partitioned parent table instead",
+            getSqlName(), trig.name, trig.src, clonedTriggers{trig.name}.src);
     }
 
     #! compares a template trigger \a template_trig against an existing database trigger \a db_trig
