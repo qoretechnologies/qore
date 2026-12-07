@@ -39,11 +39,17 @@
     released, as a deletion by code running in the Program is.
 */
 class ProgramExternalHoldTest inherits QUnit::Test {
+    public {
+        #! the most time in ms that a step of the debug hooks waits for the other thread
+        const StepTimeout = 60000;
+    }
+
     constructor() : Test("ProgramExternalHoldTest", "1.0", \ARGV) {
         addTestCase("hold and entry", \holdAndEntry());
         addTestCase("nested holds", \nestedHolds());
         addTestCase("deletion while held", \deletionWhileHeld());
         addTestCase("exception of the deletion at release", \deletionExceptionAtRelease());
+        addTestCase("deletion by another thread waits for the hold", \deletionByOtherThread());
         set_return_value(main());
     }
 
@@ -131,5 +137,80 @@ sub init() { t = new T(); }", "program-external-hold");
         });
         # the deletion was made in the hold; its teardown ran when the hold was released
         assertTrue(deleted_in_hold);
+    }
+
+    #! a deletion of the Program by another thread waits until the hold is released
+    /** The debug build holds the holding thread once it is counted in the Program, before the code given runs and
+        before the Program is entered (dbg_hold_program_entry(), reached by the hold's QoreNativeCallProgramPin); another
+        thread then deletes the Program, and the deletion waits for the threads in the Program
+        (dbg_wait_program_teardown_waiting()).  Once the holding thread continues, the Program's code still runs and
+        the Program can be entered; the deletion completes after the hold is released, and a call afterwards fails as
+        a call into a deleted Program does.
+    */
+    deletionByOtherThread() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the Program entry and teardown holds require a debug build");
+        }
+        Program p(PO_NEW_STYLE);
+        p.parse("code sub get_closure() { return int sub () { return 2; }; }", "program-external-hold");
+        code c = p.callFunction("get_closure");
+
+        call_function("dbg_hold_program_entry", p);
+        *hash<auto> h;
+        *int value_in_hold;
+        *string err;
+        int tid;
+        Counter done(1);
+        background sub () {
+            tid = gettid();
+            try {
+                h = ProgramContextProbe::holdProgram(p, sub () { value_in_hold = c(); });
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            done.dec();
+        }();
+        bool held = call_function("dbg_wait_program_entry_held", StepTimeout);
+        # the holding thread is counted in the Program while it is held
+        bool counted = held && inlist(tid, p.getThreadList());
+
+        Counter deleted(1);
+        *bool waiting;
+        if (held) {
+            call_function("dbg_hold_program_teardown", p);
+            background sub () {
+                delete p;
+                deleted.dec();
+            }();
+            waiting = call_function("dbg_wait_program_teardown_waiting", StepTimeout);
+        }
+        # the deletion has not completed while the Program is held
+        int pending = deleted.getCount();
+        bool continued = call_function("dbg_continue_program_entry", StepTimeout);
+        done.waitForZero();
+        if (held) {
+            # the hold has been released: the deletion continues past its cleanup callback, where it is held
+            call_function("dbg_wait_program_teardown_held", StepTimeout);
+            call_function("dbg_continue_program_teardown", StepTimeout);
+        } else {
+            delete p;
+            deleted.dec();
+        }
+        deleted.waitForZero();
+
+        assertTrue(held, "the holding thread was held once counted in the Program");
+        assertTrue(counted, "the holding thread was counted in the Program");
+        assertTrue(waiting, "the deletion waited for the holding thread");
+        assertEq(1, pending, "the deletion had not completed while the Program was held");
+        assertTrue(continued, "the holding thread continued");
+        assertNothing(err);
+        assertEq(2, value_in_hold, "the Program's code ran while it was held");
+        assertEq({
+            "held": True,
+            "unchanged": True,
+            "entered": True,
+            "restored": True,
+        }, h);
+        assertThrows("PROGRAM-ERROR", "already been deleted", c);
     }
 }
