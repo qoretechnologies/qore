@@ -1418,6 +1418,11 @@
     @ref httpserverintro "HttpServer" module decodes only the resource path of a request, so a handler that splits
     the query string itself must decode its parameters.
 
+    @par Boolean Connection and Location Options Given Invalid Strings Raise Errors
+    A \c bool connection or file location option given a string that is not a boolean value, including an empty
+    string, raises an error instead of being taken as @ref False "False", which turned off TLS verification for
+    \c ssl_verify_cert; see @ref connectionprovider_bool_options (issue #8857).
+
     @par Character Encoding Changes
     @parblock
     - strings in stateful encodings (such as UTF-7 and ISO-2022-JP) are handled by their characters and are not
@@ -2821,10 +2826,9 @@
         clients, async clients, data providers, pings and poll operations of its FTP, HTTP and file system connections
         only by calling a connection that the host lent it, not through library code (see @ref sandbox_caller_domains;
         <a href="https://github.com/qoretechnologies/qore/issues/6954">issue 6954</a>)
-      - a \c bool connection option given an empty string is treated as absent, and one given a string that is not a
-        boolean value raises \c CONNECTION-OPTION-ERROR instead of being taken as @ref False "False", which turned off
-        TLS verification for \c ssl_verify_cert (see @ref connectionprovider_3_1;
-        <a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
+      - a \c bool connection option given a string that is not a boolean value, including an empty string,
+        raises \c CONNECTION-OPTION-ERROR instead of being taken as @ref False "False" (see
+        @ref connectionprovider_bool_options; <a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
       - see @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
@@ -2936,9 +2940,9 @@
       - text reads check the text in its encoding, with the \c encoding_errors read option (see
         @ref filelocationhandler_encoding_errors)
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
-      - a \c bool location option given an empty string is treated as absent, and one given a string that is not a
-        boolean value raises \c LOCATION-ERROR instead of being taken as @ref False "False" (see
-        @ref filelocationhandler_v3_0; <a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
+      - a \c bool location option given a string that is not a boolean value, including an empty string, raises
+        \c LOCATION-ERROR instead of being taken as @ref False "False" (see @ref filelocationhandler_v3_0;
+        <a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
       - see @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module

@@ -1593,9 +1593,8 @@ getHandlerNames
         @return the normalized options
 
         An option of type \c bool given as a string is converted with
-        @ref Util::parse_boolean_strict() "parse_boolean_strict()": an empty string is treated as an absent option
-        (the option takes its default value, if it has one, and is otherwise left out), and a string that is not a
-        boolean value raises \c LOCATION-ERROR
+        @ref Util::parse_boolean_strict() "parse_boolean_strict()"; a string that is not a boolean value, including an
+        empty or whitespace-only string, raises \c LOCATION-ERROR
 
         @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option;
         a \c bool option given a string that is not a boolean value
@@ -1619,12 +1618,6 @@ getHandlerNames
 
         # check for required and default option values; fix types
         foreach hash<auto> i in (handler_opts.pairIterator()) {
-            # an empty string for a bool option is no value: the option is treated as absent; taking it as False
-            # would, for example, turn off the TLS verification that an absent ssl_verify_cert option leaves to the
-            # process-wide mode (qore#8857)
-            if (i.value.type == "bool" && opts{i.key} === "") {
-                delete opts{i.key};
-            }
             if (exists opts{i.key}) {
                 switch (i.value.type) {
                     case "int":
@@ -1632,6 +1625,9 @@ getHandlerNames
                         break;
                     case "bool":
                         if (opts{i.key}.typeCode() == NT_STRING) {
+                            # only the spellings of a boolean value are accepted; any other string, including an
+                            # empty one, raises an error: taking it as False would, for example, turn off the TLS
+                            # verification of an ssl_verify_cert option (qore#8857)
                             *bool b = parse_boolean_strict(opts{i.key});
                             if (!exists b) {
                                 throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with string "

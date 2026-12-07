@@ -1000,12 +1000,9 @@ public class ConnectionSchemeCache {
 
         @return Options after validation
 
-        An option of type \c bool given as a string is converted with
-        @ref Util::parse_boolean_strict() "parse_boolean_strict()": an empty string is treated as an absent option
-        (the option takes its default value, if it has one, and is otherwise left out), and a string that is not a
-        boolean value raises \c CONNECTION-OPTION-ERROR; for example, an empty \c ssl_verify_cert option leaves TLS
-        verification to the process-wide mode (see
-        @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()")
+        An option of type \c bool given as a string must be one of the spellings of a boolean value listed in
+        @ref connectionprovider_bool_options; any other string, including an empty or whitespace-only string, raises
+        \c CONNECTION-OPTION-ERROR
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option; the exception names the options but
         never contains their values, which can be credentials; the value of an option that is not marked
@@ -1055,17 +1052,9 @@ public class ConnectionSchemeCache {
                         continue;
                     }
                     if (type == "bool" && vtype == "string") {
-                        if (i.value == "") {
-                            # an empty string is no value: the option is treated as absent and so takes its default
-                            # value, if any; taking it as False would, for example, turn off the TLS verification
-                            # that an absent ssl_verify_cert option leaves to the process-wide mode (qore#8857)
-                            if (exists info.default_value) {
-                                options{i.key} = info.default_value;
-                            } else {
-                                delete options{i.key};
-                            }
-                            continue;
-                        }
+                        # only the spellings of a boolean value are accepted (see connectionprovider_bool_options);
+                        # any other string, including an empty one, raises an error: taking it as False would, for
+                        # example, turn off the TLS verification of an ssl_verify_cert option (qore#8857)
                         *bool b = parse_boolean_strict(i.value);
                         if (!exists b) {
                             # the value of a sensitive option is never given
