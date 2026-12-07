@@ -91,10 +91,10 @@ module AsyncSocketIo {
       a warning when the waiter receives a completion more than two seconds after the operation's timeout, with
       timing data to distinguish a late completion from a delay in resuming the waiter when available
       (<a href="https://github.com/qoretechnologies/qore/issues/7694">issue 7694</a>)
-    - \c getGlobalAsyncIoController() gives every caller the process-wide wrapper, which is shared with sandboxed
-      code: such code calls the methods that pass operations to the controller, but cannot set, read, test or use its
-      logger, nor change its members (\c SHARED-OBJECT-ERROR); sandboxed code under tenant isolation no longer fails
-      with \c SANDBOX-ACCESS-ERROR when it gets the controller, as when an HTTP or REST client is created
+    - \c getGlobalAsyncIoController() gives every caller a process-wide wrapper that is shared with sandboxed code;
+      sandboxed code gets one of its own, which never has a logger, calls the methods that pass operations to the
+      controller and cannot change its members (\c SHARED-OBJECT-ERROR); sandboxed code under tenant isolation no
+      longer fails with \c SANDBOX-ACCESS-ERROR when it gets the controller, as when an HTTP or REST client is created
       (<a href="https://github.com/qoretechnologies/qore/issues/8816">issue 8816</a>)
     - \c AsyncSocketIoController::setLogger() sets the logger of the process-wide controller, so sandboxed code
       cannot call it (\c SANDBOX-REGISTRATION-ERROR; see @ref sandbox_process_wide_registries)

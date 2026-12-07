@@ -24,9 +24,10 @@ const HangGuard = 60s;
 /** A sandboxed request handler and WebSocket handler walk every path to an async I/O controller that they have:
     their request context and its header information (two levels), the listener object of the context, the public
     accessor of the process-wide controller, and the controller of a WebSocket connection; for each controller found,
-    they try to replace its logger through reflection.  Only the public accessor gives the trusted controller (the
-    process-wide wrapper, which is shared with every caller), and a WebSocket connection the controller that it got
-    from it: the attempt is refused there (SHARED-OBJECT-ERROR), and its logger stays the host's
+    they try to replace its logger through reflection.  The public accessor gives them the process-wide wrapper of
+    restricted callers, which is shared and never has a logger (qore#8816), and only a WebSocket connection may give
+    the trusted controller (the shared process-wide wrapper of trusted code) that it got: the attempt is refused on
+    both (SHARED-OBJECT-ERROR), and the logger of the trusted controller stays the host's
 */
 class HttpServerHandlerAsyncCtrlTest inherits QUnit::Test {
     public {
@@ -273,10 +274,12 @@ AbstractHttpSocketHandler sub get_ws_handler(Queue to_host) {
     #! Only the paths of the shared process-wide wrapper give the trusted controller, whose logger the tenant cannot
     #! replace
     private checkFound(hash<auto> r) {
-        # the public accessor gives every caller the shared process-wide wrapper (qore#8816)
+        # the public accessor gives the tenant the shared process-wide wrapper of restricted callers, which never has
+        # a logger and is not the trusted controller (qore#8816)
         foreach hash<auto> f in (r.found) {
             if (f.path == "getGlobalAsyncIoController()") {
-                assertTrue(f.ctrl == trusted, "the accessor gives the shared process-wide wrapper");
+                assertTrue(f.ctrl != trusted, "the accessor gives the wrapper of restricted callers");
+                assertEq("SHARED-OBJECT-ERROR", f.err, "the wrapper of restricted callers is shared");
             }
         }
         # in one comparison, so that a failure shows both

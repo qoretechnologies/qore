@@ -129,7 +129,8 @@ sub call_host(code c) {
     c();
 }
 
-# the tenant gets the shared process-wide wrapper itself, which it cannot give a logger (qore#8816)
+# the tenant gets the shared process-wide wrapper of restricted callers itself, not the host's, which it cannot give a
+# logger (qore#8816)
 string sub own_wrapper(AsyncSocketIoController host_ctrl) {
     AsyncSocketIoController c = getGlobalAsyncIoController();
     string set = try_use(sub () { base_set_logger(c, tenant_logger); });

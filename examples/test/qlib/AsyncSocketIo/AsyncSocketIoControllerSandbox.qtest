@@ -344,7 +344,9 @@ list<auto> sub t_write(LoggerInterface l) {
         assertTrue(r.owned);
         assertTrue(r.shared);
         assertTrue(r.same, "the same wrapper with each call");
-        assertTrue(r.wrapper == getGlobalAsyncIoController(), "the process-wide wrapper");
+        # the process-wide wrapper of restricted callers, which never has a logger, not the one of trusted code
+        # (qore#8816)
+        assertTrue(r.wrapper != getGlobalAsyncIoController(), "not the wrapper of trusted code");
     }
 
     #! a tenant got a wrapper transferred to it, which failed when module code that acts for the tenant had created
@@ -355,7 +357,9 @@ list<auto> sub t_write(LoggerInterface l) {
         assertFalse(r.owned, "the tenant does not own the shared wrapper");
         assertTrue(r.shared);
         assertTrue(r.same, "the same wrapper with each call");
-        assertTrue(r.wrapper == getGlobalAsyncIoController(), "the process-wide wrapper");
+        # the process-wide wrapper of restricted callers, which never has a logger, not the one of trusted code
+        # (qore#8816)
+        assertTrue(r.wrapper != getGlobalAsyncIoController(), "not the wrapper of trusted code");
     }
 }
 

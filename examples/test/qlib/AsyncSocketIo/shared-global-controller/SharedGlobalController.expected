@@ -8,5 +8,5 @@ the tenant uses the host's logger through a copy: no exception, copy shared: Fal
 the tenant calls isLogger() with the host's logger: False
 the host's code logs for the tenant: messages: 0
 the host logs through the wrapper: messages: 1, uses its logger: True
-the wrapper that the tenant gets: the host's: True, shared: True, set: SHARED-OBJECT-ERROR, own logger: False
+the wrapper that the tenant gets: the host's: False, shared: True, set: SHARED-OBJECT-ERROR, own logger: False
 trusted code sets and clears the logger: set: True, cleared: True

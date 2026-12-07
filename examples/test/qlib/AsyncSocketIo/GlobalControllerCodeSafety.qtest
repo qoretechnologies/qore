@@ -14,9 +14,10 @@
 %exec-class GlobalControllerCodeSafetyTest
 
 #! getGlobalAsyncIoController() gives every caller the process-wide wrapper, which is shared (issues #8147, #8816)
-/** Code that is sandboxed or acts for sandboxed code gets the process-wide wrapper from getGlobalAsyncIoController(),
-    as trusted code does: the wrapper is shared by every Program, so restricted code owns no part of it and cannot
-    delete it (SHARED-OBJECT-ERROR), at every enforcement level, and nothing is transferred to the caller.  Code that a
+/** Code that is sandboxed or acts for sandboxed code gets the process-wide wrapper of restricted callers from
+    getGlobalAsyncIoController(), which never has a logger, and trusted code the one with its logger (issue #8816):
+    both are shared by every Program, so restricted code owns no part of them and cannot delete them
+    (SHARED-OBJECT-ERROR), at every enforcement level, and nothing is transferred to the caller.  Code that a
     sandbox governs only for code safety and code under tenant isolation run an HTTP server with it; one tenant does
     not own a wrapper that another one created
 */
@@ -56,7 +57,7 @@ hash<auto> sub probe(AsyncSocketIoController host_ctrl, bool del = True) {
     }
     AsyncSocketIoController c2 = getGlobalAsyncIoController();
     rv += {
-        \"private\": c1 != host_ctrl,
+        \"host_wrapper\": c1 == host_ctrl,
         \"distinct\": c1 != c2,
         \"shared\": SandboxManager::isSharedObject(c1),
         \"tenant_isolated\": SandboxManager::isTenantIsolated(),
@@ -130,8 +131,9 @@ sub stop() {
         # is not deleted here
         assertEq({
             "get": "ok",
-            # the process-wide wrapper with each call
-            "private": False,
+            # the process-wide wrapper of restricted callers, which never has a logger, with each call: code that
+            # a sandbox governs cannot register process-wide (qore#8816)
+            "host_wrapper": False,
             "distinct": False,
             "shared": True,
             # the owner rules do not apply: the code owns every object, as trusted code does
@@ -146,7 +148,7 @@ sub stop() {
         Program p = getProgram(False, NOTHING, QSEL_CODE_SAFETY);
         assertEq({
             "get": "ok",
-            "private": False,
+            "host_wrapper": False,
             "distinct": False,
             "shared": True,
             "tenant_isolated": False,
@@ -166,7 +168,7 @@ sub stop() {
         Program p = getProgram(False, "tenant-a");
         assertEq({
             "get": "ok",
-            "private": False,
+            "host_wrapper": False,
             "distinct": False,
             "shared": True,
             # the owner rules apply: the process-wide wrapper is not the tenant's
@@ -198,12 +200,14 @@ sub stop() {
         # nor the process-wide wrapper, which is shared: restricted code cannot delete it
         assertEq({"owned": False, "delete": "SHARED-OBJECT-ERROR"},
             b.callFunction("foreign", getGlobalAsyncIoController()));
-        # the wrappers still exist, and every caller still gets the process-wide wrapper
+        # the wrappers still exist, and every restricted caller still gets the process-wide wrapper of restricted
+        # callers, which is not the one of trusted code (qore#8816)
         assertTrue(exists wa);
         assertTrue(exists wcs);
-        assertTrue(a.callFunction("get_wrapper") == getGlobalAsyncIoController());
-        assertTrue(b.callFunction("get_wrapper") == getGlobalAsyncIoController());
-        assertTrue(cs.callFunction("get_wrapper") == getGlobalAsyncIoController());
+        AsyncSocketIoController restricted = a.callFunction("get_wrapper");
+        assertTrue(restricted != getGlobalAsyncIoController());
+        assertTrue(b.callFunction("get_wrapper") == restricted);
+        assertTrue(cs.callFunction("get_wrapper") == restricted);
     }
 
     unrestrictedTest() {
@@ -216,7 +220,7 @@ sub stop() {
         # trusted code would delete the process-wide wrapper
         hash<auto> r = p.callFunction("probe", g, False);
         assertEq("ok", r.get);
-        assertFalse(r."private");
+        assertTrue(r.host_wrapper);
         assertFalse(r.distinct);
         assertFalse(r.tenant_isolated);
         assertTrue(r.owned);

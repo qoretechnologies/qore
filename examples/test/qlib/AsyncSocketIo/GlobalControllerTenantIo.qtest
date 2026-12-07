@@ -34,6 +34,11 @@ class GlobalControllerTenantIoTest inherits QUnit::Test {
         #! a hang guard only, never a timing assertion
         const HangGuard = 20s;
 
+        #! the error of a restricted caller's setLogger()
+        const SetRefused = "SANDBOX-REGISTRATION-ERROR: code that is restricted or acts for restricted code cannot "
+            "set the logger of the async I/O controller: a process-wide registry or setting is shared by the code of "
+            "every Program in the process";
+
         #! the code of the tenants
         const TenantSource = "%modern
 %requires AsyncSocketIo
@@ -134,8 +139,8 @@ hash<auto> sub logger_access(LoggerInterface host_logger) {
     c.log(\"INFO\", \"tenant log\");
     return {
         \"is_host_logger\": c.isLogger(host_logger),
-        \"set\": try_it(sub () { c.setLogger(own); }).split(\":\")[0],
-        \"set_none\": try_it(sub () { c.setLogger(); }).split(\":\")[0],
+        \"set\": try_it(sub () { c.setLogger(own); }),
+        \"set_none\": try_it(sub () { c.setLogger(); }),
         # a refused delete clears the variable, not the object
         \"delete\": try_it(sub () { AsyncSocketIoController d = c; delete d; }).split(\":\")[0],
         \"serialize\": try_it(sub () { Serializable::serialize(c); }).split(\":\")[0],
@@ -182,10 +187,15 @@ hash<auto> sub logger_access(LoggerInterface host_logger) {
         hash<auto> r = p.callFunction("get_wrappers", Repeat);
         assertEq((), r.errors);
         assertEq(Repeat, r.wrappers.size());
+        # the process-wide wrapper of restricted callers with each call, which is not the one of trusted code
+        # (qore#8816)
+        AsyncSocketIoController restricted = r.wrappers[0];
+        assertTrue(restricted != getGlobalAsyncIoController(), "not the wrapper of trusted code");
         foreach AsyncSocketIoController c in (r.wrappers) {
-            assertTrue(c == getGlobalAsyncIoController(), "the process-wide wrapper");
+            assertTrue(c == restricted, "the process-wide wrapper of restricted callers");
         }
         assertFalse(r.owned, "the tenant does not own the shared wrapper");
+        assertTrue(SandboxManager::isSharedObject(restricted));
         assertTrue(SandboxManager::isSharedObject(getGlobalAsyncIoController()));
     }
 
@@ -193,9 +203,16 @@ hash<auto> sub logger_access(LoggerInterface host_logger) {
     #! sandbox, which then owned it, and the transfer to the tenant was refused
     governedGetTest() {
         Program p = getTenant("tenant-governed-get");
+        *AsyncSocketIoController restricted;
         for (int i = 0; i < Repeat; ++i) {
             AsyncSocketIoController c = SandboxManager::callGoverned(\getGlobalAsyncIoController(), p);
-            assertTrue(c == getGlobalAsyncIoController(), "the process-wide wrapper: " + i);
+            # the process-wide wrapper of restricted callers, not the one of trusted code (qore#8816)
+            assertTrue(c != getGlobalAsyncIoController(), "not the wrapper of trusted code: " + i);
+            if (!restricted) {
+                restricted = c;
+            }
+            assertTrue(c == restricted, "the process-wide wrapper of restricted callers: " + i);
+            assertTrue(SandboxManager::isSharedObject(c));
             string cls = SandboxManager::callGoverned(string sub () {
                 RestClientIo rc({"url": "http://127.0.0.1:1"});
                 return rc.className();
@@ -261,8 +278,9 @@ hash<auto> sub logger_access(LoggerInterface host_logger) {
         Program p = getTenant("tenant-logger");
         assertEq({
             "is_host_logger": False,
-            "set": "SANDBOX-REGISTRATION-ERROR",
-            "set_none": "SANDBOX-REGISTRATION-ERROR",
+            # the refusal of setLogger() itself, not the shared-object rule (qore#7745)
+            "set": SetRefused,
+            "set_none": SetRefused,
             "delete": "SHARED-OBJECT-ERROR",
             "serialize": "SHARED-OBJECT-ERROR",
             "copy_logger": False,
