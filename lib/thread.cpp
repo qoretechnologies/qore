@@ -14095,12 +14095,28 @@ static void qore_walk_call_chain(ThreadData* td, QoreChainWalk& w) {
                 if (w.reason != QAR_OK) {
                     return;
                 }
-            } else if (qore_program_id_t id = cls->released_spgm_id.load()) {
-                // a released (or deleted) source Program: its sandboxed state is recorded
-                // (qore_calling_class_is_restricted() has tested it), but not its parse options, and it can no longer
-                // be judged as a frame; the mask that the Program has now by its ID counts, which is 0 for a Program
-                // that is gone, so this fails closed
-                w.mask &= qore_program_private::getAttestationMaskById(id);
+            } else {
+                // the state that getReferencedSourceProgram() decided on, read under the same lock
+                bool deleting;
+                qore_program_id_t id;
+                {
+                    std::lock_guard<std::mutex> al(cls->dataLock());
+                    deleting = cls->spgm.load();
+                    id = cls->released_spgm_id.load();
+                }
+                if (deleting) {
+                    // a source Program that is being deleted (no reference can be taken while it is still set): code
+                    // of the class runs with its Program referenced (qore#7202), so this is not reached; it would fail
+                    // closed, as qore_class_private::isRestrictedCode() does in the same state
+                    assert(false);
+                    w.mask = 0;
+                } else if (id) {
+                    // a released (or deleted) source Program: its sandboxed state is recorded
+                    // (qore_calling_class_is_restricted() has tested it), but not its parse options, and it can no
+                    // longer be judged as a frame; the mask that the Program has now by its ID counts, which is 0 for
+                    // a Program that is gone, so this fails closed
+                    w.mask &= qore_program_private::getAttestationMaskById(id);
+                }
             }
         }
     }
