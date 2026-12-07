@@ -421,8 +421,14 @@ caller (`SOCKET-SYNC-ON-IO-THREAD-ERROR`, `THREAD-CANCELLED`, `PROGRAM-INTERRUPT
 Every state transition of a connection (`AbstractHttpPollConnectionPriv`: `onConnectionReady()`, `setDraining()`,
 `setClosed()`) stores the state and broadcasts `ready_cond` under the connection's lock, so
 `AbstractHttpPollConnection::waitForStateChange(from_state, timeout)` waits on that condition (interruptibly) until the
-state differs from `from_state`; it never misses a transition.  A connection drains when the I/O thread processes the
-server's GOAWAY (HTTP/2: `Http2ClientPollOperationPriv`; HTTP/3: the read cycle of `Http3ClientPollOperationPriv`).
+state differs from `from_state`; it never misses a transition.  `AbstractHttpPollConnection::waitForReady(timeout)`,
+which a request that joins a connection still connecting reaches through `HttpClientConnection::waitForReady()`, waits
+the same way for the connection to leave the connecting state, so it is a cancellation point as well: a cancellation
+of the thread (`cancel_thread()` or a `CancellationScope`) or an interrupt of its program ends it with
+`THREAD-CANCELLED` or `PROGRAM-INTERRUPTED` and leaves the connection connecting for its other users (qore#8883); the
+stream handle's submission is ended with the cancellation deferred, so the stream can be used again.  A connection
+drains when the I/O thread processes the server's GOAWAY (HTTP/2: `Http2ClientPollOperationPriv`; HTTP/3: the read
+cycle of `Http3ClientPollOperationPriv`).
 
 A draining connection takes no new request, but its streams in progress are completed (RFC 9113 section 6.8, RFC 9114
 section 5.2): `sendStreamData()` and `sendTrailers()` of the connections and `sendData()` of the stream handles accept a
