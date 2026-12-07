@@ -962,7 +962,7 @@ class ClientReceiveCreditTest inherits QUnit::Test {
     }
 
     testHttpClientRecvCallback() {
-        HTTPClient hc({"url": getUrl()});
+        HTTPClient hc({"url": getUrl(), "ssl_verify_cert": False});
         hc.setHttp2Mode("required");
         int size = 4 * 1024 * 1024;
         Counter written(1);

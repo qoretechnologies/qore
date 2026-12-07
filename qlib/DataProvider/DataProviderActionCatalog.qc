@@ -5865,12 +5865,41 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return rv;
     }
 
-    #! Check that the action has had its options initialized if necessary and return the possibly updated action info
+    #! Returns the action with its dynamic options built
+    /** If the action was registered with a \c get_dynamic_options callback, the callback is called with the action,
+        without the catalog lock held, and the action that it completes is returned.  For a caller that no sandbox
+        governs, the completed action is also published in the catalog, which changes the catalog revision (see
+        addCatalogChangeListener()), so the callback runs once: two threads asking for the same action can both call
+        it, and the first result is published.  Nothing is published into an action that was removed, changed or
+        registered again while the callback ran.
+
+        For code that a sandbox governs, also a trusted (governed) sandbox, the options are built for the caller
+        only: what the callback creates on its thread records the sandbox, whose interrupts and limits would reach
+        every later caller of the catalog, so the callback stays registered for the next caller.
+
+        @param app the application name
+        @param action the action name
+
+        @return the action with its dynamic options built
+
+        @throw APP-ACTION-ERROR the application is not registered
+        @throw ACTION-ERROR the application has no such action
+        @throw ACTION-OUTPUT-TYPE-ERROR the output type of the action cannot be built; see
+        @ref dataprovider_deferred_output_types
+    */
     static hash<DataProviderActionInfo> checkAppActionOptions(string app, string action) {
-        hash<DataProviderActionInfo> info = getAppActionEx(app, action);
-        if (*code c = remove info.get_dynamic_options) {
-            c(\info);
-            app_actionmap{app}{action} = info;
+        hash<DataProviderActionInfo> registered = getAppActionEx(app, action);
+        if (!registered.get_dynamic_options) {
+            return registered;
+        }
+        hash<DataProviderActionInfo> info = registered;
+        code get_dynamic_options = remove info.get_dynamic_options;
+        get_dynamic_options(\info);
+        # the catalog is shared by every caller of the process: it gets no value built for code that a sandbox
+        # governs (qore#7745, qore#8803)
+        if (!DataProviderActionCatalog::isGoverned()) {
+            DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+            DataProviderActionCatalog::publishDynamicOptions(app, action, registered, info);
         }
         return info;
     }
@@ -6094,20 +6123,44 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         resolved_output_type_callbacks{app}{action} = get_output_type;
         ++catalog_revision;
-        if (*string scheme = appcache{app}.scheme) {
-            *list<hash<DataProviderActionInfo>> actions = smap{scheme};
-            if (actions) {
-                for (int idx = 0; idx < actions.size(); ++idx) {
-                    if (actions[idx].app == app && actions[idx].action == action) {
-                        actions[idx] = app_action;
-                        smap{scheme} = actions;
-                        break;
-                    }
-                }
-            }
-        }
+        DataProviderActionCatalog::replaceSchemeAction(app_action);
         # a failure retained from an earlier attempt no longer applies
         DataProviderActionCatalog::clearSuccessfulInitializationState(app, action);
+    }
+
+    #! Publishes the action that a dynamic-options callback completed; the catalog lock must be held
+    /** Nothing is published into an action that was completed, removed, changed or registered again while the
+        callback ran: the action in the catalog must still be the one that the callback completed.  The whole action
+        is compared, as a registration made again with the same call reference has an equal callback.
+    */
+    private:internal static publishDynamicOptions(string app, string action, hash<DataProviderActionInfo> registered,
+            hash<DataProviderActionInfo> info) {
+        string key = app + "/" + action;
+        *hash<DataProviderActionInfo> top_action = top_actionmap{key};
+        *hash<DataProviderActionInfo> app_action = app_actionmap{app}{action};
+        if (!top_action || !app_action || app_action != registered || top_action != registered) {
+            return;
+        }
+        top_actionmap{key} = info;
+        app_actionmap{app}{action} = info;
+        ++catalog_revision;
+        DataProviderActionCatalog::replaceSchemeAction(info);
+    }
+
+    #! Replaces an action in the list of the actions of its application's scheme; the catalog lock must be held
+    private:internal static replaceSchemeAction(hash<DataProviderActionInfo> action) {
+        *string scheme = appcache{action.app}.scheme;
+        if (!scheme) {
+            return;
+        }
+        *list<hash<DataProviderActionInfo>> actions = smap{scheme};
+        for (int idx = 0; idx < actions.size(); ++idx) {
+            if (actions[idx].app == action.app && actions[idx].action == action.action) {
+                actions[idx] = action;
+                smap{scheme} = actions;
+                break;
+            }
+        }
     }
 
     #! Retains the failure of an output-type callback; the catalog lock must be held

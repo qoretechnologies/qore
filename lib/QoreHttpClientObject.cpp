@@ -1750,7 +1750,7 @@ struct qore_httpclient_priv {
                         || opts.request_timeout_ms != timeout
                         || opts.max_response_body_size != max_response_body_size
                         || opts.assumed_encoding != getAssumedHttpEncoding()
-                        || opts.ssl_verify_mode != msock->socket->priv->ssl_verify_mode
+                        || opts.ssl_verify_mode != msock->socket->priv->getSslVerifyModeSetting()
                         || opts.accept_all_certs != msock->socket->priv->ssl_accept_all_certs
                         || opts.ssl_ca_file != msock->socket->priv->ssl_ca_file
                         || opts.ssl_ca_path != msock->socket->priv->ssl_ca_path
@@ -1776,7 +1776,8 @@ struct qore_httpclient_priv {
                 opts.max_response_body_size = max_response_body_size;
                 opts.assumed_encoding = getAssumedHttpEncoding();
                 // SSL settings from the HTTPClient
-                opts.ssl_verify_mode = msock->socket->priv->ssl_verify_mode;
+                // QORE_SSL_VERIFY_MODE_UNSET if not set: the connections follow the process-wide mode (qore#8721)
+                opts.ssl_verify_mode = msock->socket->priv->getSslVerifyModeSetting();
                 opts.accept_all_certs = msock->socket->priv->ssl_accept_all_certs;
                 opts.ssl_ca_file = msock->socket->priv->ssl_ca_file;
                 opts.ssl_ca_path = msock->socket->priv->ssl_ca_path;
@@ -2044,8 +2045,10 @@ struct qore_httpclient_priv {
         if (priv.pk && !priv.opaque_key) {
             h->setKeyValueIntern("ssl_key_data", priv.pk->getDER(nullptr));
         }
-        if (sock.ssl_verify_mode == SSL_VERIFY_PEER) {
-            h->setKeyValueIntern("ssl_verify_cert", true);
+        // an explicit setting, also False, is kept; without it, the client follows the process-wide TLS
+        // verification mode (qore#8721)
+        if (sock.ssl_verify_mode_set) {
+            h->setKeyValueIntern("ssl_verify_cert", sock.ssl_verify_mode != SSL_VERIFY_NONE);
         }
         // the CA locations as set, also when they were read under a sandbox policy (qore#7518)
         if (!sock.getReportedCaFile().empty()) {
@@ -4344,9 +4347,11 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         }
     }
 
+    // ssl_verify_cert: True = verify the server, False = do not verify it; without it, the connections follow the
+    // process-wide TLS verification mode (qore#8721)
     n = opts->getKeyValue("ssl_verify_cert");
-    if (n.getAsBool()) {
-        priv->socket->setSslVerifyMode(SSL_VERIFY_PEER);
+    if (!n.isNothing()) {
+        priv->socket->setSslVerifyMode(n.getAsBool() ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
     }
 
     // the CA certificates that the server certificate is verified against instead of the default CAs; under a sandbox
@@ -7870,7 +7875,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     opts.connect_timeout_ms = connect_timeout_ms;
     opts.request_timeout_ms = timeout;
     opts.idle_timeout_ms = 60000;
-    opts.ssl_verify_mode = msock->socket->priv->ssl_verify_mode;
+    opts.ssl_verify_mode = msock->socket->priv->getSslVerifyModeSetting();
     opts.accept_all_certs = msock->socket->priv->ssl_accept_all_certs;
     opts.ssl_ca_file = msock->socket->priv->ssl_ca_file;
     opts.ssl_ca_path = msock->socket->priv->ssl_ca_path;

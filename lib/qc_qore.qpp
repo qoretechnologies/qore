@@ -534,6 +534,34 @@ enum HTTP3Mode : int {
     Required = 2,
 };
 
+//! The process-wide TLS verification mode of client connections; see set_global_tls_verify_mode()
+/** The mode applies only to TLS client connections that do not set the verification of the peer themselves; an
+    explicit setting of a connection always takes precedence, in either direction (for example
+    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()",
+    @ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()", or the \c ssl_verify_cert option
+    of @ref Qore::HTTPClient "HTTPClient" and of the client modules).  Server connections are not affected.
+
+    @see
+    - set_global_tls_verify_mode()
+    - get_global_tls_verify_mode()
+    - @ref Qore::Option::HAVE_GLOBAL_TLS_VERIFY_MODE "HAVE_GLOBAL_TLS_VERIFY_MODE"
+
+    A TLS client connection without the name of a target host (for example over a UNIX domain socket, or on a
+    connection accepted from a peer) cannot verify the host name of the peer, and with
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" it is refused with a \c SOCKET-SSL-ERROR exception unless it
+    sets verification itself.  Such a connection that sets @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" explicitly
+    (with @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()", for example) is not refused: it verifies
+    only the certificate chain of the peer, as before %Qore 3.0.
+
+    @since %Qore 3.0
+*/
+enum TlsVerifyMode : int {
+    //! The certificate chain and the host name of the peer are verified; a connection fails if they are not valid, or if it has no target host name (default)
+    Strict = 0,
+    //! The behavior of %Qore before 3.0: the peer is not verified unless the connection asks for verification
+    Tolerant = 1,
+};
+
 /** @defgroup encoding_errors_constants Encoding Errors Constants
     The values of the \c encoding_errors option of the text readers (@ref Qore::ReadOnlyFile "ReadOnlyFile",
     @ref Qore::File "File", @ref Qore::StreamReader "StreamReader",

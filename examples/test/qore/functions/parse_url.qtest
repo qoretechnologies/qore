@@ -18,6 +18,8 @@ public class parseUrlTest inherits QUnit::Test {
         addTestCase("port test", \portTest());
         addTestCase("authority end test", \authorityEndTest());
         addTestCase("unbracketed IPv6 host test", \unbracketedIpv6Test());
+        addTestCase("high-byte (>= 0x80) URL components test", \highByteComponentsTest());
+        addTestCase("decode_url high-byte (>= 0x80) test", \decodeUrlHighByteTest());
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
@@ -406,6 +408,239 @@ public class parseUrlTest inherits QUnit::Test {
             call_function_args(c, args);
         } catch (hash<ExceptionInfo> ex) {
             return ex;
+        }
+    }
+
+    private string makeIso88591(string prefix, binary raw, string suffix = "") {
+        string s = convert_encoding(prefix, "ISO-8859-1") + raw.toString("ISO-8859-1");
+        if (suffix.val()) {
+            s += convert_encoding(suffix, "ISO-8859-1");
+        }
+        assertEq("ISO-8859-1", s.encoding(), "premise: ISO-8859-1 encoding preserved");
+        assertEq(binary(prefix) + raw + binary(suffix), binary(s), "premise: exact raw bytes preserved");
+        return s;
+    }
+
+    private highByteComponentsTest() {
+        # Issue #8733: bytes >= 0x80 in every URL component must not trigger <ctype.h> signed-char UB.
+        # 1. UTF-8 high bytes via parse_url() (parse_url() converts non-UTF-8 strings to UTF-8 before QoreURL sees them)
+        list<hash<auto>> valid_cases = (
+            {
+                "name": "UTF-8 host with port and path",
+                "url": "http://m\u00fcnchen.example.com:8080/path",
+                "exp": <UrlInfo>{"protocol": "http", "host": "m\u00fcnchen.example.com", "port": 8080, "path": "/path"},
+            },
+            {
+                "name": "UTF-8 userinfo, host, path, query, fragment",
+                "url": "https://\u00fcser:p\u00e4ss@caf\u00e9.example:8443/na\u00efve?q=\u00fcber#s\u00e9ct",
+                "exp": <UrlInfo>{
+                    "protocol": "https",
+                    "username": "\u00fcser",
+                    "password": "p\u00e4ss",
+                    "host": "caf\u00e9.example",
+                    "port": 8443,
+                    "path": "/na\u00efve?q=\u00fcber#s\u00e9ct",
+                },
+            },
+            {
+                "name": "UTF-8-encoded U+0080 and U+00FF in host",
+                "url": ("http://" + <80ff>.toString("ISO-8859-1") + ".example:80/p"),
+                "exp": <UrlInfo>{
+                    "protocol": "http",
+                    "host": <80ff>.toString("ISO-8859-1") + ".example",
+                    "port": 80,
+                    "path": "/p",
+                },
+            },
+            {
+                "name": "file:/// with UTF-8 high-byte drive candidate (QoreURL.cpp:194 isalpha)",
+                "url": "file:///\u00e9:/dir/file",
+                "exp": <UrlInfo>{"protocol": "file", "path": "/\u00e9:/dir/file"},
+            },
+            {
+                "name": "file:///c: followed by UTF-8 high byte (QoreURL.cpp:195 isdigit)",
+                "url": "file:///c:\u00e9/dir",
+                "exp": <UrlInfo>{"protocol": "file", "path": "c:\u00e9/dir"},
+            },
+            {
+                "name": "schemeless c: followed by UTF-8 high byte (QoreURL.cpp:210 isdigit)",
+                "url": "c:\u00e9/dir",
+                "exp": <UrlInfo>{"path": "c:\u00e9/dir"},
+            },
+            {
+                "name": "UTF-8 high-byte scheme",
+                "url": "h\u00e9llo://host:80/p",
+                "exp": <UrlInfo>{"protocol": "h\u00e9llo", "host": "host", "port": 80, "path": "/p"},
+            },
+            {
+                "name": "socket= with UTF-8 high bytes after % (QoreString.cpp:3537 isxdigit arg 1)",
+                "url": "http://socket=%\u00e9\u00e9/path",
+                "exp": <UrlInfo>{"protocol": "http", "host": "%\u00e9\u00e9", "path": "/path"},
+            },
+            {
+                "name": "socket= with UTF-8 high byte as second hex digit (QoreString.cpp:3537 isxdigit arg 2)",
+                "url": "http://socket=%2Ftmp%2F%a\u00e9/path",
+                "exp": <UrlInfo>{"protocol": "http", "host": "/tmp/%a\u00e9", "path": "/path"},
+            },
+        );
+        foreach hash<auto> c in (valid_cases) {
+            assertEq("UTF-8", c.url.encoding(), c.name + " premise: UTF-8 encoding");
+            assertEq(c.exp, parse_url(c.url), c.name);
+        }
+
+        # Schemeless UTF-8 high-byte drive candidate (QoreURL.cpp:209 isalpha): not a Windows drive letter, so ':' starts an empty port
+        {
+            bool threw = False;
+            try {
+                parse_url("\u00e9:/dir");
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+                assertEq("PARSE-URL-ERROR", ex.err, "schemeless high-byte drive candidate error code");
+                assertRegex("invalid empty port specification", ex.desc, "schemeless high-byte drive candidate desc");
+            }
+            assertTrue(threw, "schemeless high-byte drive candidate threw");
+        }
+
+        # 2. UTF-8 high bytes in port (QoreURL.cpp:333 isdigit) — must raise PARSE-URL-ERROR cleanly
+        list<hash<auto>> bad_port_cases = (
+            {"name": "UTF-8 byte in port", "url": "http://localhost:80\u00e9"},
+            {"name": "leading UTF-8 byte in port", "url": "http://localhost:\u00e9"},
+            {"name": "UTF-8-encoded U+0080 in port", "url": "http://localhost:80" + <80>.toString("ISO-8859-1")},
+            {"name": "UTF-8-encoded U+00FE in port", "url": "http://localhost:80" + <fe>.toString("ISO-8859-1")},
+            {"name": "UTF-8-encoded U+00FF in port", "url": "http://localhost:80" + <ff>.toString("ISO-8859-1")},
+            {"name": "UTF-8 host and high-byte port", "url": "http://m\u00fcnchen.example:80\u00e9/path"},
+        );
+        foreach hash<auto> c in (bad_port_cases) {
+            assertEq("UTF-8", c.url.encoding(), c.name + " premise: UTF-8 encoding");
+            bool threw = False;
+            try {
+                parse_url(c.url);
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+                assertEq("PARSE-URL-ERROR", ex.err, c.name + " error code");
+                assertTrue(ex.desc.find("invalid non-numeric character in the port specification") >= 0,
+                    c.name + " desc");
+            }
+            assertTrue(threw, c.name + " threw");
+        }
+
+        # 3. Raw ISO-8859-1 0x80, 0xfe, 0xff (EOF == -1 as signed char) bytes delivered directly to
+        #    QoreURL(const char*) via HTTPClient({"url": ...}) (lib/QoreHttpClientObject.cpp:4049 -> 2717).
+        {
+            list<hash<auto>> raw_port_cases = (
+                {"name": "raw 0x80 in port via HTTPClient", "url": makeIso88591("http://localhost:80", <80>)},
+                {"name": "raw 0xfe in port via HTTPClient", "url": makeIso88591("http://localhost:80", <fe>)},
+                {"name": "raw 0xff (EOF) in port via HTTPClient", "url": makeIso88591("http://localhost:80", <ff>)},
+            );
+            foreach hash<auto> c in (raw_port_cases) {
+                bool threw = False;
+                try {
+                    new HTTPClient({"url": c.url});
+                } catch (hash<ExceptionInfo> ex) {
+                    threw = True;
+                    assertEq("HTTP-CLIENT-URL-ERROR", ex.err, c.name + " error code");
+                    assertTrue(binary(ex.desc).find(binary("cannot be parsed")) >= 0, c.name + " desc");
+                }
+                assertTrue(threw, c.name + " threw");
+            }
+
+            # Raw 0x80/0xfe/0xff in host via HTTPClient: valid URL
+            string raw_host = makeIso88591("http://", <80feff>, ".example:80/p");
+            HTTPClient hc_host({"url": raw_host});
+            assertTrue(hc_host instanceof HTTPClient, "raw 0x80/0xfe/0xff host accepted by HTTPClient");
+
+            # Raw 0x80 in file:/// drive candidate (QoreURL.cpp:194 isalpha(-128))
+            {
+                string u = makeIso88591("file:///", <80>, ":/dir");
+                bool threw = False;
+                try {
+                    new HTTPClient({"url": u});
+                } catch (hash<ExceptionInfo> ex) {
+                    threw = True;
+                    assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err, "raw 0x80 file:/// drive candidate error code");
+                }
+                assertTrue(threw, "raw 0x80 file:/// drive candidate threw");
+            }
+
+            # Raw 0xfe after file:///c: (QoreURL.cpp:195 isdigit(-2))
+            {
+                string u = makeIso88591("file:///c:", <fe>, "/dir");
+                bool threw = False;
+                try {
+                    new HTTPClient({"url": u});
+                } catch (hash<ExceptionInfo> ex) {
+                    threw = True;
+                    assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err, "raw 0xfe file:///c: error code");
+                }
+                assertTrue(threw, "raw 0xfe file:///c: threw");
+            }
+
+            # Raw 0x80 in schemeless drive candidate (QoreURL.cpp:209 isalpha(-128))
+            {
+                string u = makeIso88591("", <80>, ":/dir");
+                bool threw = False;
+                try {
+                    new HTTPClient({"url": u});
+                } catch (hash<ExceptionInfo> ex) {
+                    threw = True;
+                    assertEq("HTTP-CLIENT-URL-ERROR", ex.err, "raw 0x80 schemeless drive candidate error code");
+                }
+                assertTrue(threw, "raw 0x80 schemeless drive candidate threw");
+            }
+
+            # Raw 0xff (EOF) after schemeless c: (QoreURL.cpp:210 isdigit(-1)): valid relative path, accepted by HTTPClient
+            {
+                string u = makeIso88591("c:", <ff>, "/dir");
+                HTTPClient hc_drive({"url": u});
+                assertTrue(hc_drive instanceof HTTPClient, "raw 0xff schemeless c: accepted by HTTPClient");
+            }
+
+            # Raw 0x80, 0xfe, 0xff in socket= URL (QoreString.cpp:3537 concatDecodeUrl(const char*))
+            string raw_sock_1 = makeIso88591("http://socket=%", <80fe>, "/p");
+            HTTPClient hc_sock_1({"url": raw_sock_1});
+            assertTrue(hc_sock_1 instanceof HTTPClient, "raw 0x80/0xfe socket= accepted by HTTPClient");
+
+            string raw_sock_fe = makeIso88591("http://socket=%a", <fe>, "/p");
+            HTTPClient hc_sock_fe({"url": raw_sock_fe});
+            assertTrue(hc_sock_fe instanceof HTTPClient,
+                "raw 0xfe second hex digit socket= accepted by HTTPClient");
+
+            string raw_sock_2 = makeIso88591("http://socket=%a", <ff>, "/p");
+            HTTPClient hc_sock_2({"url": raw_sock_2});
+            assertTrue(hc_sock_2 instanceof HTTPClient, "raw 0xff (EOF) second hex digit socket= accepted by HTTPClient");
+        }
+
+        # 4. Legacy parseURL() wrapper with high-byte host and invalid high-byte port
+        hash<auto> legacy_ok = parseURL("http://m\u00fcnchen.example.com:8080/path");
+        assertEq("m\u00fcnchen.example.com", legacy_ok.host);
+        assertEq(8080, legacy_ok.port);
+        # Legacy parseURL() returns NOTHING on invalid high-byte port (does not throw)
+        assertNothing(parseURL("http://localhost:80\u00e9"));
+    }
+
+    private decodeUrlHighByteTest() {
+        # Issue #8733 sibling: include/qore/intern/qore_string_private.h:1859 getHex() reached via decode_url()
+        # 1. UTF-8 high bytes after '%' (both *(p+1) and *(p+2))
+        assertEq("%\u00e9\u00e9", decode_url("%\u00e9\u00e9"), "decode_url UTF-8 high byte at *(p+1)");
+        assertEq("%a\u00e9", decode_url("%a\u00e9"), "decode_url UTF-8 high byte at *(p+2)");
+        assertEq(" %\u00e9\u00e9!", decode_url("%20%\u00e9\u00e9%21"), "decode_url mixes valid hex and high bytes");
+
+        # 2. Raw 0x80, 0xfe, 0xff bytes reaching getHex() without encoding conversion:
+        # decode_url() converts non-UTF-8 input (e.g. ISO-8859-1) to UTF-8 before calling getHex(),
+        # so an unvalidated UTF-8-tagged string from binary::toString("UTF-8") is required so getHex()
+        # directly receives the raw 0x80 (-128), 0xfe (-2), and 0xff (-1 / EOF) bytes.
+        list<hash<auto>> raw_cases = (
+            {"name": "raw 0x80/0xfe at *(p+1)", "bytes": <2580fe>},
+            {"name": "raw 0xfe at *(p+2)", "bytes": <2561fe>},
+            {"name": "raw 0xff (EOF) at *(p+2)", "bytes": <2561ff>},
+            {"name": "raw 0xff (EOF) at *(p+1)", "bytes": <25ff61>},
+        );
+        foreach hash<auto> c in (raw_cases) {
+            string s = c.bytes.toString("UTF-8");
+            assertEq("UTF-8", s.encoding(), c.name + " premise: string is UTF-8 tagged");
+            assertEq(c.bytes, binary(s), c.name + " premise: raw bytes preserved for getHex()");
+            assertThrows("URL-ENCODING-ERROR", \decode_url(), s,
+                c.name + " throws URL-ENCODING-ERROR without UB in getHex()");
         }
     }
 }

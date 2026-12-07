@@ -173,6 +173,12 @@
     @ref HttpServer::AbstractHttpRequestHandler::notifyClosed() "AbstractHttpRequestHandler::notifyClosed()");
     before, it was removed without the call (<a href="https://github.com/qoretechnologies/qore/issues/7011">issue 7011</a>).
 
+    @par HttpServer Answers Unsupported Request Content-Encoding With HTTP 415
+    @ref HttpServer::HttpServer "HttpServer" and @ref RestHandler::RestHandler "RestHandler" now answer an unsupported
+    request \c Content-Encoding with HTTP 415 and an \c Accept-Encoding header listing the supported codings instead of
+    HTTP 500 (see @ref HttpServer::AbstractHttpRequestHandler::decodeRequestBody() "decodeRequestBody()";
+    <a href="https://github.com/qoretechnologies/qore/issues/8745">issue 8745</a>).
+
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
     128 + the number of the signal, as a shell reports it, also on systems whose \c /bin/sh runs the last command in its
@@ -1681,12 +1687,35 @@
     server's TLS certificate and host name with the configured or system CA certificates; \c ssl_verify_cert set to
     @ref False "False" opts out (see @ref restclient_service_tls).
 
+    @par TLS Client Connections Verify the Server by Default
+    A TLS client connection that does not set verification itself verifies the certificate chain and the host name of
+    the server and fails if they are not valid; @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"
+    with @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" restores the previous behavior for such connections
+    (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+
+    @par A TLS Client Connection Without a Target Host Name Must Set Verification
+    With @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", a TLS client connection that has no target host name (over a
+    UNIX domain socket, for example) and does not set verification itself is refused with \c SOCKET-SSL-ERROR (see
+    @ref Qore::TlsVerifyMode "TlsVerifyMode"; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+
+    @par HTTPClient Honors ssl_verify_cert False
+    The \c ssl_verify_cert option of @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" set to
+    @ref False "False" turns the verification of the server off, also under the process-wide TLS verification mode,
+    and is kept in a serialized client; it was ignored before
+    (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+
     @par URLs End Their Host at a Fragment and Need Brackets for an IPv6 Host
     @ref Qore::parse_url() "parse_url()" and the clients that use it end the host at a \c "#", so a raw \c "#" in a
     password must be encoded as \c "%23", and refuse an IPv6 host without brackets (also \c "::") and a scheme without
     \c "//" (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
+    @par Per-Connection TLS Verification Settings
+    @ref Qore::FtpClient::setSslVerifyCert() "FtpClient::setSslVerifyCert()", the \c ssl_verify_cert option of the
+    Pop3Client, ImapClient, RedisClient, MemcachedClient, MllpClient and FtpClientIo clients, and
+    @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()" set the verification of the server (see
+    @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+
     @par Pinned Paths for Binary Modules
     Binary modules can pin a path checked with the sandbox filesystem policy and create, write, rename and remove files
     through it, so that a link swapped into the path after the check is not followed (see
@@ -3655,10 +3684,19 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - fixed TLS client connections without a target host name, such as
+      @ref Qore::Socket::connectUNIXSSL() "Socket::connectUNIXSSL()", which always failed because an empty server
+      name was sent (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
+
     - Server-Sent Events streams are always sent in UTF-8 with \c charset=utf-8 in their \c Content-Type, whatever the
       \c Accept-Charset of the request; an HTTP/1.x stream whose event could not be converted to the socket's encoding
       ended without an error (see @ref httpserverasyncio_sse_encoding)
       (<a href="https://github.com/qoretechnologies/qore/issues/8793">issue 8793</a>)
+
+    - @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()" published the
+      dynamic options of an action without the catalog lock, only in the action's application, and also into an action
+      registered again meanwhile (see @ref dataprovider_v3_14)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8803">issue 8803</a>)
 
     - a PostgreSQL foreign constraint that references a partitioned table was described with the rows that PostgreSQL
       adds for the referenced partitions as foreign constraints of their own, so that aligning an unchanged table

@@ -223,7 +223,9 @@ private:
                 // https://blogs.msdn.microsoft.com/ie/2006/12/06/file-uris-in-windows/
                 // https://en.wikipedia.org/wiki/File_URI_scheme#Windows
                 if (sbuf.size() >= 3 &&
-                    ((sbuf[0] == '/' || sbuf[0] == '\\') && (isalpha(sbuf[1]) && sbuf[2] == ':' && !isdigit(sbuf[3])))
+                    ((sbuf[0] == '/' || sbuf[0] == '\\')
+                        && (isalpha(static_cast<unsigned char>(sbuf[1])) && sbuf[2] == ':'
+                            && !isdigit(static_cast<unsigned char>(sbuf[3]))))
                     && sbuf.find('@') == std::string::npos) {
                     path = new QoreStringNode(sbuf.c_str() + 1);
                     return 0;
@@ -234,7 +236,8 @@ private:
         // if there is no scheme or the scheme is file://, see if the rest of the URL is a Windows UNC path
         if ((!protocol_lwr || *protocol_lwr == "file")
             && (sbuf.size() >= 2
-            && ((isalpha(sbuf[0]) && sbuf[1] == ':' && !isdigit(sbuf[2]))
+            && ((isalpha(static_cast<unsigned char>(sbuf[0])) && sbuf[1] == ':'
+                    && !isdigit(static_cast<unsigned char>(sbuf[2])))
                 || (sbuf[0] == '\\' && sbuf[1] == '\\')
                 || (sbuf[0] == '/' && sbuf[1] == '/'))
             && sbuf.find('@') == std::string::npos)) {
@@ -382,7 +385,7 @@ private:
             }
             std::string port_str;
             for (size_t i = port_start + 1; i < sbuf.size(); ++i) {
-                if (!isdigit(sbuf[i])) {
+                if (!isdigit(static_cast<unsigned char>(sbuf[i]))) {
                     // the port text is not given: it can be the start of a password with a raw '#', '/' or '?',
                     // which ends the authority (qore#8827)
                     if (xsink) {

@@ -387,8 +387,17 @@ private:
     //! ALPN protocols for server-side selection
     std::vector<std::string> server_alpn_protocols;
 
-    DLLLOCAL int setIntern(ExceptionSink* xsink, const char* meth, int sd, QoreSSLCertificate* cert = nullptr,
-            QoreSSLPrivateKey* pkey = nullptr);
+    //! Sets up the TLS connection
+    /** @param verify_mode the verification mode of the connection
+        @param verify_host the host name that the certificate of the peer is verified for
+    */
+    DLLLOCAL int setIntern(ExceptionSink* xsink, const char* meth, int sd, QoreSSLCertificate* cert,
+            QoreSSLPrivateKey* pkey, int verify_mode, const std::string& verify_host);
+
+    //! Returns the verification mode of a client connection, or -1 if the connection is refused (exception raised)
+    /** The process-wide TLS verification mode applies if the socket does not set verification itself (qore#8721)
+    */
+    DLLLOCAL int getClientVerifyMode(ExceptionSink* xsink, const char* mname) const;
 
     //! Returns the BIO method that reads and writes through the outer connection of a layered connection
     DLLLOCAL static BIO_METHOD* getLayeredBioMethod();

@@ -214,6 +214,7 @@ class Http2SendBufferBoundTest inherits QUnit::Test {
         Socket s();
         if (tls) {
             s.setAlpnProtocols(("h2",));
+            s.setSslVerifyMode(SSL_VERIFY_NONE);
             s.connectSSL(sprintf("127.0.0.1:%d", tls_port), HangGuard);
         } else {
             s.connect(sprintf("127.0.0.1:%d", h2c_port), HangGuard);

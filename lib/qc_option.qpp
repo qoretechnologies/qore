@@ -417,6 +417,21 @@ const HAVE_THREAD_NAME = bool(QORE_CONST_HAVE_THREAD_NAME);
 */
 const HAVE_HTTP2 = bool(true);
 
+//! Indicates if the process-wide default TLS verification mode is supported
+/** When this option is @ref True "True", TLS client connections that do not set the verification of the peer
+    themselves follow the mode set with set_global_tls_verify_mode(), which is
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" by default; it is also defined as a parse define, so that code
+    can be written for %Qore releases with and without the setting:
+    @code{.py}
+%ifdef HAVE_GLOBAL_TLS_VERIFY_MODE
+set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+%endif
+    @endcode
+
+    @since %Qore 3.0
+*/
+const HAVE_GLOBAL_TLS_VERIFY_MODE = bool(true);
+
 //! Indicates if a TLS connection can still be read after a write to it failed because the peer closed or reset it
 /** With an OpenSSL version before 4, a TLS @ref Qore::Socket "Socket" stays open after such a write, as a plain
     socket does, and what the peer sent before it closed or reset the connection, such as an HTTP response sent

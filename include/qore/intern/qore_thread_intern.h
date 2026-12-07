@@ -7646,6 +7646,18 @@ DLLLOCAL void q_set_thread_name(const char* name);
 DLLLOCAL void q_get_thread_name(QoreString& str);
 //! Gets the name of the active thread with the given ID; returns -1 if there is no such thread
 DLLLOCAL int q_get_thread_name(int tid, QoreString& str);
+#if defined(__linux__) && defined(DEBUG)
+//! Test hook: reads the name of a thread; while the descriptor of the read of another thread's name is open, runs a
+//! child with the arguments given and reads its standard output and error (qore#8692)
+/** @param fd set to the descriptor of the read, or -1 if no descriptor was opened (the calling thread's own name)
+    @param cloexec set to true if that descriptor is close-on-exec
+    @param out set to the output of the child, or the error of its start
+
+    @return as q_get_thread_name(int, QoreString&)
+*/
+DLLLOCAL int qore_dbg_thread_name_query_child(int tid, const char* const* argv, QoreString& name, int& fd,
+        bool& cloexec, std::string& out);
+#endif
 //! as q_get_thread_name(), for a thread that the calling code may see (qore#6750)
 DLLLOCAL int q_get_visible_thread_name(int tid, QoreString& str, const QoreThreadVisibility& vis);
 #ifdef DEBUG

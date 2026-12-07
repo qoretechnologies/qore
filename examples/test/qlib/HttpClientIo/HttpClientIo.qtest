@@ -802,6 +802,7 @@ class HttpClientIoTest inherits QUnit::Test {
         # Custom options with forced H2
         HttpClientIo::HttpClientConnectionManager mgr2(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "max_connections_per_host": 4,
             "max_streams_per_connection": 50,
             "protocol": "h2",
@@ -814,6 +815,7 @@ class HttpClientIoTest inherits QUnit::Test {
         # H3 forced options
         HttpClientIo::HttpClientConnectionManager mgr3(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h3",
         });
         hash<auto> stats3 = mgr3.getStats();
@@ -910,6 +912,7 @@ class HttpClientIoTest inherits QUnit::Test {
     testH3RequiresHttps() {
         HttpClientIo::HttpClientConnectionManager mgr(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h3",
         });
 
@@ -1109,6 +1112,7 @@ class HttpClientIoTest inherits QUnit::Test {
         sock.connect("127.0.0.1:" + mSslPort);
         sock.setAlpnProtocols(("h2",));
         try {
+            sock.setSslVerifyMode(SSL_VERIFY_NONE);
             sock.upgradeClientToSSL(30s);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SOCKET-SSL-ERROR") {
@@ -1491,6 +1495,7 @@ class HttpClientIoTest inherits QUnit::Test {
     testControllerModeSetup() {
         HttpClientIo::HttpClientConnectionManager mgr(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "logger": mLogger,
         });
 
@@ -2014,6 +2019,7 @@ class HttpClientIoTest inherits QUnit::Test {
         # HTTP/2 prior knowledge (h2c) which fails against HTTP/1.1-only servers.
         HttpClientIo::HttpClientConnectionManager mgr(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "auto",
             "logger": mLogger,
         });
@@ -2359,6 +2365,7 @@ class HttpClientIoTest inherits QUnit::Test {
     testH1ConnectionCloseRemovesFromPool() {
         HttpClientIo::HttpClientConnectionManager mgr(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h1",
             "logger": mLogger,
         });
@@ -2414,6 +2421,7 @@ class HttpClientIoTest inherits QUnit::Test {
     testH1ProactiveIdleTimeout() {
         HttpClientIo::HttpClientConnectionManager mgr(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h1",
             "idle_timeout": 500ms,
             "logger": mLogger,
@@ -2486,6 +2494,7 @@ class HttpClientIoTest inherits QUnit::Test {
     */
     testIdleTimeoutLeasedConnection() {
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h1",
             "idle_timeout": 500ms,
             "logger": mLogger,
@@ -2608,6 +2617,7 @@ class HttpClientIoTest inherits QUnit::Test {
     testMaxAgeEvictionAtCheckout() {
         HttpClientIo::HttpClientConnectionManager mgr(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h1",
             # Long idle_timeout so neither the proactive idle close nor
             # maybeCleanupIdle fires during the test window.
@@ -2640,6 +2650,7 @@ class HttpClientIoTest inherits QUnit::Test {
     testMaxAgeDisabledReusesConnection() {
         HttpClientIo::HttpClientConnectionManager mgr(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h1",
             "idle_timeout": 60s,
             # max_age omitted → defaults to 0s (disabled)
@@ -2677,6 +2688,7 @@ class HttpClientIoTest inherits QUnit::Test {
     testConnectionAgeUsesMonotonicClock() {
         HttpClientIo::HttpClientConnectionManager mgr(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h1",
             "idle_timeout": 60s,
             "logger": mLogger,
@@ -2716,6 +2728,7 @@ class HttpClientIoTest inherits QUnit::Test {
             sub () {
                 new HttpClientIo::HttpClientConnectionManager(
                     <HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "ssl_verify_mode": SSL_VERIFY_NONE,
                     "protocol": "h4",
                 });
             }, NOTHING, "invalid protocol should throw");
@@ -2726,6 +2739,7 @@ class HttpClientIoTest inherits QUnit::Test {
             sub () {
                 new HttpClientIo::HttpClientConnectionManager(
                     <HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "ssl_verify_mode": SSL_VERIFY_NONE,
                     "max_connections_per_host": -1,
                 });
             }, NOTHING, "negative max_connections should throw");
@@ -2736,6 +2750,7 @@ class HttpClientIoTest inherits QUnit::Test {
             sub () {
                 new HttpClientIo::HttpClientConnectionManager(
                     <HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "ssl_verify_mode": SSL_VERIFY_NONE,
                     "max_streams_per_connection": -1,
                 });
             }, NOTHING, "negative max_streams should throw");
@@ -2746,6 +2761,7 @@ class HttpClientIoTest inherits QUnit::Test {
             sub () {
                 new HttpClientIo::HttpClientConnectionManager(
                     <HttpClientIo::HttpClientConnectionManagerOptions>{
+                    "ssl_verify_mode": SSL_VERIFY_NONE,
                     "max_request_retries": -1,
                 });
             }, NOTHING, "negative max_request_retries should throw");
@@ -3257,6 +3273,7 @@ class HttpClientIoTest inherits QUnit::Test {
     testH1BidiStreamingChunkedEcho() {
         HttpClientIo::HttpClientConnectionManager mgr(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h1",
             "logger": mLogger,
         });
@@ -3342,6 +3359,7 @@ class HttpClientIoTest inherits QUnit::Test {
 
         HttpClientIo::HttpClientConnectionManager mgr(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h1",
             "logger": mLogger,
         });
@@ -3428,6 +3446,7 @@ class HttpClientIoTest inherits QUnit::Test {
     testH1BidiSendDataWithoutBodyStreaming() {
         HttpClientIo::HttpClientConnectionManager mgr(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h1",
             "logger": mLogger,
         });
@@ -3451,6 +3470,7 @@ class HttpClientIoTest inherits QUnit::Test {
     testH1BidiStreamingBodyConflictRejected() {
         HttpClientIo::HttpClientConnectionManager mgr(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h1",
             "logger": mLogger,
         });
@@ -3684,6 +3704,7 @@ class HttpClientIoTest inherits QUnit::Test {
             "server": server,
             "port": port,
             "url": "https://127.0.0.1:" + port,
+            "ssl_verify_cert": False,
         };
     }
 
@@ -3764,6 +3785,7 @@ class HttpClientIoTest inherits QUnit::Test {
 
         HttpClientIo::HttpClientConnectionManager mgr(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h1",
             "request_timeout": 5s,
             "connect_timeout": 5s,
@@ -3964,6 +3986,7 @@ class HttpClientIoTest inherits QUnit::Test {
 
         HttpClientIo::HttpClientConnectionManager mgr(
                 <HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": "h1",
             "request_timeout": 10s,
             "connect_timeout": 10s,
@@ -4023,6 +4046,7 @@ class HttpClientIoTest inherits QUnit::Test {
         foreach string proto in (("h1", "h2")) {
             HttpClientIo::HttpClientConnectionManager mgr(
                     <HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_verify_mode": SSL_VERIFY_NONE,
                 "protocol": proto,
                 "request_timeout": 20s,
                 "connect_timeout": 1s,
