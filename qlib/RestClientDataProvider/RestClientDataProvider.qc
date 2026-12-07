@@ -348,7 +348,6 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
                 "short_desc": "If true then server certificates will be verified",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "if `True` then the server's certificate will only be accepted if it's verified",
-                "default_value": False,
             },
             "openapi3": <DataProviderOptionInfo>{
                 "display_name": "OpenApi 3 schema",

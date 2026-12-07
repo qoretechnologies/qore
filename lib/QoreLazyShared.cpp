@@ -474,6 +474,7 @@ void QoreLazySharedValue::cleanup(ExceptionSink* xsink) {
     QoreLazySharedBase::cleanup(xsink);
 }
 
+// process-wide registry getter (qore#8245)
 QoreValue QoreLazySharedMap::get(const QoreStringNode* key, int64 timeout_ms, ExceptionSink* xsink) {
     TempEncodingHelper k(key, QCS_UTF8, xsink);
     if (*xsink) {

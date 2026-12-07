@@ -47,7 +47,8 @@ Environment (read by "exec"; never part of a key):
 - QORE_QMOD_CACHE_READONLY=1: look modules up but store nothing
 - QORE_QMOD_CACHE_AUDIT=<rate>[:<seed>]: on a hit, also compile a sample of the modules (a rate from 0 to 1 of
   them, chosen by their key and the seed) and fail the build unless qcc writes the same module byte for byte; a
-  failure quarantines the cache the job writes to
+  failure quarantines the cache the job writes to, and no other job of the same build stores a module after it
+  (qore#8707)
 - QORE_QMOD_CACHE_VERIFY_KEY=<key>: the Ed25519 public key (a file or PEM text); only entries signed with the
   private key are used, and the job writes nothing unless QORE_QMOD_CACHE_SIGN_AFTER_BUILD is set
 - QORE_QMOD_CACHE_SIGN_AFTER_BUILD=1: with the public key, store the entries unsigned; "sign" signs them after the
@@ -199,6 +200,111 @@ def file_record(path):
     if stat.S_ISDIR(st.st_mode):
         return "DIR:" + tree_digest(path)
     return sha256_file(path)
+
+
+# the depth of the links and directories that content_record() follows at most
+CONTENT_RECORD_MAX_DEPTH = 100
+
+# the number of files, directories and links that the content of the compile hook's dependencies of one module may
+# have at most (each real path is read once)
+CONTENT_RECORD_MAX_ENTRIES = 100000
+
+
+def canonical_entry(path):
+    """The path of a directory entry with the directories that contain it resolved, but not the entry itself: the
+    location of a link (os.path.abspath() would take '..' after a linked directory lexically)"""
+    return os.path.join(os.path.realpath(os.path.dirname(path) or "."), os.path.basename(path))
+
+
+def stat_signature(path):
+    """What a change of a file, directory or link at @p path changes (not following a link): None if it is missing"""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    sig = [st.st_mode, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns]
+    if stat.S_ISLNK(st.st_mode):
+        sig.append(os.readlink(path))
+    return sig
+
+
+class ContentRecorder:
+    """Records the content of the files that the compile hook's dependencies give, for a key (qore#8654)
+
+    Each real path is read once per recorder, so that a directory reached through several links is not read again
+    (nested aliases would otherwise be read an exponential number of times); the paths that a record read and their
+    status are kept, so that a change made while the module was compiled is found afterwards (unchanged()).
+    """
+
+    def __init__(self):
+        # the records by the real path of a file or directory
+        self.memo = {}
+        # the number of files, directories and links read
+        self.entries = 0
+        # the status of each path read (stat_signature())
+        self.stats = {}
+
+    def record(self, path, seen=frozenset(), depth=0):
+        """The content of a file that the build reads, for a key: as file_record(), but a symbolic link is followed
+
+        A link is recorded by its target and by the content behind it, and a directory by the name and content of
+        each of its entries, links followed; a link to a directory that contains it, or to a link that leads back to
+        it, is recorded as CYCLE, and a file that is neither a regular file nor a directory (a FIFO or a device, which
+        could block or never end) by its type only.  For the dependencies of the compile hook
+        (QORE_QMOD_COMPILE_DEPENDS), such as a versioned jar behind a link (foo.jar -> foo-1.2.jar), which make and
+        ninja follow too.  @p seen are the real paths of the directories that contain @p path and the locations of
+        the links that lead to it; a CacheError (the module is compiled without the cache) beyond
+        CONTENT_RECORD_MAX_DEPTH links and directories deep, or beyond CONTENT_RECORD_MAX_ENTRIES entries.
+        """
+        if depth > CONTENT_RECORD_MAX_DEPTH:
+            raise CacheError("'%s' is nested more than %d links and directories deep"
+                             % (path, CONTENT_RECORD_MAX_DEPTH))
+        self.entries += 1
+        if self.entries > CONTENT_RECORD_MAX_ENTRIES:
+            raise CacheError("the compile dependencies have more than %d files, directories and links"
+                             % CONTENT_RECORD_MAX_ENTRIES)
+        sig = stat_signature(path)
+        # a path that one key reaches more than once (two links to one file next to it) keeps the status of its
+        # first read, whose content the memo gives again: a change between the reads is no stable input
+        if self.stats.setdefault(path, sig) != sig:
+            raise CacheError("compile dependency '%s' changed while the cache key was computed" % path)
+        if sig is None:
+            return "MISSING"
+        mode = sig[0]
+        if stat.S_ISLNK(mode):
+            target = sig[-1]
+            resolved = os.path.join(os.path.dirname(path), target)
+            if canonical_entry(resolved) in seen or os.path.realpath(resolved) in seen:
+                return ["LINK", target, "CYCLE"]
+            return ["LINK", target, self.record(resolved, seen | {canonical_entry(path)}, depth + 1)]
+        real = os.path.realpath(path)
+        rec = self.memo.get(real)
+        if rec is not None:
+            return rec
+        if stat.S_ISDIR(mode):
+            seen = seen | {real}
+            entries = []
+            for name in sorted(os.listdir(path)):
+                entries.append([name, self.record(os.path.join(path, name), seen, depth + 1)])
+            rec = ["DIR", digest_items(entries)]
+        elif not stat.S_ISREG(mode):
+            rec = "SPECIAL:%o" % stat.S_IFMT(mode)
+        else:
+            rec = sha256_file(path)
+        self.memo[real] = rec
+        return rec
+
+    def unchanged(self):
+        """Raises CacheError if a path that a record read has changed since (a dependency rewritten while the module
+        was compiled is no stable input)"""
+        for path, sig in self.stats.items():
+            if stat_signature(path) != sig:
+                raise CacheError("compile dependency '%s' changed while the module was compiled" % path)
+
+
+def content_record(path):
+    """The content of a file that the build reads, for a key (ContentRecorder.record())"""
+    return ContentRecorder().record(path)
 
 
 def tree_digest(root, exclude=None):
@@ -649,6 +755,12 @@ def compute_context(source_dir, build_dir, qcc, inputs, env=None):
 
 
 def cmd_context(args):
+    # a new build: the taint of the previous one ends (qore#8707); a taint that cannot be removed only keeps the jobs
+    # of this build from storing
+    try:
+        clear_build_taint(os.path.abspath(args.build_dir))
+    except OSError as e:
+        log("the taint of the build tree %s could not be removed: %s: %s" % (args.build_dir, e.__class__.__name__, e))
     ctx = compute_context(os.path.abspath(args.source_dir), os.path.abspath(args.build_dir), args.qcc,
                           [os.path.abspath(p) for p in args.input])
     data = (json.dumps(ctx, sort_keys=True, indent=1) + "\n").encode("utf-8")
@@ -665,14 +777,29 @@ def cmd_context(args):
 # ---------------------------------------------------------------------------------------------------------------------
 # keys
 
-def key_environment(env):
-    """The environment variables that are part of a key, as a sorted list of [name, value]"""
+def key_environment(env, key_names=()):
+    """The environment variables that are part of a key, as a sorted list of [name, value]
+
+    @p key_names are the variables that the build sets for the compile of the module (exec --key-env, the names
+    assigned by QORE_QMOD_COMPILE_ENV and QORE_QMOD_COMPILE_ENV_<name>, qore#8654): they are part of the key whatever
+    their names, except for the cache's own settings, which qcc does not get
+    """
     rv = []
     for name in sorted(env):
-        if name in ENV_EXCLUDED_NAMES or name.startswith(ENV_EXCLUDED_PREFIXES):
+        if name.startswith("QORE_QMOD_CACHE_"):
             continue
-        if name.startswith(ENV_INCLUDED_PREFIXES) or name in ENV_INCLUDED_NAMES:
-            rv.append([name, env[name]])
+        if name not in key_names:
+            if name in ENV_EXCLUDED_NAMES or name.startswith(ENV_EXCLUDED_PREFIXES):
+                continue
+            if not name.startswith(ENV_INCLUDED_PREFIXES) and name not in ENV_INCLUDED_NAMES:
+                continue
+        rv.append([name, env[name]])
+    # a name that the compile does not get (--unset=NAME, or not in the build's environment): unsetting a variable
+    # changes the key as a change of its value does
+    for name in key_names:
+        if name not in env and not name.startswith("QORE_QMOD_CACHE_"):
+            rv.append([name, None])
+    rv.sort(key=lambda item: item[0])
     return rv
 
 
@@ -680,26 +807,33 @@ def is_module_artifact(path):
     return path.endswith(".qmod")
 
 
-def own_sources_digest(source_root, extra_sources):
+def own_sources_digest(source_root, extra_sources, content_sources=(), recorder=None):
     """The content of a module's own sources: a module directory as a whole (but not the qmods linked into it), or a
-    single-file module, and the sources the build lists for it"""
+    single-file module, the sources the build lists for it, and the files of the compile hook (@p content_sources,
+    with links followed, recorded with @p recorder, a ContentRecorder, or a new one)"""
     if os.path.isdir(source_root):
         own = tree_digest(source_root, lambda rel: is_module_artifact(rel) or ".qmod." in os.path.basename(rel))
     else:
         own = file_record(source_root)
     extra = [[p, file_record(p)] for p in sorted(set(extra_sources))]
-    return digest_items([["root", source_root, own], ["sources", extra]])
+    items = [["root", source_root, own], ["sources", extra]]
+    # (only with the hook, so that the keys of modules without it stay as they were)
+    if content_sources:
+        recorder = recorder or ContentRecorder()
+        items.append(["content", [[p, recorder.record(p)] for p in sorted(set(content_sources))]])
+    return digest_items(items)
 
 
-def base_key(context_digest, argv, cwd, env, source_root, extra_sources):
-    """The key of the inputs known before a module is compiled"""
+def base_key(context_digest, argv, cwd, env, source_root, extra_sources, key_names=(), content_sources=(),
+             recorder=None):
+    """The key of the inputs known before a module is compiled (@p recorder: see own_sources_digest())"""
     return digest_items([
         ["schema", SCHEMA],
         ["context", context_digest],
         ["argv", list(argv)],
         ["cwd", cwd],
-        ["env", key_environment(env)],
-        ["own", own_sources_digest(source_root, extra_sources)],
+        ["env", key_environment(env, key_names)],
+        ["own", own_sources_digest(source_root, extra_sources, content_sources, recorder)],
     ])
 
 
@@ -1622,6 +1756,85 @@ class Cache:
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# the taint of a build (qore#8707)
+#
+# A failed audit or a key collision shows that the cache key misses an input of qcc.  The cache the job writes to is
+# quarantined, but the other jobs of the same build compile with the same input missing from their keys: a job that
+# stored after the quarantine would put a module that the next build cannot trust into the cache that replaces it.
+# So the failing job marks the build tree as tainted, and no job of that build stores a module after it.
+#
+# The mark and every store are serialized by a lock file in the build tree: a store checks the mark and writes its
+# entry under a shared lock; the failing job takes the lock exclusively, then writes the mark, then quarantines the
+# cache, and releases it.  A store that holds the lock before the failing job takes it ends before the mark is
+# written and the cache is quarantined, so its entry goes with the quarantined cache; a store that takes the lock
+# after it finds the mark and stores nothing.  There is no window between the two.  The "context" command, which the
+# build runs before any qmod, removes the mark: a build tree is tainted only for the build that found the hole.
+
+def build_taint_path(build_dir):
+    return os.path.join(build_dir, "qmod-cache-tainted")
+
+
+class BuildLock:
+    """The lock of a build tree's taint (see above): shared for a store, exclusive for a taint and for its removal"""
+
+    def __init__(self, build_dir, exclusive):
+        self.path = build_taint_path(build_dir) + ".lock"
+        self.exclusive = exclusive
+        self.fd = None
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | O_CLOEXEC, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX if self.exclusive else fcntl.LOCK_SH)
+        except BaseException:
+            os.close(fd)
+            raise
+        self.fd = fd
+        return self
+
+    def __exit__(self, *exc):
+        os.close(self.fd)
+        self.fd = None
+        return False
+
+
+def build_taint(build_dir):
+    """The reason a build tree is tainted, or None; call with its BuildLock held"""
+    try:
+        with open(build_taint_path(build_dir), "r", encoding="utf-8", errors="replace") as f:
+            return f.read().strip() or "tainted"
+    except FileNotFoundError:
+        return None
+
+
+def taint_build(build_dir, reason, then=None):
+    """Marks a build tree as tainted and then calls @p then (the quarantine), with its BuildLock held exclusively;
+    returns what @p then returns
+
+    @p then is called under the lock even if the mark cannot be written (a full disk), so that the stores that waited
+    for the lock still go with the quarantined cache; an OSError opening the lock is raised before anything is done
+    """
+    with BuildLock(build_dir, True):
+        try:
+            atomic_write(build_taint_path(build_dir), (reason + "\n").encode("utf-8"))
+        except OSError as e:
+            log("the build tree %s could not be marked: %s: %s" % (build_dir, e.__class__.__name__, e))
+        return then() if then else None
+
+
+def clear_build_taint(build_dir):
+    """Removes the taint of a build tree at the start of a build"""
+    if not os.path.lexists(build_taint_path(build_dir)):
+        return
+    with BuildLock(build_dir, True):
+        try:
+            os.unlink(build_taint_path(build_dir))
+        except FileNotFoundError:
+            pass
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # exec
 
 def parse_qcc_argv(argv):
@@ -1657,6 +1870,28 @@ def audit_selected(key, setting):
     return value < rate
 
 
+def resolve_content_paths(path, source_dir, binary_dir):
+    """The files of a compile dependency of the compile hook (--source-content) that a key records (qore#8654)
+
+    An absolute path is taken as it is.  A relative one, which a generator expression of QORE_QMOD_COMPILE_DEPENDS
+    can give (the macro resolves the other entries), is the file in the current source directory of the module if it
+    exists there, otherwise the one in the current binary directory, as CMake resolves a relative DEPENDS entry; but
+    CMake decides when it generates the build system, and the tool runs later, when a file of the same name can have
+    been added to the source directory (or removed from it) without a new configure: both files are returned, so that
+    the key records the one that the rule of the module depends on, whichever it is, and a change to it is never a
+    stale hit (#8654 review S10).  A file that does not exist is recorded as missing, so that one that appears
+    changes the key.  An empty path, or a relative one without the directories, raises CacheError (the module is
+    compiled without the cache), as it would name the working directory of the rule.
+    """
+    if not path:
+        raise CacheError("a compile dependency is empty")
+    if os.path.isabs(path):
+        return [os.path.abspath(path)]
+    if not source_dir or not binary_dir:
+        raise CacheError("compile dependency '%s' is relative, and no directories are given to resolve it in" % path)
+    return [os.path.abspath(os.path.join(source_dir, path)), os.path.abspath(os.path.join(binary_dir, path))]
+
+
 class Module:
     """One module compile: the qcc command and everything the cache knows about it"""
 
@@ -1668,6 +1903,11 @@ class Module:
         self.source_root = os.path.abspath(args.source_root)
         self.build_dir = os.path.abspath(args.build_dir)
         self.extra = [os.path.abspath(p) for p in args.source]
+        self.content = [f for p in args.source_content
+                        for f in resolve_content_paths(p, args.source_content_dir, args.source_content_binary_dir)]
+        # the content of the compile dependencies, and the status of the paths read for it, which describe() checks
+        self.recorder = ContentRecorder()
+        self.key_names = frozenset(args.key_env)
         self.out, self.depfile = parse_qcc_argv(self.argv)
         if os.path.basename(self.out) != self.name + ".qmod":
             raise CacheError("the qcc output '%s' is not module '%s'" % (self.out, self.name))
@@ -1687,7 +1927,8 @@ class Module:
         self.sign_after_build = env.get("QORE_QMOD_CACHE_SIGN_AFTER_BUILD") in ("1", "true", "yes")
         if self.signer and not self.sign_after_build:
             self.readonly = True
-        self.base = base_key(self.context["digest"], self.argv, self.cwd, env, self.source_root, self.extra)
+        self.base = base_key(self.context["digest"], self.argv, self.cwd, env, self.source_root, self.extra,
+                             self.key_names, self.content, self.recorder)
 
     def files(self):
         return {"": self.out, ".d": self.out + ".d", ".d.fingerprints": self.out + ".d.fingerprints",
@@ -1858,6 +2099,8 @@ class Module:
                 raise CacheError("source '%s' has gone" % path)
             if st.st_size != size or st.st_mtime_ns != mtime_ns:
                 raise CacheError("source '%s' changed while the module was compiled" % path)
+        # and each compile dependency as it was keyed
+        self.recorder.unchanged()
         includes = module_include_files(self.source_root, deps)
         check_no_module_path_directives(self.source_root, deps)
         records = classify_dependencies(self.build_dir, self.source_root, deps, set(includes))
@@ -1883,7 +2126,7 @@ class Module:
             "deps": records,
             "optional": optional,
             "resolution": resolution,
-            "env_names": [n for n, _ in key_environment(self.env)],
+            "env_names": [n for n, _ in key_environment(self.env, self.key_names)],
             "mode": os.stat(self.out).st_mode & 0o777,
             "files": {
                 "qmod": sha256_file(self.out),
@@ -1989,14 +2232,26 @@ def cmd_exec(args):
         return 0
     stored = ""
     if not disabled and not readonly:
+        collision = None
         try:
-            cache.store(mod.base, key, entry, mod.files(), mod.signer, allow_unsigned=mod.sign_after_build)
-            stored = "; stored" + (" (signed after the build)" if mod.sign_after_build else "")
-        except KeyCollision as e:
-            return fail_key_hole(mod, cache, False, "KEY COLLISION: %s" % e)
+            # (see "the taint of a build": the check and the store under the shared lock)
+            with BuildLock(mod.build_dir, False):
+                taint = build_taint(mod.build_dir)
+                if taint:
+                    stored = "; not stored: a job of this build found that the cache key misses an input (%s)" % taint
+                else:
+                    try:
+                        cache.store(mod.base, key, entry, mod.files(), mod.signer,
+                                    allow_unsigned=mod.sign_after_build)
+                        stored = "; stored" + (" (signed after the build)" if mod.sign_after_build else "")
+                    except KeyCollision as e:
+                        # (handled once the shared lock is released, as the taint takes it exclusively)
+                        collision = e
         except Exception as e:
             # whatever the cache holds, a store that fails leaves the compiled module, never a failed build
             stored = "; not stored: %s: %s" % (e.__class__.__name__, e)
+        if collision is not None:
+            return fail_key_hole(mod, cache, False, "KEY COLLISION: %s" % collision)
     log("miss %s (%s)%s" % (mod.name, reason, stored))
     mod.sidecar("miss", key, entry, stored=stored.startswith("; stored"))
     write_index(mod.build_dir, mod.source_root, mod.out, key)
@@ -2009,8 +2264,14 @@ def fail_key_hole(mod, cache, readonly, msg):
     writes to is quarantined first, so that no later job reuses its entries (a cache of another trust level is left to
     its own jobs, whose audits find the same)."""
     log(msg)
+    # no other job of this build stores after this one (qore#8707); the build tree is tainted, whichever cache the
+    # entry came from, as the jobs of this build compute their keys the same way
+    try:
+        moved = taint_build(mod.build_dir, msg, None if readonly else cache.quarantine)
+    except OSError as e:
+        log("the build tree %s could not be marked: %s: %s" % (mod.build_dir, e.__class__.__name__, e))
+        moved = None if readonly else cache.quarantine()
     if not readonly:
-        moved = cache.quarantine()
         log("quarantined the cache %s%s: every module will be compiled again" % (
             cache.root, " to %s" % moved if moved else " (failed)"))
     try:
@@ -2556,6 +2817,16 @@ def main(argv=None):
     e.add_argument("--name", required=True)
     e.add_argument("--source-root", required=True)
     e.add_argument("--source", action="append", default=[])
+    e.add_argument("--source-content", action="append", default=[], metavar="PATH",
+                   help="a file that the compile reads, keyed by its content with symbolic links followed; a "
+                        "relative one is resolved in --source-content-dir if it exists there, else in "
+                        "--source-content-binary-dir")
+    e.add_argument("--source-content-dir", metavar="DIR",
+                   help="the current source directory of the module, for a relative --source-content")
+    e.add_argument("--source-content-binary-dir", metavar="DIR",
+                   help="the current binary directory of the module, for a relative --source-content")
+    e.add_argument("--key-env", action="append", default=[], metavar="NAME",
+                   help="an environment variable that is part of the module's key whatever its name")
     e.add_argument("--read-cache-dir", action="append", default=[],
                    help="a cache that is read after --cache-dir and never written to (of a more trusted level)")
     e.add_argument("--default-module-dir", action="append", default=[],

@@ -52,6 +52,7 @@ class RuntimeConfig;
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/QoreTypeOwner.h"
 #include "qore/QoreSandboxManager.h"
+#include "qore/intern/QoreChainOrigin.h"
 
 #ifndef QORE_THREAD_STACK_SIZE
 #define QORE_THREAD_STACK_SIZE 1024*512
@@ -466,6 +467,11 @@ DLLLOCAL QoreValue background_check_value_capture(QoreValue v, ExceptionSink* xs
 
 // updates the active exception count
 DLLLOCAL void inc_active_exceptions(int diff);
+
+//! returns the number of exceptions active on the current thread (the count that backs q_active_exception())
+/** q_active_exception() is true exactly when this count is greater than 0; used by active_exception_count()
+*/
+DLLLOCAL unsigned q_active_exception_count();
 
 // returns 0 if the last mark has been cleared, -1 if there are more marks to check
 DLLLOCAL int purge_thread_resources_to_mark(ExceptionSink* xsink);
@@ -2077,6 +2083,39 @@ public:
         work that code hands off acts for the application that the code acted for when it handed it off
     */
     qore_program_id_t app_id = 0;
+    //! The origin of the call chain of the capturing code, for work that the context continues (qore#8257)
+    /** Set by the captures of work (a ThreadPool task, an asynchronous I/O operation or timer) and applied with
+        QoreChainOriginScope where the work runs; QCO_UNKNOWN unless set (also before the first host attestation)
+    */
+    QoreChainOrigin chain_origin;
+    //! True for the provenance of a call reference or closure to code that is not a module's, created by untrusted
+    //! code or by code on a thread whose chain origin is not clean (qore#8257)
+    /** Counted only by the host attestation's walk of the call chain: it restricts nothing and is governed by no
+        manager, so the other rules that look at provenance frames are unaffected
+    */
+    std::atomic<bool> attest_untrusted{false};
+    //! The ID of the Program whose code created a call reference to the code of another Program that is not a
+    //! module's, when the creating Program is not in every allowed set of a host attestation that the code's Program
+    //! is in, or 0 (qore#8257)
+    /** Counted only by the host attestation's walk, as a frame of that Program: a reference that an unrestricted
+        Program outside an attestation's allowed set created to the host's code is not attested when the host calls it
+    */
+    qore_program_id_t attest_creator_id = 0;
+    //! The attestation mask of the chain origin of a thread on which a reference or closure to the code of a Program
+    //! that is not a module's was created, when it lacks bits of that Program's mask; all bits otherwise (qore#8257)
+    /** Counted only by the host attestation's walk: a host closure created on a thread that an unrestricted Program
+        outside an attestation's allowed set started is not attested when the host calls it later
+    */
+    uint64_t attest_origin_mask = ~static_cast<uint64_t>(0);
+
+    //! returns true if the context records nothing but the host attestation's tag (qore#8257): the rules other than
+    //! the attestation treat it as no context
+    DLLLOCAL bool isAttestTagOnly() const {
+        return (attest_untrusted.load(std::memory_order_relaxed) || attest_creator_id || ~attest_origin_mask)
+            && !manager && !policy_manager && !provenance_manager && !provenance_policy_manager
+            && !origin_restrictions && !restricted && !origin_sandboxed && !capturer_sandboxed && program_ids.empty()
+            && !program_creation.carries();
+    }
 };
 
 //! Makes the sandbox manager lookups of the current thread return a captured context while the object exists
@@ -2234,6 +2273,12 @@ struct QoreThreadOriginFacts {
     //! true if a sandbox context of the thread (of an operation or task that it continues, or the one that it inherited
     //! from the code that started it) is untrusted (qore_sandbox_context_is_untrusted())
     bool untrusted_context = false;
+    //! true if such a context is also restricted (qore_sandbox_context_is_restricted(), the #7737 classification that
+    //! counts only code that a restricting sandbox governs or that runs for restricted code), as opposed to a context
+    //! that is only untrusted (code of a sandbox that trusts it with uncontrolled APIs, or that sandboxed code
+    //! captured); implies \a untrusted_context; computed only on request (see qore_get_thread_origin_facts()), as no
+    //! rule of the library uses it yet (qore#8257)
+    bool restricted_context = false;
     //! the restricting functional-domain restrictions of the code that started the thread or submitted the work that
     //! it runs (ThreadData::thread_caller_restrictions)
     QoreParseOptions caller_restrictions;
@@ -2243,7 +2288,10 @@ struct QoreThreadOriginFacts {
 };
 
 //! Returns what the current thread runs for below the start of the thread or of its work (qore#8256)
-DLLLOCAL void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts);
+/** @param with_restricted if true, QoreThreadOriginFacts::restricted_context is computed as well (the debug hooks
+    that report the facts); false otherwise
+*/
+DLLLOCAL void qore_get_thread_origin_facts(QoreThreadOriginFacts& facts, bool with_restricted = false);
 
 //! The caller Program of the code that submits work that runs later on another thread (qore#6852)
 /** Captured where a thread is started (the \c background operator, q_start_thread()) or a task is submitted (a
@@ -3574,6 +3622,14 @@ DLLLOCAL bool qore_program_code_is_restricted_or_untrusted(const QoreProgram* pg
     issues a module command, and passing such an API what a sandboxed caller supplied is that code's responsibility.
 */
 DLLLOCAL bool qore_calling_code_is_untrusted();
+
+//! Returns qore_calling_code_is_untrusted() for a caller that knows that the code of \a trusted is trusted
+/** Skips the test of a Program of the calling code that is \a trusted (the common case of the host attestation's
+    capture of a closure or call reference created by the code of its own Program, qore#8257).
+
+    @param trusted a Program whose code the caller tested with qore_program_code_is_untrusted() and found trusted
+*/
+DLLLOCAL bool qore_calling_code_is_untrusted_besides(const QoreProgram* trusted);
 
 //! Returns true if the code that calls the current builtin is the code of a sandboxed Program (qore#6749)
 /** For a builtin that returns process-wide state that the host configures, such as the application registry: the
@@ -5118,18 +5174,23 @@ DLLLOCAL void advance_on_block_exit();
 
 //! returns the next entry of the current thread's local variable stack, for a variable that takes no value it owns
 //! (self, LocalVar::instantiateSelf()), or nullptr if the stack cannot grow; it is then unchanged (qore#8470)
-/** A variable that takes a value uses thread_instantiate_lvar(QoreValue), which releases the value if the stack cannot
-    grow.  The debug hook of dbg_fail_local_var_instantiation() makes it fail as well
+/** A variable that takes a value uses thread_instantiate_lvar(QoreValue, const LocalVar*), which releases the value
+    if the stack cannot grow.  The debug hook of dbg_fail_local_var_instantiation() makes it fail as well
+
+    @param local the variable that the entry is for, which the lookup cache of the stack records (#7936)
 */
-DLLLOCAL LocalVarValue* thread_try_instantiate_lvar() noexcept;
+DLLLOCAL LocalVarValue* thread_try_instantiate_lvar(const LocalVar* local) noexcept;
 //! raises MEMORY-ALLOCATION-ERROR for a self variable that could not be instantiated (LocalVar::instantiateSelf(),
 //! qore#8470) and returns -1
 DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD int thread_fail_self_instantiation(ExceptionSink* xsink) noexcept;
 //! returns the next entry of the current thread's local variable stack for a variable that takes \a nval
 /** @throw std::bad_alloc if the stack cannot grow; it is then unchanged, and \a nval is released
     (thread_discard_unbound_value(), qore#8324)
+
+    @param nval the value of the variable
+    @param local the variable that the entry is for, which the lookup cache of the stack records (#7936)
 */
-DLLLOCAL LocalVarValue* thread_instantiate_lvar(QoreValue nval);
+DLLLOCAL LocalVarValue* thread_instantiate_lvar(QoreValue nval, const LocalVar* local);
 //! releases the value of a local variable whose instantiation failed, which the variable took (qore#8324)
 /** A local variable takes its value also when its instantiation fails with std::bad_alloc (LocalVar::instantiate()):
     the value is released then, so that it is not lost while the exception propagates.  A destructor that this runs
@@ -7595,6 +7656,18 @@ DLLLOCAL void q_set_thread_name(const char* name);
 DLLLOCAL void q_get_thread_name(QoreString& str);
 //! Gets the name of the active thread with the given ID; returns -1 if there is no such thread
 DLLLOCAL int q_get_thread_name(int tid, QoreString& str);
+#if defined(__linux__) && defined(DEBUG)
+//! Test hook: reads the name of a thread; while the descriptor of the read of another thread's name is open, runs a
+//! child with the arguments given and reads its standard output and error (qore#8692)
+/** @param fd set to the descriptor of the read, or -1 if no descriptor was opened (the calling thread's own name)
+    @param cloexec set to true if that descriptor is close-on-exec
+    @param out set to the output of the child, or the error of its start
+
+    @return as q_get_thread_name(int, QoreString&)
+*/
+DLLLOCAL int qore_dbg_thread_name_query_child(int tid, const char* const* argv, QoreString& name, int& fd,
+        bool& cloexec, std::string& out);
+#endif
 //! as q_get_thread_name(), for a thread that the calling code may see (qore#6750)
 DLLLOCAL int q_get_visible_thread_name(int tid, QoreString& str, const QoreThreadVisibility& vis);
 #ifdef DEBUG

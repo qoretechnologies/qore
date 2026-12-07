@@ -213,6 +213,7 @@ class SocketLingeringCloseTest inherits QUnit::Test {
             }
         }();
         Socket client();
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
         client.connectSSL(sprintf("127.0.0.1:%d", port), 15s);
         on_exit client.close();
         auto a = accepted.get(15s);

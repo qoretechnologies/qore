@@ -195,9 +195,10 @@ smtp.sendMessage(msg);@endcode
       with @ref MailMessage::Message::addPlainAlternative(). SMTP uses blind-copy addresses only in the envelope.
     - errors no longer contain the values of options or credentials, which can be passwords or tokens
       (<a href="https://github.com/qoretechnologies/qore/issues/6467">issue 6467</a>)
-    - The \c ssl_verify_cert option is now honored for synchronous and asynchronous SMTP connections.
-      Set it to \c True with \c smtptls:// or \c smtps:// to require a trusted server certificate
-      matching the connection hostname before transmitting credentials or mail.
+    - The \c ssl_verify_cert option is now honored for synchronous and asynchronous SMTP connections:
+      @ref True "True" requires a trusted server certificate matching the connection hostname before transmitting
+      credentials or mail, @ref False "False" turns verification off, and without it the process-wide TLS
+      verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default
     - Added OAuth2 bearer-token authentication with SASL \c XOAUTH2 and \c OAUTHBEARER
       (<a href="https://datatracker.ietf.org/doc/html/rfc7628">RFC 7628</a>), so accounts with password
       logins disabled can send mail
@@ -427,7 +428,8 @@ public class SmtpClient {
 
         bool nosend = False;
 
-        bool ssl_verify_cert = False;
+        # the TLS verification setting; NOTHING = the process-wide TLS verification mode applies (qore#8721)
+        *bool ssl_verify_cert;
 
         # optional info log closure
         *code<nothing(string)> log_info;
@@ -630,8 +632,9 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
         - \c log (code): a closure or call reference for log messages
         - \c password (string): the password for authentication; conflicts with the \c token option
         - \c read_timeout (int): the read timeout in milliseconds
-        - \c ssl_verify_cert (bool): verify the TLS certificate chain and hostname against system trust;
-          defaults to \c False for compatibility. Use \c True for authenticated production connections
+        - \c ssl_verify_cert (bool): @ref True "True": verify the TLS certificate chain and host name against
+          system trust; @ref False "False": do not verify the server; if not given, the process-wide TLS verification
+          mode applies (see set_global_tls_verify_mode()), which verifies the server by default
         - \c token (string): an OAuth2 bearer token; when set, a bearer-token SASL mechanism is used for
           authentication; conflicts with the \c password option and requires the \c username option
         - \c username (string): the username for authentication
@@ -793,7 +796,8 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
         - \c pass: any password for the connection
         - \c token: any OAuth2 bearer token for the connection (@since %SmtpClient 2.2)
         - \c auth_mechanism: the configured SASL mechanism (@since %SmtpClient 2.2)
-        - \c ssl_verify_cert: the TLS certificate verification flag (@since %SmtpClient 2.2)
+        - \c ssl_verify_cert: the TLS certificate verification flag, or @ref nothing if the process-wide TLS
+          verification mode applies (@since %SmtpClient 2.2)
     */
     hash<auto> getInfo() {
         return {
@@ -815,7 +819,9 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
     */
     Socket createSocket() {
         Socket rv();
-        rv.setSslVerifyMode(ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+        if (exists ssl_verify_cert) {
+            rv.setSslVerifyMode(ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+        }
         return rv;
     }
 
@@ -1563,7 +1569,12 @@ public class SmtpPingPollOperation inherits Qore::PollPipeline {
         @throw SMTP-POLL-ERROR if the SMTP server returns an error response
     */
     constructor(SmtpClient smtp, Socket sock) : PollPipeline(sock) {
-        sock.setSslVerifyMode(smtp.getInfo().ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+        # without a setting of the client, the socket's own setting or the process-wide TLS verification mode
+        # applies (qore#8721)
+        *bool verify = smtp.getInfo().ssl_verify_cert;
+        if (exists verify) {
+            sock.setSslVerifyMode(verify ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+        }
         setup(smtp);
     }
 

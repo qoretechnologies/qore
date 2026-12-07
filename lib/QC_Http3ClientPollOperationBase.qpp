@@ -138,6 +138,19 @@ static void h3_dispatch_error(AbstractAsyncAction* action, const QoreHashNode* r
     action->executeError(err, desc, xsink);
 }
 
+// Returns true if the output is the last result of its stream: the end of the stream, or an error
+//
+// An error ends the stream for its consumer (h3_dispatch_error() calls executeError(), which reports the end of the
+// stream), whether or not the output also has end_stream set, so it is dispatched as the end: the stream's action is
+// released with it, and no later output of the stream reaches the action (qore#8527).  The QUIC session gives an
+// error with end_stream set in any case (QuicSession::markStreamComplete() completes the stream it fails), so this
+// keeps the rule in the dispatch code instead of relying on that; an error without end_stream is made only by
+// dbg_http3_client_inject_error_before_end() in a debug build, whose stream the QUIC session still completes with
+// its end, which no action takes.
+static bool h3_output_ends_stream(const QoreHashNode* output) {
+    return output->getKeyValue("end_stream").getAsBool() || output->getKeyValue("err").getType() == NT_STRING;
+}
+
 // ============================================================
 // Http3ClientPollOperationPriv implementation
 // ============================================================
@@ -631,7 +644,30 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
 
             int64_t stream_id_val = output->getKeyValue("stream_id").getAsBigInt();
             std::string sid = std::to_string(stream_id_val);
-            bool is_end = output->getKeyValue("end_stream").getAsBool();
+#ifdef DEBUG
+            // a test has the next body data that does not end its response carry a stream reset without the end of
+            // the stream, so that the data that follows is the data of a stream that ended with an error
+            // (dbg_http3_client_inject_error_before_end(); qore#8527)
+            // reports the output that took the injection as handled when the iteration ends, on any path
+            struct DbgErrorInjectedHelper {
+                bool injected = false;
+                ~DbgErrorInjectedHelper() {
+                    if (injected) {
+                        qore_dbg_h3_client_error_before_end_handled();
+                    }
+                }
+            } dbg_error_injected;
+            if (!output->getKeyValue("end_stream").getAsBool() && output->getKeyValue("err").getType() != NT_STRING
+                    && output->getKeyValue("body").getType() == NT_BINARY
+                    && output->getKeyValue("body").get<const BinaryNode>()->size()
+                    && qore_dbg_h3_client_take_error_before_end()) {
+                output->setKeyValue("err", new QoreStringNode("QUIC-STREAM-RESET"), xsink);
+                output->setKeyValue("desc", new QoreStringNode("stream reset injected by "
+                    "dbg_http3_client_inject_error_before_end()"), xsink);
+                dbg_error_injected.injected = true;
+            }
+#endif
+            bool is_end = h3_output_ends_stream(output);
 
             bool buffered = false;
             AbstractAsyncAction* action = takeResponseAction(sid, output, buffered, xsink);
@@ -759,6 +795,12 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                 if (session) {
                     session->releaseStream(stream_id_val);
                 }
+#ifdef DEBUG
+                if (!action) {
+                    // reports the end of a stream whose request has ended already: nothing was dispatched (qore#8527)
+                    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3EndUnclaimed, *self);
+                }
+#endif
             }
         }
 
@@ -1141,7 +1183,7 @@ AbstractAsyncAction* Http3ClientPollOperationPriv::takeResponseAction(const std:
     if (it != stream_actions.end()) {
         // a header kept for the request when it was not registered yet is reported before its response
         reportPendingHeaderEventsLocked(sid, it->second);
-        bool is_end = output->getKeyValue("end_stream").getAsBool();
+        bool is_end = h3_output_ends_stream(output);
         if (is_end) {
             // Atomically claim the final delivery and remove from stream_actions under stream_lock
             // so a concurrent cancelStream() cannot also deliver HTTP3-CANCELLED or decrement
@@ -1336,7 +1378,7 @@ bool Http3ClientPollOperationPriv::hasBufferedResponseEndLocked(const std::strin
         return false;
     }
     for (const QoreHashNode* h : pr_it->second) {
-        if (h && h->getKeyValue("end_stream").getAsBool()) {
+        if (h && h3_output_ends_stream(h)) {
             return true;
         }
     }
@@ -1353,6 +1395,16 @@ AbstractAsyncAction* Http3ClientPollOperationPriv::registerStream(int64_t stream
     // Build sid before taking stream_lock so std::bad_alloc leaves no partial state
     std::string sid = std::to_string(stream_id);
     need_cancel = false;
+
+#ifdef DEBUG
+    // the stream has a single dispatch owner, which delivers a cancellation that races a delivery after it (qore#8220),
+    // so nothing reaches the action after the end of its stream (qore#8527)
+    if (ChannelAction* ca = dynamic_cast<ChannelAction*>(action)) {
+        ca->dbgAssertNothingAfterEnd();
+    } else if (SseAction* sa = dynamic_cast<SseAction*>(action)) {
+        sa->dbgAssertNothingAfterEnd();
+    }
+#endif
 
     // the stream credit of a streaming response is granted as the action's consumer takes the data (issue #5820);
     // installed before the action can receive anything
@@ -1497,7 +1549,7 @@ bool Http3ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
     bool had_dropped_end = false;
     for (auto* h : old_responses) {
         if (h) {
-            if (!had_dropped_end && h->getKeyValue("end_stream").getAsBool()) {
+            if (!had_dropped_end && h3_output_ends_stream(h)) {
                 had_dropped_end = true;
             }
             h->deref(xsink);
@@ -1505,7 +1557,7 @@ bool Http3ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
     }
     for (auto* h : old_dispatch_responses) {
         if (h) {
-            if (!had_dropped_end && h->getKeyValue("end_stream").getAsBool()) {
+            if (!had_dropped_end && h3_output_ends_stream(h)) {
                 had_dropped_end = true;
             }
             h->deref(xsink);
@@ -1578,10 +1630,15 @@ bool Http3ClientPollOperationPriv::completeStream(int64_t stream_id, ExceptionSi
     return completeStreamLocked(sid, released_action);
 }
 
-void Http3ClientPollOperationPriv::cleanupDispatchOnException(int64_t stream_id, const std::string& sid) {
+void Http3ClientPollOperationPriv::cleanupDispatchOnException(int64_t stream_id, const std::string& sid,
+        ExceptionSink* xsink) {
     // A callback raised an exception (*xsink set): stop delivering further chunks and perform
     // exactly-once cleanup (erase buffered_dispatch[sid], remove from stream_actions, drop queued
     // responses and action refs outside stream_lock with a clean ExceptionSink, release stream).
+    // The request ends here, once: a cancellation handed to this dispatch is delivered, and otherwise the
+    // stream's action gets the error that the delivery raised, so that its consumer is not left waiting (qore#8527).
+    // Note: an exception raised by a delivery on the I/O thread does not end the request (endIoPartialDispatch()
+    // keeps the stream registered, and its later responses are delivered).
     std::deque<QoreHashNode*> dropped_responses;
     AbstractAsyncAction* released_action = nullptr;
     AbstractAsyncAction* cancelled_action = nullptr;
@@ -1606,6 +1663,30 @@ void Http3ClientPollOperationPriv::cleanupDispatchOnException(int64_t stream_id,
         }
     }
 
+    // the dispatch owner always finds one of them: only cancelStream() takes a mid-dispatch action from
+    // stream_actions, and it hands it to the dispatch in cancelled_action; notifyPendingStreams() keeps the action of
+    // a stream with an active dispatch, the I/O thread queues a stream's outputs behind its dispatch, and cleanup(),
+    // which takes everything, runs only from the destructor, while the dispatching thread holds a reference
+    assert(cancelled_action || released_action);
+    // a cancellation took the action from stream_actions when it handed it to this dispatch
+    assert(!cancelled_action || !released_action);
+    // the terminal result is delivered with its own ExceptionSink, as *xsink holds the delivery's exception
+    ExceptionSink err_xsink;
+    if (cancelled_action) {
+        cancelled_action->executeError("HTTP3-CANCELLED", "request cancelled", &err_xsink);
+    } else if (released_action) {
+        assert(*xsink);
+        QoreStringValueHelper err(xsink->getExceptionErr());
+        QoreStringValueHelper desc(xsink->getExceptionDesc());
+        // a thread exit or a rethrow has no error code of its own
+        if (err->empty()) {
+            released_action->executeError("HTTP3-DISPATCH-ERROR",
+                "the delivery of a response ended without an error code", &err_xsink);
+        } else {
+            released_action->executeError(err->c_str(), desc->c_str(), &err_xsink);
+        }
+    }
+
     ExceptionSink clean_xsink;
     for (auto* h : dropped_responses) {
         if (h) {
@@ -1619,6 +1700,9 @@ void Http3ClientPollOperationPriv::cleanupDispatchOnException(int64_t stream_id,
         cancelled_action->deref(&clean_xsink);
     }
     clean_xsink.clear();
+    if (err_xsink) {
+        xsink->assimilate(err_xsink);
+    }
     // Wake any registered stream listener (removes from notify_streams and queues in data_ready_streams)
     wakeFailedStreamListeners({stream_id});
     releaseStream(stream_id);
@@ -1752,7 +1836,7 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
             } else {
                 resp = bd->second.queue.front();
                 bd->second.queue.pop_front();
-                is_end = resp->getKeyValue("end_stream").getAsBool();
+                is_end = h3_output_ends_stream(*resp);
                 if (is_end) {
                     // Atomically finalize stream ownership before releasing stream_lock: remove from
                     // stream_actions (or move to completed_channel_actions) and erase buffered_dispatch[sid]
@@ -1768,7 +1852,7 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
         bool had_dropped_end = false;
         for (auto* h : dropped_responses) {
             if (h) {
-                if (!had_dropped_end && h->getKeyValue("end_stream").getAsBool()) {
+                if (!had_dropped_end && h3_output_ends_stream(h)) {
                     had_dropped_end = true;
                 }
                 h->deref(xsink);
@@ -1839,7 +1923,7 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
                 dispatched_end = true;
 #endif
             } else {
-                cleanupDispatchOnException(stream_id, sid);
+                cleanupDispatchOnException(stream_id, sid, xsink);
             }
             break;
         }
@@ -2303,6 +2387,17 @@ void Http3ClientPollOperationPriv::failMigrations() {
     The Qore Http3ClientPollOperation class inherits from this base to get
     the C++ fast path while providing the high-level HTTP/3 API.
 
+    @par Errors
+    An error of the QUIC connection, of its TLS handshake, or of the HTTP/3 session is recorded on the operation, not
+    raised: the operation goes to the \c "closed" state,
+    @ref Qore::Http3ClientPollOperationBase::hasError() "hasError()" returns @ref True, and
+    @ref Qore::Http3ClientPollOperationBase::getError() "getError()" returns the error, while
+    @ref Qore::Http3ClientPollOperationBase::continuePoll() "continuePoll()" returns no poll information; a caller that
+    gets no @ref Qore::SocketPollInfo "SocketPollInfo" from
+    @ref Qore::Http3ClientPollOperationBase::continuePoll() "continuePoll()" while
+    @ref Qore::Http3ClientPollOperationBase::isReady() "isReady()" returns @ref False must read the error with
+    @ref Qore::Http3ClientPollOperationBase::getError() "getError()"
+
     @since %Qore 3.0
 */
 qclass Http3ClientPollOperationBase [
@@ -2452,7 +2547,12 @@ bool Http3ClientPollOperationBase::goalReached() [flags=RET_VALUE_ONLY] {
 }
 
 //! Continues the poll operation
-/** @return socket poll info for the next poll cycle, or NOTHING if complete
+/** An error of the QUIC connection, of its TLS handshake, or of the HTTP/3 session is recorded on the operation, not
+    raised: the operation goes to the \c "closed" state and this method returns no poll information; a caller that gets
+    no @ref Qore::SocketPollInfo "SocketPollInfo" while @ref Qore::Http3ClientPollOperationBase::isReady() "isReady()"
+    returns @ref False must read the error with @ref Qore::Http3ClientPollOperationBase::getError() "getError()"
+
+    @return socket poll info for the next poll cycle, or NOTHING if complete or if the operation ended with an error
 */
 *hash<SocketPollInfo> Http3ClientPollOperationBase::continuePoll() {
     return priv->continuePoll(xsink);
