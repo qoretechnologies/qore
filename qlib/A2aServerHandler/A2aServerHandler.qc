@@ -1373,7 +1373,10 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         @param tls_opts the TLS options of the deliveries, if any: \c ssl_ca_file, \c ssl_ca_path or
         \c ssl_trust_store (a private CA), an explicit opt-out (\c ssl_verify_cert @ref False "False",
         \c accept_all_certs @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_NONE), or an explicit verification
-        (\c ssl_verify_cert @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_PEER); other keys are ignored;
+        (\c ssl_verify_cert @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_PEER); other keys are ignored,
+        also \c ssl_pinned_cert, which pins the certificate of one server while the deliveries go to every webhook
+        server, and an opt-out given with it, which relies on the pin (see
+        @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()");
         without a verification option, the returned options have no \c ssl_verify_mode, so that the deliveries
         follow the process-wide TLS verification mode (see set_global_tls_verify_mode())
 
@@ -1389,9 +1392,10 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
             "enable_cookies": False,
         };
         # without an explicit setting in the options, the deliveries follow the process-wide TLS verification mode,
-        # which verifies the webhook server by default (qore#8721)
+        # which verifies the webhook server by default (qore#8721); the deliveries go to the webhook servers of every
+        # client, so a certificate pinned for one server and the opt-outs that rely on it do not apply (qore#8723)
         rv += HttpClientIo::http_client_tls_manager_options(
-            RestClient::rest_service_tls_options(tls_opts{RestClient::ServiceTlsOptions} ?? {}));
+            RestClient::rest_service_tls_options(RestClient::rest_tls_options_for_other_server(tls_opts)));
         return rv;
     }
 
@@ -1400,7 +1404,8 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         webhook servers), an explicit opt-out (\c ssl_verify_cert @ref False "False", \c accept_all_certs
         @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_NONE), or an explicit verification (\c ssl_verify_cert
         @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_PEER), which wins over the process-wide TLS
-        verification mode; other keys are ignored; see @ref A2aServerHandler_push_tls
+        verification mode; other keys are ignored, also \c ssl_pinned_cert and an opt-out given with it, as for
+        @ref getPushConnectionManagerOptions(); see @ref A2aServerHandler_push_tls
 
         @throw A2A-SERVER-ERROR the handler already has a connection manager, whose options are set
 
@@ -1411,7 +1416,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         if (push_mgr) {
             throw "A2A-SERVER-ERROR", "the handler already has a push notification connection manager";
         }
-        push_tls_opts = tls_opts{RestClient::ServiceTlsOptions};
+        push_tls_opts = RestClient::rest_tls_options_for_other_server(tls_opts);
     }
 
     #! Sets the connection manager that delivers push notifications

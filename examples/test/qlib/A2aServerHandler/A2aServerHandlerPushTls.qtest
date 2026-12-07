@@ -8,7 +8,9 @@
 # Push notifications are delivered only to a webhook server whose TLS certificate and host name are verified, with
 # the system's CA certificates or the handler's configured trust; an explicit opt-out is honored
 # (qoretechnologies/qore#8679); a handler that does not set verification follows the process-wide TLS verification
-# mode, and an explicit setting wins over it both ways (qoretechnologies/qore#8721)
+# mode, and an explicit setting wins over it both ways (qoretechnologies/qore#8721); a certificate pinned in the push
+# TLS options, which is that of one server while the deliveries go to every webhook server, is not applied, nor is an
+# opt-out given with it (qoretechnologies/qore#8723)
 
 %modern
 
@@ -23,6 +25,7 @@
 %requires A2aClient
 %requires HttpClientIo
 %requires A2aServerHandler
+%requires ../../TestCertificates.qm
 %requires ../../ServiceTlsTestPki.qm
 
 %exec-class A2aServerHandlerPushTlsTest
@@ -71,6 +74,7 @@ class A2aServerHandlerPushTlsTest inherits QUnit::Test {
         addTestCase("the TLS options are set before the manager is created", \setOrderTest());
         addTestCase("without a verification setting, deliveries follow the process-wide mode", \globalModeTest());
         addTestCase("an explicit verification setting wins over the process-wide mode", \explicitOverGlobalTest());
+        addTestCase("a pinned certificate is not applied to the webhook servers", \pinnedCertTest());
         set_return_value(main());
     }
 
@@ -87,6 +91,8 @@ class A2aServerHandlerPushTlsTest inherits QUnit::Test {
         foreach string kind in (("trusted", "other", "unknown")) {
             ep{kind} = new TlsTestEndpoint(kind, pki);
         }
+        # a second trusted webhook server, of another origin (port)
+        ep.trusted2 = new TlsTestEndpoint("trusted", pki);
     }
 
     globalTearDown() {
@@ -283,6 +289,88 @@ class A2aServerHandlerPushTlsTest inherits QUnit::Test {
         (hits, errors) = push("trusted", {"ssl_verify_cert": True, "ssl_ca_file": pki.ca_file});
         assertEq(1, hits, sprintf("%y", errors));
         assertEq((), errors);
+    }
+
+    pinnedCertTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # the options of the push connection manager have neither the pin nor an opt-out given with it, which relies
+        # on the pin; the trust options and a setting that turns verification on are kept
+        foreach hash<auto> i in ({}, {"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            hash<auto> opts = A2aServerHandler::getPushConnectionManagerOptions({"ssl_pinned_cert": pki.other_cert,
+                "ssl_ca_file": pki.ca_file} + i);
+            string label = sprintf("pin with %y", i);
+            assertFalse(opts.hasKey("ssl_pinned_cert"), label + ": no pin");
+            assertFalse(opts.hasKey("ssl_verify_mode"), label + ": no opt-out");
+            assertFalse(opts.accept_all_certs, label + ": no opt-out");
+            assertEq(pki.ca_file, opts.ssl_ca_file, label + ": the trust options");
+        }
+        assertEq(SSL_VERIFY_PEER, A2aServerHandler::getPushConnectionManagerOptions({"ssl_pinned_cert": pki.other_cert,
+            "ssl_verify_cert": True}).ssl_verify_mode);
+        assertEq(SSL_VERIFY_PEER, A2aServerHandler::getPushConnectionManagerOptions({"ssl_pinned_cert": pki.other_cert,
+            "ssl_verify_mode": SSL_VERIFY_PEER}).ssl_verify_mode);
+
+        # one handler with a pin in its push TLS options delivers to the webhook servers of two origins whose
+        # certificates are not the pinned one, verified with its trust options
+        {
+            A2aServerHandler handler;
+            HttpServer server;
+            string url;
+            (handler, server, url) = newHandler({"ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file});
+            on_exit server.stop();
+            deliverToTwoOrigins(handler, url, "handler's own manager");
+        }
+        # likewise with a manager that the host builds with the push connection manager options
+        {
+            A2aServerHandler handler;
+            HttpServer server;
+            string url;
+            (handler, server, url) = newHandler();
+            on_exit server.stop();
+            HttpClientIo::HttpClientConnectionManager mgr(A2aServerHandler::getPushConnectionManagerOptions(
+                {"ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file}));
+            on_exit mgr.closeAll();
+            assertEq(NOTHING, mgr.getSslPinnedCertificate(), "host-built manager: no pin");
+            handler.setPushConnectionManager(mgr);
+            deliverToTwoOrigins(handler, url, "host-built manager");
+        }
+
+        # the webhook server is still verified, also when its certificate is the pinned one: neither the pin nor an
+        # opt-out given with it is applied, so a server of an unknown issuer is refused for its issuer, and one whose
+        # host name does not match for its name
+        foreach hash<auto> i in ({}, {"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            int hits;
+            list<string> errors;
+            (hits, errors) = push("unknown", {"ssl_pinned_cert": TestCertificates::CertPem} + i);
+            assertEq(0, hits, sprintf("%y", i));
+            assertEq(1, errors.size(), sprintf("%y", i));
+            assertRegex("verify error 18", errors[0] ?? "", sprintf("%y", i));
+        }
+        int hits;
+        list<string> errors;
+        (hits, errors) = push("other", {"ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file});
+        assertEq(0, hits);
+        assertEq(1, errors.size());
+        assertRegex("verify error 62", errors[0] ?? "");
+    }
+
+    #! Delivers a push notification with the given handler to the two trusted webhook servers, each of its own origin
+    private deliverToTwoOrigins(A2aServerHandler handler, string url, string label) {
+        assertTrue(ep.trusted.url != ep.trusted2.url, label + ": two origins");
+        log_capture.takeMessages();
+        A2aClient::A2aClient client(url);
+        foreach string kind in (("trusted", "trusted2")) {
+            hash<A2aTaskInfo> task = handler.createTask();
+            client.setPushNotificationConfig(task.id, {"url": ep{kind}.url + "/webhook"});
+            int before = ep{kind}.getHits();
+            handler.updateTaskState(task.id, A2aTaskState::Working);
+            list<string> errors = select log_capture.takeMessages(), $1 =~ /Push notification delivery failed/;
+            assertEq(1, ep{kind}.getHits() - before, sprintf("%s: %s: %y", label, kind, errors));
+            assertEq((), errors, sprintf("%s: %s", label, kind));
+        }
     }
 
     setOrderTest() {
