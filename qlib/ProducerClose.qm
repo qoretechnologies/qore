@@ -239,15 +239,24 @@ public class ProducerCloseRun {
     }
 
     #! Sets the host's completion of the registration; called once by ProducerCloseControl::open()
-    /** @throw PRODUCER-CLOSE-ERROR the completion is set already
+    /** The host can call the run's close request before its registration returns the completion; a run that has
+        completed then calls the completion here, at once and outside of the run's lock
+
+        @throw PRODUCER-CLOSE-ERROR the completion is set already
     */
     setDone(code done) {
-        AutoLock al(m);
-        if (registered) {
-            throw "PRODUCER-CLOSE-ERROR", "the host's completion of a producer run can be set only once";
+        {
+            AutoLock al(m);
+            if (registered) {
+                throw "PRODUCER-CLOSE-ERROR", "the host's completion of a producer run can be set only once";
+            }
+            registered = True;
+            if (!closed) {
+                self.done = done;
+                return;
+            }
         }
-        self.done = done;
-        registered = True;
+        complete(done);
     }
 
     #! Closes the run as the host does: calls the producer's close request of the run

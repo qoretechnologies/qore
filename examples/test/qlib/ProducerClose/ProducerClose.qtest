@@ -23,6 +23,8 @@ class TestHost {
         hash<string, int> completions = {};
         #! refuses registrations once set
         bool closing = False;
+        #! calls the request inside the registration, as a host that closes while the registration is made can
+        bool request_in_register = False;
     }
 
     private {
@@ -42,6 +44,10 @@ class TestHost {
             requests{id} = request;
         }
         log.push("registered " + id);
+        if (request_in_register) {
+            request();
+            log.push("requested in registration " + id);
+        }
         TestHost host = self;
         return sub () {
             host.complete(id);
@@ -119,6 +125,8 @@ class ProducerCloseTest inherits QUnit::Test {
         addTestCase("waitClosed() with a timeout keeps the registration open", \waitTimeoutTest());
         addTestCase("an exception of the close signal is raised after the run is marked closing", \signalErrorTest());
         addTestCase("a request after completion does not signal the next run", \lateRequestTest());
+        addTestCase("a request during the registration completes the run once it is registered",
+            \requestInRegistrationTest());
         addTestCase("the explicit option wins over the capability", \optionTest());
         addTestCase("a sandboxed caller cannot have the host call its code", \sandboxTest());
         addTestCase("misuse is refused", \misuseTest());
@@ -400,6 +408,28 @@ class ProducerCloseTest inherits QUnit::Test {
         host.request(2);
         assertEq("signal", st.signals.get());
         assertEq("completed 2", host.log.get());
+    }
+
+    #! the host can call the request before its registration returns the completion: the run completes when the
+    #! completion is set, and the host is told once
+    requestInRegistrationTest() {
+        TestHost host();
+        host.request_in_register = True;
+        ProducerCloseControl ctl = makeControl(host);
+        TestState st();
+        ProducerCloseRun run = openRun(ctl, st);
+        # checked before any wait: without the completion, the host would wait for the run forever
+        assertEq(1, host.completed(1), "the run completed when the completion was set");
+        assertEq(3, host.log.size());
+        assertEq("registered 1", host.log.get());
+        assertEq("requested in registration 1", host.log.get());
+        assertEq("completed 1", host.log.get());
+        assertEq("signal", st.signals.get());
+        assertTrue(run.isClosed());
+        assertFalse(run.threadStarted(), "a closed run starts no thread");
+        host.closeAll();
+        assertEq("close returned", host.log.get());
+        assertEq(1, host.completed(1), "the host is told once");
     }
 
     optionTest() {
