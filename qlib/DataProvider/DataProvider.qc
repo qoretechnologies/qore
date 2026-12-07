@@ -2182,11 +2182,27 @@ if (action.data_provider_info) {
     }
 
     #! Checks for static initialization
-    /** @since DataProvider 3.0
+    /** Runs the static initializers registered with registerStaticInitializer() that have not run yet.  They are the
+        code of the modules that registered them, which create state that every later caller uses: a caller that a
+        sandbox governs, also a trusted (governed) one, or that may not change a process-wide registry
+        (Qore::SandboxManager::isProcessWideRegistrationAllowed(), which fails closed) does not run them on its own
+        thread, where what they create would record its sandbox; the catalog worker, which no sandbox governs, runs
+        them while it waits (see DataProviderActionCatalog::runStaticInitOnWorker()).  Such a caller that is loading
+        a module leaves them for the next caller.
+
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR a caller that may not run the initializers has no catalog worker to run
+        them
+        @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the initializers
+        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for the calling thread
+
+        @since DataProvider 3.0
     */
     static checkStaticInit() {
         if (ilist) {
-            DataProvider::checkStaticInitIntern();
+            # the initializers do not run on the thread of a caller that a sandbox governs (qore#8831)
+            if (!DataProviderActionCatalog::runStaticInitOnWorker()) {
+                DataProvider::checkStaticInitIntern();
+            }
         }
     }
 
@@ -2233,10 +2249,10 @@ if (action.data_provider_info) {
     /** Runs and removes every shutdown handler registered with registerShutdownHandler(); for the host's code, before
         the process exits
 
-        @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs, also a trusted (governed) sandbox, cannot shut
-        down the services: they are shared by every caller of the process, and the handlers are the host's code
-        @throw DATA-PROVIDER-CALLBACK-ERROR code that is restricted or acts for restricted code and that no sandbox
-        governs (such as a method of a class that restricted code declared) cannot shut down the services
+        @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs, also a trusted (governed) sandbox, and code that
+        acts for it (such as a method of a class that sandboxed code declared, or host code that sandboxed code calls)
+        cannot shut down the services: they are shared by every caller of the process, and the handlers are the host's
+        code (Qore::SandboxManager::isProcessWideRegistrationAllowed(), which fails closed)
 
         @since DataProvider 3.0
     */
@@ -2277,10 +2293,17 @@ if (action.data_provider_info) {
 
         @return True if the handler was deregistered, False if not (no such key)
 
+        @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs, also a trusted (governed) sandbox, and code that
+        acts for it cannot deregister a handler, as it cannot shut down the services (see shutdown()): the registry of
+        the handlers is shared by every caller of the process, and a handler that it removed would not run when the
+        host shuts the services down
+
         @since DataProvider 3.0
     */
     static bool deregisterShutdownHandler(string key) [dom=PROCESS_CONTROL] {
-        # process-wide: it changes what the module does for every caller, of other tenants and of trusted code
+        # process-wide: it changes what the module does for every caller, of other tenants and of trusted code; the
+        # same rule as shutdown() (qore#8831)
+        SandboxManager::checkProcessWideRegistration("deregister a data provider shutdown handler");
         DataProvider::checkNotRestricted("deregister a shutdown handler", NOTHING);
         return exists (remove smap{key});
     }

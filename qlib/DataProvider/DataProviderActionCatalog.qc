@@ -6939,6 +6939,43 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return map $1.key.toInt(), value_reads.pairIterator(), $1.key != tkey && inlist(key, $1.value);
     }
 
+    #! Has the catalog worker run the static initializers of the data provider module for code that may not run them
+    #! on its own thread, and waits for it
+    /** For DataProvider::checkStaticInit() only: the static initializers (DataProvider::registerStaticInitializer())
+        are the code of the modules that registered them, which create process-wide state, such as the module's pools
+        and the apps that they register, that every later caller uses; run on the thread of a caller that a sandbox
+        governs (also a trusted (governed) one) or that may not change a process-wide registry, what they create
+        would record that caller's sandbox, whose interrupts and limits would then reach every later caller, and
+        their registrations would be refused (qore#8831).  Such a caller has the catalog worker, which no sandbox
+        governs, run them (DataProvider::checkStaticInit() on the worker) while it waits; an interrupt or limit of the
+        caller ends only its wait.  A caller that may publish what it builds, and the worker itself, run them on their
+        own thread, so this method returns @ref False for them.
+
+        A caller that may not run them and that is loading a module neither runs them nor waits for them, as the
+        catalog's deferred registrations (the initializers can load modules, and the module that this thread is
+        loading cannot be loaded by another thread until this thread has loaded it); they stay registered for the next
+        caller, and this method returns @ref True.
+
+        @return @ref False if the caller runs the initializers itself, @ref True if it may not
+
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR there is no catalog worker
+        @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the initializers
+        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for this thread
+
+        @since %DataProvider 3.14
+    */
+    static bool runStaticInitOnWorker() {
+        if (DataProviderActionCatalog::isLazyWorker() || DataProviderActionCatalog::mayPublishBuiltValue()) {
+            return False;
+        }
+        if (get_module_context_path()) {
+            return True;
+        }
+        DataProviderActionCatalog::checkFork();
+        DataProviderActionCatalog::runOnWorker({"static_init": True});
+        return True;
+    }
+
     #! Returns @ref True if the current thread is the catalog worker
     private:internal static bool isLazyWorker() {
         return lazy_worker_pid == getpid() && (lazy_workers{gettid().toString()} ?? False);
@@ -7041,6 +7078,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         if (job.output_types) {
             return sprintf("the output types of actions %y", job.output_keys);
+        }
+        if (job.static_init) {
+            return "the static initialization of the data provider module";
         }
         return sprintf("the actions of application %y", job.app);
     }
@@ -7349,6 +7389,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             try {
                 if (job.output_types) {
                     DataProviderActionCatalog::resolveOutputTypes(NOTHING, NOTHING, False, False, job.output_keys);
+                } else if (job.static_init) {
+                    # on the worker, the initializers run on this thread (see runStaticInitOnWorker())
+                    DataProvider::checkStaticInit();
                 } else {
                     DataProviderActionCatalog::runPending(job.app, job.what, job.action, RunTrusted);
                 }
