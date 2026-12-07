@@ -3294,6 +3294,8 @@
       - see @ref vda_v0_3 for all changes
 
     - @ref websocketclientintro "WebSocketClient" module
+      - a host can close a client and know when its last callback has returned (see @ref websocketclient_close;
+        <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
       - honors \c ssl_verify_cert and the CA and trust-store options on every protocol, as
         @ref restclientiointro "RestClientIo" does (see @ref websocketclient_relnotes)
       - HTTP/3 WebSocket support (<a href="https://datatracker.ietf.org/doc/html/rfc9220">RFC 9220</a>) and

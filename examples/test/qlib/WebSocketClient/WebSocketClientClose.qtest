@@ -1,0 +1,604 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - WebSocket connections over HTTP/1.1, HTTP/2 and HTTP/3, their close handshakes, reconnect threads and canceled handshakes, closed through a host's thread capability
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# Tests of the close contract of WebSocketClient (qore#8815): a host that offers the "register_producer_close"
+# capability closes the clients that the code it runs created, and knows when their last callback has returned
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires DataProvider
+%requires ConnectionProvider
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketClientCloseTest
+
+#! A host of the close contract of producers: records registrations, requests and completions in its log
+class TestHost {
+    public {
+        #! the events, in order; the clients' callbacks are logged here too
+        Queue log();
+        #! refuses registrations once set
+        bool closing = False;
+        #! calls the request inside the registration, as a host that closes while the registration is made can
+        bool request_in_register = False;
+    }
+
+    private {
+        Mutex m();
+        int seq = 0;
+        hash<string, code> requests = {};
+        hash<string, int> completions = {};
+    }
+
+    #! the capability: registers a close request; returns the completion
+    code register(code<nothing()> request) {
+        int id;
+        {
+            AutoLock al(m);
+            if (closing) {
+                throw "LOCK-ERROR", "cannot register a producer for a service that is unloading";
+            }
+            id = ++seq;
+            requests{id} = request;
+        }
+        log.push("registered " + id);
+        if (request_in_register) {
+            request();
+            log.push("requested in registration " + id);
+        }
+        TestHost host = self;
+        return sub () {
+            host.complete(id);
+        };
+    }
+
+    complete(int id) {
+        {
+            AutoLock al(m);
+            ++completions{id};
+        }
+        log.push("completed " + id);
+    }
+
+    #! closes: refuses new registrations and calls every request
+    closeAll() {
+        hash<string, code> reqs;
+        {
+            AutoLock al(m);
+            closing = True;
+            reqs = requests;
+        }
+        map $1(), reqs.iterator();
+        log.push("close returned");
+    }
+
+    int completed(int id) {
+        AutoLock al(m);
+        return completions{id} ?? 0;
+    }
+
+    int registrations() {
+        AutoLock al(m);
+        return seq;
+    }
+
+    hash<auto> caps() {
+        return {"register_producer_close": \register()};
+    }
+}
+
+#! A server connection that sends what it is asked to and closes the connection on request
+class CloseWsConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
+    }
+
+    gotMessage(string msg) {
+        if (msg == "close") {
+            stop();
+            return;
+        }
+        if (msg =~ /^send:/) {
+            send(msg.substr(5));
+        }
+    }
+
+    gotMessage(binary msg) {
+        gotMessage(msg.toString("UTF-8"));
+    }
+}
+
+#! The server's handler; logs each connection it accepts
+class CloseWsHandler inherits WebSocketHandler {
+    public {
+        Queue server_log();
+    }
+
+    constructor() : WebSocketHandler() {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        server_log.push("connected");
+        return new CloseWsConnection(self);
+    }
+}
+
+#! A client whose connection events are logged in its host's log; its closing callback can be held
+class CloseClient inherits WebSocketClient {
+    public {
+        #! the client's info log messages
+        Queue info_log();
+        #! the delay between the attempts of an automatic reconnect
+        timeout reconnect_delay = 2s;
+        #! holds the closing callback until it is released
+        *Counter closing_gate;
+    }
+
+    private {
+        TestHost test_host;
+    }
+
+    constructor(TestHost host, code cb, hash<auto> opts) : WebSocketClient(cb, opts) {
+        test_host = host;
+    }
+
+    private connectionOpened(hash<auto> info) {
+        test_host.log.push("opened");
+    }
+
+    private closingConnection() {
+        test_host.log.push("closing");
+        if (closing_gate) {
+            closing_gate.waitForZero();
+        }
+        WebSocketClient::closingConnection();
+        test_host.log.push("closing returned");
+    }
+
+    private timeout getReconnectDelay() {
+        return reconnect_delay;
+    }
+
+    private logInfo(string fmt, ...) {
+        info_log.push(vsprintf(fmt, argv));
+    }
+}
+
+#! Tests of the close contract of WebSocketClient (qore#8815)
+/** No sleeps and no polling: the cases hand off between threads with Queues and Counter gates; bounded waits are only
+    hang guards.  The WebSocket server runs in the process.
+*/
+class WebSocketClientCloseTest inherits QUnit::Test {
+    public {
+        #! a hang guard only, never a timing assertion: a broken close fails the case instead of hanging the test
+        const HangGuard = 30s;
+    }
+
+    constructor() : QUnit::Test("WebSocketClientClose", "1.0", \ARGV) {
+        addTestCase("a connect registers a run, which a disconnect and the destructor end", \registrationTest());
+        addTestCase("a host's close request closes the connection (HTTP/1.1, HTTP/2, HTTP/3)", \hostCloseTest());
+        addTestCase("a callback in progress holds the run; no message is delivered after the request",
+            \inFlightTest());
+        addTestCase("a close request made in a callback completes the run after it returns", \closeFromCallbackTest());
+        addTestCase("the closing callback holds the run", \closingCallbackTest());
+        addTestCase("a host that is closing refuses the connect with its own error", \hostClosingTest());
+        addTestCase("a host's request during the registration stops the connect", \requestInRegistrationTest());
+        addTestCase("a connection closed by its host is not reconnected", \noReconnectTest());
+        addTestCase("a reconnect waiting between its attempts ends at the host's request", \reconnectDelayTest());
+        addTestCase("a handshake in progress is canceled by the host's request", \handshakeTest());
+        addTestCase("a connection that ends without a reconnect ends the run", \connectionEndTest());
+        addTestCase("an automatic reconnect stays in its run", \reconnectSameRunTest());
+        addTestCase("a connection started with startPollConnect() is in a run", \pollConnectTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
+        ctrl.stopClear();
+    }
+
+    #! releases the callbacks held on a gate; once open, the gate holds nothing (a failed case opens it, so that the
+    #! callbacks return and the client can be disconnected)
+    static openGate(Counter gate) {
+        if (gate.getCount() > 0) {
+            gate.dec();
+        }
+    }
+
+    private hash<auto> createServer() {
+        Logger logger("test", m_options.verbose > 2 ? LoggerLevel::getLevelDebug() : LoggerLevel::getLevelInfo());
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": True,
+        });
+        CloseWsHandler handler();
+        server.setDefaultHandler("ws", handler);
+        hash<auto> linfo = server.addListener(<HttpListenerOptionInfo>{
+            "node": "localhost",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        });
+        server.waitForAsyncIo();
+        return {
+            "server": server,
+            "handler": handler,
+            "port": linfo.port,
+        };
+    }
+
+    #! creates a client in the host's scope
+    private CloseClient makeClient(TestHost host, int port, code cb, *hash<auto> opts) {
+        ThreadCapabilityScope scope(host.caps());
+        return new CloseClient(host, cb, {
+            "url": sprintf("wss://localhost:%d", port),
+            "ssl_verify_cert": False,
+            "http_version": "1.1",
+        } + opts);
+    }
+
+    #! a callback that logs each message in the host's log, and holds a message that starts with "hold" on a gate
+    private static code makeCallback(TestHost host, *Counter gate, *code<nothing(string)> hook) {
+        return sub (*data msg) {
+            if (!exists msg) {
+                host.log.push("callback closed");
+                return;
+            }
+            string str = msg.typeCode() == NT_BINARY ? msg.toString("UTF-8") : msg;
+            host.log.push("message " + str);
+            if (hook) {
+                hook(str);
+            }
+            if (gate && str =~ /^hold/) {
+                gate.waitForZero();
+            }
+            host.log.push("returned " + str);
+        };
+    }
+
+    #! returns the log's entries up to and including the given one
+    private list<string> logUntil(TestHost host, string last) {
+        list<string> rv = ();
+        while (True) {
+            *string e = host.log.get(HangGuard);
+            push rv, e;
+            if (e == last) {
+                return rv;
+            }
+        }
+    }
+
+    #! asserts that the given entries are in the list, in the given order (other entries can be between them)
+    private assertOrdered(list<string> l, list<string> order, string msg) {
+        int i = 0;
+        foreach string e in (order) {
+            int j = i;
+            while (j < l.size() && l[j] != e) {
+                ++j;
+            }
+            assertTrue(j < l.size(), sprintf("%s: %y after %y in %y", msg, e, order[$# - 1] ?? "the start", l));
+            i = j + 1;
+        }
+    }
+
+    private static int countOf(list<string> l, string e) {
+        return (select l, $1 == e).size();
+    }
+
+    registrationTest() {
+        hash<auto> ctx = createServer();
+        on_exit ctx.server.stop();
+        TestHost host();
+        CloseClient c = makeClient(host, ctx.port, WebSocketClientCloseTest::makeCallback(host));
+        assertEq(0, host.log.size(), "the client registers nothing until it connects");
+        c.connect();
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq("opened", host.log.get(HangGuard));
+        c.disconnect();
+        assertEq(("closing", "callback closed", "closing returned", "completed 1"), logUntil(host, "completed 1"),
+            "an explicit disconnect ends the run once the connection was reported closed");
+        assertEq(1, host.completed(1));
+        # a new connect opens a new run, which the destructor ends
+        c.connect();
+        assertEq("registered 2", host.log.get(HangGuard));
+        assertEq("opened", host.log.get(HangGuard));
+        delete c;
+        assertEq(("closing", "callback closed", "closing returned", "completed 2"), logUntil(host, "completed 2"),
+            "the destructor ends the run");
+        assertEq(1, host.completed(2));
+        assertEq(0, host.log.size());
+    }
+
+    hostCloseTest() {
+        hash<auto> ctx = createServer();
+        on_exit ctx.server.stop();
+        foreach string ver in ("1.1", "2.0", "3.0") {
+            TestHost host();
+            CloseClient c = makeClient(host, ctx.port, WebSocketClientCloseTest::makeCallback(host),
+                {"http_version": ver});
+            on_exit delete c;
+            c.connect();
+            assertEq(ver == "3.0" ? "HTTP/3" : (ver == "2.0" ? "HTTP/2" : "HTTP/1.1"),
+                c.isHttp3() ? "HTTP/3" : (c.isHttp2() ? "HTTP/2" : "HTTP/1.1"), ver + ": the transport");
+            assertEq("registered 1", host.log.get(HangGuard));
+            assertEq("opened", host.log.get(HangGuard));
+            # the request returns without waiting; the client closes its connection
+            host.closeAll();
+            list<string> l = logUntil(host, "completed 1");
+            assertOrdered(l, ("closing", "closing returned", "completed 1"),
+                ver + ": the connection is reported closed before the run completes");
+            assertEq(1, countOf(l, "close returned"), ver + ": the request returned");
+            assertFalse(c.isOpen(), ver + ": the connection is closed");
+            assertEq(1, host.completed(1));
+            # the host refuses the next connect
+            assertThrows("LOCK-ERROR", \c.connect());
+            assertEq(0, host.log.size(), ver + ": nothing else");
+        }
+    }
+
+    inFlightTest() {
+        hash<auto> ctx = createServer();
+        on_exit ctx.server.stop();
+        TestHost host();
+        Counter gate(1);
+        CloseClient c = makeClient(host, ctx.port, WebSocketClientCloseTest::makeCallback(host, gate));
+        on_exit delete c;
+        # a failed case opens the gate before the client is destroyed (the last on_exit runs first)
+        on_exit WebSocketClientCloseTest::openGate(gate);
+        c.connect();
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq("opened", host.log.get(HangGuard));
+        # the second message is received while the first one's callback is held; the server sends both before it
+        # answers the client's close frame
+        c.send("send:hold-1");
+        c.send("send:after");
+        assertEq("message hold-1", host.log.get(HangGuard));
+        host.closeAll();
+        # the connection's messages are delivered by one task at a time: its end is reported after the callback
+        assertEq("close returned", host.log.get(HangGuard));
+        assertEq(0, host.completed(1), "the callback in progress holds the run");
+        WebSocketClientCloseTest::openGate(gate);
+        assertEq("returned hold-1", host.log.get(HangGuard));
+        list<string> l = logUntil(host, "completed 1");
+        assertEq(("closing", "callback closed", "closing returned", "completed 1"), l,
+            "the message received after the request is not delivered");
+        assertEq(0, host.log.size());
+    }
+
+    closeFromCallbackTest() {
+        hash<auto> ctx = createServer();
+        on_exit ctx.server.stop();
+        TestHost host();
+        CloseClient c = makeClient(host, ctx.port, WebSocketClientCloseTest::makeCallback(host, NOTHING,
+            sub (string msg) {
+                if (msg == "stop") {
+                    host.closeAll();
+                }
+            }));
+        on_exit delete c;
+        c.connect();
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq("opened", host.log.get(HangGuard));
+        c.send("send:stop");
+        assertEq("message stop", host.log.get(HangGuard));
+        assertEq("close returned", host.log.get(HangGuard), "the request returns in the callback");
+        assertEq("returned stop", host.log.get(HangGuard));
+        assertEq(("closing", "callback closed", "closing returned", "completed 1"), logUntil(host, "completed 1"));
+        assertEq(1, host.completed(1));
+    }
+
+    closingCallbackTest() {
+        hash<auto> ctx = createServer();
+        on_exit ctx.server.stop();
+        TestHost host();
+        Counter gate(1);
+        CloseClient c = makeClient(host, ctx.port, WebSocketClientCloseTest::makeCallback(host));
+        on_exit delete c;
+        # a failed case opens the gate before the client is destroyed (the last on_exit runs first)
+        on_exit WebSocketClientCloseTest::openGate(gate);
+        c.closing_gate = gate;
+        c.connect();
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq("opened", host.log.get(HangGuard));
+        host.closeAll();
+        list<string> l = logUntil(host, "closing");
+        assertEq(0, host.completed(1), "the closing callback in progress holds the run");
+        assertTrue(l.size() <= 2, sprintf("only the request returned before: %y", l));
+        WebSocketClientCloseTest::openGate(gate);
+        l += logUntil(host, "completed 1");
+        assertEq(("callback closed", "closing returned", "completed 1"), (select l, $1 != "close returned")[1..],
+            "the run completes once the closing callback returned");
+        assertEq(1, countOf(l, "close returned"));
+    }
+
+    hostClosingTest() {
+        hash<auto> ctx = createServer();
+        on_exit ctx.server.stop();
+        TestHost host();
+        CloseClient c = makeClient(host, ctx.port, WebSocketClientCloseTest::makeCallback(host));
+        on_exit delete c;
+        host.closing = True;
+        assertThrows("LOCK-ERROR", "cannot register a producer for a service that is unloading", \c.connect());
+        assertFalse(c.isOpen());
+        # the registration is refused before a connection is made
+        assertEq(0, ctx.handler.server_log.size(), "no connection was made");
+        # an asynchronous connect gets the host's error
+        Queue ready();
+        c.connectAsync(NOTHING, ready);
+        hash<auto> h = ready.get(HangGuard);
+        assertEq("LOCK-ERROR", h.error.err);
+        assertEq(0, ctx.handler.server_log.size(), "no connection was made");
+        assertEq(0, host.log.size());
+    }
+
+    requestInRegistrationTest() {
+        hash<auto> ctx = createServer();
+        on_exit ctx.server.stop();
+        TestHost host();
+        CloseClient c = makeClient(host, ctx.port, WebSocketClientCloseTest::makeCallback(host));
+        on_exit delete c;
+        host.request_in_register = True;
+        assertThrows("WEBSOCKET-ERROR", "closed by its host while it was being connected", \c.connect());
+        assertEq(("registered 1", "requested in registration 1", "completed 1"), logUntil(host, "completed 1"),
+            "the run closed in its registration completes at once");
+        assertEq(0, ctx.handler.server_log.size(), "no connection was made");
+        assertFalse(c.isOpen());
+    }
+
+    noReconnectTest() {
+        hash<auto> ctx = createServer();
+        on_exit ctx.server.stop();
+        TestHost host();
+        CloseClient c = makeClient(host, ctx.port, WebSocketClientCloseTest::makeCallback(host), {"reconnect": True});
+        on_exit delete c;
+        c.connect();
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq("opened", host.log.get(HangGuard));
+        host.closeAll();
+        list<string> l = logUntil(host, "completed 1");
+        # the run completes only when the threads of its client have ended: a reconnect thread would hold it
+        assertEq(0, countOf(l, "opened"), "no new connection");
+        assertEq(1, ctx.handler.server_log.size(), "one connection was made");
+        assertFalse(c.isOpen());
+        list<string> info = map c.info_log.get(), xrange(c.info_log.size());
+        assertEq(0, (select info, $1 =~ /starting reconnect/).size(), sprintf("no reconnect was started: %y", info));
+    }
+
+    reconnectDelayTest() {
+        hash<auto> ctx = createServer();
+        bool stopped;
+        on_exit if (!stopped) {
+            ctx.server.stop();
+        }
+        TestHost host();
+        CloseClient c = makeClient(host, ctx.port, WebSocketClientCloseTest::makeCallback(host), {"reconnect": True});
+        on_exit delete c;
+        # only the host's request ends the reconnect's wait
+        c.reconnect_delay = 1h;
+        c.connect();
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq("opened", host.log.get(HangGuard));
+        # the server goes away: the reconnect fails to connect and waits before its next attempt
+        ctx.server.stop();
+        stopped = True;
+        while (True) {
+            string msg = c.info_log.get(HangGuard);
+            if (msg =~ /sleeping for/) {
+                break;
+            }
+        }
+        host.closeAll();
+        list<string> l = logUntil(host, "completed 1");
+        assertEq(1, countOf(l, "close returned"));
+        assertEq(1, host.completed(1), "the reconnect thread ended");
+        assertFalse(c.isOpen());
+    }
+
+    handshakeTest() {
+        # a server that accepts the connection and never answers the handshake
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0");
+        listener.listen();
+        on_exit listener.close();
+        int port = listener.getSocketInfo().port;
+        TestHost host();
+        CloseClient c;
+        {
+            ThreadCapabilityScope scope(host.caps());
+            c = new CloseClient(host, WebSocketClientCloseTest::makeCallback(host), {
+                "url": sprintf("ws://127.0.0.1:%d", port),
+                "http_version": "1.1",
+                # only the host's request ends the handshake's wait
+                "timeout": 1h,
+            });
+        }
+        on_exit delete c;
+        Queue ready();
+        c.connectAsync(NOTHING, ready);
+        *Socket s = listener.accept(HangGuard);
+        assertTrue(exists s, "the client connected");
+        on_exit s.close();
+        assertEq("registered 1", host.log.get(HangGuard));
+        host.closeAll();
+        assertEq("close returned", host.log.get(HangGuard));
+        hash<auto> h = ready.get(HangGuard);
+        assertEq("WEBSOCKET-ERROR", h.error.err, sprintf("%y", h.error));
+        assertRegex("closed by its host", h.error.desc);
+        assertEq("completed 1", host.log.get(HangGuard), "the run completes when the connect has ended");
+        assertFalse(c.isOpen());
+    }
+
+    connectionEndTest() {
+        hash<auto> ctx = createServer();
+        on_exit ctx.server.stop();
+        TestHost host();
+        CloseClient c = makeClient(host, ctx.port, WebSocketClientCloseTest::makeCallback(host));
+        on_exit delete c;
+        c.connect();
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq("opened", host.log.get(HangGuard));
+        # the server closes the connection; the client does not reconnect
+        c.send("close");
+        assertEq(("closing", "callback closed", "closing returned", "completed 1"), logUntil(host, "completed 1"));
+        # a new connect opens a new run
+        c.connect();
+        assertEq("registered 2", host.log.get(HangGuard));
+        assertEq("opened", host.log.get(HangGuard));
+        c.disconnect();
+        assertEq(("closing", "callback closed", "closing returned", "completed 2"), logUntil(host, "completed 2"));
+    }
+
+    reconnectSameRunTest() {
+        hash<auto> ctx = createServer();
+        on_exit ctx.server.stop();
+        TestHost host();
+        CloseClient c = makeClient(host, ctx.port, WebSocketClientCloseTest::makeCallback(host), {"reconnect": True});
+        on_exit delete c;
+        c.connect();
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq("opened", host.log.get(HangGuard));
+        # the server closes the connection; the client reconnects in the same run
+        c.send("close");
+        assertEq(("closing", "callback closed", "closing returned", "opened"), logUntil(host, "opened"));
+        assertEq(1, host.registrations(), "the reconnect registered no new run");
+        assertEq(0, host.completed(1));
+        c.disconnect();
+        assertEq(("closing", "callback closed", "closing returned", "completed 1"), logUntil(host, "completed 1"));
+        assertEq(1, host.registrations());
+    }
+
+    pollConnectTest() {
+        hash<auto> ctx = createServer();
+        on_exit ctx.server.stop();
+        TestHost host();
+        CloseClient c = makeClient(host, ctx.port, WebSocketClientCloseTest::makeCallback(host));
+        on_exit delete c;
+        WebSocketConnectPollOperation op = c.startPollConnect();
+        assertTrue(op.goalReached());
+        assertEq("registered 1", host.log.get(HangGuard));
+        c.startEventLoop(op.getOutput());
+        assertEq("opened", host.log.get(HangGuard));
+        host.closeAll();
+        list<string> l = logUntil(host, "completed 1");
+        assertOrdered(l, ("closing", "closing returned", "completed 1"), "the connection is closed");
+        assertFalse(c.isOpen());
+    }
+}
