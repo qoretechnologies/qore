@@ -540,7 +540,13 @@ the closing of a race's candidates (`heCloseLegs()`) run with the cancellation o
 (`defer_thread_cancel()`): the lock of the release is a cancellation point,
 which raises a pending cancellation again, so a creation that a cancellation ended would otherwise keep its claim,
 and later requests would wait for a creation that nobody makes (qore#8891).  `getConnection()` sets up the release
-before it takes the claim, so no cancellation point lies between them.
+before it takes the claim, so no cancellation point lies between them.  An asynchronous race
+(`acquireConnectionAsync()`) holds its claim from one step to the next: a step that fails, also with a
+cancellation of its thread, tears the race down (an `on_error` of the step: its candidates are closed, except a
+winner that the step already pooled, which other callers can use), while a caller that stops driving the race
+between steps must abandon it (`abandonAsyncHEForUrl()`), or the race keeps its candidates and its claim.  The race
+is registered as soon as its HTTP/3 candidate is submitted, before it claims the creation, and a single connection
+(a protocol that is set) that a failure leaves outside the pool is closed, so no candidate is left without an owner.
 
 ## Module Registration
 
