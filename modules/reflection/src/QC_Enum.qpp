@@ -110,12 +110,9 @@ bool Enum::isEqual(Enum[QoreReflectionEnum] en) [flags=RET_VALUE_ONLY] {
     if (*xsink) {
         return QoreValue();
     }
-    if (en->pgm != e->pgm) {
-        QoreExternalProgramContextHelper otch(xsink, en->pgm);
-        if (*xsink) {
-            return QoreValue();
-        }
-        return e->ed->equal(en->ed);
+    QoreExternalProgramContextHelper otch(xsink, en->pgm);
+    if (*xsink) {
+        return QoreValue();
     }
     return e->ed->equal(en->ed);
 }

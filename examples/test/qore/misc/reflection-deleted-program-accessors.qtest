@@ -27,7 +27,7 @@
 */
 class ReflectionDeletedProgramAccessorsTest inherits QUnit::Test {
     public {
-        #! the result of each case of the driver while the Program exists, by case
+        #! the result of each case of the driver while the Program exists (the name of the object returned), by case
         const Before = (
             ("GlobalVar::getNamespace()", "\"N\""),
             ("Constant::getNamespace()", "\"N\""),
@@ -43,7 +43,12 @@ class ReflectionDeletedProgramAccessorsTest inherits QUnit::Test {
             ("Class::tryGetConstant()", "\"KC\""),
             ("AbstractClassMember::getClass()", "\"K\""),
             ("ClassConstant::getClass()", "\"K\""),
+            ("AbstractMethod::getClass()", "\"K\""),
+            ("AbstractMethodVariant::getClass()", "\"K\""),
+            ("AbstractMethodVariant::getMethod()", "\"meth\""),
             ("Enum::isEqual()", "True"),
+            ("Enum::isEqual() with another Program's enum", "False"),
+            ("Enum::isEqual() of another Program's enum", "False"),
         );
     }
 

@@ -125,8 +125,16 @@ bool AbstractMethodVariant::isConstMethod() [flags=RET_VALUE_ONLY] {
     @code{.py}
 AbbstractMethod m = v.getMethod();
     @endcode
+
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
  */
-AbstractMethod AbstractMethodVariant::getMethod() [flags=CONSTANT] {
+AbstractMethod AbstractMethodVariant::getMethod() [flags=RET_VALUE_ONLY] {
+    // get read access to program object; its classes and methods are freed when it is deleted (qore#8836)
+    QoreExternalProgramContextHelper tch(xsink, v->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
+
     const QoreExternalMethodVariant* mv = reinterpret_cast<const QoreExternalMethodVariant*>(v->variant);
     ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(v->pgm,
         mv->getMethod()), xsink);
@@ -140,8 +148,16 @@ AbstractClass cls = v.getClass();
     @endcode
 
     @return the class for the variant
+
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
  */
-AbstractClass AbstractMethodVariant::getClass() [flags=CONSTANT] {
+AbstractClass AbstractMethodVariant::getClass() [flags=RET_VALUE_ONLY] {
+    // get read access to program object; its classes and methods are freed when it is deleted (qore#8836)
+    QoreExternalProgramContextHelper tch(xsink, v->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
+
     const QoreExternalMethodVariant* mv = reinterpret_cast<const QoreExternalMethodVariant*>(v->variant);
     return get_class_object(v->pgm, mv->getClass());
 }
