@@ -265,6 +265,10 @@ poller.waitStop();
     - fixed a deadlock: @ref FtpPoller::FtpPoller::stopNoWait() "stopNoWait()" called by a file event no longer waits
       for the poller's lock, which @ref FtpPoller::FtpPoller::stop() "stop()" holds while it waits for the polling
       thread (<a href="https://github.com/qoretechnologies/qore/issues/8832">issue 8832</a>)
+    - fixed a poller that @ref FtpPoller::FtpPoller::startInline() "startInline()" left marked as running when an
+      error of the post-transfer code ended it: a later @ref FtpPoller::FtpPoller::start() "start()" returned the
+      ended run's thread ID and never polled
+      (<a href="https://github.com/qoretechnologies/qore/issues/8852">issue 8852</a>)
     - the constructors of @ref FtpPoller::FtpPoller "FtpPoller" are in the @ref Qore::DOM_NETWORK "NETWORK"
       functional domain: code restricted from the network cannot create a poller, also through a data provider
       (<a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
@@ -2117,6 +2121,13 @@ public class FtpPoller {
         (qore#8815)
     */
     private:internal runInline(FtpPollerRunState state) {
+        # however the run ends (also with an error that is raised to the caller), its flag is cleared, so that the
+        # poller is stopped and start() starts a new run (qore#8852)
+        on_exit {
+            AutoLock al(sleep_m);
+            state.run = False;
+        }
+
         while (state.run) {
             try {
                 # an error before the files are polled (ex: setting up a new FTP connection) is an FTP error
@@ -2146,6 +2157,11 @@ public class FtpPoller {
             }
         }
 
+        # the run is stopped before it reports its end, as the polling thread is
+        {
+            AutoLock al(sleep_m);
+            state.run = False;
+        }
         logInfo("polling finished");
     }
 
