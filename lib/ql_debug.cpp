@@ -51272,7 +51272,7 @@ static QoreValue f_dbg_call_in_class_context(const QoreListNode* params, Runtime
 //! Calls a code value in the class context of the class of an object, as dbg_call_in_class_context() does for a class
 //! named in a Program; for a class that no Program can name any more: one whose source Program released it (qore#8257)
 /** Returns a hash: "released": True if the class's source Program released it (it has none, and a released ID), read
-    before the call; "result": the call's value
+    before the call is made; "result": the call's value.  DEBUG builds only.
 */
 static QoreValue f_dbg_call_in_object_class_context(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {

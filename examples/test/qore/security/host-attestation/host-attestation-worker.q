@@ -610,9 +610,10 @@ results."foreign-runtime-frame-unknown" = call_function("dbg_attest_call_with_fo
 results."class-host" = call_function("dbg_call_in_class_context", NOTHING, "HostJob", \A.checkReason());
 # the code of a class whose source Program released it, deleted while an object of the class lives on: the
 # released-class branch of the class block counts the mask that the Program has by its ID, which is 0 for a Program
-# that is gone (an unsandboxed restricted Program, which only that branch refuses), and the calling class's recorded
-# sandboxed state refuses the class of a sandboxed Program (qore_calling_class_is_restricted(), which only that leg
-# refuses with UNTRUSTED-FRAME: the class block would refuse it with another reason)
+# that is gone (a Program outside the allowed set, here a restricted one: without that branch the call is attested), and
+# the permanent mark of the class that restricted code committed in a sandboxed Program (sandbox_ctx) refuses the class
+# of a sandboxed Program (qore_calling_class_is_restricted(), which only that leg refuses with UNTRUSTED-FRAME: the
+# class block would refuse it with another reason)
 {
     object o;
     {

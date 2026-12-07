@@ -14097,7 +14097,7 @@ static void qore_walk_call_chain(ThreadData* td, QoreChainWalk& w) {
                 }
             } else {
                 // the state that getReferencedSourceProgram() decided on, read under the same lock
-                bool deleting;
+                QoreProgram* deleting;
                 qore_program_id_t id;
                 {
                     std::lock_guard<std::mutex> al(cls->dataLock());
@@ -14105,11 +14105,22 @@ static void qore_walk_call_chain(ThreadData* td, QoreChainWalk& w) {
                     id = cls->released_spgm_id.load();
                 }
                 if (deleting) {
-                    // a source Program that is being deleted (no reference can be taken while it is still set): code
-                    // of the class runs with its Program referenced (qore#7202), so this is not reached; it would fail
-                    // closed, as qore_class_private::isRestrictedCode() does in the same state
-                    assert(false);
-                    w.mask = 0;
+                    // a source Program that is being deleted (no reference can be taken while it is still set)
+                    if (qore_program_torn_down_by_current_thread(deleting)) {
+                        // by this thread, which runs the code of its classes in the teardown (the destructors of its
+                        // global objects, getSourceProgramForCallSlow()) and keeps it allocated until the teardown
+                        // returns: judged as a frame, as the current Program of that code is
+                        w.frame(deleting);
+                        if (w.reason != QAR_OK) {
+                            return;
+                        }
+                    } else {
+                        // by another thread (only addresses are compared above, it is not dereferenced): code of the
+                        // class runs with its Program referenced otherwise (qore#7202); fails closed, as
+                        // qore_class_private::isRestrictedCode() does for a source Program that is set but cannot be
+                        // referenced and is not the current one
+                        w.mask = 0;
+                    }
                 } else if (id) {
                     // a released (or deleted) source Program: its sandboxed state is recorded
                     // (qore_calling_class_is_restricted() has tested it), but not its parse options, and it can no
