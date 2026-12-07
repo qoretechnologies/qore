@@ -918,38 +918,61 @@ public namespace HttpClientIo {
     }
 
     #! Returns the boolean value of an option of a client, such as a TLS option
-    /** A string is converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()", and any other string,
-        including an empty or whitespace-only string, raises an exception, so that a misspelled value of an option such
-        as \c ssl_verify_cert does not set the TLS verification of the server other than intended (qore#8875); a value
-        of another type is converted to a boolean value as with \c toBool()
+    /** The value must be a boolean value (qore#8875):
+        - a \c bool is returned as it is
+        - an \c int is converted with @ref Qore::boolean() "boolean()": \c 0 is @ref False "False", any other value
+          @ref True "True"
+        - a string is converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()"; any other string,
+          including an empty or whitespace-only string, raises an exception
+        - a value of any other type (such as a list, a hash, a float, a number, a binary, a date, an object or
+          @ref NULL) raises an exception; before, it was converted as with \c toBool(), so that, for example, an
+          empty list or hash or \c 0.0 turned the TLS verification of an \c ssl_verify_cert option off
+
+        This is the rule of a \c bool location option of the FileLocationHandler module
+        (\c FileLocationHandler::checkOptions(), qore#8897).  The exception names the option and, for a value of
+        another type, the type, but never the value, as the value can be a credential.  The callers give no value
+        (@ref nothing) for an option that is not set, which they leave unset
 
         @param opt the name of the option, for the exception
         @param val the value of the option
-        @param err the code of the exception raised for a string that is not a boolean value
+        @param err the code of the exception raised for a value that is not a boolean value
 
         @return the boolean value of the option
 
-        @throw HTTPCLIENT-OPTION-ERROR (or \a err) \a val is a string that is not a boolean value; the exception
-        names the option and shows the value
+        @throw HTTPCLIENT-OPTION-ERROR (or \a err) \a val is a string that is not a boolean value or a value that is
+        neither a \c bool, an \c int nor a string; the exception names the option but not the value
 
         @par Example:
         @code{.py}
 bool verify = http_client_bool_option("ssl_verify_cert", "yes");    # True
+verify = http_client_bool_option("ssl_verify_cert", 0);             # False
 verify = http_client_bool_option("ssl_verify_cert", "");            # raises HTTPCLIENT-OPTION-ERROR
+verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTTPCLIENT-OPTION-ERROR
         @endcode
 
         @since HttpClientIo 1.0
     */
     public bool sub http_client_bool_option(string opt, auto val, string err = "HTTPCLIENT-OPTION-ERROR") {
-        if (val.typeCode() == NT_STRING) {
-            *bool b = parse_boolean_strict(val);
-            if (!exists b) {
-                throw err, sprintf("option %y was passed with string %y, which is not a boolean value; expecting for "
-                    "example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", opt, val);
+        switch (val.typeCode()) {
+            case NT_BOOLEAN:
+                return val;
+            case NT_INT:
+                return boolean(val);
+            case NT_STRING: {
+                *bool b = parse_boolean_strict(val);
+                if (!exists b) {
+                    # only the name of the option, as the value can be a credential
+                    throw err, sprintf("option %y was passed with a string that is not a boolean value; expecting "
+                        "for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", opt);
+                }
+                return b;
             }
-            return b;
         }
-        return val.toBool();
+        # any other type is refused: the lax conversion took an empty list or hash or 0.0 as False, which turned off
+        # the TLS verification of an ssl_verify_cert option (qore#8875, as for location options in qore#8897)
+        throw err, sprintf("option %y was passed with a value of type %y, which is not a boolean value; expecting a "
+            "bool, an int or a string such as \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", opt,
+            val.type());
     }
 
     #! Returns the TLS options of a connection manager from the TLS options of a client
@@ -961,7 +984,8 @@ verify = http_client_bool_option("ssl_verify_cert", "");            # raises HTT
           @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" (@ref False "False")
         - a true \c accept_all_certs is passed on
         - \c ssl_verify_cert and \c accept_all_certs are converted with
-          @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()": a string must be a boolean value
+          @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()": each must be a \c bool, an \c int
+          or a string that is a boolean value
         - \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store and \c ssl_pinned_cert (the certificate pinned for the
           server, an @ref Qore::SSLCertificate "SSLCertificate" object or a certificate in PEM format) are passed on
 
@@ -972,8 +996,8 @@ verify = http_client_bool_option("ssl_verify_cert", "");            # raises HTT
         members of @ref HttpClientConnectionManagerOptions that the client's options set, to be added to the
         manager's options
 
-        @throw HTTPCLIENT-OPTION-ERROR \c ssl_verify_cert or \c accept_all_certs is a string that is not a boolean
-        value (including an empty or whitespace-only string)
+        @throw HTTPCLIENT-OPTION-ERROR \c ssl_verify_cert or \c accept_all_certs is not a boolean value (see
+        @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
 
         @par Example:
         @code{.py}
@@ -986,7 +1010,7 @@ mgr_opts += http_client_tls_manager_options({"ssl_verify_cert": True, "ssl_ca_fi
     */
     public hash<auto> sub http_client_tls_manager_options(hash<auto> opts) {
         hash<auto> rv = {};
-        # a string, also an empty one, must be a boolean value, also when ssl_verify_mode is given (qore#8875)
+        # the value must be a boolean value, also when ssl_verify_mode is given (qore#8875)
         if (exists opts.ssl_verify_cert) {
             bool verify = http_client_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
             if (!exists opts.ssl_verify_mode) {

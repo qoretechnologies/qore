@@ -382,9 +382,9 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
-    - a \c ssl_verify_cert or \c accept_all_certs option given a string that is not a boolean value (see
-      @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"), including an empty string, raises
-      \c WEBSOCKET-ERROR when the client is created
+    - a \c ssl_verify_cert or \c accept_all_certs option that is not a boolean value (see
+      @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"), such as an empty string, \c 0.0 or
+      an empty list, raises \c WEBSOCKET-ERROR when the client is created
       (<a href="https://github.com/qoretechnologies/qore/issues/8875">issue 8875</a>)
     - a host can close a client and know when its last callback has returned: each run of the client is registered
       with the host's \c "register_producer_close" capability (see @ref websocketclient_close;
@@ -4236,8 +4236,8 @@ ws.setEventQueue();
         http_opts += opts;
         url = getString(opts, "url", True);
 
-        # the TLS options given as strings must be boolean values; they are kept as boolean values, which the
-        # client's checks of an opt-out take (qore#8875)
+        # the TLS options must be boolean values (a bool, an int or a boolean string); they are kept as bool
+        # values, which the client's checks of an opt-out take (qore#8875)
         foreach string opt in ("ssl_verify_cert", "accept_all_certs") {
             if (exists http_opts{opt}) {
                 http_opts{opt} = HttpClientIo::http_client_bool_option(opt, http_opts{opt}, "WEBSOCKET-ERROR");

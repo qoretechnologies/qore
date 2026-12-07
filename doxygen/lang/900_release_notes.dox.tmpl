@@ -1424,10 +1424,20 @@
     value raises an error, both one that was taken as @ref False "False" (\c "", \c "ture") and one that was taken
     as True (\c " 1", \c "1.0", \c "1abc", \c "enable1"); see @ref connectionprovider_bool_options (issue #8857).
 
-    @par The TLS Verification Option of HTTPClient Given an Invalid String Raises an Error
-    The \c ssl_verify_cert option of @ref Qore::HTTPClient "HTTPClient" and of the clients based on it given a string
-    that is not a boolean value, including an empty string, raises \c HTTP-CLIENT-OPTION-ERROR instead of being
-    converted leniently; see @ref httpclient_bool_strings (issue #8875).
+    @par TLS Verification Options of the HTTP Clients Accept Only Booleans, Integers and Boolean Strings
+    @parblock
+    The \c ssl_verify_cert and \c accept_all_certs options of @ref Qore::HTTPClient "HTTPClient" and the clients
+    based on it, @ref restclientiointro "RestClientIo", @ref WebSocketClient::WebSocketClient "WebSocketClient", the
+    SSE clients, the \c HttpClientIo connection managers, \c HttpConnection, \c HttpClientDataProvider and
+    @ref RestClient::rest_service_tls_options() take a \c bool, an \c int or a boolean string (issue #8875):
+    - a string that is not a boolean value (\c "", \c "ture") and a value of another type (@ref NULL, \c 0.0, a
+      number, a list, a hash, a binary or a date) raise an error; they were taken as @ref True "True" or
+      @ref False "False", and @ref NULL, \c 0.0, an empty list, hash or binary turned verification off
+    - \c "false", \c "no" and \c "off" turn verification off, as @ref False "False" does: before, \c HTTPClient
+      took every non-empty string except \c "0" as @ref True "True", so these spellings verified the server
+    - to fix a configuration, give a \c bool or a spelling listed in @ref httpclient_bool_strings, or leave the
+      option out for the process-wide mode of @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"
+    @endparblock
 
     @par Boolean File Location Options Accept Only Boolean Values, Integers and Strings
     A \c bool file location option accepts a \c bool, an \c int or a boolean string (such as \c "true", \c "no" or
@@ -3246,7 +3256,7 @@
         and logs
       - @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and the \c ServiceTls constants: the
         TLS verification policy of the cloud and AI service clients (see @ref restclient_service_tls)
-      - the \c ssl_verify_cert and \c accept_all_certs options given a string that is not a boolean value raise an
+      - the \c ssl_verify_cert and \c accept_all_certs options given a value that is not a boolean value raise an
         error (see @ref restclientv2_7; <a href="https://github.com/qoretechnologies/qore/issues/8875">issue 8875</a>)
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
@@ -3416,7 +3426,7 @@
         on HTTP/1.1, HTTP/2 and HTTP/3 (@ref wsc_v2_5)
       - an exception of the \c raw_callback is logged and its data frame skipped instead of closing the connection
         with code 1011 (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8735">issue 8735</a>)
-      - a \c ssl_verify_cert or \c accept_all_certs option given a string that is not a boolean value raises
+      - a \c ssl_verify_cert or \c accept_all_certs option given a value that is not a boolean value raises
         \c WEBSOCKET-ERROR (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8875">issue 8875</a>)
       - see @ref wsc_v2_5 for all changes
 

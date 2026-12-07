@@ -227,8 +227,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
 
     @section restclientv2_7 RestClient v2.7
-    - the \c ssl_verify_cert option given a string that is not a boolean value, including an empty string, raises
-      an error: \c HTTP-CLIENT-OPTION-ERROR from the constructor (see @ref Qore::HTTPClient "HTTPClient"), and
+    - the \c ssl_verify_cert option given a value that is not a boolean value (a string that is not one, such as an
+      empty string, or a value that is neither a \c bool, an \c int nor a string, such as \c 0.0) raises an error:
+      \c HTTP-CLIENT-OPTION-ERROR from the constructor (see @ref Qore::HTTPClient "HTTPClient"), and
       \c RESTCLIENT-ERROR from @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" (also for
       \c accept_all_certs) and @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8875">issue 8875</a>)
@@ -1038,27 +1039,43 @@ bool sub rest_service_tls_trust_value(auto v) {
 }
 
 #! Returns the boolean value of a TLS verification option of a client
-/** A string is converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()", and any other string,
-    including an empty or whitespace-only string, raises an exception, so that it does not set the verification of the
-    server other than intended (qore#8875); a value of another type is converted as with \c toBool()
+/** The value must be a boolean value (qore#8875): a \c bool is returned as it is, an \c int is converted with
+    @ref Qore::boolean() "boolean()" (\c 0 is @ref False "False", any other value @ref True "True"), and a string is
+    converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()"; any other string, including an empty or
+    whitespace-only string, and a value of any other type (such as a list, a hash, a float, a number, a binary, a
+    date, an object or @ref NULL) raise an exception, so that it does not set the verification of the server other
+    than intended: before, such a value was converted as with \c toBool(), and an empty list or hash or \c 0.0 turned
+    verification off.  This is the rule of \c HttpClientIo::http_client_bool_option() and of a \c bool location
+    option of the FileLocationHandler module (\c FileLocationHandler::checkOptions(), qore#8897)
 
     @param opt the name of the option (\c ssl_verify_cert or \c accept_all_certs)
     @param v the value of the option
 
     @return the boolean value of the option
 
-    @throw RESTCLIENT-ERROR \a v is a string that is not a boolean value
+    @throw RESTCLIENT-ERROR \a v is not a boolean value; the exception names the option and, for a value of another
+    type, the type, but not the value, as the value can be a credential
 */
 bool sub rest_tls_bool_option(string opt, auto v) {
-    if (v.typeCode() == NT_STRING) {
-        *bool b = parse_boolean_strict(v);
-        if (!exists b) {
-            throw "RESTCLIENT-ERROR", sprintf("option %y was passed with string %y, which is not a boolean value; "
-                "expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", opt, v);
+    switch (v.typeCode()) {
+        case NT_BOOLEAN:
+            return v;
+        case NT_INT:
+            return boolean(v);
+        case NT_STRING: {
+            *bool b = parse_boolean_strict(v);
+            if (!exists b) {
+                # only the name of the option, as the value can be a credential
+                throw "RESTCLIENT-ERROR", sprintf("option %y was passed with a string that is not a boolean value; "
+                    "expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", opt);
+            }
+            return b;
         }
-        return b;
     }
-    return v.toBool();
+    # any other type is refused: the lax conversion took an empty list or hash or 0.0 as False (qore#8875)
+    throw "RESTCLIENT-ERROR", sprintf("option %y was passed with a value of type %y, which is not a boolean value; "
+        "expecting a bool, an int or a string such as \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", opt,
+        v.type());
 }
 
 #! Returns the options of a cloud or AI service client with the verification of its TLS peer
@@ -1125,8 +1142,8 @@ opts = rest_service_tls_options({"url": "https://localhost:8443", "ssl_verify_ce
 public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trust_src, bool force = False) {
     # the caller's options may be narrowed (ex: hash<string, string>), and a bool value is added
     hash<auto!> rv = opts;
-    # the verification options given as strings must be boolean values, and they are returned as boolean values
-    # (qore#8875)
+    # the verification options must be boolean values (a bool, an int or a boolean string), and they are returned
+    # as bool values (qore#8875)
     foreach string opt in ("ssl_verify_cert", "accept_all_certs") {
         if (exists rv{opt}) {
             rv{opt} = rest_tls_bool_option(opt, rv{opt});
@@ -1190,7 +1207,8 @@ hash<auto> opts = rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_
     @return the TLS options for the new client; other options are not returned
 
     @throw RESTCLIENT-ERROR for a client with \c ssl_pinned_cert and a URL of another origin: \c ssl_verify_cert is
-    a string that is not a boolean value (see @ref Util::parse_boolean_strict() "parse_boolean_strict()")
+    not a boolean value (a \c bool, an \c int or a string that
+    @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts)
 
     @since RestClient 2.7 (qore#8723)
 */
@@ -1213,7 +1231,7 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
     if (exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE) {
         rv.ssl_verify_mode = opts.ssl_verify_mode;
     } else if (exists opts.ssl_verify_cert && rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert)) {
-        # a string must be a boolean value (qore#8875)
+        # the value must be a boolean value (qore#8875)
         rv.ssl_verify_cert = True;
     }
     return rv;

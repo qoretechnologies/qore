@@ -51,10 +51,11 @@ class SelfSignedEndpoint inherits AbstractHttpRequestHandler {
     }
 }
 
-#! The ssl_verify_cert option of the HTTPClient constructor given as a string (issue #8875)
-/** A string is read with the spellings of Util::parse_boolean_strict(), and any other string, including an empty or
-    whitespace-only string, raises HTTP-CLIENT-OPTION-ERROR naming the option and the value, when the client is
-    created, before any connection; a value of another type is converted as before
+#! The ssl_verify_cert option of the HTTPClient constructor (issue #8875)
+/** A bool is taken as it is, an int is True if it is not 0, and a string is read with the spellings of
+    Util::parse_boolean_strict(); any other string, including an empty or whitespace-only string, and a value of any
+    other type raise HTTP-CLIENT-OPTION-ERROR, which names the option but not the value, when the client is created,
+    before any connection
 */
 class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
     public {
@@ -73,6 +74,13 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
 
         #! the URL of the clients that are only created: nothing listens there
         const NoServerUrl = "https://127.0.0.1:1";
+
+        #! a string that the error must not show: it is in the values that can hold it
+        const Sentinel = "SENTINEL-8875-VALUE";
+
+        #! the start of the error for a string that is not a boolean value
+        const StringError = "the \"ssl_verify_cert\" option was passed a string that is not a boolean value; "
+            "expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"";
     }
 
     private {
@@ -84,8 +92,8 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         addTestCase("the spellings of boolean values are read", \goodStrings());
         addTestCase("the strings accepted are those of parse_boolean_strict()", \parity());
         addTestCase("a string in another encoding", \otherEncoding());
-        addTestCase("the value is shown escaped in the error", \escapedValue());
-        addTestCase("values of other types are converted as before", \otherTypes());
+        addTestCase("the value is not shown in the error", \valueNotShown());
+        addTestCase("bool and int values are converted; values of other types are refused", \otherTypes());
         addTestCase("the verification of the server follows the value read", \verification());
         addTestCase("a trust store implies verification unless the string is a false value", \trustStore());
         set_return_value(main());
@@ -109,12 +117,17 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         }
     }
 
+    #! Returns values of other types than bool, int and string, which are not boolean values
+    static list<auto> otherTypeValues() {
+        return (0.0, 1.5, -1.0, 0n, 1n, (), {}, (Sentinel,), (True,), {Sentinel: Sentinel}, {"a": True}, binary(),
+            binary(Sentinel), 2026-12-07, 0s, NULL, new Mutex());
+    }
+
     badStrings() {
-        foreach string str in (BadStrings) {
-            assertThrows("HTTP-CLIENT-OPTION-ERROR", sprintf("^the \"ssl_verify_cert\" option was passed the string "
-                "%s, which is not a boolean value", regex_escape(sprintf("%y", str))), sub () {
-                HTTPClient hc({"url": NoServerUrl, "ssl_verify_cert": str});
-            }, NOTHING, sprintf("%y", str));
+        foreach string str in (BadStrings + (Sentinel,)) {
+            hash<auto> ex = createClient(str);
+            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, sprintf("%y", str));
+            assertEq(StringError, ex.desc, sprintf("%y", str));
         }
     }
 
@@ -170,58 +183,52 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         assertEq(False, createClient(convert_encoding("0", "ISO-8859-1")));
         hash<auto> ex = createClient(convert_encoding("ture", "UTF-16LE"));
         assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err);
-        # the value is shown in the message as text
-        assertRegex("passed the string \"ture\"", ex.desc);
+        assertEq(StringError, ex.desc);
         ex = createClient(convert_encoding("", "UTF-16LE"));
         assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err);
     }
 
-    #! The value is shown quoted and escaped as with %y, over its whole length: a NUL character does not cut it, and
-    #! control characters are written as escapes; invalid UTF-8 is written as %y writes it
-    escapedValue() {
-        # "y", NUL, "es": cut at the NUL, the value would look like the valid spelling "y"
-        string nul_str = binary_to_string(<79006573>);
-        # "verify", ESC, "[2J", BEL, LF
-        string ctrl_str = binary_to_string(<7665726966791b5b324a070a>);
-        # "tr", an invalid UTF-8 byte, "e"
-        string bad_utf8 = binary_to_string(<7472ff65>, "UTF-8");
-        foreach string str in ((nul_str, ctrl_str, bad_utf8, "\t", "a\"b\\c")) {
-            hash<auto> ex = createClient(str);
-            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, sprintf("%y", str));
-            # the message has the value as %y writes it
-            assertEq(sprintf("the \"ssl_verify_cert\" option was passed the string %y, which is not a boolean value; "
-                "expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", str), ex.desc,
-                sprintf("%y", str));
-            # and no control character; the bytes are checked, as the message can have invalid UTF-8 (as %y writes it)
-            assertFalse(hasControlByte(ex.desc), sprintf("%y", str));
+    #! The error names the option but never shows the value, which can be a credential, whatever its type and
+    #! content (also a NUL, control characters or invalid UTF-8)
+    valueNotShown() {
+        list<auto> vals = (
+            Sentinel,
+            # NUL, ESC, BEL and LF around the sentinel
+            binary_to_string(binary("y") + <00> + binary(Sentinel)),
+            binary_to_string(binary(Sentinel) + <1b5b324a070a>),
+            # invalid UTF-8
+            binary_to_string(binary(Sentinel) + <ff>, "UTF-8"),
+            convert_encoding(Sentinel, "UTF-16LE"),
+            " " + Sentinel + " ",
+        ) + otherTypeValues();
+        foreach auto val in (vals) {
+            hash<auto> ex = createClient(val);
+            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, sprintf("%y", val));
+            assertEq(-1, ex.desc.find("SENTINEL"), sprintf("%y", val));
+            assertNothing(ex.arg, sprintf("%y", val));
         }
-        hash<auto> ex = createClient(nul_str);
-        assertRegex("passed the string \"y\\\\x00es\"", ex.desc);
-        ex = createClient(ctrl_str);
-        assertRegex("passed the string \"verify\\\\e\\[2J\\\\a\\\\n\"", ex.desc);
-    }
-
-    #! Returns True if the string has a byte of an ASCII control character
-    private static bool hasControlByte(string str) {
-        binary b = binary(str);
-        for (int i = 0; i < b.size(); ++i) {
-            int c = b[i];
-            if (c < 0x20 || c == 0x7f) {
-                return True;
-            }
-        }
-        return False;
     }
 
     otherTypes() {
         assertEq(True, createClient(True));
         assertEq(False, createClient(False));
+        # an int is True if it is not 0, as for a bool location option (qore#8897)
         assertEq(True, createClient(1));
+        assertEq(True, createClient(-1));
+        assertEq(True, createClient(2));
         assertEq(False, createClient(0));
-        assertEq(True, createClient(1.5));
-        assertEq(False, createClient(0.0));
+        # any other type is refused; 0.0, an empty list and an empty hash turned verification off before
+        foreach auto val in (otherTypeValues()) {
+            hash<auto> ex = createClient(val);
+            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, sprintf("%y", val));
+            assertEq(sprintf("the \"ssl_verify_cert\" option was passed a value of type \"%s\", which is not a "
+                "boolean value; expecting a bool, an int or a string such as \"true\", \"false\", \"yes\", \"no\", "
+                "\"1\" or \"0\"", val.type()), ex.desc, sprintf("%y", val));
+        }
         # no value: the option is not set, so that the process-wide TLS verification mode applies
         assertEq(NOTHING, createClient(NOTHING));
+        HTTPClient hc({"url": NoServerUrl});
+        assertFalse(hc.getHttpConfig().hasKey("ssl_verify_cert"));
     }
 
     #! Returns the error of a request, or NOTHING if it succeeds
@@ -240,8 +247,13 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         foreach auto val in (TrueStrings + (True,)) {
             assertRegex("^SOCKET-SSL-ERROR", request({"ssl_verify_cert": val}) ?? "", sprintf("%y", val));
         }
-        foreach auto val in (FalseStrings + (False,)) {
+        foreach auto val in (FalseStrings + (False, 0)) {
             assertNothing(request({"ssl_verify_cert": val}), sprintf("%y", val));
+        }
+        assertRegex("^SOCKET-SSL-ERROR", request({"ssl_verify_cert": 1}) ?? "");
+        # values that turned verification off before are refused: no request is made without verification
+        foreach auto val in ((0.0, (), {}, NULL, "")) {
+            assertRegex("^HTTP-CLIENT-OPTION-ERROR", request({"ssl_verify_cert": val}) ?? "", sprintf("%y", val));
         }
     }
 
@@ -254,8 +266,10 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         assertRegex("^SOCKET-SSL-ERROR", request({"ssl_trust_store": ts, "ssl_verify_cert": "yes"}) ?? "");
         assertNothing(request({"ssl_trust_store": ts, "ssl_verify_cert": "no"}));
         assertNothing(request({"ssl_trust_store": ts, "ssl_verify_cert": "0"}));
-        assertThrows("HTTP-CLIENT-OPTION-ERROR", "\"ssl_verify_cert\" option was passed the string \"\"", sub () {
-            HTTPClient hc({"url": NoServerUrl, "ssl_trust_store": ts, "ssl_verify_cert": ""});
-        });
+        foreach auto val in (("", 0.0, (), {})) {
+            assertThrows("HTTP-CLIENT-OPTION-ERROR", "\"ssl_verify_cert\" option was passed a", sub () {
+                HTTPClient hc({"url": NoServerUrl, "ssl_trust_store": ts, "ssl_verify_cert": val});
+            }, NOTHING, sprintf("%y", val));
+        }
     }
 }

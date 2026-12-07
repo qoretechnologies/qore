@@ -299,8 +299,8 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
 
         @return a new connection manager
 
-        @throw CONSTRUCTOR-ERROR invalid \c http_version value; \c ssl_verify_cert is a string that is not a boolean
-        value (see @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
+        @throw CONSTRUCTOR-ERROR invalid \c http_version value; \c ssl_verify_cert is not a boolean value (see
+        @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
         @note The client creates its @ref HttpClientIo::HttpClientConnectionManager "connection manager" when this
         function is called, so the code that calls this function must be allowed to create one: code restricted from
         the \c NETWORK functional domain is refused.  The client is caller-scoped: it has no @ref
@@ -321,7 +321,7 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
             "redirect_passthru": options.redirect_passthru.toBool(),
         });
         # without ssl_verify_cert, the process-wide TLS verification mode applies, as with HTTPClient (qore#8721)
-        # a string, also an empty one, must be a boolean value (qore#8875)
+        # the value must be a boolean value (qore#8875)
         if (exists options.ssl_verify_cert) {
             mgr_opts.ssl_verify_mode = HttpClientIo::http_client_bool_option("ssl_verify_cert",
                 options.ssl_verify_cert, "CONSTRUCTOR-ERROR") ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;

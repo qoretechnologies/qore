@@ -4027,34 +4027,45 @@ const QoreEncoding* QoreHttpClientObject::getEncoding() const {
     return http_priv->getEncoding();
 }
 
-// gets the value of a boolean HTTPClient option: a string is converted strictly, so that an empty or unrecognised
-// string raises an error instead of being taken as a boolean value, which, for ssl_verify_cert, set the TLS
-// verification of the server (qore#8875); a value of another type is converted as before
+// gets the value of a boolean HTTPClient option, which must be a boolean value (qore#8875), as a bool location option
+// of the FileLocationHandler module (qore#8897): a bool, an int (0 is false, any other value true) or a string that
+// is a boolean value (see qore_string_parse_bool_strict()); any other string, including an empty one, and a value of
+// any other type raise an error instead of being taken as a boolean value, which, for ssl_verify_cert, set the TLS
+// verification of the server (an empty list or hash or 0.0 turned it off); the error names the option and, for a
+// value of another type, the type, but never the value, as it can be a credential
 static int qore_http_client_get_bool_option(QoreValue n, const char* key, bool& rv, ExceptionSink* xsink) {
     assert(!n.isNothing());
-    if (n.getType() != NT_STRING) {
-        rv = n.getAsBool();
-        return 0;
-    }
-    // in UTF-8, which is ASCII-compatible, for the parser and the message
-    QoreStringValueHelper str(n, QCS_UTF8, xsink);
-    if (*xsink) {
-        return -1;
-    }
-    if (qore_string_parse_bool_strict(str->c_str(), str->size(), rv)) {
-        // the value is shown quoted and escaped as with %y, over its whole length: NUL and other control characters are
-        // written as escapes, so that the message shows the value as it was given
-        SimpleRefHolder<QoreStringNode> desc(new QoreStringNode(QCS_UTF8));
-        desc->sprintf("the \"%s\" option was passed the string ", key);
-        if (q_concat_yaml_quoted(**desc, **str, '"', xsink)) {
-            return -1;
+    switch (n.getType()) {
+        case NT_BOOLEAN:
+            rv = n.getAsBool();
+            return 0;
+
+        case NT_INT:
+            rv = n.getAsBigInt() != 0;
+            return 0;
+
+        case NT_STRING: {
+            // in UTF-8, which is ASCII-compatible, for the parser
+            QoreStringValueHelper str(n, QCS_UTF8, xsink);
+            if (*xsink) {
+                return -1;
+            }
+            if (qore_string_parse_bool_strict(str->c_str(), str->size(), rv)) {
+                xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "the \"%s\" option was passed a string that is "
+                    "not a boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or "
+                    "\"0\"", key);
+                return -1;
+            }
+            return 0;
         }
-        desc->concat(", which is not a boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", "
-            "\"1\" or \"0\"");
-        xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", desc.release());
-        return -1;
+
+        default:
+            break;
     }
-    return 0;
+    xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "the \"%s\" option was passed a value of type \"%s\", which is "
+        "not a boolean value; expecting a bool, an int or a string such as \"true\", \"false\", \"yes\", \"no\", "
+        "\"1\" or \"0\"", key, n.getTypeName());
+    return -1;
 }
 
 int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xsink) {
@@ -4413,7 +4424,7 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
 
     // ssl_verify_cert: True = verify the server, False = do not verify it; without it, the connections follow the
     // process-wide TLS verification mode (qore#8721)
-    // a string must be a boolean value (qore#8875)
+    // the value must be a boolean value: a bool, an int or a boolean string (qore#8875)
     bool have_verify_cert = false;
     bool verify_cert = false;
     n = opts->getKeyValue("ssl_verify_cert");
