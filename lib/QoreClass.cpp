@@ -3082,6 +3082,10 @@ qore_class_private::~qore_class_private() {
         }
     }
 
+    // the base classes, the source and the injected class that the class held without a reference as a member of a
+    // group are referenced again, as they are released below (qore#8817)
+    qore_type_owner_destroying(&type_owner);
+
     // the base classes are kept by a retired class, as the type checks of its types read them (issue #5790)
     delete scl;
     scl = nullptr;
