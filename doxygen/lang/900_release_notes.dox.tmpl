@@ -1728,9 +1728,10 @@
     \c TRIGGER-WHEN-NORMALIZATION-ERROR without them (see @ref pgsql_triggers).
 
     @par File::read() Removes a Byte Order Mark Only at the Start of the Text
-    @ref Qore::ReadOnlyFile::read() "ReadOnlyFile::read()" in UTF-16 or UTF-32 (also \c "UTF-16LE" and
-    \c "UTF-16BE") keeps a U+FEFF at the start of a read after the first as a character, where it was removed from
-    every read (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>).
+    @ref Qore::ReadOnlyFile::read() "ReadOnlyFile::read()" of a number of characters in UTF-16 (also \c "UTF-16LE"
+    and \c "UTF-16BE") keeps a U+FEFF at the start of a read after the first as a character, where it was removed
+    from every such read; UTF-32 text was read a byte at a time, and no mark was removed from it (see
+    @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
@@ -3780,6 +3781,10 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
+
+    - @ref Qore::ReadOnlyFile::getchar() "ReadOnlyFile::getchar()" returned the byte order mark at the start of a file
+      or a pipe as a character, and in \c "UTF-16" read the text after a little-endian mark in the wrong byte order
+      (see @ref utf16_byte_order) (<a href="https://github.com/qoretechnologies/qore/issues/8779">issue 8779</a>)
 
     - the builtin classes of a binary module's namespace added to Programs at another path than it was created with
       report their location in @ref Qore::Reflection::Class::getPathName() "Class::getPathName()" and

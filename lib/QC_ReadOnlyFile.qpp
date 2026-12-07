@@ -459,7 +459,10 @@ int ReadOnlyFile::close() {
     order mark is removed only at the start of the text of the file: at offset 0 of a regular file, and in the first
     data read from a pipe, a FIFO or stdin; in \c "UTF-16" or \c "UTF-32" it gives the byte order of the text read
     after it (see @ref utf16_byte_order).  A U+FEFF at the start of a later read is a character of the text and is
-    returned, so that the text read does not depend on how it is split into reads
+    returned, so that the text read does not depend on how it is split into reads.  A read in one thread while
+    another thread sets the position to the start of the file (ReadOnlyFile::setPos()) can leave the object taken to
+    be after the start of the text at offset 0, so that the next read returns a byte order mark there as a character;
+    such reads and position changes must be serialized by the caller
 
     @see ReadOnlyFile::readBinary()
 
@@ -906,7 +909,9 @@ while (exists (*string line = f.readLine(False))) {
     it, also after the position in the file is changed, until the file is opened again, closed or redirected (see
     File::redirect()) or its @ref character_encoding "character encoding" is set.  The start of the file is offset 0
     of a regular file; a byte order mark at the start of the data of a pipe, a socket or a device is part of the
-    line read.  Other reads of text (ReadOnlyFile::read(), ReadOnlyFile::getchar()) do not use this byte order
+    line read.  ReadOnlyFile::read() and ReadOnlyFile::getchar() resolve a byte order mark at the start of a regular
+    file and use its byte order in the same way; they also resolve one at the start of the data of a pipe, a FIFO or
+    stdin, which a line read does not.
 
     @see
     - @ref Qore::FileLineIterator
@@ -1083,7 +1088,15 @@ int ReadOnlyFile::getPos() [flags=RET_VALUE_ONLY] {
     after it; with the @ref encoding_errors "encoding_errors" option \c "latin1" or \c "keep", the bytes of the
     invalid sequence are returned (tagged ISO-8859-1 with \c "latin1")
 
+    @note at the start of the text of the file in a Unicode @ref character_encoding "character encoding" (\c UTF-16,
+    \c UTF-32 and their forms with a byte order), a byte order mark is read and is not returned as a character: the
+    character after it is returned; in an encoding without a byte order (\c "UTF-16", \c "UTF-32"), the mark gives
+    the byte order of the characters and of the other text read after it, as with ReadOnlyFile::read(); a U+FEFF or
+    U+FFFE after the mark is a character (see @ref utf16_byte_order).  The start of the text is offset 0 of a
+    regular file, also after the position is set there, and the first data read from a pipe, a FIFO or stdin
+
     @since
+    - %Qore 3.0 a byte order mark at the start of the text of the file is resolved
     - %Qore 3.0 text in a stateful @ref character_encoding "character encoding" can be read one character at a time
     - %Qore 3.0 the whole character is checked with the @ref encoding_errors "encoding_errors" option, and
       \c INVALID-ENCODING is raised where \c FILE-GETCHAR-ERROR was raised before
