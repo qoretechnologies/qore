@@ -392,9 +392,6 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
 
 
     @section filelocationhandler_v3_0 FileLocationHandler v3.0
-    - a \c conn:// location option that the connection's location redirect names in its \c fixed_opts raises
-      \c LOCATION-ERROR if it sets another value than the connection's; an \c ftp or \c ftps connection fixes
-      \c ssl_verify_cert in this way (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
     - a location option of type \c bool given as a string that is not a boolean value (see
       @ref Util::parse_boolean_strict() "parse_boolean_strict()"), including an empty or whitespace-only string,
       raises \c LOCATION-ERROR instead of being taken as @ref False "False", which, for \c ssl_verify_cert, turned

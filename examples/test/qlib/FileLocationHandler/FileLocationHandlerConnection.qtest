@@ -1035,9 +1035,11 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
                 ("conn://ftps-verify/f.txt", {"ssl_verify_cert": True}));
             assertEq(-1, ex.desc.find("ssl_verify_cert"), "hash True: " + ex.err + ": " + ex.desc);
+            assertRegex("connect", ex.err + ": " + ex.desc, "hash True");
             ex = getError(\FileLocationHandler::getResourceFromLocation(),
                 ("conn://ftps-default/f.txt", {"ssl_verify_cert": NOTHING}));
             assertEq(-1, ex.desc.find("ssl_verify_cert"), "default with no value: " + ex.err + ": " + ex.desc);
+            assertRegex("connect", ex.err + ": " + ex.desc, "default with no value");
         }
 
         # the write path
