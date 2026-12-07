@@ -20,6 +20,10 @@
 #! a hang guard only, never a timing assertion: a broken close fails the case instead of hanging the test
 const HangGuard = 30s;
 
+#! the hang guard of the server's streams: longer than HangGuard, so that a stream that the test does not end is not
+#! ended by the server while the test waits for the client to stop
+const ServerHangGuard = 120s;
+
 #! A host of the close contract of producers: records registrations, requests and completions in its log
 class TestHost {
     public {
@@ -143,7 +147,7 @@ class QueueInputStream inherits InputStream {
             return False;
         }
         # bounded: a failed case cannot leave the server's thread waiting forever
-        *binary b = q.get(HangGuard);
+        *binary b = q.get(ServerHangGuard);
         if (!b) {
             done = True;
             return False;
@@ -391,12 +395,11 @@ class ServerSentEventClientCloseTest inherits QUnit::Test {
         stream.sendEvent("one");
         assertEq("event one", host.log.get(HangGuard));
         assertEq("disconnect returned", host.log.get(HangGuard));
-        # sent after the disconnect: not delivered
-        stream.sendEvent("two");
+        # no other event is sent: the event thread stops on the disconnect itself, not on the next event
         assertEq("closed", host.log.get(HangGuard), "the event thread ends after the event");
         assertEq("completed 1", host.log.get(HangGuard));
         assertEq(1, host.completed(1));
-        assertEq(0, host.log.size(), "the second event is not delivered");
+        assertEq(0, host.log.size(), "no other event");
     }
 
     disconnectFromConnectedTest() {

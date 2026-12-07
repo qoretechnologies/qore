@@ -20,6 +20,10 @@
 #! a hang guard only, never a timing assertion: a broken close fails the case instead of hanging the test
 const HangGuard = 30s;
 
+#! the hang guard of the server's streams: longer than HangGuard, so that a stream that the test does not end is not
+#! ended by the server while the test waits for the client to stop
+const ServerHangGuard = 120s;
+
 #! A host of the close contract of producers: records registrations, requests and completions in its log
 class TestHost {
     public {
@@ -143,7 +147,7 @@ class QueueInputStream inherits InputStream {
             return False;
         }
         # bounded: a failed case cannot leave the server's thread waiting forever
-        *binary b = q.get(HangGuard);
+        *binary b = q.get(ServerHangGuard);
         if (!b) {
             done = True;
             return False;
