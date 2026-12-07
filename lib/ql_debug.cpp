@@ -28673,10 +28673,11 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
     // given in the message, not even a number out of range: a raw '/', '?' or '#' in a password ends the authority,
     // and then the "port" is the start of the password, which can be all digits (qore#8674)
     {
-        static constexpr const char* BadPort = "has an invalid port; a port is a decimal number from 1 to 65535";
+        static constexpr const char* BadPort = "the proxy URL has an invalid port; a port is a decimal number from 1 "
+            "to 65535";
         struct {
             const char* url;
-            //! the expected text of the message
+            //! the whole text of the message, which gives no text of the URL
             const char* expect;
         } bad_cases[] = {
             {"http://proxy.example.com:port", BadPort},
@@ -28696,7 +28697,8 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"http://[::1]:-80", BadPort},
             {"http://user:70000/x@proxy.example.com:3128", BadPort},
             // user information is refused before the port is read (qore#8674)
-            {"https://user:secret@proxy.example.com", "has user information"},
+            {"https://user:secret@proxy.example.com", "the proxy URL has user information, which is not supported; "
+                "the proxy credentials are given separately"},
         };
         int i = 0;
         for (auto& tc : bad_cases) {
@@ -28713,11 +28715,48 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
                 UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
                     (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
                 QoreStringValueHelper desc(xsink.getExceptionDesc());
-                UT_ASSERT(c, strstr(desc->c_str(), tc.expect), (label + "the message is: " + tc.expect).c_str());
-                // the port text can contain the password of the proxy URL
-                UT_ASSERT(c, !strchr(desc->c_str(), '\''), (label + "no port text is given in the message").c_str());
+                // the port text can contain the password of the proxy URL: no text of the URL is given, quoted or
+                // not, so the message is exactly the fixed one
+                UT_ASSERT(c, !strcmp(desc->c_str(), tc.expect),
+                    (label + "the message is exactly: " + tc.expect).c_str());
                 UT_ASSERT(c, !strstr(desc->c_str(), "secret") && !strstr(desc->c_str(), "70000"),
                     (label + "the proxy password is not given in the message").c_str());
+            }
+            xsink.clear();
+        }
+    }
+
+    // a proxy URL with a NUL character is refused: it was parsed as a C string, cut at the NUL character, so that
+    // "http://proxy\0:secret@x" gave the proxy "proxy" on port 80; parse_url() refuses it too; the message is fixed
+    // and gives no text of the URL (qore#8674)
+    {
+        static const std::string nul_cases[] = {
+            std::string("http://proxy\0:secret@x", sizeof("http://proxy\0:secret@x") - 1),
+            std::string("http://proxy.example.com:3128\0", sizeof("http://proxy.example.com:3128\0") - 1),
+            std::string("\0http://proxy.example.com", sizeof("\0http://proxy.example.com") - 1),
+            std::string("http://proxy.example.com/a\0b", sizeof("http://proxy.example.com/a\0b") - 1),
+            std::string("http://[::1\0]:3128", sizeof("http://[::1\0]:3128") - 1),
+            std::string("\0", sizeof("\0") - 1),
+        };
+        int i = 0;
+        for (const std::string& url : nul_cases) {
+            ++i;
+            // the case is named by its index: a URL can hold a password, which is not printed
+            std::string label = "proxy URL with a NUL character case " + std::to_string(i) + ": ";
+            UT_ASSERT(c, url.find('\0') != std::string::npos, (label + "the URL has a NUL character").c_str());
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = url;
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, xsink.isException(), (label + "the URL is refused").c_str());
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                    (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, !strcmp(desc->c_str(), "proxy URL contains a NUL character; proxy URLs cannot contain "
+                    "NUL characters"), (label + "the message is fixed and gives no text of the URL").c_str());
+            } else if (mgr->hasProxy()) {
+                printf("  FAIL: %sthe URL gave a proxy on port %d\n", label.c_str(), mgr->proxyPort());
             }
             xsink.clear();
         }
@@ -28846,12 +28885,17 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
     // host and a port that is not a decimal number from 1 to 65535 are refused, and the message does not give the
     // password or any other text of the URL (qore#8674)
     {
-        // the expected text of each message: the messages are fixed and give no text of the URL
-        static constexpr const char* UserInfo = "has user information";
-        static constexpr const char* NoHost = "has no host";
-        static constexpr const char* BadPort = "has an invalid port";
-        static constexpr const char* Colons = "has more than one colon; a scheme must be followed by \"//\"";
-        static constexpr const char* BadIpv6 = "invalid IPv6 address literal";
+        // the whole text of each message: the messages are fixed and give no text of the URL, quoted or not, so the
+        // message must be exactly the expected one; a check for quote marks and for the password only did not see
+        // the user name of a URL without a password given in the message (qore#8674)
+        static constexpr const char* UserInfo = "the proxy URL has user information, which is not supported; the "
+            "proxy credentials are given separately";
+        static constexpr const char* NoHost = "the proxy URL has no host";
+        static constexpr const char* BadPort = "the proxy URL has an invalid port; a port is a decimal number from 1 "
+            "to 65535";
+        static constexpr const char* Colons = "the proxy URL authority has more than one colon; a scheme must be "
+            "followed by \"//\", and an IPv6 address literal must be enclosed in brackets";
+        static constexpr const char* BadIpv6 = "invalid IPv6 address literal in the proxy URL";
         struct {
             const char* url;
             const char* expect;
@@ -28907,13 +28951,12 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
                 UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
                     (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
                 QoreStringValueHelper desc(xsink.getExceptionDesc());
-                UT_ASSERT(c, strstr(desc->c_str(), tc.expect), (label + "the message is: " + tc.expect).c_str());
+                // no text of the URL is given in the message, quoted or not (only an invalid scheme is given, which
+                // none of these URLs has): the message is exactly the fixed one
+                UT_ASSERT(c, !strcmp(desc->c_str(), tc.expect),
+                    (label + "the message is exactly: " + tc.expect).c_str());
                 UT_ASSERT(c, !strstr(desc->c_str(), "secret"),
                     (label + "the message does not give the password").c_str());
-                // no text of the URL is quoted in the message (only an invalid scheme is given, which none of these
-                // URLs has)
-                UT_ASSERT(c, !strchr(desc->c_str(), '\''),
-                    (label + "the message does not give any text of the URL").c_str());
             } else if (mgr->hasProxy()) {
                 printf("  FAIL: %sthe URL gave a proxy on port %d\n", label.c_str(), mgr->proxyPort());
             }

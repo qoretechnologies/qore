@@ -117,6 +117,13 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
     // to 65535.  User information ("user:pass@") is not supported: the proxy credentials are given separately in
     // Options::proxy_authorization (qore#8674)
     if (!opts_.proxy_url.empty()) {
+        // the URL is parsed as a C string, which would be cut at a NUL character: "http://proxy\0:secret@x" gave the
+        // proxy "proxy" on port 80; a URL with a NUL character is refused, as parse_url() refuses it, and the message
+        // gives no text of the URL, which can contain the password for the proxy (qore#8674)
+        if (q_check_secret_no_nul(opts_.proxy_url.data(), opts_.proxy_url.size(), "proxy URL", "proxy URLs",
+                "HTTPCLIENT-OPTION-ERROR", xsink)) {
+            return;
+        }
         const char* url = opts_.proxy_url.c_str();
         // a scheme is a letter followed by letters, digits, '+', '-' or '.' (RFC 3986 section 3.1); a "://" later in
         // the URL, as in a URL without a scheme with "://" in its path or query, is no scheme separator, and the
