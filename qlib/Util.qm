@@ -2365,9 +2365,9 @@ const string RE_FLOAT = '^\s*[-+]?('
     string with leading or trailing whitespace is not a boolean value
 
     @return
-    - @ref True "True" for \c "true", \c "on", \c "yes", \c "y", \c "enable" followed by letters only (ex:
+    - @ref True "True" for \c "true", \c "on", \c "yes", \c "y", \c "enable" followed by ASCII letters only (ex:
       \c "enabled"), or a decimal integer (with an optional sign and of any size) other than zero
-    - @ref False "False" for \c "false", \c "off", \c "no", \c "n", \c "disable" followed by letters only (ex:
+    - @ref False "False" for \c "false", \c "off", \c "no", \c "n", \c "disable" followed by ASCII letters only (ex:
       \c "disabled"), or a decimal integer (with an optional sign) equal to zero
     - @ref nothing for any other string, including an empty string
 
