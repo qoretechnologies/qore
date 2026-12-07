@@ -4271,7 +4271,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
 
         A registration equal to the action already registered is ignored, also after the action's
         \c get_output_type or \c get_dynamic_options callback completed it: it is compared with the registration that
-        the completed action came from
+        the completed action came from; when the callbacks of a registration run at once (without a catalog worker),
+        they also run for a registration that is then ignored
 
         @param action the action to register
 
@@ -4493,11 +4494,15 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             hash<DataProviderActionInfo> registered = action;
             hash<DataProviderActionInfo> current = act;
             *hash<DataProviderActionInfo> completed = completed_registrations{action.app}{action.action};
-            if (completed) {
-                if (completed_registration) {
-                    registered = completed_registration;
+            if (completed_registration) {
+                # without a record, the action registered is one that its callbacks failed to complete, and is
+                # compared with the registration as given as well
+                registered = completed_registration;
+                if (completed) {
                     current = completed;
-                } else if ((exists action.get_dynamic_options && !exists act.get_dynamic_options)
+                }
+            } else if (completed) {
+                if ((exists action.get_dynamic_options && !exists act.get_dynamic_options)
                         || (has_get_output_type && !exists act.get_output_type)) {
                     current = completed;
                 }

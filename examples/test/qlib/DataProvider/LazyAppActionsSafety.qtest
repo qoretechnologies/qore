@@ -1452,12 +1452,26 @@ printf(\"later: %y\\n\", DataProviderActionCatalog::checkAppActionOptions(app, \
 reg(app, get_output_type, get_failing_options);
 act = (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == \"act\")[0];
 printf(\"later again: %y %y\\n\", calls, act.desc);
+
+# the only callback of the action fails when it is registered, and succeeds when its definition is registered again
+app = register_lazy(\"NoWorkerDuplicateFailed\");
+calls = ();
+fail = True;
+hash<DataProviderActionInfo> options_only = <DataProviderActionInfo>{\"app\": app, \"action\": \"act\",
+    \"path\": \"/act\", \"display_name\": \"act\", \"short_desc\": \"act\", \"desc\": \"registered\",
+    \"action_code\": DPAT_API, \"get_dynamic_options\": get_failing_options,
+};
+DataProviderActionCatalog::registerAction(options_only);
+DataProviderActionCatalog::registerAction(options_only);
+act = (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == \"act\")[0];
+printf(\"failed again: %y %y %y\\n\", calls, act.desc, exists act.get_dynamic_options);
 starter.setValue(start);
 ");
         assertEq(0, r.rc, r.output);
         assertLines(("registered: [1, 2]", "again: [1, 2] \"built\" False", "other: \"ACTION-ERROR\"",
             "both: [1, 2, 1, 2] \"built\"", "later: \"built later\"",
-            "later again: [1, 2, 2, 1, 2] \"built later\""), r.output);
+            "later again: [1, 2, 2, 1, 2] \"built later\"",
+            "failed again: [2, 2] \"registered\" True"), r.output);
     }
 
     listenerPolicyTest() {
