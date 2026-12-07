@@ -738,6 +738,7 @@ conn.checkSandboxAccess(True);
         ConnectionPostProcessing::callback = callback;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the default post-processing code of the objects that every connection creates
     /** @return the code set with setPostProcessing(), else the code of the deprecated @ref post_processing member, or
         @ref nothing "NOTHING" if neither is set or if the calling code is sandboxed or acts for sandboxed code, which

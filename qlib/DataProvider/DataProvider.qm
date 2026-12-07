@@ -1884,6 +1884,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       with \c NO-FUNCTION unless something else had loaded the ConnectionProvider module into the Program; the module
       is now loaded for the lookup, and a sandbox denial of the load is raised unchanged
       (<a href="https://github.com/qoretechnologies/qore/issues/8620">issue 8620</a>)
+    - fixed @ref DataProvider::DataProviderActionCatalog::checkAppActionOptions() "checkAppActionOptions()"
+      to publish the dynamic options of an action under the catalog lock and in every view of the catalog, and not
+      into an action registered again meanwhile; the options built for code that a sandbox governs are no longer
+      published
+      (<a href="https://github.com/qoretechnologies/qore/issues/8803">issue 8803</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13
     - @ref DataProvider::AbstractDataProvider::doRequestObserved() "doRequestObserved()" reports the effective

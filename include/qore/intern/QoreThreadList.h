@@ -194,6 +194,11 @@ DLLLOCAL int qore_get_thread_visibility(QoreThreadVisibility& vis, ExceptionSink
 class ThreadEntry {
 public:
     pthread_t ptid;
+#ifdef __linux__
+    //! the kernel thread ID of the thread, set by the thread itself when it is activated, and in a child process for
+    //! the thread that called fork(); the name of another thread is read under it (qore#8692)
+    pid_t os_tid = 0;
+#endif
     tid_node* tidnode;
     ThreadData* thread_data;
     unsigned char status;

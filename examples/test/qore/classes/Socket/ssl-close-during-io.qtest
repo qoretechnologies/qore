@@ -147,6 +147,7 @@ class SslCloseDuringIoTest inherits QUnit::Test {
         if (!client) {
             client = new Socket();
         }
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
         client.connectSSL("localhost:" + port, 10s);
         return {
             "client": client,

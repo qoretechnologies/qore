@@ -3,7 +3,7 @@
 /*
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -185,22 +185,22 @@ int QoreLoggerPattern::setPattern(const QoreStringNode* pattern, ExceptionSink* 
         assert(!*xsink);
     }
 
-    AutoLocker al(m);
-    // write new values to object
-    if (parsedPattern) {
-        parsedPattern->deref(xsink);
+    // the new values are set with the lock held; the old ones are released after it (qore#8061)
+    ReferenceHolder<QoreListNode> old_pp(xsink);
+    SimpleRefHolder<QoreStringNode> old_value;
+    {
+        AutoLocker al(m);
+        old_pp = parsedPattern;
+        parsedPattern = pp.release();
+        old_value = origPattern.release();
+        origPattern = value.release();
     }
-    parsedPattern = pp.release();
-    origPattern = value.release();
 
     return 0;
 }
 
 QoreStringNode* QoreLoggerPattern::format(const QoreValue data, const QoreLoggerLayoutPattern* llp,
         ExceptionSink* xsink) const {
-    SimpleRefHolder<QoreStringNode> res(new QoreStringNode);
-    assert(parsedPattern);
-
     // check if data is a direct instance of LoggerEvent
     QoreObject* event = nullptr;
     ReferenceHolder<QoreLoggerEvent> ev(xsink);
@@ -223,9 +223,16 @@ QoreStringNode* QoreLoggerPattern::format(const QoreValue data, const QoreLogger
 QoreStringNode* QoreLoggerPattern::format(ExceptionSink* xsink, const QoreLoggerLayoutPattern* llp,
         const QoreValue data, const QoreObject* event, QoreLoggerEvent* ev) const {
     SimpleRefHolder<QoreStringNode> res(new QoreStringNode);
-    assert(parsedPattern);
+    // the pattern is referenced: the code that formats a field (a resolveField() override) can set a new pattern,
+    // which applies to the next call (qore#8061)
+    ReferenceHolder<QoreListNode> pattern(xsink);
+    {
+        AutoLocker al(m);
+        assert(parsedPattern);
+        pattern = parsedPattern->listRefSelf();
+    }
 
-        ConstListIterator i(parsedPattern);
+    ConstListIterator i(*pattern);
     while (i.next()) {
         const QoreValue a = i.getValue();
         if (a.getType() == NT_STRING) {
@@ -320,13 +327,14 @@ QoreValue QoreLoggerPattern::callResolveField(const QoreLoggerLayoutPattern* llp
 QoreListNode* QoreLoggerPattern::getValuesForCheck() {
     // the parsed pattern is held only here (qore#7848)
     try {
-        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
-        if (m.trylock()) {
-            // another thread holds the lock: the walk says that the change can be made again (qore#7882)
-            qore_private_data_values_busy();
+#ifdef DEBUG
+        if (dbg_values_busy.busy()) {
             return nullptr;
         }
-        ON_BLOCK_EXIT_OBJ(m, &QoreThreadLock::unlock);
+#endif
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), nullptr);
+        // the lock of the pattern, which no thread holds for long (qore#8061)
+        AutoLocker al(m);
         if (parsedPattern) {
             rv->push(parsedPattern->refSelf(), nullptr);
         }

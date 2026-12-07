@@ -221,6 +221,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         return epheremal_type_id;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns free-form information related to the type, if any
     /** @note Not to be confused with getInfo()
 
@@ -334,6 +335,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         return rv;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns information about this entry
     /** @param rec_children_only if @ref True, then only children with fields are returned
 
@@ -410,6 +412,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         return keys (type_children + children);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the type at the entry level, if any
     /** @return the type at the entry level, if any
     */
@@ -417,6 +420,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         return type;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the type at the entry level, if any, otherwise throws an exception
     /** @return the type at the entry level, if any, otherwise throws an exception
 
@@ -430,6 +434,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         return type;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the given child, if any
     /** @return the given child, if any
     */
@@ -437,6 +442,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         return children{child} ?? type_children{child};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the given child, if any, otherwise throws an exception
     /** @return the given child, if any, otherwise throws an exception
 

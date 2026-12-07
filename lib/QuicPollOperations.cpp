@@ -1054,10 +1054,22 @@ std::shared_ptr<QuicSession> SocketQuicClientPollOperation::createSessionLocked(
     // The session reads the trust configuration of the socket only here; it marks data received on the socket
     // (qore_socket_private::markDataReceived()) while it lives, which a session of a connection attempt of the
     // race does too, as the operation keeps the socket while the attempts live
+    // The verification mode is that set on the socket, or the process-wide TLS verification mode if the socket does
+    // not set one (qore#8721); it is also part of the key of the session tickets, so that a session that was not
+    // verified is never resumed by a connection that verifies the peer
+    bool from_global;
+    int verify_mode = sock->priv->socket->priv->getClientSslVerifyMode(from_global);
+    if (from_global && host.empty()) {
+        xsink->raiseException("SOCKET-SSL-ERROR", "the QUIC client connection has no target host name, so the "
+            "certificate of the peer cannot be verified for its host as the process-wide TLS verification mode "
+            "TlsVerifyMode::Strict requires; set the verification of the connection explicitly, or see "
+            "set_global_tls_verify_mode()");
+        return nullptr;
+    }
     std::shared_ptr<QuicSession> session = QuicSession::createClient(sock->priv->socket->priv, xsink, host.c_str(),
         port_, reinterpret_cast<const struct sockaddr*>(&local), local_len,
         reinterpret_cast<const struct sockaddr*>(&remote), remote_len,
-        sock->priv->socket->priv->ssl_verify_mode,
+        verify_mode,
         enable_0rtt,
         client_cert ? *client_cert : sock->priv->cert, client_pk ? *client_pk : sock->priv->pk);
     if (*xsink || !session) {

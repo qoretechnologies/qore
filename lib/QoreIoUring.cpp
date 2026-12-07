@@ -43,7 +43,7 @@
 std::atomic<unsigned> QoreIoUring::debug_submit_count{0};
 std::atomic<unsigned> QoreIoUring::debug_completion_count{0};
 std::atomic<unsigned> QoreIoUring::debug_active_count{0};
-thread_local int QoreIoUring::dbg_close_after_eventfd = -1;
+thread_local constinit int QoreIoUring::dbg_close_after_eventfd = -1;
 #endif
 
 QoreIoUring::QoreIoUring(unsigned queue_depth, ExceptionSink* xsink) {

@@ -58,7 +58,9 @@ public namespace ConnectionProvider {
     - \c "ssl_cert_path": a path to an X.509 client certificate file in PEM format
     - \c "ssl_key_path": a path to a private key file in PEM format for the X.509 client certificate
     - \c "ssl_key_password": the password to the private key given with \c "ssl_key_path"
-    - \c "ssl_verify_cert": if @ref True "True" then the server's certificate will only be accepted if it's verified
+    - \c "ssl_verify_cert": if @ref True "True" then the server's certificate and host name will be verified; if
+      @ref False "False", the server will not be verified; if not set, the process-wide TLS verification mode applies
+      (see set_global_tls_verify_mode()), which verifies the server by default
     - \c "timeout": transfer timeout to use in milliseconds (default: 45 seconds)
     - \c "username": The username for HTTP basic authentication; only used if no username or password is set in the
       URL and if the \c password option is also used
@@ -377,7 +379,6 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "short_desc": "If true then server certificates will be verified",
                     "type": "bool",
                     "desc": "if `True` then the server's certificate will only be accepted if it's verified",
-                    "default_value": False,
                 },
                 "timeout": <ConnectionOptionInfo>{
                     "display_name": "I/O timeout",
@@ -707,12 +708,14 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         hash<HttpClientIo::HttpClientConnectionManagerOptions> async_opts =
             <HttpClientIo::HttpClientConnectionManagerOptions>{
                 "protocol": protocol,
-                # the connection's ssl_verify_cert option selects verification, as for HTTPClient; without it,
-                # the server is not verified
-                "ssl_verify_mode": opts.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE,
                 "redirect_passthru": opts.redirect_passthru.toBool(),
                 "logger": logger,
             };
+        # the connection's ssl_verify_cert option selects verification, as for HTTPClient; without it, the
+        # process-wide TLS verification mode applies (qore#8721)
+        if (exists opts.ssl_verify_cert) {
+            async_opts.ssl_verify_mode = opts.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
+        }
         # timeout options may be given as relative dates or as integer numbers of milliseconds
         if (opts.connect_timeout) {
             timeout connect_timeout = opts.connect_timeout;

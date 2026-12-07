@@ -663,17 +663,30 @@ qclass FtpDataPollOperation [
 /** @param host the data channel host (from PASV/EPSV response)
     @param port the data channel port (from PASV/EPSV response)
     @param secure_data if True, upgrade data socket to TLS after connect
+    @param ssl_verify_cert @ref True "True": verify the certificate chain and the host name of the server in the TLS
+    connection; @ref False "False": do not verify the server; @ref nothing (the default): the process-wide TLS
+    verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default
+    @param ssl_verify_host the host name that the certificate of the server is verified for, normally the host of the
+    control connection, as the data connection goes to the address given by the server; if not given, \a host
 
-    @throw SOCKET-CONNECT-ERROR the hostname contains a NUL character
+    @throw SOCKET-CONNECT-ERROR the hostname or \a ssl_verify_host contains a NUL character
 */
-FtpDataPollOperation::constructor(string host, int port, bool secure_data = False) [flags=NAMED_ARGS] {
+FtpDataPollOperation::constructor(string host, int port, bool secure_data = False, *bool ssl_verify_cert,
+        *string ssl_verify_host) [flags=NAMED_ARGS] {
     // the hostname is passed to the resolver as a C string, which would be cut at a NUL character
-    if (q_check_host_service(host, nullptr, "SOCKET-CONNECT-ERROR", xsink)) {
+    if (q_check_host_service(host, nullptr, "SOCKET-CONNECT-ERROR", xsink)
+        || (ssl_verify_host && q_check_host_service(ssl_verify_host, nullptr, "SOCKET-CONNECT-ERROR", xsink))) {
         return;
     }
     // Create data socket; the QoreObject owns the initial ref and the connect
     // op owns the only extra ref. The FTP priv keeps a raw pointer.
     QoreSocketObject* sock_priv = new QoreSocketObject;
+    // the TLS verification setting; without one, the process-wide TLS verification mode applies (qore#8721); the
+    // generated bool is False also for NOTHING
+    qore_socket_private::get(*my_socket_priv::getPriv(*sock_priv)->socket)->setClientSslVerify(
+        get_param_value(args, 3).isNothing() ? QORE_SSL_VERIFY_MODE_UNSET
+            : (ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE),
+        ssl_verify_host && !ssl_verify_host->empty() ? ssl_verify_host->c_str() : nullptr);
     QoreObject* sock_obj = new QoreObject(QC_SOCKET, getProgram(), sock_priv);
     qore_poll_op_set_member(self, "sock", sock_obj, xsink);
     if (*xsink) {
@@ -710,17 +723,30 @@ FtpDataPollOperation::constructor(string host, int port, bool secure_data = Fals
     @param port the data channel port
     @param data the data to send
     @param secure_data if True, upgrade data socket to TLS after connect
+    @param ssl_verify_cert @ref True "True": verify the certificate chain and the host name of the server in the TLS
+    connection; @ref False "False": do not verify the server; @ref nothing (the default): the process-wide TLS
+    verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default
+    @param ssl_verify_host the host name that the certificate of the server is verified for, normally the host of the
+    control connection, as the data connection goes to the address given by the server; if not given, \a host
 
-    @throw SOCKET-CONNECT-ERROR the hostname contains a NUL character
+    @throw SOCKET-CONNECT-ERROR the hostname or \a ssl_verify_host contains a NUL character
 */
-FtpDataPollOperation::constructor(string host, int port, binary data, bool secure_data = False) [flags=NAMED_ARGS] {
+FtpDataPollOperation::constructor(string host, int port, binary data, bool secure_data = False,
+        *bool ssl_verify_cert, *string ssl_verify_host) [flags=NAMED_ARGS] {
     // the hostname is passed to the resolver as a C string, which would be cut at a NUL character
-    if (q_check_host_service(host, nullptr, "SOCKET-CONNECT-ERROR", xsink)) {
+    if (q_check_host_service(host, nullptr, "SOCKET-CONNECT-ERROR", xsink)
+        || (ssl_verify_host && q_check_host_service(ssl_verify_host, nullptr, "SOCKET-CONNECT-ERROR", xsink))) {
         return;
     }
     // Create data socket; the QoreObject owns the initial ref and the connect
     // op owns the only extra ref. The FTP priv keeps a raw pointer.
     QoreSocketObject* sock_priv = new QoreSocketObject;
+    // the TLS verification setting; without one, the process-wide TLS verification mode applies (qore#8721); the
+    // generated bool is False also for NOTHING
+    qore_socket_private::get(*my_socket_priv::getPriv(*sock_priv)->socket)->setClientSslVerify(
+        get_param_value(args, 4).isNothing() ? QORE_SSL_VERIFY_MODE_UNSET
+            : (ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE),
+        ssl_verify_host && !ssl_verify_host->empty() ? ssl_verify_host->c_str() : nullptr);
     QoreObject* sock_obj = new QoreObject(QC_SOCKET, getProgram(), sock_priv);
     qore_poll_op_set_member(self, "sock", sock_obj, xsink);
     if (*xsink) {

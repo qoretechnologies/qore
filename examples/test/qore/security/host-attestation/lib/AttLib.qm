@@ -1,0 +1,88 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# a module of host-attestation.qtest: library code (a trusted module directory) that calls back the code that it is
+# given, keeps it in a registry and fires it later, and runs it on a thread that it starts (qore#8257)
+
+%modern
+
+module AttLib {
+    version = "1.0";
+    desc = "host attestation library probe";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace AttLib {
+#! the listeners that the module calls back in fire()
+class Listeners {
+    public {
+        static list<code> list = ();
+    }
+}
+
+#! module code that calls the code that it is given
+public auto sub call(code c) {
+    return c();
+}
+
+#! registers a listener that fire() calls
+public sub add_listener(code c) {
+    push Listeners::list, c;
+}
+
+#! calls the listeners and returns what they return
+public list<auto> sub fire() {
+    return map $1(), Listeners::list;
+}
+
+#! removes the listeners
+public sub clear_listeners() {
+    Listeners::list = ();
+}
+
+#! a library class whose method calls the code that it is given
+public class Runner {
+    auto run(code c) {
+        return c();
+    }
+}
+
+#! a library class whose method reports whether the code that it runs for is restricted from the network: a method of
+#! an object of the host runs for restricted code when a reference that restricted code created is the innermost
+#! provenance on the thread (qore#7052)
+public class NetProbe {
+    bool restricted() {
+        return SandboxManager::isCallerRestricted(DOM_NETWORK);
+    }
+}
+
+#! library code that creates an object of a library class
+public Runner sub make_runner() {
+    return new Runner();
+}
+
+#! library code that creates a host attestation: always refused, as module code is never an attestation's owner
+public string sub create_attestation() {
+    try {
+        SandboxManager::createHostAttestation();
+        return "created";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! creates a Program from the code that it is given and calls its run() function with the code reference
+public auto sub run_program(string code, code c) {
+    Program p(PO_NEW_STYLE);
+    p.parse(code, "module-program");
+    return p.callFunction("run", c);
+}
+
+#! runs the code on a thread that the module starts
+public auto sub call_in_background(code c) {
+    Queue q();
+    background q.push(c());
+    return q.get();
+}
+}

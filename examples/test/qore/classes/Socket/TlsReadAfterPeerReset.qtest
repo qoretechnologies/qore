@@ -78,6 +78,7 @@ class TlsReadAfterPeerResetTest inherits QUnit::Test {
             }
         }();
         Socket client();
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
         client.connectSSL(sprintf("localhost:%d", port), Timeout);
         on_exit client.close();
         auto conn = accepted.get(Timeout);
