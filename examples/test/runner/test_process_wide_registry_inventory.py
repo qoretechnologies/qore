@@ -22,8 +22,8 @@ These tests scan the C++ sources of the library and of the modules (include, lib
 one of the checks, one of the helpers that process-wide-registries.txt next to this file lists (a bare call of a helper
 method counts in its class and in the classes that inherit it; a helper of Qore code counts in Qore code, one of C++
 code in C++ code, one of a qpp file in both), one of the gates of the Qore modules that call a process-wide
-registration check, directly or through listed helpers (whose callers are scanned as a helper's, so that a helper
-listed as a gate hides nothing), or
+registration check, directly or through listed helpers (whose callers are scanned as a helper's: such a gate hides none
+of its callers; a gate that calls only another check, and a C++ gate, are not followed and hide theirs), or
 qore_registered_object_hand_out() (the marker that a getter calls when it hands a registered object out), and fail for
 each one that the list does not have, for each call that is in no definition that the scan recognizes (the scanner
 must then learn the construct; the initializer of a member of a class is the definition Class::member), for each entry
@@ -38,10 +38,12 @@ member, or module::<key> for a closure that a module block assigns (module::init
     entry     a definition that changes a process-wide registry (or reads it for its caller, such as a lookup that
               refuses sandboxed callers)
     unchecked a definition that changes a process-wide registry and calls no check: listed by hand, as the scan does not
-              find it (the tests check that its file defines it), for the step of qore#8245 that adds the check; a
-              definition that the scan finds may stay listed as unchecked until then (an entry that the scan does not
-              find may stay listed as an entry only if it is the initializer of a static member, Class::member, which
-              runs once, in the module's initialization)
+              find it (the tests check that its file defines it), with a comment at the end of its line that gives
+              the reason or the issue ("# <reason>"); a definition that calls a check or a listed helper itself is an
+              entry, and the tests fail for an unchecked line whose definition does, so that the change that adds the
+              check changes the kind (one that the scan finds only through a followed gate may stay unchecked); an
+              entry that the scan does not find may stay listed as an entry only if it is the initializer of a static
+              member, Class::member, which runs once, in the module's initialization
     getter    a definition that hands a registered value out to its caller
     reader    a public method of a registry's class that reads what the registry stores but hands out nothing that it
               stores (plain data, a copy or a new object); its class is "-"
@@ -102,11 +104,12 @@ marker, and for a marker that is neither directly above a definition nor above i
 
 The scan has limits that a reviewer of a change to a registry keeps in mind: it recognizes only the checks named in
 CPP_CHECKS and QORE_CHECKS (not the checks of a functional domain other than process control, the checks of one object,
-or the functions that return information about the caller); it follows the callers of helpers and of the gates of the
-Qore modules that call a registration check, directly or through listed helpers, but not those of other gates; it
-matches calls by name; native code is trusted (a definition that only the C++ API reaches, such as
-QoreModuleManager::addStandardModulePaths(), makes no check and is not listed); it does not read the sources of the
-parser and scanner (lib/parser.ypp, lib/scanner.lpp: the module path directives there ask
+or the functions that return information about the caller; a domain check whose first argument names another domain does
+not count even if it also has a variable, as in DOM_NETWORK | dom, which may name process control); it follows the
+callers of helpers and of the gates of the Qore modules that call a registration check, directly or through listed
+helpers, but not those of other gates; it matches calls by name; native code is trusted (a definition that only the C++
+API reaches, such as QoreModuleManager::addStandardModulePaths(), makes no check and is not listed); it does not read
+the sources of the parser and scanner (lib/parser.ypp, lib/scanner.lpp: the module path directives there ask
 QoreModuleManager::mayChangeModulePath()), the files of the main directory or headers without a suffix; and it reads
 code with a light parser: a call in a brace initializer of a C++ constructor's initializer list, in a C++20 requires
 clause or in an Objective-C method is reported as unattributable or given to the definition around it, and
@@ -117,8 +120,10 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 
 from pathlib import Path
 import re
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 LIST = Path(__file__).resolve().parent / "process-wide-registries.txt"
@@ -432,8 +437,9 @@ def base_names(rest):
     return names
 
 
-def definitions_in(code):
-    """Returns [(start, end, name)] for the functions and methods defined in code (without comments and strings).
+def definitions_in(code, bases):
+    """Returns [(start, end, name)] for the functions and methods defined in code (without comments and strings), and
+    adds the base classes of the classes that it defines to bases ({class: {base}}).
 
     name is Class::method for a method (of the innermost class around it), module::<key> for a closure that a Qore
     module block assigns to a key (its init closure), and the name in the source otherwise.  A brace in parentheses (a
@@ -450,7 +456,7 @@ def definitions_in(code):
             name = None if cm and not header.strip().endswith(")") else definition_name(header)
             if cm and not name:
                 stack.append(("class", cm.group(1), i))
-                BASES.setdefault(cm.group(1), set()).update(base_names(cm.group(2)))
+                bases.setdefault(cm.group(1), set()).update(base_names(cm.group(2)))
             elif MODULE_HEADER.search(header):
                 stack.append(("module", None, i))
             elif stack and stack[-1][0] == "module" and MODULE_CLOSURE.match(header):
@@ -496,10 +502,14 @@ QORE_INHERITS = re.compile(r"\bclass\s+(\w+)\s+inherits\s+([^{;]*)\{")
 
 
 def read_bases(files):
-    """Adds the base classes of the Qore classes in the files to BASES (a C++ class's are added when its file is
-    read)."""
+    """Adds the base classes of the classes in the files to BASES, before any file is scanned: a bare or qualified
+    call of a helper method in a class that inherits the helper's class is found only if the classes between them are
+    known, and they can be in any file (a header with no call sites)."""
     for _, path in files:
-        if path.suffix in QORE_SUFFIXES:
+        if path.suffix not in QORE_SUFFIXES:
+            if CPP_CLASS.search(path.read_text(encoding="utf-8", errors="replace")):
+                read_code(path)
+        else:
             text = path.read_text(encoding="utf-8", errors="replace")
             if "inherits" in text:
                 for m in QORE_INHERITS.finditer(text):
@@ -522,22 +532,32 @@ def inherits(cls, classes):
 
 _code = {}
 
+#! a C++ class or struct definition (with or without base classes)
+CPP_CLASS = re.compile(r"\b(?:class|struct)\b")
 
-def read_code(path):
-    """Returns the code of the file without comments and the contents of string literals, and its definitions.
+
+def read_code(path, with_defs=True):
+    """Returns the code of the file without comments and the contents of string literals, and its definitions (None
+    if not with_defs); the base classes of the classes that the file defines are added to BASES with its definitions.
 
     The code of a file is read once for each state of the file (its modification time and size), so that a file that a
-    test writes again is read again.
+    test writes again is read again; its base classes are added again each time, as a test restores BASES when it
+    ends.
     """
     st = path.stat()
     key = (path, st.st_mtime_ns, st.st_size)
     if key not in _code:
         code = strip(path.read_text(encoding="utf-8", errors="replace"), path.suffix in QORE_SUFFIXES)
-        _code[key] = (code, None)
-    code, defs = _code[key]
+        _code[key] = (code, None, None)
+    code, defs, bases = _code[key]
+    if not with_defs:
+        return code, None
     if defs is None:
-        defs = definitions_in(code)
-        _code[key] = (code, defs)
+        bases = {}
+        defs = definitions_in(code, bases)
+        _code[key] = (code, defs, bases)
+    for cls, names in bases.items():
+        BASES.setdefault(cls, set()).update(names)
     return code, defs
 
 
@@ -551,7 +571,7 @@ def scan_file(rel, path, callees):
     A call site that is in no definition that the scan recognizes is returned with the definition UNATTRIBUTED, so
     that it is reported, not missed.
     """
-    code = read_code(path)[0]
+    code = read_code(path, False)[0]
     sites = calls(code, callees)
     if not sites:
         return {}
@@ -599,59 +619,107 @@ def read_list():
 
 _scans = {}
 
+#! the gates of qore_gates_that_check() for the gates and helpers of a list
+_gates = {}
+
 
 def scan(listed=None):
     """Returns {(path, definition): line} for every definition that calls a check, a listed helper, a gate of a Qore
     module that calls a registration check, or the marker."""
     if listed is None:
         listed = read_list()
-    key = frozenset({k for k, v in listed.items() if v[0] == "helper"} | qore_gates_that_check(listed))
+    gate_key = frozenset((k, v[0]) for k, v in listed.items() if v[0] in ("gate", "helper"))
+    if gate_key not in _gates:
+        _gates[gate_key] = qore_gates_that_check(listed)
+    key = frozenset({k for k, v in listed.items() if v[0] == "helper"} | _gates[gate_key])
     if key not in _scans:
         _scans[key] = scan_helpers(key)
     return _scans[key]
 
 
+def add_callee(callees, key):
+    """Adds the helper key, (path, name), to the callees of the code that can call it: {True: {name: classes}} for
+    Qore code, {False: ...} for C++ code (a helper defined in a qpp file is called by both); returns the name if the
+    callees changed, else None."""
+    cls, _, method = key[1].rpartition("::")
+    cls = cls.split("::")[-1] if cls else None
+    suffix = Path(key[0]).suffix
+    changed = None
+    for qore in (True, False):
+        if suffix != ".qpp" and (suffix in QORE_SUFFIXES) != qore:
+            continue
+        known = callees[qore].get(method, set())
+        if known is None:
+            continue
+        if cls is None:
+            callees[qore][method] = None
+            changed = method
+        elif cls not in known:
+            callees[qore][method] = known | {cls}
+            changed = method
+    return changed
+
+
+def file_callees(callees, qore):
+    """Returns the callees of a file: the helpers of its language and its checks."""
+    return dict(callees[qore], **{name: None for name in (QORE_CHECKS if qore else CPP_CHECKS)})
+
+
 def scan_helpers(helper_keys):
-    """Returns {(path, definition): line} for every definition that calls a check, one of the helpers or the marker."""
+    """Returns {(path, definition): line} for every definition that calls a check, one of the helpers or the marker.
+
+    The helpers are found until no more are: a pass after the first scans only the files whose text has the name of a
+    helper that the pass before found (or found in another class), as the calls in the other files are the same.
+    """
     files = list(sources())
     read_bases(files)
     texts = {}
     # the helpers that Qore code calls (defined in Qore or as qpp functions and methods) and those that C++ code calls
     # (defined in C++ or qpp)
     callees = {True: {}, False: {}}
-    found = {}
+    # {path: {(path, definition): line}}
+    per_file = {}
+    # the names of the helpers found or changed in the last pass; None in the first pass, which scans every file
+    names = None
     while True:
-        new = {}
         for rel, path in files:
             if rel not in texts:
                 texts[rel] = path.read_text(encoding="utf-8", errors="replace")
-            qore = path.suffix in QORE_SUFFIXES
-            file_callees = dict(callees[qore], **{name: None for name in (QORE_CHECKS if qore else CPP_CHECKS)})
-            if not any(name in texts[rel] for name in file_callees):
+            if names is not None and not any(name in texts[rel] for name in names):
                 continue
-            new.update(scan_file(rel, path, file_callees))
-        changed = False
-        for key in new:
-            if key not in helper_keys:
+            callees_here = file_callees(callees, path.suffix in QORE_SUFFIXES)
+            if not any(name in texts[rel] for name in callees_here):
                 continue
-            cls, _, method = key[1].rpartition("::")
-            cls = cls.split("::")[-1] if cls else None
-            suffix = Path(key[0]).suffix
-            for qore in (True, False):
-                if suffix != ".qpp" and (suffix in QORE_SUFFIXES) != qore:
-                    continue
-                known = callees[qore].get(method, set())
-                if known is None:
-                    continue
-                if cls is None:
-                    callees[qore][method] = None
-                    changed = True
-                elif cls not in known:
-                    callees[qore][method] = known | {cls}
-                    changed = True
-        found = new
-        if not changed:
+            per_file[rel] = scan_file(rel, path, callees_here)
+        found = {}
+        for rv in per_file.values():
+            found.update(rv)
+        names = {name for name in (add_callee(callees, key) for key in found if key in helper_keys) if name}
+        if not names:
             return found
+
+
+def unchecked_without_reason(lines):
+    """Returns ["line <n>: <line>"] for the unchecked lines of the list that give no reason in a comment at their
+    end."""
+    return ["line %d: %s" % (n, line) for n, line in enumerate(lines, 1)
+            if line.split() and line.split()[0] == "unchecked"
+            and not line.partition("#")[2].strip("# \t")]
+
+
+def directly_checked(listed, keys, paths=None):
+    """Returns the keys, {(path, name)}, whose definitions call a check or a helper of the list themselves (not
+    through a gate)."""
+    read_bases([(p, paths[p]) for p in sorted(paths)] if paths else list(sources()))
+    callees = {True: {}, False: {}}
+    for key in (k for k, v in listed.items() if v[0] == "helper"):
+        add_callee(callees, key)
+    rv = set()
+    for path in sorted({k[0] for k in keys}):
+        found = scan_file(path, paths[path] if paths else ROOT / path,
+                          file_callees(callees, Path(path).suffix in QORE_SUFFIXES))
+        rv |= {k for k in found if k in keys}
+    return rv
 
 
 #! the return types of a method that cannot hold an object or code
@@ -668,8 +736,9 @@ def qore_gates_that_check(listed, paths=None):
     through helpers of the list in the Qore modules that do (a helper that calls such a helper does too).
 
     Such a gate could make the check for the definitions that call it (as a helper does), so the scan finds its
-    callers as well: a helper that is listed as a gate hides no definition.  A gate is not followed through another
-    gate: the gates that make the checks of one object, which call a registry's gate, are not process-wide.
+    callers as well: such a gate hides none of its callers.  A gate that calls only another check, and a C++ gate, are
+    not followed, nor is a gate through another gate (the gates that make the checks of one object, which call a
+    registry's gate, are not process-wide): a gate that a registry's code calls instead of a check must be a helper.
     """
     candidates = {k for k, v in listed.items() if v[0] in ("gate", "helper") and Path(k[0]).suffix in QORE_SUFFIXES}
     callees = {name: None for name in QORE_REGISTRATION_CHECKS}
@@ -1126,6 +1195,60 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
                          "is data-only or never handed out; an entry that the scan does not find that is not the "
                          "initializer of a static member)" % LIST.name)
 
+    def test_unchecked_entries(self):
+        # an unchecked line gives its reason, and is not a definition that calls a check: the change that adds the
+        # check changes the kind
+        no_reason = unchecked_without_reason(LIST.read_text(encoding="utf-8").split("\n"))
+        self.assertEqual([], no_reason, "unchecked lines of %s without a comment that gives the reason ('# <reason>')"
+                         % LIST.name)
+        listed = read_list()
+        unchecked = {k for k, v in listed.items() if v[0] == "unchecked"}
+        checked = ["line %d: %s %s" % (listed[k][2], k[0], k[1]) for k in sorted(directly_checked(listed, unchecked))]
+        self.assertEqual([], checked, "unchecked lines of %s whose definitions call a check or a listed helper: "
+                         "they are entries" % LIST.name)
+
+    def test_bases_read_before_scan(self):
+        # a call of an inherited helper method is found even if a class between the caller's and the helper's is
+        # defined in a file that is scanned after the caller's file, or that has no call sites
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {"lib/a.cpp": "class H {\n    void helpA() {\n        qore_caller_is_sandboxed();\n    }\n};\n",
+                     "lib/b_derived.cpp": "class D : public M {\n    void setX() {\n        helpA();\n    }\n};\n",
+                     "lib/c_mid.h": "class M : public H {\n    void other() {\n    }\n};\n"}
+            (root / "lib").mkdir()
+            for rel, text in files.items():
+                (root / rel).write_text(text, encoding="utf-8")
+            with mock.patch.object(sys.modules[__name__], "sources",
+                                   lambda: [(rel, root / rel) for rel in sorted(files)]):
+                found = scan_helpers(frozenset({("lib/a.cpp", "H::helpA")}))
+        self.assertIn(("lib/b_derived.cpp", "D::setX"), found)
+
+    def test_unchecked_without_reason(self):
+        lines = ["entry data-only a.qc A::set r",
+                 "unchecked data-only a.qc A::b r",
+                 "unchecked data-only a.qc A::c r  #   ",
+                 "unchecked data-only a.qc A::d r  ##",
+                 "unchecked data-only a.qc A::e r  # any caller may clear it (qore#1)",
+                 "unchecked data-only a.qc A::f r  ## a reason"]
+        self.assertEqual(["line 2: " + lines[1], "line 3: " + lines[2], "line 4: " + lines[3]],
+                         unchecked_without_reason(lines))
+
+    def test_directly_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "u.qc"
+            path.write_text("class U {\n    static setA() {\n"
+                            "        SandboxManager::checkProcessWideRegistration(\"a\");\n    }\n"
+                            "    static setB() {\n        helpU();\n    }\n    static setC() {\n"
+                            "        gateU();\n    }\n    static setD() {\n    }\n    static helpU() {\n"
+                            "        SandboxManager::isSandboxed();\n    }\n    static gateU() {\n"
+                            "        SandboxManager::checkProcessWideRegistration(\"u\");\n    }\n}\n",
+                            encoding="utf-8")
+            listed = {("u.qc", "U::helpU"): ("helper", "-", 1, None), ("u.qc", "U::gateU"): ("gate", "-", 2, None)}
+            keys = {("u.qc", "U::set%s" % c) for c in "ABCD"}
+            # a check and a helper count; a gate (even one whose callers the scan follows) and no call do not
+            self.assertEqual({("u.qc", "U::setA"), ("u.qc", "U::setB")},
+                             directly_checked(listed, keys, {"u.qc": path}))
+
     def test_registries_agree(self):
         self.assertEqual([], registry_problems(read_list()), "registries whose lines do not agree (a line names the "
                          "registry that it belongs to as its fifth field)")
@@ -1153,8 +1276,8 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
         ], registry_problems(listed))
 
     def test_gate_callers_are_scanned(self):
-        # the callers of a gate of a Qore module that calls a registration check are found as a helper's: a helper
-        # listed as a gate does not hide the definitions that change a registry behind it
+        # the callers of a gate of a Qore module that calls a registration check, directly or through listed helpers,
+        # are found as a helper's; a gate that calls only another check, and a C++ gate, are not followed
         listed = read_list()
         gates = qore_gates_that_check(listed)
         self.assertIn(("qlib/ProviderIndexUtil/ProviderIndexUtil.qc", "ProviderIndexUtil::mayUseGlobalLogger"), gates)
