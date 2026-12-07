@@ -2575,7 +2575,14 @@ static bool aotFragmentSourceIsStale(const QoreAOTBinaryReader& reader) {
         }
         return false;
     }
-    return current != recorded;
+    if (current == recorded) {
+        return false;
+    }
+    if (qccAOTVerbose()) {
+        printf("%s%s: the source of the AOT object changed since it was compiled; its fast entries are not imported\n",
+            QCC_LOG_PREFIX, label);
+    }
+    return true;
 }
 
 static std::string qccTargetTriple(const char* target_triple) {

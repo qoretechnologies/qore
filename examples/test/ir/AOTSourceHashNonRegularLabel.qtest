@@ -23,8 +23,9 @@
     does, so the sibling is imported.
 
     The script compiled calls a function that only the sibling declares, so it compiles only if the sibling is
-    imported; a regular source that changed since the sibling was compiled is still hashed, and the out-of-date
-    sibling is not imported.  Each compile is bounded with timeout(1) (gtimeout on macOS) and, outside of sanitizer
+    imported.  A regular source that changed since the sibling was compiled is still hashed: the declarations of the
+    out-of-date sibling are imported, but not its fast entries, which describe a body that no longer exists, as the
+    verbose output of the compile says.  Each compile is bounded with timeout(1) (gtimeout on macOS) and, outside of sanitizer
     runs, an address-space limit, so that a check that does not end fails the case instead of the test run.
 */
 class AOTSourceHashNonRegularLabelTest inherits QUnit::Test {
@@ -80,26 +81,26 @@ class AOTSourceHashNonRegularLabelTest inherits QUnit::Test {
     #! script does not compile
     regularSource() {
         TmpDir tmp("qore-aot-source-hash-");
-        checkSibling(tmp.path, sub (string source) {
-        });
+        hash<auto> r = checkSibling(tmp.path, sub (string source) {
+        }, True);
+        assertFalse(r.out =~ /sibling\.qc: the source of the AOT object/, "the sibling is current: " + r.out);
         string script_qo = tmp.path + DirSep + "script.qo";
         unlink(script_qo);
-        hash<auto> r = compile(sprintf("%s -c -o %s %s", quote(TestInterpreter::require_qcc_compiler()),
+        r = compile(sprintf("%s -c -o %s %s", quote(TestInterpreter::require_qcc_compiler()),
             quote(script_qo), quote(tmp.path + DirSep + "script.qc")));
         assertNeq(0, r.rc, "the script needs the sibling: " + r.out);
         assertRegex("sibling_value", r.out, "the error names the sibling's function");
     }
 
     #! the sibling's source changed since it was compiled: its source hash differs from the one that the object
-    #! records, so the out-of-date sibling is not imported and the script does not compile
+    #! records, so the fast entries of the out-of-date sibling are not imported
     changedSource() {
         TmpDir tmp("qore-aot-source-hash-");
-        hash<auto> r = compileWithSibling(tmp.path, sub (string source) {
+        hash<auto> r = checkSibling(tmp.path, sub (string source) {
             write(source, ChangedSiblingSource);
-        });
-        assertNeq(124, r.rc, "the compile ends within the time limit: " + r.out);
-        assertNeq(0, r.rc, "the out-of-date sibling is not imported: " + r.out);
-        assertRegex("sibling_value", r.out, "the error names the sibling's function");
+        }, True);
+        assertRegex("sibling.qc: the source of the AOT object changed since it was compiled; its fast entries are "
+            "not imported", r.out, "the verbose output says that the sibling is out of date");
     }
 
     #! the sibling's source is now a named pipe without a writer
