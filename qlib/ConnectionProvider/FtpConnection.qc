@@ -36,6 +36,13 @@ public namespace ConnectionProvider {
     \c "username" or \c "password" constructor option only if it is the connection's, and any other value raises
     \c DATA-PROVIDER-ERROR; a caller that needs to poll another server or directory, or with another login, uses a
     connection to that target
+
+    The \c ssl_verify_cert connection option sets the verification of the server in \c ftps connections:
+    @ref True "True": the certificate chain and the host name of the server are verified; @ref False "False": the
+    server is not verified; if it is not set, the process-wide TLS verification mode applies (see
+    @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server by default.
+    It applies to the clients of get() and getAsync(), to the \c ftps file locations of the connection, and to its
+    \c "ftppoller" data provider (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
 */
 public class FtpConnection inherits AbstractConnectionWithInfo {
     #! The connection's clients connect to a network host (qore#6981)
@@ -361,6 +368,10 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
 
         # create the object and perform post processing if necessary
         FtpClient fc(url);
+        # only when set: without it, the process-wide TLS verification mode applies (qore#8744)
+        if (exists opts.ssl_verify_cert) {
+            fc.setSslVerifyCert(opts.ssl_verify_cert);
+        }
         if (connect) {
             fc.connect();
             if (rtpath.val()) {
@@ -404,8 +415,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         }
 
         bool secure = urlh.protocol == "ftps";
+        # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8744)
         return new FtpClientIo::FtpClientPollOperation(urlh.host, urlh.port ?? 21, secure, secure,
-            username, password, rtpath);
+            username, password, rtpath, opts.ssl_verify_cert);
     }
 
     #! Returns an \c "ftp" or \c "ftps" scheme redirect for the given path
@@ -439,9 +451,12 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
             authority += sprintf(":%d", urlh.port);
         }
 
+        # the connection's TLS verification setting, only when set: without it, the process-wide TLS verification
+        # mode applies (qore#8744)
         return <FileLocationRedirect>{
             "scheme": urlh.protocol.val() ? urlh.protocol : "ftp",
             "location": authority + file_path,
+            "opts": exists opts.ssl_verify_cert ? {"ssl_verify_cert": opts.ssl_verify_cert} : NOTHING,
         };
     }
 
