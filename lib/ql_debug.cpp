@@ -52048,6 +52048,13 @@ static QoreValue f_dbg_stack_block_failures(const QoreListNode* params, RuntimeC
     return h.release();
 }
 
+//! Makes the push of the next record of a lent Program call that a call reference carries fail (qore#8782)
+static QoreValue f_dbg_fail_next_carried_lent_record(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_fail_next_carried_lent_record();
+    return QoreValue();
+}
+
 static QoreValue f_dbg_fail_next_program_entry(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     qore_dbg_fail_next_program_entry(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
@@ -53904,6 +53911,8 @@ void init_debug_functions(QoreNamespace& qns) {
         hashTypeInfo);
     qns.addBuiltinVariant("dbg_note_aot_code_without_debugging", f_dbg_note_aot_code_without_debugging,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "label");
+    qns.addBuiltinVariant("dbg_fail_next_carried_lent_record", f_dbg_fail_next_carried_lent_record,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 0);
     qns.addBuiltinVariant("dbg_fail_next_program_entry", f_dbg_fail_next_program_entry,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "site");

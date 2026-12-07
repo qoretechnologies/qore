@@ -1826,7 +1826,9 @@ Program pgm();
 
     @throw PROGRAM-OPTION-ERROR invalid parse options used
     @throw PROGRAM-ERROR the restrictions of the calling code could not be resolved (see
-    @ref program_creator_restrictions)
+    @ref program_creator_restrictions), or the new Program would be a child that inherits the code or the data of
+    the Program of a lent call of it (it is not independent and does not have @ref PO_NO_USER_API; see
+    @ref sandbox_lent_program_information)
 
     @note since %Qore 3.0, if a binary module cannot copy its data in the current %Program to the new %Program, the
     constructor raises the exception of the module, and no %Program is created
@@ -1852,6 +1854,10 @@ Program::constructor(softint parse_options = PO_DEFAULT, *bool independent)
     // the parent's options are read once: the %modern check and the options that the child inherits use the same
     // value, also if they change meanwhile (issue #6176)
     QoreProgram* parent = independent ? nullptr : creator;
+    // not a child of the Program of a lent call that inherits its code or data (qore#8782)
+    if (parent && qore_lent_call_check_child_program(parent, po, xsink)) {
+        return;
+    }
     QoreParseOptions parent_po = parent ? qore_program_private::readParseOptions(*parent) : QoreParseOptions();
     if (qore_program_private::checkNewProgramModernOptions(parent, parent_po, po, xsink)) {
         return;
@@ -1900,7 +1906,9 @@ Program pgm(opts);
 
     @throw PROGRAM-OPTION-ERROR invalid parse options used
     @throw PROGRAM-ERROR the restrictions of the calling code could not be resolved (see
-    @ref program_creator_restrictions)
+    @ref program_creator_restrictions), or the new Program would be a child that inherits the code or the data of
+    the Program of a lent call of it (it is not independent and does not have @ref PO_NO_USER_API; see
+    @ref sandbox_lent_program_information)
 
     @note if a binary module cannot copy its data in the current %Program to the new %Program, the constructor
     raises the exception of the module, and no %Program is created
@@ -1926,6 +1934,10 @@ Program::constructor(ParseOptions[QoreParseOptionsData] parse_options, *bool ind
     // the parent's options are read once: the %modern check and the options that the child inherits use the same
     // value, also if they change meanwhile (issue #6176)
     QoreProgram* parent = independent ? nullptr : creator;
+    // not a child of the Program of a lent call that inherits its code or data (qore#8782)
+    if (parent && qore_lent_call_check_child_program(parent, po, xsink)) {
+        return;
+    }
     QoreParseOptions parent_po = parent ? qore_program_private::readParseOptions(*parent) : QoreParseOptions();
     if (qore_program_private::checkNewProgramModernOptions(parent, parent_po, po, xsink)) {
         return;

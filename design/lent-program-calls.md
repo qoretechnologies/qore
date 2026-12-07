@@ -48,8 +48,13 @@ of the walk.
   thread's current Program (`getProgram()`), which is the target while a method of its Program object runs a builtin
   in it and while its own code runs, and the imported code or data would then answer for the target in a Program of
   the borrower, outside of the call.  It is refused if the record of `qore_lent_program_record()` names the source,
-  or while a record could not be pushed (fails closed); an import of module code, whose Program is not the record's
-  target, is not affected.
+  or while a record could not be pushed (fails closed: then no import is made by any code of the thread, module
+  code and the borrower's own code included); an import of module code, whose Program is not the record's target, is
+  not affected otherwise.
+- A child Program of the target cannot be made during the call either (`qore_lent_call_check_child_program()`, called
+  by both `Program` constructors before the child is created): a child inherits the public functions, classes, global
+  variables, constants and hashdecls of its parent, which would answer for the target in the child as an import
+  would.  A child with `PO_NO_USER_API`, which inherits none of them, and an independent Program are allowed.
 
 ## Work and callables
 

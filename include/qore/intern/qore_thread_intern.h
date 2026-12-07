@@ -1763,6 +1763,16 @@ DLLLOCAL int qore_lent_call_check_object_by_name(const QoreClass& cls, Exception
 DLLLOCAL int qore_lent_call_check_import(const QoreProgram* source, const char* err, const char* kind,
         const char* name, ExceptionSink* xsink);
 
+//! returns -1 with PROGRAM-ERROR raised if the calling code may not create a child of \a parent with the options
+//! \a po: \a parent is the target of the lent Program call that the calling code runs in (qore#8782); 0 if it may
+/** A child inherits the public functions, classes, global variables, constants and hashdecls of its parent, which
+    then answer for \a parent in the child as an import would (see qore_lent_call_check_import()): a child made in a
+    lent call of \a parent is refused unless it inherits none of them (@ref PO_NO_USER_API), also while a record could
+    not be pushed (fails closed).  An independent Program, which has no parent, is not affected.
+*/
+DLLLOCAL int qore_lent_call_check_child_program(const QoreProgram* parent, const QoreParseOptions& po,
+        ExceptionSink* xsink);
+
 //! The record of a lent Program call (see QoreLentProgramInfoHelper) that a call reference carries (qore#8690)
 /** A call reference that a builtin makes from a name in a lent call of the Program that it resolves the name in
     (get_call_reference() called through Program::callFunction(), for example), or that a Program object gives to
@@ -2552,6 +2562,9 @@ enum qore_dbg_program_entry_site_e : int {
 //! Makes the next step of an entry into another Program at \a site throw std::bad_alloc; several sites can be armed,
 //! each fails once; -1 disarms all of them
 DLLLOCAL void qore_dbg_fail_next_program_entry(int site);
+//! makes the push of the next record of a lent Program call that a call reference carries fail, so that the call
+//! answers as for a borrower that is not known (qore#8782)
+DLLLOCAL void qore_dbg_fail_next_carried_lent_record();
 //! Holds the next background thread that releases its TID for up to \a ms milliseconds before it leaves
 //! thread_counter, or until the static objects are destroyed (issue #6405)
 DLLLOCAL void qore_dbg_hold_next_thread_finish(int ms);

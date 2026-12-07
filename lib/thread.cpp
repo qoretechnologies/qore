@@ -13435,23 +13435,41 @@ bool qore_lent_program_call_borrower(const QoreProgram*& borrower) {
     return true;
 }
 
-int qore_lent_call_check_import(const QoreProgram* source, const char* err, const char* kind, const char* name,
-        ExceptionSink* xsink) {
+//! true if the calling code runs in a lent Program call of \a source, or in one whose record could not be pushed: a
+//! grant of the code or the data of \a source made then would be made for the borrower (qore#8782)
+static bool qore_lent_call_refuses_grant(const QoreProgram* source) {
     if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
-        return 0;
+        return false;
     }
     ThreadData* td = thread_data.get();
     if (!td) {
-        return 0;
+        return false;
     }
     const ThreadData::LentProgramInfo* lpi = qore_lent_program_record(td);
-    // a record that could not be pushed has no target: the import is refused, as for any target (fails closed)
-    if (!lpi || (lpi->target && lpi->target != source)) {
+    // a record that could not be pushed has no target: the grant is refused, as for any target (fails closed)
+    return lpi && (!lpi->target || lpi->target == source);
+}
+
+int qore_lent_call_check_import(const QoreProgram* source, const char* err, const char* kind, const char* name,
+        ExceptionSink* xsink) {
+    if (!qore_lent_call_refuses_grant(source)) {
         return 0;
     }
     xsink->raiseException(err, "cannot import %s '%s' from a Program in a call of that Program for code restricted "
         "from external information (see Program::callFunction()): the import would give the %s of that Program to "
         "the code of the call outside of it", kind, name, kind);
+    return -1;
+}
+
+int qore_lent_call_check_child_program(const QoreProgram* parent, const QoreParseOptions& po, ExceptionSink* xsink) {
+    // a child that inherits none of the code and the data of its parent's own code gets nothing of it
+    if (po.hasAll(QoreParseOptions(PO_NO_USER_API)) || !qore_lent_call_refuses_grant(parent)) {
+        return 0;
+    }
+    xsink->raiseException("PROGRAM-ERROR", "cannot create a child Program of a Program in a call of that Program for "
+        "code restricted from external information (see Program::callFunction()): the child would inherit the public "
+        "code and data of that Program and give them to the code of the call outside of it; create an independent "
+        "Program, or one with PO_NO_USER_API");
     return -1;
 }
 
@@ -14735,6 +14753,15 @@ bool qore_carried_lent_call_applied(ThreadData* td, const void* ref) {
     return td && td->carried_lent_applied_ref == ref;
 }
 
+#ifdef DEBUG
+//! true if the next record of a lent Program call that a call reference carries cannot be pushed (qore#8782)
+static std::atomic<bool> dbg_carried_lent_record_fails{false};
+
+void qore_dbg_fail_next_carried_lent_record() {
+    dbg_carried_lent_record_fails.store(true, std::memory_order_seq_cst);
+}
+#endif
+
 void QoreCarriedLentCallHelper::push(const QoreCarriedLentCall& rec, const void* ref) {
     ThreadData* t = thread_data.get();
     if (!t) {
@@ -14747,6 +14774,11 @@ void QoreCarriedLentCallHelper::push(const QoreCarriedLentCall& rec, const void*
     }
     if (rec.target) {
         try {
+#ifdef DEBUG
+            if (dbg_carried_lent_record_fails.exchange(false, std::memory_order_seq_cst)) {
+                throw std::bad_alloc();
+            }
+#endif
             t->lent_program_info.push_back({rec.target, rec.borrower});
             pushed = true;
             tgt = rec.target;

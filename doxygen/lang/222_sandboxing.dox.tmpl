@@ -2640,8 +2640,14 @@ pgm.setTempDir(tmp);
     through @ref call_function_args() or a call reference) or by its own code during the call, raises the error of
     the import (\c FUNCTION-IMPORT-ERROR, \c CLASS-IMPORT-ERROR, \c PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION,
     \c HASHDECL-IMPORT-ERROR): the borrower would otherwise get the lent %Program's own code or data in a %Program of
-    its own, where it would answer for the host outside of the call.  It is also refused while the record of the call
-    cannot be made (fails closed).  The imports of the borrower's own code and of module code are not affected.
+    its own, where it would answer for the host outside of the call.  For the same reason, a child %Program of the
+    lent %Program cannot be created in the call (<tt>hp.callFunction("create_object", "Program")</tt>, or
+    <tt>new Program()</tt> in its own code): a child inherits the public functions, classes, global variables,
+    constants and hashdecls of its parent, and the constructor raises \c PROGRAM-ERROR, unless the child inherits none
+    of them (@ref PO_NO_USER_API) or is independent.  The imports and the children of the borrower's own code, and the
+    imports of module code, are not affected; while the record of a call cannot be made, however, no import and no
+    such child is made in any code of the thread, as the %Program that the call was lent from is not known (fails
+    closed).
 
     @anchor sandbox_lent_program_callables
     A callable that a builtin makes from a name in such a call is part of the call, not a hand-out: a call reference
