@@ -185,7 +185,7 @@ getter handed-out-live:a qlib/AsyncApiDataProvider/AsyncApiOperationDataProvider
 entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::constructor
 gate - qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::copy
 getter frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::getLogger
-entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::isLogger
+entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::isLogger  # stores no object: compares the logger that it is given with its own
 entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::setLogger
 entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::trySetControllerLogger
 entry handed-out-live:f qlib/AsyncSocketIo/AsyncSocketIoController.qc GlobalAsyncIoControllerHolder::controller global-async-io-controller  # created once at module initialization

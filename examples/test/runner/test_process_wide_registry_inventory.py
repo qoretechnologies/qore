@@ -65,7 +65,13 @@ and <class>, for an entry, an unchecked entry or a getter, is what the registry 
                           can change through a reference
     never-handed-out      objects or code that no getter hands out to a caller
     frozen-on-publish     objects that are frozen (made read-only for every caller) when they are registered, so
-                          that a getter can hand them out live
+                          that a getter can hand them out live.  The tests enforce it (publication_problems()): each
+                          entry and unchecked line is a store that publishes what it stores (it calls
+                          SandboxManager::freezePublishedObjects(), the C++ qore_freeze_published_objects(), a helper
+                          of the list that calls one of them, or another store of such a registry that publishes, by
+                          its qualified name, also with namespace qualifiers; a method of the store's own class that it
+                          calls by its bare name counts as part of the store) or says at the end of its line that it
+                          "# stores no object", with the reason
     copied-on-hand-out    objects that a getter copies before it hands them out
     shared-trusted-mutable
                           objects that trusted code marks as shared objects (SandboxManager::shareObject()) when it
@@ -853,6 +859,10 @@ SHARED_TRUSTED = "shared-trusted-mutable"
 #! the calls that mark or publish an object, for shared_trusted_problems()
 PUBLICATION_CALLS = ("SandboxManager::shareObject", "SandboxManager::freezePublishedObjects")
 
+#! the C++ calls that publish an object (qore#6945), for publication_problems(): a helper of the list that calls one
+#! publishes for its callers
+NATIVE_PUBLICATION_CALLS = ("qore_freeze_published_objects", "qore_freeze_published_objects_intern")
+
 #! the comment of an entry of a shared-trusted-mutable registry that stores no object
 STORES_NO_OBJECT = "stores no object"
 
@@ -885,6 +895,45 @@ def calls_any(code, names):
         return False
     return re.search(r"(?<![\w:])(?:%s)\s*\(" % "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)),
                      code) is not None
+
+
+def calls_any_qualified(code, names):
+    """True if code calls one of the qualified names (Class::name), also with namespace qualifiers before it
+    (Ns::Class::name); a bare call of the method or a call on another object (x.name()) does not count."""
+    if not names:
+        return False
+    return re.search(r"(?<![\w:.])(?:\w+::)*(?:%s)\s*\(" % "|".join(re.escape(n) for n in sorted(names, key=len,
+                                                                                                 reverse=True)),
+                     code) is not None
+
+
+def store_code(path, name, paths=None):
+    """Returns the code of a store's definitions (all overloads together) with that of the methods of its class in its
+    file that it calls by their bare names, to any depth (such a call is a call of the method of its own class), or
+    None if the file defines none."""
+    if "::" not in name:
+        return definition_code(path, name, paths)
+    p = paths[path] if paths else ROOT / path
+    if not p.is_file():
+        return None
+    code, defs = read_code(p)
+    cls, method = name.rsplit("::", 1)
+    methods = {}
+    for start, end, n in defs:
+        if "::" in n and n.rsplit("::", 1)[0] == cls:
+            methods.setdefault(n.rsplit("::", 1)[1], []).append(code[start:end])
+    if method not in methods:
+        return None
+    seen = {method}
+    parts = list(methods[method])
+    i = 0
+    while i < len(parts):
+        for callee in re.findall(r"(?<![\w:.])(\w+)\s*\(", parts[i]):
+            if callee in methods and callee not in seen:
+                seen.add(callee)
+                parts.extend(methods[callee])
+        i += 1
+    return "\n".join(parts)
 
 
 def shared_trusted_problems(listed, comments, paths=None):
@@ -961,12 +1010,14 @@ MIGRATED_GROUPS = {"a"}
 
 
 def publishing_names(listed, comments, paths=None):
-    """Returns the names whose call publishes or marks what a store stores: the publication calls, the helpers of the
-    list that call one (by their qualified names), and, to a fixed point, the share lines and the stores of the
-    shared-trusted-mutable registries that call one of them (by their own names, as they are called as methods)."""
-    names = set(PUBLICATION_CALLS)
+    """Returns the names whose call publishes or marks what a store stores: the publication calls (also the C++ ones),
+    the helpers of the list that call one (by their qualified names), and, to a fixed point, the share lines and the
+    stores of the shared-trusted-mutable registries that call one of them (by their own names, as they are called as
+    methods)."""
+    calls = PUBLICATION_CALLS + NATIVE_PUBLICATION_CALLS
+    names = set(calls)
     names |= {key[1] for key, v in listed.items() if v[0] == "helper"
-              and calls_any(definition_code(key[0], key[1], paths) or "", PUBLICATION_CALLS)}
+              and calls_any(definition_code(key[0], key[1], paths) or "", calls)}
     candidates = {key: definition_code(key[0], key[1], paths) for key, v in listed.items()
                   if v[0] == "share" or (v[0] in ("entry", "unchecked") and v[1].split("+")[0] == SHARED_TRUSTED
                                          and not comments.get(key, "").startswith(STORES_NO_OBJECT))}
@@ -982,18 +1033,49 @@ def publishing_names(listed, comments, paths=None):
     return names
 
 
+def publishing_stores(listed, comments, names, paths=None):
+    """Returns the names of the stores (entry and unchecked lines) of the frozen-on-publish and shared-trusted-mutable
+    registries that publish what they store, to a fixed point: a store publishes if its code (store_code()) calls one
+    of \\a names or another such store, a method by its qualified name (calls_any_qualified()) and a function by its
+    name, so that a store that sets the value through another publishing store (Qore::AsyncIoController::setLogger(),
+    a qpp method that calls a C++ function store) publishes too."""
+    candidates = {key: store_code(key[0], key[1], paths) for key, v in listed.items()
+                  if v[0] in ("entry", "unchecked")
+                  and v[1].split("+")[0] in (FROZEN_ON_PUBLISH, SHARED_TRUSTED)
+                  and not comments.get(key, "").startswith(STORES_NO_OBJECT)}
+    stores = set()
+    changed = True
+    while changed:
+        changed = False
+        for key, code in candidates.items():
+            if key[1] not in stores and code is not None and delegates(code, names, stores):
+                stores.add(key[1])
+                changed = True
+    return stores
+
+
+def delegates(code, names, stores):
+    """True if code calls one of \\a names or one of \\a stores (publishing_stores()): a method by its qualified name,
+    a function by its name."""
+    return calls_any(code, names) or calls_any_qualified(code, {n for n in stores if "::" in n}) \
+        or calls_any(code, {n for n in stores if "::" not in n})
+
+
 def publication_problems(listed, comments, paths=None):
     """Returns the problems of the publication of what the registries store (qore#8245).
 
-    - each store (entry or unchecked line) of a frozen-on-publish registry publishes what it stores: it calls one of
-      publishing_names(), unless its line says that it "# stores no object"
-    - a store that publishes (calls one of publishing_names()) belongs to a frozen-on-publish or shared-trusted-mutable
+    - each store (entry or unchecked line) of a frozen-on-publish registry publishes what it stores: its code, with the
+      methods of its own class that it calls by their bare names (store_code()), calls one of publishing_names() or a
+      store of publishing_stores() by its qualified name, unless its line says that it "# stores no object"
+    - a store that publishes itself (its own definitions call one of publishing_names(); a call of another
+      registry's store publishes in that registry) belongs to a frozen-on-publish or shared-trusted-mutable
       registry, so that the class of a registry follows its code, or to a handed-out-live registry of a group that is
       still to migrate (not in MIGRATED_GROUPS)
     - a line that says that it "# stores no object" publishes nothing
     - each class with a store of a shared-trusted-mutable registry that stores an object has a share line of its own
       that calls SandboxManager::shareObject(), where its objects are created"""
     names = publishing_names(listed, comments, paths)
+    stores = publishing_stores(listed, comments, names, paths)
     problems = []
     for key, (kind, cls, n, reg) in sorted(listed.items(), key=lambda kv: kv[1][2]):
         if kind not in ("entry", "unchecked"):
@@ -1003,12 +1085,17 @@ def publication_problems(listed, comments, paths=None):
             continue
         base = cls.split("+")[0]
         no_object = comments.get(key, "").startswith(STORES_NO_OBJECT)
+        # a store's own publication call; a call of another registry's store publishes in that registry, so it
+        # counts only for the store's own publication, below
         publishes = calls_any(code, names)
         if no_object:
             if publishes:
                 problems.append("line %d: %s says that it \"# %s\" but publishes or marks what it stores" %
                                 (n, key[1], STORES_NO_OBJECT))
             continue
+        if base == FROZEN_ON_PUBLISH and not publishes:
+            full = store_code(key[0], key[1], paths)
+            publishes = delegates(full, names, stores)
         if base == FROZEN_ON_PUBLISH and not publishes:
             problems.append("line %d: %s stores in %s registry %s without publishing what it stores" %
                             (n, key[1], FROZEN_ON_PUBLISH, reg))
@@ -1462,6 +1549,83 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
     def test_publication(self):
         self.assertEqual([], publication_problems(read_list(), list_comments()),
                          "registries whose publication the list does not match (qore#8245)")
+
+    def test_publication_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            qc = Path(tmp) / "p.qc"
+            qc.write_text("class P {\n"
+                          "    set(auto v) {\n        SandboxManager::freezePublishedObjects(v, (\"P\",));\n"
+                          "        h.v = v;\n    }\n"
+                          "    constructor(auto v) {\n        init(v);\n    }\n"
+                          "    private init(auto v) {\n        set(v);\n    }\n"
+                          "    setBare(auto v) {\n        h.v = v;\n    }\n"
+                          "    setOther(auto v) {\n        other.set(v);\n    }\n"
+                          "    setPlain(auto v) {\n        Ns::Plain::set(v);\n    }\n"
+                          "    setNative(auto v) {\n        Qore::N::set(v);\n    }\n"
+                          "}\n"
+                          "class Plain {\n    set(auto v) {\n        h.v = v;\n    }\n}\n"
+                          "class R {\n    set(auto v) {\n        Ns::P::set(v);\n    }\n"
+                          "    setBare(auto v) {\n        set(v);\n    }\n}\n",
+                          encoding="utf-8")
+            cpp = Path(tmp) / "n.cpp"
+            cpp.write_text("static int n_publish(QoreValue v, ExceptionSink* xsink) {\n"
+                           "    return qore_freeze_published_objects_intern(v, nullptr, 0, false, false, nullptr, "
+                           "xsink);\n}\n"
+                           "static int n_check(QoreValue v, ExceptionSink* xsink) {\n"
+                           "    return qore_check_process_wide_registration_of(\"x\", &v, 1, xsink);\n}\n"
+                           "void n_set(QoreValue v, ExceptionSink* xsink) {\n"
+                           "    if (n_publish(v, xsink)) {\n        return;\n    }\n    store = v;\n}\n"
+                           "void n_set_unpublished(QoreValue v, ExceptionSink* xsink) {\n"
+                           "    if (n_check(v, xsink)) {\n        return;\n    }\n    store = v;\n}\n",
+                           encoding="utf-8")
+            nqpp = Path(tmp) / "n.qpp"
+            nqpp.write_text("qclass N [arg=void* x];\n"
+                            "static nothing N::set(auto v) {\n    n_set(v, xsink);\n}\n",
+                            encoding="utf-8")
+            paths = {"p.qc": qc, "n.cpp": cpp, "n.qpp": nqpp}
+            fop = FROZEN_ON_PUBLISH + "+code"
+            listed = {
+                ("n.cpp", "n_publish"): ("helper", "-", 1, None),
+                ("n.cpp", "n_check"): ("helper", "-", 2, None),
+                ("n.cpp", "n_set"): ("entry", fop, 3, "n"),
+                ("n.cpp", "n_set_unpublished"): ("entry", fop, 4, "n"),
+                ("p.qc", "P::set"): ("entry", fop, 5, "p"),
+                ("p.qc", "P::constructor"): ("entry", fop, 6, "p"),
+                ("p.qc", "P::setBare"): ("entry", fop, 7, "p"),
+                ("p.qc", "P::setOther"): ("entry", fop, 8, "p"),
+                ("p.qc", "P::setPlain"): ("entry", fop, 9, "p"),
+                ("p.qc", "Plain::set"): ("entry", "never-handed-out+code", 10, "plain"),
+                ("p.qc", "R::set"): ("entry", fop, 11, "p"),
+                ("p.qc", "R::setBare"): ("entry", fop, 12, "p"),
+            }
+            # published: directly, through a C++ helper that calls the C++ publication, through a private method of
+            # its own class called by its bare name, and through another publishing store called by its qualified
+            # name with a namespace qualifier; not published: a bare store, a store that calls only a helper that
+            # checks, a call of a publishing store's method on another object, a delegation to a store that does not
+            # publish
+            self.assertEqual([
+                "line 4: n_set_unpublished stores in %s registry n without publishing what it stores"
+                % FROZEN_ON_PUBLISH,
+                "line 7: P::setBare stores in %s registry p without publishing what it stores" % FROZEN_ON_PUBLISH,
+                "line 8: P::setOther stores in %s registry p without publishing what it stores" % FROZEN_ON_PUBLISH,
+                "line 9: P::setPlain stores in %s registry p without publishing what it stores" % FROZEN_ON_PUBLISH,
+            ], publication_problems(listed, {}, paths))
+            # a qpp method that delegates to a C++ store that publishes through the helper, called with Qore:: by a
+            # Qore store
+            listed[("n.qpp", "N::set")] = ("entry", fop, 13, "n")
+            listed[("p.qc", "P::setNative")] = ("entry", fop, 14, "p")
+            self.assertEqual(4, len(publication_problems(listed, {}, paths)))
+            # the helper that publishes no longer does: every store that relies on it fails
+            cpp.write_text(cpp.read_text(encoding="utf-8").replace("qore_freeze_published_objects_intern",
+                                                                   "qore_check_publication_intern"),
+                           encoding="utf-8")
+            problems = publication_problems(listed, {}, paths)
+            self.assertIn("line 3: n_set stores in %s registry n without publishing what it stores"
+                          % FROZEN_ON_PUBLISH, problems)
+            self.assertIn("line 13: N::set stores in %s registry n without publishing what it stores"
+                          % FROZEN_ON_PUBLISH, problems)
+            self.assertIn("line 14: P::setNative stores in %s registry p without publishing what it stores"
+                          % FROZEN_ON_PUBLISH, problems)
 
     def test_shared_trusted_registries(self):
         self.assertEqual([], shared_trusted_problems(read_list(), list_comments()),
