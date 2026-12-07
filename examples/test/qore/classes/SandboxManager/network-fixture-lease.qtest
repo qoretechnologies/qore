@@ -125,8 +125,8 @@ string sub send_datagram(string host, int port) {
         AbstractPollOperation op = s.startPollSendTo(host, port, binary(\"ping\"));
         while (!op.goalReached()) {
             *hash<SocketPollInfo> info = op.continuePoll();
-            if (info) {
-                Socket::poll((info,), 5s);
+            if (info && !Socket::poll((info,), 5s)) {
+                return \"SEND-TIMEOUT\";
             }
         }
         return \"sent\";
@@ -391,6 +391,20 @@ bool sub active() {
         assertFalse(l2.isActive());
         # the copy holds the revoked grant, which revokes nothing
         assertEq(0, c2.revokeNetworkLeases());
+
+        # a copy revokes only its own leases: the lease of the manager stays active in the manager, but the copy no
+        # longer honors it
+        SandboxNetworkLease l4 = sm.leaseNetworkFixture(fixture(address, port), 1h);
+        SandboxManager c4 = sm.copy();
+        Program p4 = getProgram(c4);
+        assertEq("allowed", p4.callFunction("check_connect", address, port));
+        assertEq(0, c4.revokeNetworkLeases());
+        assertTrue(l4.isActive());
+        assertEq("allowed", getProgram(sm).callFunction("check_connect", address, port));
+        assertEq(Denied, p4.callFunction("check_connect", address, port));
+        # the lease ends in the manager as before, and counts there
+        assertEq(1, sm.revokeNetworkLeases());
+        assertFalse(l4.isActive());
 
         # a lease granted on a copy does not apply to the original
         SandboxNetworkLease l3 = c2.leaseNetworkFixture(fixture(address, port), 1h);
@@ -757,8 +771,8 @@ bool sub active() {
         AbstractPollOperation recv = receiver.startPollRecvFrom();
         while (!recv.goalReached()) {
             *hash<SocketPollInfo> info = recv.continuePoll();
-            if (info) {
-                Socket::poll((info,), Timeout);
+            if (info && !Socket::poll((info,), Timeout)) {
+                throw "RECV-TIMEOUT", sprintf("no datagram arrived in %y", Timeout);
             }
         }
         assertEq(binary("ping"), recv.getOutput().data);
@@ -826,8 +840,9 @@ bool sub active() {
         # not a numeric address of one host
         foreach string a in ("localhost", "", " 127.0.0.1", "127.0.0.1 ", "127.1", "127.0.0.0/8", "::1/128",
                 "fe80::1%lo", "[::1]", "127.0.0.1:80", "0.0.0.0", "::", "::ffff:0.0.0.0", "256.0.0.1",
-                # link-local IPv6, whose zone a lease cannot name
-                "fe80::1", "febf::1",
+                # IPv6 addresses whose zone a lease cannot name: link-local, site-local, node-local and link-local
+                # multicast
+                "fe80::1", "febf::1", "fec0::1", "feff::1", "ff01::1", "ff02::1", "ff12::fb",
                 # the forms that carry an IPv4 address that they are routed to: IPv4-compatible, NAT64, 6to4, Teredo
                 "::7f00:1", "::127.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::1", "2001:0:4136:e378:8000:63bf:80ff:fffe",
                 # an embedded NUL

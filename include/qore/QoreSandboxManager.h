@@ -519,10 +519,16 @@ public:
     DLLEXPORT QoreNetworkSecurityManager* copy() const;
 
     //! Clears all rules and resets to default state
+    /** Revokes the network fixture leases granted on this manager (also in the copies that share them); the leases of
+        another manager that this one shares as its copy are not revoked, only no longer honored by this manager
+    */
     DLLEXPORT void reset();
 
     //! Copies configuration from another security manager
     /** @param other The security manager to copy from
+
+        Revokes the network fixture leases granted on this manager, as reset() does; this manager then shares the
+        active leases of \a other until they end
 
         @note The rules are replaced in one change, but the composition of a manager is copied as well, which may
         only be set before the manager is shared: call this only on a manager that no other thread uses yet

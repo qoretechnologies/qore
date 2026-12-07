@@ -1417,14 +1417,16 @@ struct qore_net_security_private {
     }
 
     // Returns true if an IPv6 address cannot be the address of a network fixture lease (qore#8854): it carries an IPv4
-    // address that it is routed to, other than an IPv4-mapped address (see embeddedIPv4Offset()), or it is link-local,
-    // whose zone a lease cannot name
+    // address that it is routed to, other than an IPv4-mapped address (see embeddedIPv4Offset()), or its scope is
+    // narrower than global (link-local or site-local unicast, node-local or link-local multicast), whose zone a lease
+    // cannot name
     static bool leaseRefusesAddr(const struct in6_addr& a) {
         if (IN6_IS_ADDR_V4MAPPED(&a)) {
             return false;
         }
         bool xor_bits;
-        return embeddedIPv4Offset(a, xor_bits) >= 0 || IN6_IS_ADDR_LINKLOCAL(&a);
+        return embeddedIPv4Offset(a, xor_bits) >= 0 || IN6_IS_ADDR_LINKLOCAL(&a) || IN6_IS_ADDR_SITELOCAL(&a)
+            || IN6_IS_ADDR_MC_NODELOCAL(&a) || IN6_IS_ADDR_MC_LINKLOCAL(&a);
     }
 
     // Returns the address that the rules are applied to: an IPv6 address that embeds an IPv4 address carries it (see
@@ -1781,37 +1783,50 @@ void qore_network_security_manager_ops::removeLeaseImpl(QoreNetworkSecurityManag
     });
 }
 
+//! Revokes the leases among \a leases that \a b granted; returns the number of them that were active
+/** The grants of the leases of another manager, which a copy of it shares, are left to that manager
+*/
+static int64 qore_revoke_own_leases(const QoreNetworkSecurityManager* b,
+        const std::vector<std::shared_ptr<const QoreNetworkLeaseState>>& leases) {
+    int64 count = 0;
+    for (const auto& lease : leases) {
+        if (lease->owner != b) {
+            continue;
+        }
+        // only an active lease is counted: an expired one ends nothing
+        bool active = lease->isActive();
+        if (lease->revoke() && active) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 int64 qore_network_security_manager_ops::revokeLeasesImpl(QoreNetworkSecurityManager* b) {
     int64 count = 0;
     // revoked first, in a read, so that they end even if the change below cannot be made
     {
         auto rules = b->priv->read();
         rules->readCheck();
-        for (const auto& lease : rules->leases) {
-            // only an active lease is counted: an expired one ends nothing
-            bool active = lease->isActive();
-            if (lease->revoke() && active) {
-                ++count;
-            }
-        }
+        count += qore_revoke_own_leases(b, rules->leases);
     }
     try {
-        b->priv->change([&count](QoreNetworkRules& rules) -> int {
+        b->priv->change([b, &count](QoreNetworkRules& rules) -> int {
             if (rules.leases.empty()) {
                 return -1;
             }
-            // also the leases granted since the read
-            for (const auto& lease : rules.leases) {
-                bool active = lease->isActive();
-                if (lease->revoke() && active) {
-                    ++count;
-                }
-            }
+            // also the leases granted since the read; the grants of the leases of another manager are dropped: this
+            // manager no longer honors them
+            count += qore_revoke_own_leases(b, rules.leases);
             rules.leases.clear();
             return 0;
         });
     } catch (std::bad_alloc&) {
-        // the grants stay in the rules, revoked, which is only a cleanup that did not happen
+        // the grants stay in the rules, revoked; a lease granted after the read above is revoked here, with a read,
+        // which allocates nothing
+        auto rules = b->priv->read();
+        rules->readCheck();
+        count += qore_revoke_own_leases(b, rules->leases);
     }
     return count;
 }
@@ -1921,9 +1936,10 @@ QoreObject* qore_sandbox_grant_network_lease(QoreSandboxManager* sm, const QoreH
     }
     if (state->addr.ss_family == AF_INET6 && qore_net_security_private::leaseRefusesAddr(
             reinterpret_cast<const struct sockaddr_in6*>(&state->addr)->sin6_addr)) {
-        xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture ('%s') is a link-local IPv6 address, "
-            "whose zone a lease cannot name, or an IPv6 address that carries an IPv4 address that it is routed to "
-            "(IPv4-compatible, NAT64, 6to4 or Teredo): give the address of the host", what, str->c_str());
+        xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture ('%s') is an IPv6 address whose "
+            "zone a lease cannot name (link-local, site-local, or node-local or link-local multicast), or an IPv6 "
+            "address that carries an IPv4 address that it is routed to (IPv4-compatible, NAT64, 6to4 or Teredo): give "
+            "the global address of the host", what, str->c_str());
         return nullptr;
     }
     if ((state->addr.ss_family == AF_INET
@@ -1937,6 +1953,7 @@ QoreObject* qore_sandbox_grant_network_lease(QoreSandboxManager* sm, const QoreH
     state->port = (int)port_value;
     state->proto = (int)proto_value;
     state->pid = getpid();
+    state->owner = &sm->network();
     int64_t now = qore_sandbox_network_lease_now_us();
     state->deadline_us = timeout_ms > (INT64_MAX - now) / 1000 ? INT64_MAX : now + timeout_ms * 1000;
 
@@ -2210,14 +2227,13 @@ QoreNetworkSecurityManager* QoreNetworkSecurityManager::copy() const {
 }
 
 void QoreNetworkSecurityManager::reset() {
-    // the network fixture leases of the manager are revoked, which also ends them in its copies: revoked first, so
-    // that they end even if the change cannot be made (qore#8854)
+    // the network fixture leases granted on the manager are revoked, which also ends them in its copies; those of
+    // another manager that a copy shares are only dropped: revoked first, so that they end even if the change cannot
+    // be made (qore#8854)
     qore_network_security_manager_ops::revokeLeasesImpl(this);
-    priv->change([](QoreNetworkRules& rules) -> int {
+    priv->change([this](QoreNetworkRules& rules) -> int {
         // also the leases granted since the revocation above, which would otherwise be dropped while active
-        for (const auto& lease : rules.leases) {
-            lease->revoke();
-        }
+        qore_revoke_own_leases(this, rules.leases);
         rules = QoreNetworkRules();
         return 0;
     });
@@ -2229,7 +2245,10 @@ void QoreNetworkSecurityManager::copyFrom(const QoreNetworkSecurityManager& othe
     // copied before the change: the copy of the rules of this manager in the change must not read those of the other
     // under the lock of this one
     QoreNetworkRules copy = other.priv->read().copy();
-    priv->change([&copy](QoreNetworkRules& rules) -> int {
+    // the network fixture leases granted on this manager end with its rules, as with reset() (qore#8854)
+    qore_network_security_manager_ops::revokeLeasesImpl(this);
+    priv->change([this, &copy](QoreNetworkRules& rules) -> int {
+        qore_revoke_own_leases(this, rules.leases);
         rules = std::move(copy);
         return 0;
     });

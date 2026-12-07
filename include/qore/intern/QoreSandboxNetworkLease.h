@@ -79,6 +79,10 @@ struct QoreNetworkLeaseState {
     int64_t deadline_us = 0;
     //! the process that granted the lease: a forked child does not honor it
     pid_t pid = 0;
+    //! the manager that granted the lease, only compared, never dereferenced: its revocations and reset() end the
+    //! lease, those of a copy that shares it do not; the lease object holds a reference to the manager, so the manager
+    //! of an active lease is never destroyed, and its address is never that of another manager
+    const QoreNetworkSecurityManager* owner = nullptr;
     //! set once when the lease is revoked; never cleared
     mutable std::atomic<bool> revoked{false};
 
