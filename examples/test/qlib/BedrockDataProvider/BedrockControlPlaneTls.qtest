@@ -9,8 +9,9 @@
 # its shared connection manager, is not applied to the control-plane endpoint, which is another server: the
 # control-plane client verifies its server with the trust options of the runtime client, and an opt-out given with
 # the pin, which relies on it, is not applied either; the control plane's own connection manager keeps the other
-# settings of the runtime's, is always verified, is closed with the routing client and made again by the code that
-# closed it, and logs to the logger of the routing client with its URL path mask (qoretechnologies/qore#8723)
+# settings of the runtime's, is always verified, is created once with the routing client, whose close() closes its
+# idle connections without shutting it down, and logs to the logger of the routing client with its URL path mask
+# (qoretechnologies/qore#8723)
 
 %modern
 %no-child-restrictions
@@ -388,11 +389,10 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
         assertEq(1, cm.getStats().total_connections, label + ": the control plane's connection");
         rc.close();
         assertEq(0, cm.getStats().total_connections, label + ": closed");
-        # the next control-plane request has a new manager for the control plane
+        # the control plane's manager is not shut down: the next control-plane request uses it
         assertEq(NOTHING, request(rc, ControlPath), label + ": the control plane is reached after close()");
-        assertTrue(rc.controlClient().getConnectionManager() != cm, label + ": a new manager after close()");
-        assertEq(NOTHING, rc.controlClient().getConnectionManager().getSslPinnedCertificate(),
-            label + ": the new manager has no pin");
+        assertTrue(rc.controlClient().getConnectionManager() == cm, label + ": the same manager after close()");
+        assertEq(1, cm.getStats().total_connections, label + ": a new connection after close()");
     }
 
     tolerantTest() {
@@ -436,40 +436,54 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
         if (!pki) {
             testSkip("no PKI");
         }
-        # the host's router on a shared pinned manager that the host owns
-        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
-            "ssl_pinned_cert": pki.other_cert,
-            "ssl_ca_file": pki.ca_file,
-        });
-        on_exit mgr.closeAll();
-        BedrockRouterProbe rc(AwsOpts + {"url": ep.other.url, "bedrock_control_url": ep.trusted.url}, mgr);
-        on_exit rc.close();
-        assertEq(NOTHING, request(rc, ControlPath), "the host's request");
-        HttpClientIo::HttpClientConnectionManager cm = rc.controlClient().getConnectionManager();
+        # a borrower restricted from the network, which no sandbox governs, and a sandboxed borrower
+        Program no_network(PO_NO_NETWORK | PO_NO_CHILD_PO_RESTRICTIONS);
+        no_network.parse(BorrowerCode, "no-network-borrower");
+        Program sandboxed(PO_NO_CHILD_PO_RESTRICTIONS);
+        {
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(False);
+            sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            sm.addNetworkAllowedIPRange("::1/128");
+            sm.addNetworkAllowedPort(ep.trusted.port);
+            sm.addNetworkAllowedPort(ep.other.port);
+            sandboxed.setSandboxManager(sm);
+        }
+        sandboxed.parse(BorrowerCode, "sandboxed-borrower");
 
-        # a sandboxed borrower that the host lends the router to
-        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
-        SandboxManager sm();
-        sm.setNetworkDefaultPolicy(False);
-        sm.addNetworkAllowedIPRange("127.0.0.1/32");
-        sm.addNetworkAllowedIPRange("::1/128");
-        sm.addNetworkAllowedPort(ep.trusted.port);
-        sm.addNetworkAllowedPort(ep.other.port);
-        p.setSandboxManager(sm);
-        p.parse(BorrowerCode, "borrower");
+        hash<string, Program> borrowers = {"restricted from the network": no_network, "sandboxed": sandboxed};
+        foreach hash<auto> bi in (borrowers.pairIterator()) {
+            Program p = bi.value;
+            # the host's router on a shared pinned manager that the host owns, lent to the borrower
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_pinned_cert": pki.other_cert,
+                "ssl_ca_file": pki.ca_file,
+            });
+            on_exit mgr.closeAll();
+            BedrockRouterProbe rc(AwsOpts + {"url": ep.other.url, "bedrock_control_url": ep.trusted.url}, mgr);
+            on_exit rc.close();
+            HttpClientIo::HttpClientConnectionManager cm = rc.controlClient().getConnectionManager();
+            assertTrue(cm != mgr, bi.key + ": the host's control plane has its own manager");
 
-        # after the host's close(), a request of the borrower does not change the host's control plane
-        rc.close();
-        p.callFunction("req", rc, ControlPath);
-        *hash<ExceptionInfo> err = request(rc, ControlPath);
-        assertEq(NOTHING, err ? tls_error_text(err) : NOTHING, "the host's request after the borrower's");
-        cm = rc.controlClient().getConnectionManager();
-        assertEq(NOTHING, cm.getSslPinnedCertificate(), "the host's control plane has its own manager");
+            # the host's close(), a request of the borrower, and the host's request
+            assertEq(NOTHING, request(rc, ControlPath), bi.key + ": the host's request");
+            rc.close();
+            p.callFunction("req", rc, ControlPath);
+            *hash<ExceptionInfo> err = request(rc, ControlPath);
+            assertEq(NOTHING, err ? tls_error_text(err) : NOTHING, bi.key + ": the host's request after the "
+                "host's close() and the borrower's request");
 
-        # the borrower's close() closes nothing that it may not, and does not fail
-        assertEq("done", p.callFunction("closeClient", rc), "the borrower's close()");
-        assertTrue(rc.controlClient().getConnectionManager() == cm, "the control plane is the host's");
-        assertEq(1, cm.getStats().total_connections, "the host's control-plane connection is open");
+            # the borrower's close(), and the host's request
+            assertEq("done", p.callFunction("closeClient", rc), bi.key + ": the borrower's close()");
+            err = request(rc, ControlPath);
+            assertEq(NOTHING, err ? tls_error_text(err) : NOTHING, bi.key + ": the host's request after the "
+                "borrower's close()");
+            assertTrue(rc.controlClient().getConnectionManager() == cm, bi.key + ": the host's control plane");
+            if (p == sandboxed) {
+                # a sandboxed borrower may not close the connections of the host's control plane
+                assertEq(1, cm.getStats().total_connections, bi.key + ": the host's connection is open");
+            }
+        }
     }
 
     routerLoggerTest() {
