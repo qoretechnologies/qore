@@ -50285,9 +50285,10 @@ static QoreValue f_dbg_background_start_failures(const QoreListNode* params, Run
     its constants were released (qore_dbg_read_constant_path())
 */
 static QoreValue f_dbg_read_constant_path(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
-    const QoreStringNode* name = get_param_value(params, 0).get<const QoreStringNode>();
+    // the name can be an inline short string, which has no QoreStringNode
+    QoreStringDataHelper name(get_param_value(params, 0));
     const QoreListNode* keys = HARD_QORE_VALUE_LIST(params, 1);
-    return qore_dbg_read_constant_path(name->c_str(), keys, xsink);
+    return qore_dbg_read_constant_path(name.c_str(), keys, xsink);
 }
 
 //! Converts a constant of the current Program to a string, in both ways, through a reference to a constant that was
@@ -50296,7 +50297,9 @@ static QoreValue f_dbg_read_constant_path(const QoreListNode* params, RuntimeCon
 */
 static QoreValue f_dbg_read_constant_as_strings(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
-    return qore_dbg_read_constant_as_strings(get_param_value(params, 0).get<const QoreStringNode>()->c_str(), xsink);
+    // the name can be an inline short string, which has no QoreStringNode
+    QoreStringDataHelper name(get_param_value(params, 0));
+    return qore_dbg_read_constant_as_strings(name.c_str(), xsink);
 }
 
 //! Makes the n-th instantiation of a local variable in the current thread fail with std::bad_alloc (qore#8447)
