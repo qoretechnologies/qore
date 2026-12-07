@@ -1,0 +1,340 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - tool threads, their admission and the wait of the dispatching thread
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires QoreAgentStrategies
+
+%exec-class ParallelToolDispatcherCloseTest
+
+#! a hang guard only, never a timing assertion: a broken close fails the case instead of hanging the test
+const HangGuard = 30s;
+#! the hang guard of the held work: longer than HangGuard, so that the work cannot end within an assertion's wait
+const GateHangGuard = 120s;
+
+#! A host of the close contract of producers: records registrations, requests and completions in its log
+class TestHost {
+    public {
+        #! the events, in order; the clients' events are pushed here too
+        Queue log();
+        #! refuses registrations once set
+        bool closing = False;
+        #! calls the request inside the registration, as a host that closes while the registration is made can
+        bool request_in_register = False;
+    }
+
+    private {
+        Mutex m();
+        int seq = 0;
+        hash<string, code> requests = {};
+        hash<string, int> completions = {};
+    }
+
+    #! the capability: registers a close request; returns the completion
+    code register(code<nothing()> request) {
+        int id;
+        {
+            AutoLock al(m);
+            if (closing) {
+                throw "LOCK-ERROR", "cannot register a producer for a service that is unloading";
+            }
+            id = ++seq;
+            requests{id} = request;
+        }
+        log.push("registered " + id);
+        if (request_in_register) {
+            request();
+            log.push("requested in registration " + id);
+        }
+        TestHost host = self;
+        return sub () {
+            host.complete(id);
+        };
+    }
+
+    complete(int id) {
+        {
+            AutoLock al(m);
+            ++completions{id};
+        }
+        log.push("completed " + id);
+    }
+
+    #! closes: refuses new registrations and calls every request
+    closeAll() {
+        hash<string, code> reqs;
+        {
+            AutoLock al(m);
+            closing = True;
+            reqs = requests;
+        }
+        map $1(), reqs.iterator();
+        log.push("close returned");
+    }
+
+    #! calls the request of one registration
+    request(int id) {
+        code r;
+        {
+            AutoLock al(m);
+            r = requests{id};
+        }
+        r();
+    }
+
+    int completed(int id) {
+        AutoLock al(m);
+        return completions{id} ?? 0;
+    }
+
+    hash<auto> caps() {
+        return {"register_producer_close": \register()};
+    }
+}
+
+#! Tools that log their calls in the host's log and can be held on a gate until it is released
+class TestTools {
+    public {
+        TestHost host;
+        *Counter release;
+        #! called by each tool after it is logged
+        *code<nothing(string)> hook;
+    }
+
+    constructor(TestHost host, *Counter release) {
+        self.host = host;
+        self.release = release;
+    }
+
+    #! the tool dispatch code
+    code dispatch() {
+        TestTools tools = self;
+        return auto sub (string name, hash<auto> args) {
+            return tools.call(name);
+        };
+    }
+
+    string call(string name) {
+        host.log.push("tool " + name);
+        if (hook) {
+            hook(name);
+        }
+        if (release) {
+            release.waitForZero(GateHangGuard);
+        }
+        host.log.push("returned " + name);
+        return name;
+    }
+}
+
+#! Tests of the close contract of ParallelToolDispatcher (qore#8815)
+/** No sleeps and no polling: the cases hand off between threads with Queues and Counter gates
+*/
+class ParallelToolDispatcherCloseTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ParallelToolDispatcherClose", "1.0") {
+        addTestCase("a host's close request during the tools ends the dispatch; the run completes after them",
+            \inFlightTest());
+        addTestCase("a host that is closing refuses the dispatch with its own error", \hostClosingTest());
+        addTestCase("a host's request during the registration stops the dispatch", \requestInRegistrationTest());
+        addTestCase("a tool that closes its dispatcher ends a sequential dispatch", \closeFromToolTest());
+        addTestCase("close() waits for the tools in progress", \closeWaitsTest());
+        addTestCase("a closed dispatcher refuses a dispatch", \closedRefusesTest());
+        addTestCase("tools that do not return within tool_timeout_ms get an error; the run waits for them",
+            \toolTimeoutTest());
+        addTestCase("each dispatch is a run: a late request of a run does not stop the next one", \restartTest());
+        set_return_value(main());
+    }
+
+    private ParallelToolDispatcher makeDispatcher(TestHost host, *hash<auto> opts) {
+        ThreadCapabilityScope scope(host.caps());
+        # only the close request ends the wait for the tools, unless a case sets a timeout
+        return new ParallelToolDispatcher({
+            "max_concurrent": 2,
+            "tool_timeout_ms": 3600000,
+            "max_total_time_ms": 3600000,
+        } + opts);
+    }
+
+    #! releases the tools held on a gate
+    static openGate(Counter gate) {
+        if (gate.getCount() > 0) {
+            gate.dec();
+        }
+    }
+
+    #! dispatches in a background thread, which logs the result or the error; the counter is decremented at its end
+    private Counter dispatchInBackground(TestHost host, ParallelToolDispatcher dispatcher, list<hash<auto>> calls,
+            code dispatch) {
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                list<hash<auto>> results = dispatcher.dispatchToolsParallel(calls, dispatch);
+                host.log.push("dispatch returned " + (map $1.error ?? $1.result, results).join(","));
+            } catch (hash<ExceptionInfo> ex) {
+                host.log.push("dispatch raised " + ex.err);
+            }
+        }();
+        return done;
+    }
+
+    #! gets n entries of the log, sorted
+    private list<string> getSorted(TestHost host, int n) {
+        list<string> l = ();
+        for (int i = 0; i < n; ++i) {
+            l += host.log.get(HangGuard);
+        }
+        return sort(l);
+    }
+
+    inFlightTest() {
+        TestHost host();
+        Counter release(1);
+        on_exit ParallelToolDispatcherCloseTest::openGate(release);
+        TestTools tools(host, release);
+        ParallelToolDispatcher dispatcher = makeDispatcher(host);
+        Counter done = dispatchInBackground(host, dispatcher, ({"name": "t0"}, {"name": "t1"}, {"name": "t2"}),
+            tools.dispatch());
+        on_exit done.waitForZero(HangGuard);
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq(("tool t0", "tool t1"), getSorted(host, 2));
+        # the host closes while the tools run: its request returns at once, and the dispatch ends without waiting
+        # for them
+        host.closeAll();
+        assertEq(("close returned", "dispatch raised PARALLEL-DISPATCH-CLOSED"), getSorted(host, 2));
+        assertEq(0, host.completed(1), "the tools in progress hold the run");
+        ParallelToolDispatcherCloseTest::openGate(release);
+        assertEq(("returned t0", "returned t1"), getSorted(host, 2));
+        assertEq("completed 1", host.log.get(HangGuard), "the run completes when the tools have returned");
+        assertEq(1, host.completed(1));
+        assertEq(0, host.log.size(), "the tool of the next batch was not called");
+    }
+
+    hostClosingTest() {
+        TestHost host();
+        TestTools tools(host);
+        ParallelToolDispatcher dispatcher = makeDispatcher(host);
+        host.closing = True;
+        assertThrows("LOCK-ERROR", "cannot register a producer for a service that is unloading",
+            \dispatcher.dispatchToolsParallel(), (({"name": "t0"}, {"name": "t1"}), tools.dispatch()));
+        assertThrows("LOCK-ERROR", \dispatcher.dispatchToolsParallel(), (({"name": "t0"},), tools.dispatch()));
+        assertEq(0, host.log.size(), "no tool was called");
+    }
+
+    requestInRegistrationTest() {
+        TestHost host();
+        host.request_in_register = True;
+        TestTools tools(host);
+        ParallelToolDispatcher dispatcher = makeDispatcher(host);
+        assertThrows("PARALLEL-DISPATCH-CLOSED", \dispatcher.dispatchToolsParallel(),
+            (({"name": "t0"}, {"name": "t1"}), tools.dispatch()));
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq("requested in registration 1", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard));
+        assertEq(1, host.completed(1));
+        assertEq(0, host.log.size(), "no tool was called");
+    }
+
+    closeFromToolTest() {
+        TestHost host();
+        TestTools tools(host);
+        ParallelToolDispatcher dispatcher = makeDispatcher(host, {"max_concurrent": 1});
+        tools.hook = sub (string name) {
+            # a close from a tool does not wait for the tool
+            dispatcher.close();
+            host.log.push("closed in " + name);
+        };
+        assertThrows("PARALLEL-DISPATCH-CLOSED", \dispatcher.dispatchToolsParallel(),
+            (({"name": "t0"}, {"name": "t1"}), tools.dispatch()));
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq("tool t0", host.log.get(HangGuard));
+        assertEq("closed in t0", host.log.get(HangGuard));
+        assertEq("returned t0", host.log.get(HangGuard));
+        assertEq("completed 1", host.log.get(HangGuard), "the run completes when the tool returns");
+        assertEq(0, host.log.size(), "the second tool was not called");
+        assertTrue(dispatcher.isClosed());
+    }
+
+    closeWaitsTest() {
+        TestHost host();
+        Counter release(1);
+        on_exit ParallelToolDispatcherCloseTest::openGate(release);
+        TestTools tools(host, release);
+        ParallelToolDispatcher dispatcher = makeDispatcher(host);
+        Counter done = dispatchInBackground(host, dispatcher, ({"name": "t0"}, {"name": "t1"}), tools.dispatch());
+        on_exit done.waitForZero(HangGuard);
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq(("tool t0", "tool t1"), getSorted(host, 2));
+        Counter closed(1);
+        background sub () {
+            on_exit closed.dec();
+            dispatcher.close();
+            host.log.push("close() returned");
+        }();
+        on_exit closed.waitForZero(HangGuard);
+        assertEq("dispatch raised PARALLEL-DISPATCH-CLOSED", host.log.get(HangGuard));
+        ParallelToolDispatcherCloseTest::openGate(release);
+        assertEq(("returned t0", "returned t1"), getSorted(host, 2), "close() did not return before the tools");
+        # the host's completion and close() are both made once the run has completed
+        assertEq(("close() returned", "completed 1"), getSorted(host, 2));
+    }
+
+    closedRefusesTest() {
+        TestHost host();
+        TestTools tools(host);
+        ParallelToolDispatcher dispatcher = makeDispatcher(host);
+        dispatcher.close();
+        assertTrue(dispatcher.isClosed());
+        assertThrows("PARALLEL-DISPATCH-CLOSED", \dispatcher.dispatchToolsParallel(),
+            (({"name": "t0"}, {"name": "t1"}), tools.dispatch()));
+        assertThrows("PARALLEL-DISPATCH-CLOSED", \dispatcher.dispatchToolsParallel(),
+            (({"name": "t0"},), tools.dispatch()));
+        assertEq(0, host.log.size(), "nothing was registered or called");
+    }
+
+    #! both tools are held until the dispatch has returned: they cannot return within the timeout
+    toolTimeoutTest() {
+        TestHost host();
+        Counter release(1);
+        on_exit ParallelToolDispatcherCloseTest::openGate(release);
+        TestTools tools(host, release);
+        ParallelToolDispatcher dispatcher = makeDispatcher(host, {"tool_timeout_ms": 1, "max_total_time_ms": 120000});
+        Counter done = dispatchInBackground(host, dispatcher, ({"name": "t0"}, {"name": "t1"}), tools.dispatch());
+        on_exit done.waitForZero(HangGuard);
+        assertEq("registered 1", host.log.get(HangGuard));
+        list<string> l = getSorted(host, 3);
+        assertEq(("tool t0", "tool t1"), l[1..2]);
+        assertRegex("^dispatch returned AGENT-TIMEOUT: .*,AGENT-TIMEOUT: ", l[0],
+            "the dispatch returned before the tools, with a timeout error for each");
+        assertEq(0, host.completed(1), "the tools whose results were given up hold the run");
+        ParallelToolDispatcherCloseTest::openGate(release);
+        assertEq(("returned t0", "returned t1"), getSorted(host, 2));
+        assertEq("completed 1", host.log.get(HangGuard));
+    }
+
+    restartTest() {
+        TestHost host();
+        TestTools tools(host);
+        ParallelToolDispatcher dispatcher = makeDispatcher(host);
+        list<hash<auto>> results = dispatcher.dispatchToolsParallel(({"name": "t0"}, {"name": "t1"}),
+            tools.dispatch());
+        assertEq(("t0", "t1"), map $1.result, results);
+        assertEq("registered 1", host.log.get(HangGuard));
+        assertEq(("returned t0", "returned t1", "tool t0", "tool t1"), getSorted(host, 4));
+        assertEq("completed 1", host.log.get(HangGuard));
+        # the late request of the first run stops nothing
+        host.request(1);
+        results = dispatcher.dispatchToolsParallel(({"name": "t2"}, {"name": "t3"}), tools.dispatch());
+        assertEq(("t2", "t3"), map $1.result, results);
+        assertEq("registered 2", host.log.get(HangGuard));
+        assertEq(("returned t2", "returned t3", "tool t2", "tool t3"), getSorted(host, 4));
+        assertEq("completed 2", host.log.get(HangGuard));
+        assertEq(1, host.completed(1));
+        assertEq(0, host.log.size());
+    }
+}
