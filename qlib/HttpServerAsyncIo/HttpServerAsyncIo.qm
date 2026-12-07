@@ -111,6 +111,11 @@ module HttpServerAsyncIo {
 
     @subsection httpserverasyncio_v1_0 Version 1.0
     - initial release
+    - the controller's logging drops the errors of the application's logger (an appender that fails, for example), so
+      that a logging failure no longer cuts off a drain, a stop, the close of a listener's connections, or the handling
+      of a connection that its client closed or of a request part-way, leaving connections registered and open,
+      persistent sessions not told to close, and drains that wait for their timeout
+      (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
 */
 
 #! Main namespace for HttpServerAsyncIo module

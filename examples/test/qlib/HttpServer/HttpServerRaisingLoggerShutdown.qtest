@@ -17,7 +17,11 @@
     - the controller's message that a client closed its connection (the connection is removed, and its persistent
       session told to close, so that a drain does not wait for it)
     The controller's and the server's logging helpers drop the errors of the logger, so that a logging failure never
-    interrupts their logic.
+    interrupts their logic.  Also:
+    - a logger whose isEnabledFor() raises does not cut off the routing of a request to a persistent session
+    - a subclass whose log() or logError() raises does not keep a listener that could not be added registered and
+      counted, nor fail the add of a listener whose start notification failed, nor keep the listeners that a failed
+      add started running
 */
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -152,9 +156,33 @@ class TestController inherits HttpAsyncSocketIoController {
     public {
         #! when set, the removal of a listener by its hash fails
         bool fail_remove;
+        #! the number of listener additions that succeed before the next one fails; negative: none fails
+        int fail_add_after = -1;
     }
 
     constructor(AsyncSocketIoController ctrl, *LoggerInterface logger) : HttpAsyncSocketIoController(ctrl, logger) {
+    }
+
+    #! fails the addition of a listener when the test says so; see HttpAsyncSocketIoController::addListener()
+    addListener(Socket listener, HttpAsyncTarget target, bool ssl = False,
+            *union<SSLCertificate, string, binary> cert = NOTHING,
+            *union<SSLPrivateKey, string, binary> key = NOTHING, string http_version = HttpVersionMode::Auto,
+            int ssl_verify_flags = SSL_VERIFY_NONE, bool ssl_accept_all_certs = True,
+            bool get_remote_certs = False, int max_request_body_size = 0,
+            *HttpServer::HttpListenerInterface http_listener) {
+        if (fail_add_after == 0) {
+            throw "TEST-ERROR", "the listener cannot be added";
+        }
+        if (fail_add_after > 0) {
+            --fail_add_after;
+        }
+        HttpAsyncSocketIoController::addListener(listener, target, ssl, cert, key, http_version, ssl_verify_flags,
+            ssl_accept_all_certs, get_remote_certs, max_request_body_size, http_listener);
+    }
+
+    #! makes the addition of a listener fail after the given number of additions; negative: none fails
+    setFailAdd(int after) {
+        fail_add_after = after;
     }
 
     #! fails the removal of a listener when the test says so; see HttpAsyncSocketIoController::removeListener()
@@ -234,6 +262,77 @@ class DrainServer inherits HttpServer {
     }
 }
 
+#! a server whose reimplemented log() and logError() raise an error on the messages that match a pattern, and whose
+#! listener start notification can fail
+class RaisingLogServer inherits DrainServer {
+    public {
+        #! the pattern of the messages on which log() and logError() raise; none: they raise on no message
+        *string raise_pattern;
+        #! the messages on which they raised
+        Queue raised();
+        #! when set, the start notification of a listener fails
+        bool fail_started;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : DrainServer(opts) {
+    }
+
+    log(string fmt, ...) {
+        string msg = vsprintf(fmt, argv);
+        checkRaise(msg);
+        DrainServer::log("%s", msg);
+    }
+
+    logError(string fmt, ...) {
+        string msg = vsprintf(fmt, argv);
+        checkRaise(msg);
+        DrainServer::logError("%s", msg);
+    }
+
+    listenerStarted(int id, hash<auto> sinfo) {
+        if (fail_started) {
+            throw "STARTED-ERROR", sprintf("the start notification of listener %d fails", id);
+        }
+        DrainServer::listenerStarted(id, sinfo);
+    }
+
+    #! adds listeners for the given resolved addresses, as an add of a host name with several addresses does
+    list<hash<auto>> addResolved(list<hash<auto>> al) {
+        hash<string, string> errmap;
+        return addINETListenersInternResolved(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}, al,
+            \errmap);
+    }
+
+    private checkRaise(string msg) {
+        *string pattern = raise_pattern;
+        if (pattern && regex(msg, pattern)) {
+            raised.push(msg);
+            throw "LOG-ERROR", "the log fails";
+        }
+    }
+}
+
+#! a logger whose isEnabledFor() raises an error for the debug level, when the test says so
+class EnabledRaisingLogger inherits Logger {
+    public {
+        #! when set, isEnabledFor() raises for the debug level
+        bool fail;
+        #! the number of calls that raised
+        Counter raised();
+    }
+
+    constructor() : Logger("test", LoggerLevel::getLevelInfo()) {
+    }
+
+    bool isEnabledFor(int level) {
+        if (fail && level == LoggerLevel::DEBUG) {
+            raised.inc();
+            throw "LOGGER-ERROR", "the level cannot be checked";
+        }
+        return Logger::isEnabledFor(level);
+    }
+}
+
 class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
     constructor() : QUnit::Test("HttpServerRaisingLoggerShutdown", "1.0") {
         addTestCase("a logger that fails on the message of the server's drain does not cut the drain or the stop off",
@@ -258,6 +357,14 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
             "is reported as an error", \listenerRemovalTest());
         addTestCase("a logger that fails on the message of a connection closed by its client does not keep the "
             "connection registered", \connectionClosedTest());
+        addTestCase("a logger whose isEnabledFor() fails does not cut off the routing of a request to a persistent "
+            "session", \persistentRouteTest());
+        addTestCase("a log() that fails on the message of a listener that could not be started does not keep it "
+            "registered", \listenerStartFailureTest());
+        addTestCase("a logError() that fails on the error of the start notification does not fail the add",
+            \listenerStartedErrorTest());
+        addTestCase("a logError() that fails on the error of an add does not keep the listeners added running",
+            \failedAddTest());
         set_return_value(main());
     }
 
@@ -433,7 +540,7 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertEq({}, srv.getListeners(), "the server lists no listener");
         assertEq("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
         # the connection of the request is closed (after its response, if it was sent)
-        assertNeq("SOCKET-TIMEOUT", readToClose(client), "the connection of the request is closed");
+        assertEq("CLOSED", readToClose(client), "the connection of the request is closed by the server");
         assertEq((), cap.getMessages("APPENDER-ERROR"), "the logger's error is not logged as an error of the stop");
     }
 
@@ -522,7 +629,11 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         fio.fail = True;
         TestController io(fio, logger);
         cap.raise_pattern = "^DEBUG ";
-        on_exit remove cap.raise_pattern;
+        on_exit {
+            remove cap.raise_pattern;
+            fio.fail = False;
+            io.stop();
+        }
 
         # a missing socket, and a wake that fails
         *hash<ExceptionInfo> err;
@@ -721,6 +832,124 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         assertEq((), cap.getMessages("did not finish in the drain timeout"),
             "the stop does not wait for the drain timeout");
         assertEq({}, srv.getListeners(), "the server lists no listener");
+    }
+
+    #! a logger whose isEnabledFor() raises for the debug level, on which the controller logs the routing of a request
+    #! to the persistent session of its connection: the request is routed, and the connection is handed over to the
+    #! session (qore#8731)
+    persistentRouteTest() {
+        EnabledRaisingLogger logger();
+        DrainServer srv(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 0s});
+        on_exit {
+            logger.fail = False;
+            srv.stopImmediate();
+        }
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        Socket conn = openIdle(h.port);
+        list<string> conn_keys = srv.io().getConnectionKeys();
+        assertEq(1, conn_keys.size(), "the idle connection is registered");
+        string uh = conn_keys[0];
+        Queue session();
+        srv.io().registerPersistentQueue(uh, session);
+
+        logger.fail = True;
+        conn.sendHTTPMessage("GET", "/next", "1.1", {"Host": "localhost"});
+        # the hang guard is the only wait
+        hash<auto> entry = session.get(HangGuard);
+        assertEq("request", entry.type, "the request is routed to the persistent session");
+        assertEq("/next", entry.conn_info.hdr.path, "the session gets the request");
+        assertGt(0, logger.raised.getCount(), "the logger raised on the debug level");
+        assertFalse(inlist(uh, srv.io().getConnectionKeys()), "the connection is handed over to the session");
+    }
+
+    #! a subclass whose log() raises on the message of a listener that could not be started: the listener is removed
+    #! and not counted, and the add raises the error of the start (qore#8731)
+    listenerStartFailureTest() {
+        RaisingLogServer srv = newRaisingLogServer();
+        on_exit {
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.io().setFailAdd(0);
+        srv.raise_pattern = "^ERROR: listener \\d+ could not be started";
+        *hash<ExceptionInfo> err;
+        try {
+            srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq({}, srv.getListeners(), "the listener is not listed");
+        assertEq(0, srv.getRunningListenerCount(), "the listener is not counted as running");
+        assertEq(1, srv.raised.size(), "log() was called on the message of the failed start, and raised");
+        assertEq("TEST-ERROR", err.err, "the add raises the error of the start, not that of log()");
+
+        # the server adds and serves a listener after the failure
+        remove srv.raise_pattern;
+        srv.io().setFailAdd(-1);
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        assertEq("HTTP/1.1 200 OK", get(h.port), "a listener added after the failure serves");
+        assertEq(1, srv.getRunningListenerCount(), "only the listener added after the failure is counted");
+    }
+
+    #! a subclass whose logError() raises on the error of a listener's start notification, which fails: the add
+    #! returns the listener, which is registered and serves (qore#8731)
+    listenerStartedErrorTest() {
+        RaisingLogServer srv = newRaisingLogServer();
+        on_exit {
+            remove srv.raise_pattern;
+            srv.fail_started = False;
+            srv.stopImmediate();
+        }
+        srv.fail_started = True;
+        srv.raise_pattern = "^error in listenerStarted\\(\\) notification";
+        *hash<ExceptionInfo> err;
+        *hash<auto> h;
+        try {
+            h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(1, srv.raised.size(), "logError() was called on the error of the notification, and raised");
+        assertEq("", errStr(err), "the add returns without an error");
+        assertTrue(srv.getListeners().hasKey(h.id), "the listener is listed");
+        srv.waitForAsyncIo();
+        assertEq("HTTP/1.1 200 OK", get(h.port), "the listener serves");
+    }
+
+    #! a subclass whose logError() raises on the error of an add of a bind address with several addresses, whose
+    #! second listener cannot be added: the listener added for the first address is stopped, and the add raises the
+    #! error of the second (qore#8731)
+    failedAddTest() {
+        RaisingLogServer srv = newRaisingLogServer();
+        on_exit {
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.io().setFailAdd(1);
+        srv.raise_pattern = "^add listener ";
+        hash<auto> addr = {"address": "127.0.0.1", "address_desc": "ipv4 127.0.0.1", "port": 0, "family": AF_INET};
+        *hash<ExceptionInfo> err;
+        try {
+            srv.addResolved((addr, addr));
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq({}, srv.getListeners(), "the listener added for the first address is not listed");
+        assertEq(0, srv.getRunningListenerCount(), "no listener is counted as running");
+        assertEq(1, srv.raised.size(), "logError() was called on the error of the add, and raised");
+        assertEq("TEST-ERROR", err.err, "the add raises the error of the second listener, not that of logError()");
+    }
+
+    #! returns a server whose log() and logError() raise on the messages that the test says, with no listener
+    private RaisingLogServer newRaisingLogServer() {
+        RaisingLogServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        return srv;
     }
 
     #! waits for the running callbacks of the given owner on the async I/O controller to return

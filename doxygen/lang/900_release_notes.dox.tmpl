@@ -2936,7 +2936,10 @@
         accepts and timers running, connections registered and open, persistent sessions and delayed responses
         pending, drains waiting for their timeout and listeners listed, and made \c stop() raise the logger's error),
         and an error of the logger on the message that a listener was removed is no longer reported as an error of the
-        removal
+        removal; a logger whose \c isEnabledFor() raises no longer cuts off the routing of a request to a persistent
+        session, and a subclass whose \c log() or \c logError() raises no longer keeps a listener that could not be
+        added registered and counted, nor the listeners that a failed add started running, nor fails the add of a
+        listener whose start notification raised
         (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
       - see @ref http1_7 for all changes
 

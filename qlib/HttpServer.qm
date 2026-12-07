@@ -488,6 +488,12 @@ log("started listener on %s", lh.desc);
       @ref HttpServer::HttpServer::setRequestQueryLogMasking() "setRequestQueryLogMasking()" select the masking (see
       @ref httpserverutil_query_log_masking;
       <a href="https://github.com/qoretechnologies/qore/issues/8627">issue 8627</a>)
+    - @ref HttpServer::HttpServer::log() "HttpServer::log()" and
+      @ref HttpServer::HttpServer::logError() "HttpServer::logError()" drop the errors of the application's logger, as
+      the listeners' logging did already, so that a logger that fails no longer cuts off a drain, a stop, the stop of a
+      listener or the cleanup of a listener that could not be added; an error of the logger on the message that a
+      listener was removed is no longer reported as an error of the removal
+      (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
     - fixed a race where deleting an @ref HttpServer::HttpServer "HttpServer", @ref HttpServer::HttpListener "HttpListener",
       or internal helper object while another thread held a member lock or waited on a member \c Condition or \c WaitGroup
       raised \c LOCK-ERROR or \c WAITGROUP-ERROR in the deleting thread; member synchronization primitives are now pinned
@@ -3209,7 +3215,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                     # the listener may not be registered (it did not start, or the server is stopping); another error
                     # does not keep the other listener from stopping to accept connections
                     if (ex.err != "CONTROLLER-REMOVE-LISTENER-ERROR" && ex.err != "ASYNCSOCKETIO-CANCEL-ERROR") {
-                        # a logger that fails does not keep the other listener from refusing new connections (qore#8731)
+                        # log() and logError() drop the logger's errors; for a subclass that reimplements them and lets
+                        # an error escape, the error does not keep the other listener from refusing new connections
+                        # (qore#8731)
                         try {
                             logError("error refusing new connections on listener %d: %s: %s: %s", sl.getID(),
                                 get_ex_pos(ex), ex.err, ex.desc);
@@ -3275,7 +3283,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                     step.call();
                 } catch (hash<ExceptionInfo> ex) {
                     if (!silent) {
-                        # a logger that fails does not keep the other steps from being taken (qore#8731)
+                        # log() and logError() drop the logger's errors; for a subclass that reimplements them and lets
+                        # an error escape, the error does not keep the other steps from being taken (qore#8731)
                         try {
                             logError("deleted listener %d: error %s: %s: %s: %s", id, step.action, get_ex_pos(ex),
                                 ex.err, ex.desc);
@@ -3290,7 +3299,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 quic_l.stop(silent);
             } catch (hash<ExceptionInfo> ex) {
                 if (!silent) {
-                    # a logger that fails does not keep the other steps from being taken (qore#8731)
+                    # log() and logError() drop the logger's errors; for a subclass that reimplements them and lets an
+                    # error escape, the error does not keep the other steps from being taken (qore#8731)
                     try {
                         logError("deleted listener %d: error stopping its QUIC listener: %s: %s: %s", id,
                             get_ex_pos(ex), ex.err, ex.desc);
@@ -3303,7 +3313,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             end_threads();
         } catch (hash<ExceptionInfo> ex) {
             if (!silent) {
-                # a logger that fails does not keep the listener from being removed (qore#8731)
+                # log() and logError() drop the logger's errors; for a subclass that reimplements them and lets an error
+                # escape, the error does not keep the listener from being removed (qore#8731)
                 try {
                     logError("deleted listener %d: error ending its connection threads: %s: %s: %s", id, get_ex_pos(ex),
                         ex.err, ex.desc);
@@ -3313,7 +3324,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         }
         listenerStoppedIntern(lid, lhash, address, name);
         if (!silent) {
-            # the stop has ended: a logger that fails does not keep it from being returned (qore#8731)
+            # the stop has ended: log() and logError() drop the logger's errors; for a subclass that reimplements them
+            # and lets an error escape, the error does not keep it from being returned (qore#8731)
             try {
                 log("deleted listener %d (%y) stopped", id, name);
             } catch () {
@@ -3504,7 +3516,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 # keep the listener's paired QUIC listener from being stopped below (qore#7690)
                 if (ex.err != "CONTROLLER-REMOVE-LISTENER-ERROR"
                         && ex.err != "ASYNCSOCKETIO-CANCEL-ERROR") {
-                    # a logger that fails does not keep the listener from being removed from the server (qore#8731)
+                    # log() and logError() drop the logger's errors; for a subclass that reimplements them and lets an
+                    # error escape, the error does not keep the listener from being removed from the server (qore#8731)
                     try {
                         logError("error removing listener %s from the async I/O controller: %s: %s: %s", lid,
                             get_ex_pos(ex), ex.err, ex.desc);
@@ -3549,7 +3562,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 } catch (hash<ExceptionInfo> ex) {
                     # best effort: the QUIC listener, which accepts no new session since the stop of this listener
                     # started, is removed from the async I/O controller in any case (qore#7690)
-                    # a logger that fails does not keep the QUIC listener from being removed (qore#8731)
+                    # log() and logError() drop the logger's errors; for a subclass that reimplements them and lets an
+                    # error escape, the error does not keep the QUIC listener from being removed (qore#8731)
                     try {
                         logError("error stopping QUIC listener %d of listener %s: %s: %s: %s", quic_lid, lid,
                             get_ex_pos(ex), ex.err, ex.desc);
@@ -3558,7 +3572,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                     try {
                         removeAsyncListener(quic_l);
                     } catch (hash<ExceptionInfo> ex1) {
-                        # a logger that fails does not keep the listener from being removed from the server (qore#8731)
+                        # log() and logError() drop the logger's errors; for a subclass that reimplements them and lets
+                        # an error escape, the error does not keep the listener from being removed from the server
+                        # (qore#8731)
                         try {
                             logError("error removing QUIC listener %d from the async I/O controller: %s: %s: %s",
                                 quic_lid, get_ex_pos(ex1), ex1.err, ex1.desc);
@@ -3812,7 +3828,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             asyncIo.signalPersistentQueuesToClose();
             int remaining_ms = drain_timeout - (clock_get_monotonic_us() - drain_start_us) / 1000;
             if (remaining_ms <= 0 || !asyncIo.waitDrain(remaining_ms)) {
-                # a logger that fails does not keep the stop from closing the connections (qore#8731)
+                # log() and logError() drop the logger's errors; for a subclass that reimplements them and lets an error
+                # escape, the error does not keep the stop from closing the connections (qore#8731)
                 try {
                     log("stop: the requests in progress did not finish in the drain timeout (%y); closing the "
                         "connections that are left", drain_timeout);
@@ -3830,7 +3847,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # callback decrements the counter.
         AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
         string ownerId = self.uniqueHash();
-        # a logger that fails does not keep the stop from canceling the operations (qore#8731)
+        # log() and logError() drop the logger's errors; for a subclass that reimplements them and lets an error escape,
+        # the error does not keep the stop from canceling the operations (qore#8731)
         @debug {
             try {
                 log("stop: calling cancelByOwner(%s)", ownerId);
@@ -3838,7 +3856,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
         }
         int canceled = ctrl.cancelByOwner(ownerId);
-        # a logger that fails does not keep the stop from going on (qore#8731)
+        # log() and logError() drop the logger's errors; for a subclass that reimplements them and lets an error escape,
+        # the error does not keep the stop from going on (qore#8731)
         @debug {
             try {
                 log("stop: cancelByOwner() canceled %d operations", canceled);
@@ -3953,7 +3972,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             }
         }
         HttpListener::closeHandlerConnections(handlers, NOTHING, sub (string fmt, ...) {
-            # a logger that fails does not keep the other dedicated connections from being closed (qore#8731)
+            # log() and logError() drop the logger's errors; for a subclass that reimplements them and lets an error
+            # escape, the error does not keep the other dedicated connections from being closed (qore#8731)
             try {
                 logError("%s", vsprintf(fmt, argv));
             } catch () {
@@ -6331,7 +6351,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             } catch (hash<ExceptionInfo> ex) {
                 # the listener could not be started: it is not kept registered and counted, and its paired QUIC
                 # listener and Alt-Svc entry are removed with it (qore#7436)
-                log("ERROR: listener %d could not be started: %s: %s", id, ex.err, ex.desc);
+                # log() drops the logger's errors; for a subclass that reimplements it and lets an error escape, the
+                # error does not keep the listener from being removed, nor replace the error of the start (qore#8731)
+                try {
+                    log("ERROR: listener %d could not be started: %s: %s", id, ex.err, ex.desc);
+                } catch () {
+                }
                 removeFailedListener(l, id, effective_sock, info.name);
                 rethrow;
             }
@@ -6359,8 +6384,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             try {
                 listenerStarted(id, l.getListenerSocketInfo());
             } catch (hash<ExceptionInfo> ex) {
-                logError("error in listenerStarted() notification for listener %d (%s): %s: %s", id,
-                    l.getListenerSocketInfo().desc, ex.err, ex.desc);
+                # logError() drops the logger's errors; for a subclass that reimplements it and lets an error escape,
+                # the error does not fail the add of the listener, which is started and registered (qore#8731)
+                try {
+                    logError("error in listenerStarted() notification for listener %d (%s): %s: %s", id,
+                        l.getListenerSocketInfo().desc, ex.err, ex.desc);
+                } catch () {
+                }
             }
 
             return l;
@@ -6509,7 +6539,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 }
                 errmap{bind ?* "unknown"} = errstr;
                 if (ex.err != "HTTPLISTENER-BIND-ERROR" && ex.err != "SOCKET-BIND-ERROR") {
-                    logError("add listener %s", errstr);
+                    # logError() drops the logger's errors; for a subclass that reimplements it and lets an error
+                    # escape, the error does not keep the listeners already added from being stopped, nor replace the
+                    # error of the add (qore#8731)
+                    try {
+                        logError("add listener %s", errstr);
+                    } catch () {
+                    }
                     # the listeners already started for the other addresses of the same add are stopped: a failed
                     # add leaves no listener running (qore#7430)
                     stopAddedListeners(rv);
@@ -16930,7 +16966,9 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
     }
 
     #! Logs a message; an exception of the logger is not propagated
-    /** A logging failure never interrupts the handling of a connection's events (qore#8731)
+    /** A logging failure never interrupts the handling of a connection's events (qore#8731); with debugging enabled
+        (@ref enable-debug "%enable-debug"), the error is printed on standard error, so that an error of a message of
+        this module (a wrong format, for example) stays visible
     */
     private log(int level, string fmt) {
         try {
@@ -16942,8 +16980,10 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
                 # collapse pure "%s" results to empty output
                 logger.log(level, "%s", vsprintf(fmt, argv));
             }
-        } catch () {
-            # a logging failure is not the target's (see above)
+        } catch (hash<ExceptionInfo> ex) {
+            # a logging failure is not the target's (see above); debug runs show it
+            @debug(stderr.printf("HttpServerNativeAsyncTarget::log(): the error of the logger is dropped: %s: %s: %s\n",
+                get_ex_pos(ex), ex.err, ex.desc));
         }
     }
 }

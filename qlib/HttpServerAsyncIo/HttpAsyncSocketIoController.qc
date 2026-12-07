@@ -11456,7 +11456,9 @@ public class HttpAsyncSocketIoController {
         that it raises (an appender that fails, for example) would otherwise cut off the step that logs, such as a stop,
         a drain, or the close of a connection, part-way through, leaving connections registered and open, sessions not
         told to close, and drains that wait for their timeout.  The exception is dropped, as in
-        HttpListener::log() of the HttpServer module (qore#8731).
+        HttpListener::log() of the HttpServer module (qore#8731); with debugging enabled
+        (@ref enable-debug "%enable-debug"), it is printed on standard error, so that an error of a message of this
+        module (a wrong format, for example) stays visible.
     */
     private log(int level, string fmt) {
         try {
@@ -11468,14 +11470,28 @@ public class HttpAsyncSocketIoController {
                 # collapse pure "%s" results to empty output
                 logger.log(level, "%s", vsprintf(fmt, argv));
             }
-        } catch () {
-            # a logging failure is not the controller's (see above)
+        } catch (hash<ExceptionInfo> ex) {
+            # a logging failure is not the controller's (see above); debug runs show it
+            @debug(stderr.printf("HttpAsyncSocketIoController::log(): the error of the logger is dropped: %s: %s: %s\n",
+                get_ex_pos(ex), ex.err, ex.desc));
         }
     }
 
     #! Returns a safe request target only when protocol diagnostics are enabled
+    /** This is an argument of a call of log(), and is evaluated before it, outside of the handling of log(): an
+        exception of the logger (an isEnabledFor() that raises) is dropped here, as in log(), so that it does not cut
+        off the handling of the request whose message is logged, such as its routing to a persistent queue
+        (qore#8731); the target is then not given
+    */
     private string getLogRequestPath(string path) {
-        if (!logger || !logger.isEnabledFor(LoggerLevel::DEBUG)) {
+        try {
+            if (!logger || !logger.isEnabledFor(LoggerLevel::DEBUG)) {
+                return "";
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # a logging failure is not the controller's (see log()); debug runs show it
+            @debug(stderr.printf("HttpAsyncSocketIoController::getLogRequestPath(): the error of the logger is "
+                "dropped: %s: %s: %s\n", get_ex_pos(ex), ex.err, ex.desc));
             return "";
         }
         return query_log_mask.maskTarget(path);
