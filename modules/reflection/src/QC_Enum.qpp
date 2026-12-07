@@ -357,9 +357,10 @@ Namespace Enum::getNamespace() [flags=RET_VALUE_ONLY] {
     if (*xsink) {
         return QoreValue();
     }
-    // the declaring namespace of an inherited symbol belongs to the declaring Program; navigation stays in the
-    // Program of the reflection object
-    const QoreNamespace* ns = reflection_program_namespace(e->pgm, e->ed->getNamespace(), xsink);
+    // the declaring namespace of an inherited symbol belongs to the declaring Program, which can destroy it in another
+    // thread: it is looked up in the Program of the reflection object while it cannot be destroyed, and navigation
+    // stays in the Program of the reflection object (qore#8591)
+    const QoreNamespace* ns = reflection_decl_namespace(e->pgm, *e->ed, xsink);
     if (!ns) {
         return QoreValue();
     }

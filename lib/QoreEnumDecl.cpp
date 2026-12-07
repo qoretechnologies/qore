@@ -447,6 +447,10 @@ std::mutex& qore_enum_decl_private::nsLock() const {
     return qore_class_data_lock(this);
 }
 
+qore_ns_private* qore_enum_decl_private::enterNamespace(QoreNamespaceEntry& h) const {
+    return h.enterDeclNamespace(nsLock(), ns);
+}
+
 bool QoreEnumDecl::isValidValue(const QoreValue& val) const {
     return priv->isValidValue(val);
 }

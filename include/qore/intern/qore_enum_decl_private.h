@@ -43,6 +43,7 @@
 #include <vector>
 
 class qore_ns_private;
+class QoreNamespaceEntry;
 class QoreEnumTypeInfo;
 class QoreEnumOrNothingTypeInfo;
 
@@ -362,7 +363,7 @@ public:
 
     //! Returns the namespace of the enum, or nullptr, for code that keeps it alive
     /** The parser, which holds the parse lock of the Program that owns the namespace, or code that runs in that
-        Program; any other code uses withNamespaceLocked() (qore#8591)
+        Program; any other code uses withNamespaceLocked() or enterNamespace() (qore#8591)
     */
     DLLLOCAL const qore_ns_private* getNamespace() const {
         return ns.load(std::memory_order_acquire);
@@ -385,9 +386,14 @@ public:
         }
     }
 
+    //! Returns the namespace of the enum, which the caller can dereference while \a h is in scope, or nullptr if it
+    //! has none or if the Program that owns it has been deleted (see QoreNamespaceEntry::enterDeclNamespace(),
+    //! qore#8591)
+    DLLLOCAL qore_ns_private* enterNamespace(QoreNamespaceEntry& h) const;
+
     //! Clears the borrowed namespace pointer before its owner is destroyed
-    /** Under the lock under which the readers in other threads read it (withNamespaceLocked(); qore#8591): an enum can
-        outlive its namespace, as a class can
+    /** Under the lock under which the readers in other threads read it (withNamespaceLocked(), enterNamespace();
+        qore#8591): an enum can outlive its namespace, as a class can
     */
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
         std::lock_guard<std::mutex> al(nsLock());
@@ -439,7 +445,7 @@ protected:
     QoreEnumDecl* ed = nullptr;
     //! parent namespace: written under nsLock(), by setNamespace() and by namespaceDeleted(), which the root namespace
     //! of the Program calls before its namespace tree is destroyed, and dereferenced in other threads only through
-    //! withNamespaceLocked() (qore#8591)
+    //! withNamespaceLocked() and enterNamespace() (qore#8591)
     std::atomic<qore_ns_private*> ns{nullptr};
 
     //! the lock of the namespace (ns): the data lock stripe of the enum (qore_class_data_lock())
