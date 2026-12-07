@@ -2292,6 +2292,13 @@ struct IRCallFrame {
     //! the marks of the temp scopes entered (PushTempMark), pooled with the frame so that a call does not allocate them;
     //! a removal of one of cleanup's entries keeps each mark at its sentinel (IRCleanupSlots::eraseTempEntry())
     std::vector<TempCleanupMark> temp_cleanup_marks;
+    //! the parent slots of a handler's frame (see QoreIRInterpreter::execute(), which sets them at the start of each
+    //! call): pooled with the frame, so that they are neither in the stack frame of execute() nor allocated by each
+    //! call (qore#8725)
+    std::vector<LocalVar*> parent_slot_to_lvar;
+    std::vector<bool> handler_own_slot;
+    std::vector<const LocalVar*> handler_own_slot_lvar;
+    std::vector<bool> parent_slot_dirty;
 
     DLLLOCAL IRCallFrame() {
         cleanup.setMarks(&temp_cleanup_marks);
@@ -6370,10 +6377,7 @@ struct IRConsumedCallArgs {
         }
         for (size_t i = call_inst->operands.size(); i > static_cast<size_t>(arg_start); --i) {
             uint32_t id = call_inst->operands[i - 1].id;
-            if (!call_inst->operands[i - 1].isValid() || id >= values.size() || id >= consumed_call_args.size()
-                    || !consumed_call_args[id]
-                    || !hasCleanupEntry(cleanup, id) || weak_load_temp_slots.count(id)
-                    || (id < borrowed_temp_remaining.size() && borrowed_temp_remaining[id] > 0)) {
+            if (!consumes(call_inst->operands[i - 1])) {
                 continue;
             }
             if (values[id].needsRef()) {
@@ -6381,6 +6385,34 @@ struct IRConsumedCallArgs {
                 given.give(static_cast<int>(i - 1 - arg_start), values[id]);
             }
         }
+    }
+
+    //! Returns true if the call has a temporary argument to give to the callee now (see give()); a call that has none
+    //! (a value that holds no reference, such as an int) is made with the code of a call that gives nothing
+    //! (IRNoGivenCallArgs)
+    /** Out of line, with the state of execute() given in this object for the call only: a lambda of execute() that
+        held it would keep its closure in the frame of execute() on every call (qore#8725)
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE bool has(const QoreIRInstruction* call_inst) const {
+        int arg_start = qore_ir_call_arg_start(call_inst);
+        if (arg_start < 0) {
+            return false;
+        }
+        for (size_t i = call_inst->operands.size(); i > static_cast<size_t>(arg_start); --i) {
+            if (consumes(call_inst->operands[i - 1])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    //! returns true if the call consumes the argument: a temporary of the frame that the call releases
+    DLLLOCAL bool consumes(const QoreIRValue& arg) const {
+        uint32_t id = arg.id;
+        return arg.isValid() && id < values.size() && id < consumed_call_args.size() && consumed_call_args[id]
+            && hasCleanupEntry(cleanup, id) && !weak_load_temp_slots.count(id)
+            && !(id < borrowed_temp_remaining.size() && borrowed_temp_remaining[id] > 0);
     }
 };
 
@@ -12173,6 +12205,70 @@ static QORE_INTERN_NOINLINE bool qore_ir_dbg_report_exception(QoreIRDebugFrameSt
     return true;
 }
 
+// The debugger events of a frame of QoreIRInterpreter::execute() (qore#8725): functions, not lambdas of execute(), so
+// that its out-of-line unwindForException() calls them with the frame's state and holds no reference to a closure;
+// a lambda whose closure another out-of-line lambda refers to keeps it in the frame of execute() on every call, also
+// one that is always inlined where execute() calls it.  The wrappers of execute() inline them
+
+//! the exception event of the debugger for the current statement of the frame (see dbgReportException in execute())
+template <typename InvalidateCaches>
+static QORE_INTERN_ALWAYS_INLINE void qore_ir_dbg_frame_report_exception(bool debug_active,
+        QoreIRDebugFrameState& st, ThreadLocalProgramData* tlpd, ExceptionSink* xsink,
+        InvalidateCaches& invalidate_external_caches, QoreIRBasicBlock* block, size_t ip, bool allow_resume) {
+    if (debug_active && qore_ir_dbg_report_exception(st, tlpd, xsink)) {
+        invalidate_external_caches();
+        if (st.dismissed_stmt) {
+            qore_ir_dbg_resume_reported(st, block, ip, xsink, allow_resume, false);
+        }
+    }
+}
+
+//! the exception events of the statements that contain the statement of the exception, as far as the scopes of the
+//! frame are closed (see dbgReportEnclosing in execute())
+template <typename InvalidateCaches>
+static QORE_INTERN_ALWAYS_INLINE void qore_ir_dbg_frame_report_enclosing(bool debug_active,
+        QoreIRDebugFrameState& st, ThreadLocalProgramData* tlpd, ExceptionSink* xsink,
+        InvalidateCaches& invalidate_external_caches, size_t scope_size, QoreIRBasicBlock* block, size_t ip,
+        bool allow_resume, bool restored) {
+    if (debug_active) [[unlikely]] {
+        if (qore_ir_dbg_report_enclosing(st, tlpd, xsink, scope_size)) {
+            invalidate_external_caches();
+            if (st.dismissed_stmt) {
+                qore_ir_dbg_resume_reported(st, block, ip, xsink, allow_resume, restored);
+            }
+        }
+    }
+}
+
+//! the function exit event of the debugger for a frame that is not a handler frame, once (see dbgFunctionExit in
+//! execute())
+static QORE_INTERN_ALWAYS_INLINE void qore_ir_dbg_frame_function_exit(bool debug_active, bool handler_frame,
+        QoreIRDebugFrameState& st, ThreadLocalProgramData* tlpd, const StatementBlock* statements,
+        QoreValue& return_value, ExceptionSink* xsink) {
+    if (debug_active && !handler_frame && !st.function_exit_done) {
+        st.function_exit_done = true;
+        tlpd->dbgFunctionExit(statements, return_value, xsink);
+    }
+}
+
+//! The scope of the temps that the exception branch of \a raising releases (see exceptionBranchTempScope in
+//! QoreIRInterpreter::execute()), after the value of a return that the exception interrupts is held by the frame: out
+//! of line, with the frame's state given, so that execute() keeps no closure for it in its frame (qore#8725)
+static QORE_IR_COLD_NOINLINE uint32_t qore_ir_exception_branch_hold_temp_scope(const QoreIRInstruction* raising,
+        IRCallFrame& frame, IRValueSlots& values) {
+    // the value of a return that the exception interrupts is kept, as the frame's exit keeps it
+    // (unwindForException(), #5920): the temps that the branch releases hold it, and the exception can leave the
+    // frame through the handlers and cleanup blocks of the frame; a try statement of the frame that catches the
+    // exception releases it before its catch block (CatchException), as the AST interpreter releases it when the
+    // exception leaves the statements of the try block, and the frame's exit after its locals (#6031)
+    for (size_t id = 0, e = std::min(frame.cleanup.slotTableSize(), values.size()); id < e; ++id) {
+        if (frame.cleanup.isReturnSlot(static_cast<uint32_t>(id)) && values[id].hasNode()) {
+            frame.locals_slot_cache.holdReturn(values[id].refSelf());
+        }
+    }
+    return qore_ir_exception_branch_temp_scope(raising, frame.temp_cleanup_marks);
+}
+
 //! The result of a frame whose exception the debugger dismissed where the frame cannot continue: no value
 static QORE_INTERN_NOINLINE bool qore_ir_dbg_dismissed_exit(QoreIRDebugFrameState& st, QoreValue& return_value,
         ExceptionSink* xsink) {
@@ -13535,15 +13631,18 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // Maps slot_id -> LocalVar* for slots 0..parent_slot_count-1.
     // Dirty parent-slot writeback uses this to read the authoritative runtime
     // local value instead of an invalidated cache entry.
-    std::vector<LocalVar*> parent_slot_to_lvar;
+    auto& parent_slot_to_lvar = frame.parent_slot_to_lvar;
+    parent_slot_to_lvar.clear();
     // the parent slots of the locals that this handler declares itself (see the handler's own locals in
     // buildInterpreterAnalysis()): they do not hold the parent's values, so they are neither read from nor written
     // back to the parent; written back, a closure-bound variable, uninstantiated by then, raised an LVALUE-ERROR
     // after the handler, which was chained to the exception that ran it (qore#5653), and the value of another one was
     // kept by the function until its end (#6002)
-    std::vector<bool> handler_own_slot(func.parent_slot_count, false);
+    auto& handler_own_slot = frame.handler_own_slot;
+    handler_own_slot.assign(func.parent_slot_count, false);
     // the locals of those slots, which the handler releases at its exit (#6002)
-    std::vector<const LocalVar*> handler_own_slot_lvar;
+    auto& handler_own_slot_lvar = frame.handler_own_slot_lvar;
+    handler_own_slot_lvar.clear();
     if (func.parent_slot_count > 0) {
         parent_slot_to_lvar.resize(func.parent_slot_count, nullptr);
         for (auto& [lvar, slot_id] : func.local_var_slots) {
@@ -13560,7 +13659,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             }
         }
     }
-    std::vector<bool> parent_slot_dirty(func.parent_slot_count, false);
+    auto& parent_slot_dirty = frame.parent_slot_dirty;
+    parent_slot_dirty.assign(func.parent_slot_count, false);
     std::vector<bool>* parent_slot_cache_dirty = nullptr;
     if (parent_slot_cache) {
         void** dirty_ptr = qore_rt_get_ir_slot_cache_dirty_ptr();
@@ -13935,7 +14035,17 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // Used when the frame is left without a handler in it (unwindForException(), which releases the temps of the
     // statements of each scope before its handlers run, and the scope exit guard) after the exception is raised on
     // xsink, ensuring on_error handlers see the active exception.
-    auto fireScopeExits = [&](size_t target_depth = 0) {
+    // the members of the frame are reached through the frame, and the variables that do not change are copied, so
+    // that the closure, which unwindForException() refers to and so is in the frame of execute(), has six pointers,
+    // not twelve (qore#8725)
+    auto fireScopeExits = [&frame, &preserveParentSlotForWriteback, &debug_active, xsink, statements, pgm](
+            size_t target_depth = 0) {
+        auto& scope_stack = frame.scopes;
+        auto& catch_exception_stack = frame.catches;
+        auto& on_block_exit_handlers = frame.on_block_exit_handlers;
+        auto& locals_slot_cache = frame.locals_slot_cache;
+        auto& locals_ir_only = frame.locals_ir_only;
+        auto& locals_lvar_cache = frame.locals_lvar_cache;
         while (scope_stack.size() > target_depth) {
             size_t scope_start = scope_stack.back().handler_start;
             qore_ir_close_catch_scopes(catch_exception_stack, scope_stack.size(), xsink);
@@ -13962,7 +14072,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                             }
                             IRHandlerRunInfo run_info{on_block_exit_handlers, i - 1, scope_start, error};
                             executeHandlerBody(on_block_exit_handlers[i - 1], &obe_xsink, &frame,
-                                        dbgHandlerStatements(), dbgHandlerProgram(),
+                                        debug_active ? statements : nullptr, debug_active ? pgm : nullptr,
                                         error || (xsink && xsink->isThreadExit()), nullptr, nullptr, &run_info);
                             // Restore td->catchException BEFORE clearing xsink to avoid
                             // a use-after-free window where td->catchException points to
@@ -14016,7 +14126,16 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // Also re-instantiates pre-instantiated closure vars that were popped mid-execution
     // (e.g. loop-body closure-capture vars whose CVV was popped by UninstantiateLocal) so that
     // evalTiered's cleanup can pop exactly one CVV per ast_visible_body_locals var.
-    auto cleanupLocalCaches = [&](bool preserve_ir_only = true) {
+    // as fireScopeExits(): five pointers in its closure, not twelve (qore#8725)
+    auto cleanupLocalCaches = [&frame, &func, &preserveParentSlotForWriteback, pre_instantiated, xsink](
+            bool preserve_ir_only = true) {
+        auto& handler_own_slot_lvar = frame.handler_own_slot_lvar;
+        auto& locals_slot_cache = frame.locals_slot_cache;
+        auto& locals_lvar_cache = frame.locals_lvar_cache;
+        auto& instantiated_locals = frame.instantiated_locals;
+        auto& locally_uninstantiated = frame.locally_uninstantiated;
+        auto& locals_ir_only = frame.locals_ir_only;
+        auto& active_iterators = frame.active_iterators;
         // Re-instantiate pre-instantiated closure vars still in locally_uninstantiated.
         // evalTiered pushes exactly one CVV per ast_visible_body_locals var and pops exactly
         // one on cleanup — we must leave one CVV on the cvstack at execute() exit.
@@ -14606,10 +14725,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // exception (unwindForException()); a handler frame (on_exit, on_error and on_success code) has the events of its
     // statements, but not those of a function
     auto dbgFunctionExit = [&]() QORE_IR_LAMBDA_INLINE {
-        if (debug_active && !handler_frame && !dbg_state.function_exit_done) {
-            dbg_state.function_exit_done = true;
-            tlpd->dbgFunctionExit(statements, return_value, xsink);
-        }
+        qore_ir_dbg_frame_function_exit(debug_active, handler_frame, dbg_state, tlpd, statements, return_value, xsink);
     };
 
     auto getDebugStatement = [&](const QoreIRInstruction* dbg_inst) -> AbstractStatement* {
@@ -14811,19 +14927,9 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // argument to give to the callee now (see IRConsumedCallArgs::give()), with the test of releaseConsumedCallArgs():
     // a call that has none (a value that holds no reference, such as an int) is made with the code of a call that
     // gives nothing (IRNoGivenCallArgs)
-    auto hasConsumedCallArgs = [&](const QoreIRInstruction* call_inst) -> bool {
-        int arg_start = qore_ir_call_arg_start(call_inst);
-        for (size_t i = call_inst->operands.size(); i > static_cast<size_t>(arg_start); --i) {
-            uint32_t id = call_inst->operands[i - 1].id;
-            if (!call_inst->operands[i - 1].isValid() || id >= values.size() || id >= consumed_call_args.size()
-                    || !consumed_call_args[id]
-                    || !hasCleanupEntry(cleanup, id) || weak_load_temp_slots.count(id)
-                    || (id < borrowed_temp_remaining.size() && borrowed_temp_remaining[id] > 0)) {
-                continue;
-            }
-            return true;
-        }
-        return false;
+    auto hasConsumedCallArgs = [&](const QoreIRInstruction* call_inst) QORE_IR_LAMBDA_INLINE -> bool {
+        return IRConsumedCallArgs{values, cleanup, consumed_call_args, weak_load_temp_slots, borrowed_temp_remaining}
+            .has(call_inst);
     };
 
     // Sets the slot of a Phi to the value of its incoming operand: a temporary used by the Phi only gives the Phi its
@@ -14988,18 +15094,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // before the handler runs.  The raising instruction's own scope otherwise (see
     // design/ir-exception-branch-temp-scope.md).  The computation is out of line, as only exceptions need it
     // (qore_ir_exception_branch_temp_scope()).
-    auto exceptionBranchTempScope = [&](const QoreIRInstruction* raising) -> uint32_t {
-        // the value of a return that the exception interrupts is kept, as the frame's exit keeps it
-        // (unwindForException(), #5920): the temps that the branch releases hold it, and the exception can leave the
-        // frame through the handlers and cleanup blocks of the frame; a try statement of the frame that catches the
-        // exception releases it before its catch block (CatchException), as the AST interpreter releases it when the
-        // exception leaves the statements of the try block, and the frame's exit after its locals (#6031)
-        for (size_t id = 0, e = std::min(frame.cleanup.slotTableSize(), values.size()); id < e; ++id) {
-            if (frame.cleanup.isReturnSlot(static_cast<uint32_t>(id)) && values[id].hasNode()) {
-                frame.locals_slot_cache.holdReturn(values[id].refSelf());
-            }
-        }
-        return qore_ir_exception_branch_temp_scope(raising, temp_cleanup_marks);
+    auto exceptionBranchTempScope = [&](const QoreIRInstruction* raising) QORE_IR_LAMBDA_INLINE -> uint32_t {
+        return qore_ir_exception_branch_hold_temp_scope(raising, frame, values);
     };
 
     // Route an operation's exception to its in-frame handler. A debugger resumes a dismissed statement
@@ -15050,24 +15146,14 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // scopes are closed (dbgReportEnclosing(), #5816). Dismissal stops unwinding at the reported statement.
     auto dbgReportException = [&](bool allow_resume = true) QORE_IR_LAMBDA_INLINE {
         // the debugger can set the local variables of the frame at the stop of the exception
-        if (debug_active && qore_ir_dbg_report_exception(dbg_state, tlpd, xsink)) {
-            invalidateExternalCaches();
-            if (dbg_state.dismissed_stmt) {
-                qore_ir_dbg_resume_reported(dbg_state, block, ip, xsink, allow_resume, false);
-            }
-        }
+        qore_ir_dbg_frame_report_exception(debug_active, dbg_state, tlpd, xsink, invalidateExternalCaches, block, ip,
+            allow_resume);
     };
     // the exception events of the statements that contain the statement of the exception, as far as the scopes of the
     // frame are closed (see qore_ir_dbg_report_enclosing())
     auto dbgReportEnclosing = [&](bool allow_resume = true, bool restored = false) QORE_IR_LAMBDA_INLINE {
-        if (debug_active) [[unlikely]] {
-            if (qore_ir_dbg_report_enclosing(dbg_state, tlpd, xsink, scope_stack.size())) {
-                invalidateExternalCaches();
-                if (dbg_state.dismissed_stmt) {
-                    qore_ir_dbg_resume_reported(dbg_state, block, ip, xsink, allow_resume, restored);
-                }
-            }
-        }
+        qore_ir_dbg_frame_report_enclosing(debug_active, dbg_state, tlpd, xsink, invalidateExternalCaches,
+            scope_stack.size(), block, ip, allow_resume, restored);
     };
     // after handlers of the frame ran: an exception that they raised, or rethrew with a rethrow statement, was reported
     // by their frame, for its statement, as with the AST interpreter, where the handlers are not a statement of the
@@ -15106,9 +15192,11 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // exit event follows the handlers, as with the AST interpreter.
     //
     // A dismissal resumes the frame at the statement boundary before the remaining scopes are unwound.
+    // the debugger events through the functions of the frame's state, not the lambdas above, whose closures would be
+    // kept in the frame of execute() on every call if this out-of-line lambda referred to them (qore#8725)
     auto unwindForException = [&func, &block, &ip, &values, &frame, &scope_stack, &releaseScopeTemps, &fireScopeExits,
-            &dbgReportException, &dbgReportEnclosing, &dbgHandlerStatements, &dbgHandlerProgram, &dbgFunctionExit,
-            &debug_active, can_debug, tlpd, xsink, cleanup_log](bool allow_resume = true) QORE_IR_LAMBDA_NOINLINE {
+            &invalidateExternalCaches, &dbg_state, &return_value, &debug_active, can_debug, handler_frame, statements,
+            pgm, tlpd, xsink, cleanup_log](bool allow_resume = true) QORE_IR_LAMBDA_NOINLINE {
         frame.unwinding_function = &func;
         // a debugger attached while the instruction that raised the exception ran, as in a call, gets the events of
         // the handlers that the exception runs, as with the AST interpreter and native code
@@ -15135,7 +15223,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         if (hold_returns) {
             qore_ir_hold_pending_returns(func, values, frame.locals_slot_cache);
         }
-        dbgReportException(allow_resume);
+        qore_ir_dbg_frame_report_exception(debug_active, dbg_state, tlpd, xsink, invalidateExternalCaches, block, ip,
+            allow_resume);
         // the instruction that left the frame, whose open implicit contexts are restored in two steps (see
         // restoreOpenImplicitContexts()); taken before the handlers run
         const QoreIRInstruction* exit_inst = !func.interpreter_open_implicit_contexts.empty() && block
@@ -15148,7 +15237,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         if (!frame.active_iterators.empty()) {
             releaseStatementIterators(frame, false, 0, values, func.interpreter_exception_release_groups, xsink);
         }
-        dbgReportEnclosing(allow_resume, true);
+        qore_ir_dbg_frame_report_enclosing(debug_active, dbg_state, tlpd, xsink, invalidateExternalCaches,
+                scope_stack.size(), block, ip, allow_resume, true);
         while (!scope_stack.empty()) {
             // the locals of a block without an exception path of its own are released after its handlers and before
             // the events of the statements that contain it, as the AST interpreter releases them (#5867)
@@ -15158,7 +15248,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             if (qore_ir_scope_records_locals(scope)) {
                 qore_ir_release_unwound_scope_locals(scope, xsink);
             }
-            dbgReportEnclosing(allow_resume, true);
+            qore_ir_dbg_frame_report_enclosing(debug_active, dbg_state, tlpd, xsink, invalidateExternalCaches,
+                scope_stack.size(), block, ip, allow_resume, true);
         }
         // the catch blocks that the exception leaves with the frame and that no scope closed (a catch block with
         // no exit block, in no scope: see the lowering of TryStatement) are left before the locals and values of the
@@ -15168,14 +15259,14 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         // handlers registered outside of any scope, if any, run as the remaining handlers of the frame
         if (!frame.on_block_exit_handlers.empty()) {
             executeOnBlockExitHandlers(frame.on_block_exit_handlers, xsink, &frame,
-                dbgHandlerStatements(), dbgHandlerProgram());
+                debug_active ? statements : nullptr, debug_active ? pgm : nullptr);
         }
         // the elements of the foreach statements that the exception leaves, after the handlers of the blocks in
         // their bodies ran with them (qore#7379)
         if (exit_inst) {
             restoreOpenImplicitContexts(func, exit_inst, values, QoreIRExceptionExitRestore::AfterHandlers, xsink);
         }
-        dbgFunctionExit();
+        qore_ir_dbg_frame_function_exit(debug_active, handler_frame, dbg_state, tlpd, statements, return_value, xsink);
         cleanupValues(values, frame.cleanup, xsink, true, cleanup_log, &func.interpreter_exception_release_groups);
     };
 
@@ -25862,9 +25953,9 @@ load_local_done:
                         break;
                     default:
                         if (xsink) {
-                            std::string msg = "unsupported opcode in executor: ";
-                            msg += std::to_string(static_cast<int>(inst->opcode));
-                            xsink->raiseException("IR-EXEC-ERROR", "%s", msg.c_str());
+                            // formatted by the exception: a std::string here would be a slot of the frame (qore#8725)
+                            xsink->raiseException("IR-EXEC-ERROR", "unsupported opcode in executor: %d",
+                                static_cast<int>(inst->opcode));
                         }
                         unwindForException();
                         cleanupLocalCaches();
