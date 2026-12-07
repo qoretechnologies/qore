@@ -41,12 +41,19 @@ public namespace LentImportsModule {
         return x.callFunction("mi");
     }
 
-    #! imports moduleInfo() as \c module_info(), importOwnInto() as \c module_imports_into() and ModuleInfo as
-    #! \c ImportedModuleInfo from this module's Program into the given Program (which already has the module's own
-    #! names, as every Program does)
+    #! makes a child Program of this module's Program (qore#8782)
+    public string sub makeChild() {
+        Program c(PO_NEW_STYLE);
+        return "made";
+    }
+
+    #! imports moduleInfo() as \c module_info(), importOwnInto() as \c module_imports_into(), makeChild() as
+    #! \c module_makes_child() and ModuleInfo as \c ImportedModuleInfo from this module's Program into the given
+    #! Program (which already has the module's own names, as every Program does)
     public sub importInto(Program hp) {
         hp.importFunction("LentImportsModule::moduleInfo", "module_info");
         hp.importFunction("LentImportsModule::importOwnInto", "module_imports_into");
+        hp.importFunction("LentImportsModule::makeChild", "module_makes_child");
         hp.importClass("LentImportsModule::ModuleInfo", "ImportedModuleInfo");
     }
 }

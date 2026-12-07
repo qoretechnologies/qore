@@ -4,9 +4,9 @@
 
 # prints whether imports and child Programs are made while the record of a lent Program call cannot be pushed
 # (qore#8782): the Program that the call was lent from is not known then, so none is made by any code of the thread,
-# also not by module code, whose import from its own Program is allowed in a lent call that has its record; the
-# record that a call reference carries is made to fail with dbg_fail_next_carried_lent_record(), so this script runs
-# only with a library that has debugging (see ../lent-program-imports.qtest)
+# also not by module code, whose import from its own Program and child of it are allowed in a lent call that has its
+# record; the record that a call reference carries is made to fail with dbg_fail_next_carried_lent_record(), so this
+# script runs only with a library that has debugging (see ../lent-program-imports.qtest)
 # args: <sandboxed|restricted> <execution mode of the Programs or "default">
 
 %modern
@@ -22,7 +22,6 @@ string mode = ARGV[1] ?? "default";
 #! the host Program's own code
 const HostCode = "%new-style
 public string sub pub_own() { return \"pub\"; }
-Program sub make_child(int po) { return new Program(po); }
 ";
 
 #! the borrower's code: references from the call, called after it, each once with its record and once without it
@@ -41,21 +40,11 @@ hash<auto> sub run(Program hp, code fail_next) {
     rv.\"module code's import from its own Program, with the record again\" = t(string sub () {
         return mref(new Program(PO_NEW_STYLE));
     });
-    code cref = hp.getCallReference(\"make_child\");
-    rv.\"a child Program with PO_NO_USER_API, with the record\" = t(string sub () {
-        cref(PO_NEW_STYLE | PO_NO_USER_API);
-        return \"made\";
-    });
+    code cref = hp.getCallReference(\"module_makes_child\");
+    rv.\"module code's child of its own Program, with the record\" = t(string sub () { return cref(); });
     fail_next();
-    rv.\"a child Program, without the record\" = t(string sub () {
-        cref(PO_NEW_STYLE);
-        return \"made\";
-    });
-    fail_next();
-    rv.\"a child Program with PO_NO_USER_API, without the record\" = t(string sub () {
-        cref(PO_NEW_STYLE | PO_NO_USER_API);
-        return \"made\";
-    });
+    rv.\"module code's child of its own Program, without the record\" = t(string sub () { return cref(); });
+    rv.\"module code's child of its own Program, with the record again\" = t(string sub () { return cref(); });
     return rv;
 }
 ";

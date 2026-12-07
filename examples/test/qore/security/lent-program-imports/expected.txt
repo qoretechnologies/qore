@@ -33,8 +33,9 @@ borrower, importHashDecl() of the host's hashdecl by name in the call: HASHDECL-
 borrower, create_object() of a child Program in the call: PROGRAM-ERROR
 borrower, create_object() of a child Program with ParseOptions in the call: PROGRAM-ERROR
 borrower, a child Program made by the host Program's own code in the call: PROGRAM-ERROR
-borrower, create_object() of a child Program with PO_NO_USER_API in the call: child NO-FUNCTION
-borrower, a child Program with PO_NO_USER_API made by the host Program's own code in the call: child NO-FUNCTION
+borrower, create_object() of a child Program with PO_NO_USER_API that uses a typedef of the host in the call: PROGRAM-ERROR
+borrower, create_object() of a child Program with PO_NO_USER_API in the call: PROGRAM-ERROR
+borrower, a child Program with PO_NO_USER_API made by the host Program's own code in the call: PROGRAM-ERROR
 borrower, create_object() of an independent Program in the call: child NO-FUNCTION
 borrower, importFunction() by module code from its own Program in the call: module False string
 borrower, importFunction() by another host Program's code in a lent call of it in the call: FUNCTION-IMPORT-ERROR

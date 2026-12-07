@@ -74,7 +74,12 @@ hashdecl HostHash { string a = \"x\"; }
 string sub own_imports_into(Program x) { x.importFunction(\"own\", \"own_h\"); return x.callFunction(\"own_h\"); }
 # a public function, which a child Program inherits
 public string sub pub_own() { return \"pub \" + probe(); }
-# its own code makes a child Program, which would inherit its public code, and one that inherits none of it
+# a class that is not public, which a public typedef of the root namespace names, and a public enum: a child Program
+# inherits them also with PO_NO_USER_API
+class HiddenInfo { string info() { return \"hidden \" + probe(); } }
+public typedef HiddenInfoType = HiddenInfo;
+public enum HostEnum { A = \"host-enum\" }
+# its own code makes a child Program, which would inherit its public code, also with PO_NO_USER_API
 string sub own_makes_child() { Program c(PO_NEW_STYLE); return c.callFunction(\"pub_own\"); }
 string sub own_makes_child_no_user_api() {
     Program c(PO_NEW_STYLE | PO_NO_USER_API);
@@ -208,7 +213,15 @@ hash<auto> sub run(Program hp, Program h2) {
     rv.\"a child Program made by the host Program's own code in the call\" = t(string sub () {
         return hp.callFunction(\"own_makes_child\");
     });
-    # a child that inherits none of the host Program's code, and an independent Program, are allowed
+    # a child with PO_NO_USER_API still inherits the typedefs and the enums of the host Program's root namespace: a
+    # typedef can name a class that is not public, whose methods would answer for the host Program outside of the
+    # call
+    rv.\"create_object() of a child Program with PO_NO_USER_API that uses a typedef of the host in the call\" = t(
+        string sub () {
+            Program c = hp.callFunction(\"create_object\", \"Program\", PO_NEW_STYLE | PO_NO_USER_API);
+            c.parse(\"string sub f() { HiddenInfoType i(); return i.info() + \\\" \\\" + HostEnum::A; }\", \"c\");
+            return c.callFunction(\"f\");
+        });
     rv.\"create_object() of a child Program with PO_NO_USER_API in the call\" = t(string sub () {
         Program c = hp.callFunction(\"create_object\", \"Program\", PO_NEW_STYLE | PO_NO_USER_API);
         try { return c.callFunction(\"pub_own\"); } catch (hash<ExceptionInfo> ex) { return \"child \" + ex.err; }
@@ -216,6 +229,7 @@ hash<auto> sub run(Program hp, Program h2) {
     rv.\"a child Program with PO_NO_USER_API made by the host Program's own code in the call\" = t(string sub () {
         return hp.callFunction(\"own_makes_child_no_user_api\");
     });
+    # an independent Program, which has no parent, is allowed
     rv.\"create_object() of an independent Program in the call\" = t(string sub () {
         Program c = hp.callFunction(\"create_object\", \"Program\", PO_NEW_STYLE, True);
         try { return c.callFunction(\"pub_own\"); } catch (hash<ExceptionInfo> ex) { return \"child \" + ex.err; }
