@@ -11,6 +11,7 @@
 #include "df_atomic_file.h"
 
 #include <qore/QoreSandboxManager.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <cassert>
 #include <cerrno>
@@ -54,7 +55,9 @@ int DataFrameAtomicFile::pinTarget(const std::string& path, int mode, ExceptionS
 }
 
 #ifdef DEBUG
-static std::mutex g_atomic_open_hook_mtx;
+// never destroyed: code run at exit can set or clear the hook (#8548; a std::mutex is destroyed at exit with libc++)
+static QoreNeverDestroyed<std::mutex> g_atomic_open_hook_mtx_storage;
+static std::mutex& g_atomic_open_hook_mtx = g_atomic_open_hook_mtx_storage.value;
 static ResolvedCallReferenceNode* g_atomic_open_hook = nullptr;
 
 QoreValue f_dbg_atomic_file_set_open_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
