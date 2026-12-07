@@ -432,7 +432,7 @@ QoreHashNode* FtpControlPollOperationPriv::handleRecvLine(ExceptionSink* xsink) 
     }
 
     // RFC 959: final response line = 3 digits + space; continuation = 3 digits + dash
-    if (llen >= 4 && isdigit(lstr[0]) && isdigit(lstr[1]) && isdigit(lstr[2])
+    if (llen >= 4 && qore_isdigit(lstr[0]) && qore_isdigit(lstr[1]) && qore_isdigit(lstr[2])
             && lstr[3] == ' ') {
         // Final line — extract response code
         last_code = (lstr[0] - '0') * 100 + (lstr[1] - '0') * 10 + (lstr[2] - '0');

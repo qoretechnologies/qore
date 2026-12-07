@@ -194,8 +194,8 @@ private:
                 // https://en.wikipedia.org/wiki/File_URI_scheme#Windows
                 if (sbuf.size() >= 3 &&
                     ((sbuf[0] == '/' || sbuf[0] == '\\')
-                        && (isalpha(static_cast<unsigned char>(sbuf[1])) && sbuf[2] == ':'
-                            && !isdigit(static_cast<unsigned char>(sbuf[3]))))
+                        && (qore_isalpha(sbuf[1]) && sbuf[2] == ':'
+                            && !qore_isdigit(sbuf[3])))
                     && sbuf.find('@') == std::string::npos) {
                     path = new QoreStringNode(sbuf.c_str() + 1);
                     if (options & QURL_DECODE_ANY) {
@@ -209,8 +209,8 @@ private:
         // if there is no scheme or the scheme is file://, see if the rest of the URL is a Windows UNC path
         if ((!protocol_lwr || *protocol_lwr == "file")
             && (sbuf.size() >= 2
-            && ((isalpha(static_cast<unsigned char>(sbuf[0])) && sbuf[1] == ':'
-                    && !isdigit(static_cast<unsigned char>(sbuf[2])))
+            && ((qore_isalpha(sbuf[0]) && sbuf[1] == ':'
+                    && !qore_isdigit(sbuf[2]))
                 || (sbuf[0] == '\\' && sbuf[1] == '\\')
                 || (sbuf[0] == '/' && sbuf[1] == '/'))
             && sbuf.find('@') == std::string::npos)) {
@@ -333,7 +333,7 @@ private:
                 }
                 std::string port_str;
                 for (size_t i = port_start + 1; i < sbuf.size(); ++i) {
-                    if (!isdigit(static_cast<unsigned char>(sbuf[i]))) {
+                    if (!qore_isdigit(sbuf[i])) {
                         if (xsink)
                             xsink->raiseException("PARSE-URL-ERROR", "URL '%s' has an invalid non-numeric character "
                                 "in the port specification (char: '%c' ue: %lld sbuf: '%s')",
@@ -652,8 +652,8 @@ bool QoreUriReference::isValidAuthority(const std::string& authority) {
     for (; p < end; ++p) {
         const unsigned char c = static_cast<unsigned char>(*p);
         if (c == '%') {
-            if (end - p < 3 || !isxdigit(static_cast<unsigned char>(p[1]))
-                    || !isxdigit(static_cast<unsigned char>(p[2]))) {
+            if (end - p < 3 || !qore_isxdigit(p[1])
+                    || !qore_isxdigit(p[2])) {
                 return false;
             }
             p += 2;
@@ -669,12 +669,12 @@ bool QoreUriReference::isValidAuthority(const std::string& authority) {
 
 bool QoreUriReference::isValidScheme(const char* str, size_t len) {
     // RFC 3986 section 3.1: scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )
-    if (!len || !isalpha(static_cast<unsigned char>(str[0]))) {
+    if (!len || !qore_isalpha(str[0])) {
         return false;
     }
     for (size_t i = 1; i < len; ++i) {
         const unsigned char c = static_cast<unsigned char>(str[i]);
-        if (!isalnum(c) && c != '+' && c != '-' && c != '.') {
+        if (!qore_isalnum(c) && c != '+' && c != '-' && c != '.') {
             return false;
         }
     }
@@ -1025,8 +1025,8 @@ static int uri_check_strict(const char* what, const QoreString& value, Exception
                 "a URI reference cannot contain control or space characters", what, (int)c, (long long)i);
             return -1;
         }
-        if (c == '%' && (i + 2 >= len || !isxdigit(static_cast<unsigned char>(p[i + 1]))
-                || !isxdigit(static_cast<unsigned char>(p[i + 2])))) {
+        if (c == '%' && (i + 2 >= len || !qore_isxdigit(p[i + 1])
+                || !qore_isxdigit(p[i + 2]))) {
             xsink->raiseException("RESOLVE-URL-ERROR", "%s '%s' has a malformed percent-encoded octet at byte "
                 "offset %lld", what, q_mask_url_password(p).c_str(), (long long)i);
             return -1;

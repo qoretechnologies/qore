@@ -372,6 +372,17 @@ QoreEncodingManager::QoreEncodingManager() {
     QCS_UTF16 = addUnlocked("UTF-16", "variable-width universal character set", 2, 4, UTF16BE_getLength,
         UTF16BE_getByteLen, UTF16BE_getCharPos, q_UTF16BE_get_char_len, UTF16BE_getUnicode, false);
     addAlias(QCS_UTF16, "UTF16");
+    {
+        // the generic "UTF-16" encoding is a generic Unicode encoding like "UTF-32" (see probe()): its text is
+        // big-endian without a byte order mark and is converted with the explicit big-endian name in both directions,
+        // and a byte order mark in either byte order at the start of its text gives the byte order (qore#8686)
+        qore_encoding_private* ep = qore_encoding_private::get(*const_cast<QoreEncoding*>(QCS_UTF16));
+        ep->iconv_target_code = "UTF-16BE";
+        ep->iconv_source_code = "UTF-16BE";
+        ep->bom.assign("\xfe\xff", 2);
+        ep->swapped_bom.assign("\xff\xfe", 2);
+        ep->swapped_code = "UTF-16LE";
+    }
 
     QCS_UTF16BE = addUnlocked("UTF-16BE", "variable-width universal character set, explicit big-endian encoding", 2,
         4, UTF16BE_getLength, UTF16BE_getByteLen, UTF16BE_getCharPos, q_UTF16BE_get_char_len, UTF16BE_getUnicode,
@@ -1969,11 +1980,16 @@ const QoreEncoding* qore_encoding_private::getBomEncoding(const QoreEncoding* en
     assert(get(*enc) == this);
     if (!bom.empty() && len >= bom.size() && !memcmp(p, bom.data(), bom.size())) {
         bom_len = bom.size();
-        return iconv_target_code.empty() ? enc : QoreEncodingManager::findCreate(iconv_target_code.c_str());
+        if (iconv_target_code.empty()) {
+            return enc;
+        }
+        // the built-in encodings need no lookup
+        return enc == QCS_UTF16 ? QCS_UTF16BE : QoreEncodingManager::findCreate(iconv_target_code.c_str());
     }
     if (!swapped_bom.empty() && len >= swapped_bom.size() && !memcmp(p, swapped_bom.data(), swapped_bom.size())) {
         bom_len = swapped_bom.size();
-        return QoreEncodingManager::findCreate(swapped_code.c_str());
+        // the built-in encodings need no lookup
+        return enc == QCS_UTF16 ? QCS_UTF16LE : QoreEncodingManager::findCreate(swapped_code.c_str());
     }
     return nullptr;
 }

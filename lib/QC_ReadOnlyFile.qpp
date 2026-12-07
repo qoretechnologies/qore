@@ -455,6 +455,12 @@ int ReadOnlyFile::close() {
     cannot seek (ex: a pipe), where the bytes read after them (the rest of what looked like the start of a character)
     are returned with them; see @ref encoding_errors
 
+    @note in an encoding with a byte order mark (\c UTF-16, \c UTF-32 and their forms with a byte order), a byte
+    order mark is removed only at the start of the text of the file: at offset 0 of a regular file, and in the first
+    data read from a pipe, a FIFO or stdin; in \c "UTF-16" or \c "UTF-32" it gives the byte order of the text read
+    after it (see @ref utf16_byte_order).  A U+FEFF at the start of a later read is a character of the text and is
+    returned, so that the text read does not depend on how it is split into reads
+
     @see ReadOnlyFile::readBinary()
 
     @since
@@ -462,6 +468,7 @@ int ReadOnlyFile::close() {
     - %Qore 2.3 text in a stateful @ref character_encoding "character encoding" can be read a number of characters at a time
     - %Qore 3.0 the text read is checked with the @ref encoding_errors "encoding_errors" option; \c INVALID-ENCODING
       is raised where \c STREAM-ENCODING-ERROR was raised before
+    - %Qore 3.0 a byte order mark is removed only at the start of the text of the file, not at the start of every read
  */
 *string ReadOnlyFile::read(softint size, timeout timeout_ms = -1) [flags=NAMED_ARGS] {
     if (check_terminal_io(self, "ReadOnlyFile::read", xsink))

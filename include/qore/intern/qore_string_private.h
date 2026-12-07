@@ -37,6 +37,7 @@
 #include "qore/intern/QoreSandboxMemory.h"
 #include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/qore_encoding_private.h"
+#include "qore/intern/QoreUtf8.h"
 
 #include <atomic>
 #include <memory>
@@ -297,6 +298,59 @@ public:
             return 0;
         }
         return rc;
+    }
+
+    //! Counts UTF-8 characters in [p, end), advancing \a p past the consumed bytes and setting \a invalid on
+    //! malformed UTF-8. When \a Bounded is true, stops after at most \a max_chars characters (qore#8757).
+    template <bool Bounded = false>
+    DLLLOCAL static inline size_t countUtf8Chars(const char*& p, const char* end, size_t max_chars, bool& invalid) {
+        size_t count = 0;
+        while (p < end) {
+            if constexpr (Bounded) {
+                if (count == max_chars) {
+                    break;
+                }
+            }
+            if (static_cast<unsigned char>(*p) < 0x80) {
+                ++p;
+            } else {
+                long bl = q_utf8_char_len(p, static_cast<size_t>(end - p));
+                if (bl <= 0) {
+                    invalid = true;
+                    return count;
+                }
+                p += bl;
+            }
+            ++count;
+        }
+        invalid = false;
+        return count;
+    }
+
+    //! Returns the byte length of up to \a chars UTF-8 characters from byte offset 0, storing the exact number of
+    //! characters consumed in \a out_chars and the ASCII prefix length in \a out_prefix (qore#8757)
+    DLLLOCAL size_t getUtf8ByteLenWithChars(const char* b, size_t chars, size_t& out_chars, size_t& out_prefix,
+            ExceptionSink* xsink) const {
+        assert(getEncoding() == QCS_UTF8);
+        size_t need = chars < len ? chars : len;
+        size_t prefix = getAsciiPrefix(b, need);
+        out_prefix = prefix;
+        if (chars <= prefix) {
+            out_chars = chars;
+            return chars;
+        }
+        const char* p = b + prefix;
+        const char* end = b + len;
+        bool invalid = false;
+        size_t counted = countUtf8Chars<true>(p, end, chars - prefix, invalid);
+        if (invalid) {
+            raiseInvalidEncoding(xsink);
+            return 0;
+        }
+        size_t blen = static_cast<size_t>(p - b);
+        QORE_DBG_STRING_SCAN(blen - prefix);
+        out_chars = prefix + counted;
+        return blen;
     }
 
     //! Returns the number of characters from byte offset \a start to the end of the string
@@ -1225,11 +1279,13 @@ public:
         }
 
         const char* b = effective_buf();
-        if (!getEncoding()->isMultiByte()) {
+        if (!getEncoding()->isMultiByte()
+                || (getEncoding() == QCS_UTF8 && getAsciiPrefix(b, 0) == len)) {
             if (pos < 0) {
                 pos = len + pos;
-                if (pos < 0)
-                return -1;
+                if (pos < 0) {
+                    return -1;
+                }
             }
 
             return rindex_simple(b, len, needle->c_str(), needle->size(), pos, getCharAlignment());
@@ -1237,6 +1293,7 @@ public:
 
         // do multi-byte rindex: as with a single-byte encoding, the search covers the characters from the start up
         // to and including the character at pos, so the byte range ends after that character, not at its first byte
+        const bool is_utf8 = (getEncoding() == QCS_UTF8);
         size_t clen = 0;
         if (pos < 0) {
             if (getCharLength(clen, xsink)) {
@@ -1246,12 +1303,27 @@ public:
             if (pos < 0) {
                 return -1;
             }
+            if (is_utf8 && clen == len) {
+                return rindex_simple(b, len, needle->c_str(), needle->size(), pos, 1);
+            }
         }
         // the number of bytes in the characters up to and including the one at pos; the default position (-1, the
-        // last character) needs no second scan
-        size_t blen = (clen && (size_t)pos + 1 == clen)
-            ? len
-            : getEncoding()->getByteLen(b, b + len, (size_t)pos + 1, xsink);
+        // last character) needs no second scan; for UTF-8, getUtf8ByteLenWithChars() also returns the exact character
+        // count consumed at blen (including when blen == len) and the ASCII prefix length (qore#8757)
+        size_t target_chars = (size_t)pos < len ? (size_t)pos + 1 : len;
+        size_t char_end = 0;
+        size_t prefix = 0;
+        bool have_prefix = false;
+        size_t blen;
+        if (clen && (size_t)pos + 1 == clen) {
+            blen = len;
+            char_end = clen;
+        } else if (is_utf8) {
+            blen = getUtf8ByteLenWithChars(b, target_chars, char_end, prefix, xsink);
+            have_prefix = true;
+        } else {
+            blen = getByteLenFrom(b, 0, target_chars, xsink);
+        }
         if (*xsink) {
             return -1;
         }
@@ -1264,9 +1336,41 @@ public:
 
         // calculate character position from byte position
         if (ind && ind != -1) {
+            if (is_utf8) {
+                size_t uind = static_cast<size_t>(ind);
+                if (!have_prefix) {
+                    prefix = getAsciiPrefix(b, uind);
+                }
+                if (uind <= prefix) {
+                    return ind;
+                }
+                // char_end is always the exact character offset at blen (including when blen == len for pos >= l - 1).
+                // Count whichever interval is shorter: backward tail [uind, blen) or forward [prefix, uind).
+                bool invalid = false;
+                if ((blen - uind) < (uind - prefix)) {
+                    const char* p = b + uind;
+                    size_t tail_chars = countUtf8Chars<false>(p, b + blen, 0, invalid);
+                    if (invalid) {
+                        raiseInvalidEncoding(xsink);
+                        return -1;
+                    }
+                    QORE_DBG_STRING_SCAN(blen - uind);
+                    assert(tail_chars <= char_end);
+                    return static_cast<qore_offset_t>(char_end - tail_chars);
+                }
+                const char* p = b + prefix;
+                size_t head_chars = prefix + countUtf8Chars<false>(p, b + uind, 0, invalid);
+                if (invalid) {
+                    raiseInvalidEncoding(xsink);
+                    return -1;
+                }
+                QORE_DBG_STRING_SCAN(uind - prefix);
+                return static_cast<qore_offset_t>(head_chars);
+            }
             ind = getCharPosTo(b, ind, xsink);
-            if (*xsink)
-                return 0;
+            if (*xsink) {
+                return -1;
+            }
         }
 
         return ind;
@@ -1856,8 +1960,8 @@ public:
     }
 
     DLLLOCAL static int getHex(const char*& p) {
-        if (*p == '%' && isxdigit(static_cast<unsigned char>(*(p + 1)))
-                && isxdigit(static_cast<unsigned char>(*(p + 2)))) {
+        if (*p == '%' && qore_isxdigit(*(p + 1))
+                && qore_isxdigit(*(p + 2))) {
             char x[3] = { *(p + 1), *(p + 2), '\0' };
             p += 3;
             return strtol(x, 0, 16);

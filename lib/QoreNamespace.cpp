@@ -1405,6 +1405,8 @@ void qore_ns_private::addNamespace(qore_ns_private* nns) {
     assert(nns != this);
     // set parent namespace unconditionally
     nns->parent = this;
+    // the namespace is at the location of its parent now, also if it was created with a short path (qore#8785)
+    nns->updatePathRecursive();
 
     QoreModuleContext* qmc = get_module_context();
     if (qmc) {
@@ -1425,6 +1427,27 @@ void qore_ns_private::updateDepthRecursive(unsigned ndepth) {
 
         for (nsmap_t::iterator i = nsl.nsmap.begin(), e = nsl.nsmap.end(); i != e; ++i)
             i->second->priv->updateDepthRecursive(ndepth + 1);
+    }
+}
+
+void qore_ns_private::updatePathRecursive() {
+    assert(parent);
+    assert(!root);
+    std::string npath = parent->path;
+    // the root namespace's path is "::"
+    if (!parent->root) {
+        npath.append("::");
+    }
+    npath.append(name);
+    if (npath != path) {
+        path = std::move(npath);
+    }
+    assert(path.rfind("::", 0) == 0);
+    assert(path.rfind("::::", 0) == std::string::npos);
+
+    for (auto& i : nsl.nsmap) {
+        assert(i.second->priv->parent == this);
+        i.second->priv->updatePathRecursive();
     }
 }
 
@@ -1576,6 +1599,9 @@ void QoreNamespaceList::parseAssimilate(QoreNamespaceList& n, qore_ns_private* p
             i.second->priv->parent = parent;
             assert(parent || i.second->priv->root);
             i.second->priv->updateDepthRecursive((parent ? parent->depth : 0) + 1);
+            if (parent) {
+                i.second->priv->updatePathRecursive();
+            }
             // track the new namespace name for rollback support
             if (pending_names) {
                 pending_names->push_back(i.first);
@@ -1612,6 +1638,9 @@ void QoreNamespaceList::runtimeAssimilate(QoreNamespaceList& n, qore_ns_private*
             i.second->priv->parent = parent;
             assert(parent || i.second->priv->root);
             i.second->priv->updateDepthRecursive((parent ? parent->depth : 0) + 1);
+            if (parent) {
+                i.second->priv->updatePathRecursive();
+            }
         }
     }
     n.nsmap.clear();
@@ -1645,6 +1674,7 @@ qore_ns_private* QoreNamespaceList::parseAdd(QoreNamespace* ns, qore_ns_private*
     ns->priv->parent = parent;
     assert(!ns->priv->root || !parent);
     ns->priv->updateDepthRecursive(parent->depth + 1);
+    ns->priv->updatePathRecursive();
     return ns->priv;
 }
 
@@ -1664,6 +1694,7 @@ qore_ns_private* QoreNamespaceList::runtimeAdd(QoreNamespace* ns, qore_ns_privat
     ns->priv->parent = parent;
     assert(!ns->priv->root || !parent);
     ns->priv->updateDepthRecursive(parent->depth + 1);
+    ns->priv->updatePathRecursive();
     return ns->priv;
 }
 
@@ -6186,6 +6217,15 @@ void qore_ns_private::runtimeAssimilate(QoreNamespace* ans) {
         // this namespace owns it now: its parent namespace, if it was a subnamespace of a namespace that was added, is
         // deleted after the merge
         pns->parent = this;
+        // it is a namespace of the same name added at the location of this one, so it has the path of this one
+        // (qore#8785); its path was usually set from the same parent when it was added (qore_ns_private::addNamespace()
+        // or, for a namespace below it, the recursion of updatePathRecursive()), but not if it was added to a
+        // namespace in a module's namespace initialization and merged into another one added there with the same name
+        // before that one got its final parent; updatePathRecursive() cannot be used, as it is not a namespace below
+        // this one, and its namespaces were moved to this one above; it is not visible to other threads
+        if (pns->path != path) {
+            pns->path = path;
+        }
         retained_ns.push_back(ns_ptr.get());
         ns_ptr.release();
     }

@@ -1461,9 +1461,13 @@ hash<string, *string> names = map {$1: get_thread_name($1)}, thread_list();
     @return the name of the thread, or @ref nothing if no thread with the given ID is active, if the thread has no
     name, or if the current platform does not support thread names
 
-    @note code with a restricted view of the process (sandboxed code, and library code that acts for code
-    restricted from thread information) gets @ref nothing for a thread that it may not see (see
-    @ref sandbox_runtime_introspection)
+    @note
+    - code with a restricted view of the process (sandboxed code, and library code that acts for code restricted
+      from thread information) gets @ref nothing for a thread that it may not see (see
+      @ref sandbox_runtime_introspection)
+    - a foreign thread that ended without deregistering keeps its ID, but has no name: @ref nothing is returned for
+      it, never the name of a thread that the system started later; @ref nothing is also returned for a thread whose
+      end the library could not arrange to see when the thread registered (out of memory)
 
     @since %Qore 3.0
 */

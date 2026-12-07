@@ -217,8 +217,10 @@ class OnTheFlyEncodingTest inherits QUnit::Test {
             StreamReader sr(new BinaryInputStream(data), enc);
             list<string> got = ();
             *string l;
+            # text in the generic "UTF-32" encoding without a byte order mark is read in UTF-32BE (qore#8686)
+            string line_enc = enc == "UTF-32" ? "UTF-32BE" : enc;
             while (exists (l = sr.readLine())) {
-                assertEq(enc, l.encoding(), enc + " line encoding");
+                assertEq(line_enc, l.encoding(), enc + " line encoding");
                 got += convert_encoding(l, "UTF-8");
             }
             assertEq(lines, got, enc + " readLine()");
