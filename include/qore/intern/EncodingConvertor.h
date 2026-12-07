@@ -159,14 +159,6 @@ private:
    const QoreEncoding *dstEncoding;
    //! the encoding of the input as converted: the encoding of a byte order mark found at the start of UTF-16 input
    const QoreEncoding *curSrcEncoding;
-   //! the encoding that a block of the input converted is checked in (see checkLoss())
-   /** The explicit encoding of the byte order of the input: a block of the input is not the start of a text, as any
-       byte order mark at the start of the input has been removed (see removeBom()), so a U+FEFF or U+FFFE at the start
-       of a block is a character; checked in a generic Unicode encoding (ex: \c "UTF-16"), it would be taken for a
-       byte order mark (qore#8779).  Looked up only when a block is checked (see getCheckSrcEncoding()); nullptr until
-       then
-   */
-   const QoreEncoding *checkSrcEncoding = nullptr;
    //! true until the start of UTF-16 input has been checked for a byte order mark
    bool checkBom;
    //! the byte length of a byte order mark in the input encoding
@@ -581,15 +573,15 @@ private:
       IconvHelper::reportIllegalSequence(offset, curSrcEncoding, dstEncoding, xsink);
    }
 
-   //! returns the encoding that a block of the input converted is checked in (see checkSrcEncoding)
-   /** Looked up the first time that a block is checked, so that a stream whose blocks are not checked (with an iconv
-       implementation that rejects unrepresentable characters) does not look it up
+   //! returns the encoding that a block of the input converted is checked in
+   /** The explicit encoding of the byte order of the input: a block of the input is not the start of a text, as any
+       byte order mark at the start of the input has been removed (see removeBom()), so a U+FEFF or U+FFFE at the start
+       of a block is a character; checked in a generic Unicode encoding (ex: \c "UTF-16"), it would be taken for a
+       byte order mark (qore#8779).  The encoding of a byte order mark found at the start is explicit already; no
+       lookup is made (see qore_encoding_private::getFragmentEncoding())
    */
-   DLLLOCAL const QoreEncoding* getCheckSrcEncoding() {
-      if (!checkSrcEncoding) {
-         checkSrcEncoding = qore_encoding_private::get(*srcEncoding)->getFragmentEncoding(srcEncoding);
-      }
-      return checkSrcEncoding;
+   DLLLOCAL const QoreEncoding* getCheckSrcEncoding() const {
+      return qore_encoding_private::get(*curSrcEncoding)->getFragmentEncoding(curSrcEncoding);
    }
 
    //! checks the input converted for a character that the target encoding cannot hold
@@ -672,7 +664,6 @@ private:
                return -1;
             }
             curSrcEncoding = bomEncoding;
-            checkSrcEncoding = bomEncoding;
          }
          return 0;
       }
@@ -702,7 +693,6 @@ private:
             return -1;
          }
          curSrcEncoding = bomEncoding;
-         checkSrcEncoding = bomEncoding;
       }
       return 0;
    }

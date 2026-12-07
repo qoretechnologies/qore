@@ -80,7 +80,8 @@ module HttpClientDataProvider {
     @ref HttpClientIo::HttpClientConnectionManager "HttpClientIo::HttpClientConnectionManager", which supports
     HTTP/1.1, HTTP/2, and HTTP/3; each data provider is created in one of the following ways:
     - from constructor options: a new connection manager is created from the transport options (timeouts,
-      \c http_version, redirects, proxy, TLS verification, and the client certificate and key)
+      \c http_version, redirects, proxy, TLS verification, the pinned server certificate (\c ssl_pinned_cert), and the
+      client certificate and key)
     - from a connection manager and a URL: the connection manager can be shared with other objects, and it is never
       closed by the data provider; see
       @ref HttpClientDataProvider::HttpClientDataProviderBase "HttpClientDataProviderBase"
@@ -94,7 +95,7 @@ module HttpClientDataProvider {
     |HTTP version|the protocol of the connection manager (\c "1.0" and \c "1.1" select HTTP/1.1)
     |maximum redirects and redirect passthrough|the redirect handling of the connection manager
     |proxy URL|the proxy of the connection manager
-    |server certificate verification, client certificate and private key|the TLS settings of the connection manager
+    |server certificate verification, pinned server certificate, client certificate and private key|the TLS settings of the connection manager
     |maximum response body size|the response body limit of the connection manager
     |default headers set in the constructor or with \c addDefaultHeaders()|default request headers
     |error passthrough and pre-encoded URLs|request options of the data provider
@@ -120,6 +121,9 @@ module HttpClientDataProvider {
     @section httpclientdataprovider_relnotes Release Notes
 
     @subsection httpclientdataprovider_v1_2 HttpClientDataProvider v1.2
+    - added the \c ssl_pinned_cert constructor option, and a data provider created from an
+      @ref Qore::HTTPClient "HTTPClient" keeps the client's pinned server certificate
+      (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>)
     - the \c ssl_verify_cert option has no default value: without it, the process-wide TLS verification mode
       applies (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server
       by default (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)

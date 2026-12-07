@@ -2545,6 +2545,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         raw_accepts_parameterized(old.raw_accepts_parameterized),
         raw_construction_defaults_to_auto(old.raw_construction_defaults_to_auto),
         has_public_memdecl(old.has_public_memdecl.load(std::memory_order_relaxed)),
+        release_private_data_after_dtors(old.release_private_data_after_dtors.load(std::memory_order_relaxed)),
         has_sig_changes(false),
         parse_resolve_abstract(true),
         type_params(old.type_params),
@@ -3081,6 +3082,10 @@ qore_class_private::~qore_class_private() {
 #endif
         }
     }
+
+    // the base classes, the source and the injected class that the class held without a reference as a member of a
+    // group are referenced again, as they are released below (qore#8817)
+    qore_type_owner_destroying(&type_owner);
 
     // the base classes are kept by a retired class, as the type checks of its types read them (issue #5790)
     delete scl;
@@ -8190,6 +8195,12 @@ void QoreClass::addDefaultBuiltinBaseClass(QoreClass* qc) {
     priv->methodID = qc->priv->classID;
 }
 
+void QoreClass::setReleasePrivateDataAfterDestructors() {
+    // a destructor of the class's own receives its private data and releases it
+    assert(!priv->destructor);
+    priv->release_private_data_after_dtors.store(true, std::memory_order_relaxed);
+}
+
 void QoreClass::addBuiltinVirtualBaseClass(QoreClass* qc) {
     priv->addBaseClass(qc, true);
 }
@@ -8475,16 +8486,23 @@ void QoreClass::finalizeBuiltinWithoutRegistration() {
     // the signature names the namespace path of the class, from the path that the class was created with, in the form
     // of qore_ns_private::getPath() that QoreNamespace::addSystemClass() uses (no leading "::")
     std::string nspath;
-    const std::string& path = priv->path;
-    size_t len = priv->name.size();
-    if (path.size() > len + 2 && !path.compare(path.size() - len, len, priv->name)
-            && !path.compare(path.size() - len - 2, 2, "::")) {
-        nspath = path.substr(0, path.size() - len - 2);
-        if (!nspath.compare(0, 2, "::")) {
-            nspath.erase(0, 2);
-        }
-    }
+    priv->getCreatedNamespacePath(nspath);
     priv->finalizeBuiltin(nspath.c_str());
+}
+
+bool qore_class_private::getCreatedNamespacePath(std::string& nspath) const {
+    nspath.clear();
+    size_t len = name.size();
+    if (path.size() < len + 2 || path.compare(path.size() - len, len, name)
+            || path.compare(path.size() - len - 2, 2, "::")) {
+        return false;
+    }
+    nspath = path.substr(0, path.size() - len - 2);
+    if (!nspath.compare(0, 2, "::")) {
+        nspath.erase(0, 2);
+    }
+    // a path without a namespace names no location
+    return !nspath.empty();
 }
 
 int QoreClass::runtimeCheckInstantiateClass(ExceptionSink* xsink) const {
@@ -14549,9 +14567,11 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
             if (!dch.skip()) {
                 if (destructor) {
                     destructor->priv->evalSystemDestructor(self, rc, &de);
-                } else {
+                } else if (defaultDestructorReleasesPrivateData()) {
                     qore_object_ops(self).defaultSystemDestructor(classID, &de);
                 }
+                // otherwise the private data stays for the destructors of the base classes, and is released after
+                // them, with the object's other private data, by qore_object_private::cleanup() (qore#8753)
             }
         }
         // execute superclass destructors
@@ -14559,7 +14579,7 @@ void qore_class_private::execDestructor(QoreObject* self, RuntimeConfig& rc, Exc
             scl->sml.execSystemDestructors(self, rc, &de);
         }
     } else {
-        if (destructor || sys) {
+        if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
             // see above
             QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
             if (!dch.skip()) {
@@ -14588,7 +14608,8 @@ void qore_class_private::execBaseClassDestructor(QoreObject* self, RuntimeConfig
     ExceptionSink de;
     //printd(5, "qore_class_private::execBaseClassDestructor() %s::destructor(), destructor: %p, sys: %d\n",
     //  name.c_str(), destructor, sys);
-    if (destructor || sys) {
+    // a class whose private data is released after the destructors has nothing to run (qore#8753)
+    if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
         // the cancellation rule for destructors is decided for this class; see QoreDestructorCancelHelper
         QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
         if (!dch.skip()) {
@@ -14611,7 +14632,8 @@ void qore_class_private::execBaseClassSystemDestructor(QoreObject* self, Runtime
     // we use a new, blank exception sink to ensure all destructor code gets executed
     // in case there were already exceptions in the current exceptionsink
     ExceptionSink de;
-    if (destructor || sys) {
+    // a class whose private data is released after the destructors has nothing to run (qore#8753)
+    if (destructor || (sys && defaultDestructorReleasesPrivateData())) {
         // the cancellation rule for destructors is decided for this class; see QoreDestructorCancelHelper
         QoreDestructorCancelHelper dch(isRestrictedDestructorCode());
         if (!dch.skip()) {
@@ -15135,11 +15157,15 @@ void QoreClass::addConstAbstractMethod(const char* n_name, ClassAccess access, i
 
 // sets a builtin function as class destructor - no duplicate checking is made
 void QoreClass::setDestructor(q_destructor_t m) {
+    // see setReleasePrivateDataAfterDestructors()
+    assert(!priv->release_private_data_after_dtors.load(std::memory_order_relaxed));
     priv->addBuiltinDestructor(new BuiltinDestructorVariant(m));
 }
 
 // sets a builtin function as class destructor - no duplicate checking is made
 void QoreClass::setDestructor(const void *ptr, q_external_destructor_t m) {
+    // see setReleasePrivateDataAfterDestructors()
+    assert(!priv->release_private_data_after_dtors.load(std::memory_order_relaxed));
     priv->addBuiltinDestructor(new BuiltinExternalDestructorVariant(ptr, m));
 }
 

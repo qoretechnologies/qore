@@ -1981,6 +1981,16 @@ int qore_pipe_cloexec(int (&fds)[2], bool nonblock) {
 }
 #endif
 
+#ifndef _Q_WINDOWS
+int qore_open_internal(const char* path, int flags, int mode) {
+    int fd;
+    do {
+        fd = ::open(path, flags | O_CLOEXEC, mode);
+    } while (fd < 0 && errno == EINTR);
+    return qore_move_internal_descriptor(fd);
+}
+#endif
+
 FILE* qore_fopen_internal(const char* path, const char* mode) {
 #ifdef _Q_WINDOWS
     return fopen(path, mode);
@@ -1993,11 +2003,7 @@ FILE* qore_fopen_internal(const char* path, const char* mode) {
             errno = EINVAL;
             return nullptr;
     }
-    int fd;
-    do {
-        fd = ::open(path, flags | O_CLOEXEC, 0666);
-    } while (fd < 0 && errno == EINTR);
-    fd = qore_move_internal_descriptor(fd);
+    int fd = qore_open_internal(path, flags);
     if (fd < 0) {
         return nullptr;
     }
@@ -2016,11 +2022,7 @@ DIR* qore_opendir_internal(const char* path) {
 #ifdef _Q_WINDOWS
     return opendir(path);
 #else
-    int fd;
-    do {
-        fd = ::open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    } while (fd < 0 && errno == EINTR);
-    fd = qore_move_internal_descriptor(fd);
+    int fd = qore_open_internal(path, O_RDONLY | O_DIRECTORY);
     if (fd < 0) {
         return nullptr;
     }
@@ -2034,22 +2036,27 @@ DIR* qore_opendir_internal(const char* path) {
 #endif
 }
 
+bool qore_read_stream_internal(FILE* f, std::string& contents) {
+    contents.clear();
+    char buf[8192];
+    while (true) {
+        size_t n = fread(buf, 1, sizeof(buf), f);
+        if (n) {
+            contents.append(buf, n);
+        }
+        if (n < sizeof(buf)) {
+            return !ferror(f);
+        }
+    }
+}
+
 bool qore_read_file_internal(const char* path, std::string& contents) {
     contents.clear();
     std::unique_ptr<FILE, int (*)(FILE*)> f(qore_fopen_internal(path, "rb"), fclose);
     if (!f) {
         return false;
     }
-    char buf[8192];
-    while (true) {
-        size_t n = fread(buf, 1, sizeof(buf), f.get());
-        if (n) {
-            contents.append(buf, n);
-        }
-        if (n < sizeof(buf)) {
-            return !ferror(f.get());
-        }
-    }
+    return qore_read_stream_internal(f.get(), contents);
 }
 
 int qore_move_from_standard_descriptor_intern(int fd, bool reserved) {

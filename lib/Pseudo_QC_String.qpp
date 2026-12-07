@@ -70,7 +70,7 @@ static QoreStringNode* qore_pseudo_regex_escape_string(const QoreStringNode* str
             return nullptr;
         }
 
-        if (!(cp < 128 && isalnum(static_cast<unsigned char>(cp)))) {
+        if (!(cp < 128 && qore_isalnum(cp))) {
             (*result)->concat('\\');
         }
         if ((*result)->concatUnicode(cp, xsink)) {
@@ -405,7 +405,7 @@ bool <string>::intp() [const;flags=CONSTANT] {
     if (c == '-') {
         c = text.c_str()[1];
     }
-    return isdigit(static_cast<unsigned char>(c)) ? true : false;
+    return qore_isdigit(c) ? true : false;
 }
 
 //! Converts the string to an integer value with respect to the <b>base</b>

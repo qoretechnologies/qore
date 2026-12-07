@@ -41,9 +41,26 @@ public class OptionHelper inherits Qore::Serializable {
     }
 
     #! Returns a boolean value from a hash
+    /** A string value is converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()"; a value of
+        another type than \c bool or a string, including an \c int, raises an error, and @ref NULL is taken as a
+        missing value, as by the other methods of this class (unlike a \c bool location option, which accepts an
+        \c int and refuses @ref NULL, see \c FileLocationHandler::checkOptions() in the
+        FileLocationHandler module)
+
+        @throw OPTION-ARG-ERROR the value is a string that is not a boolean value (including an empty or
+        whitespace-only string), or a value of another type than \c bool; a required option is missing; the error
+        names the option but not the value
+    */
     static *bool getBool(*hash<auto> opts, string key, *bool required, *bool default_value) {
         if (exists opts{key} && opts{key}.typeCode() == NT_STRING) {
-            return parse_boolean(opts{key});
+            # any other string, including an empty one, raises an error instead of being taken as False (qore#8857)
+            *bool b = parse_boolean_strict(opts{key});
+            if (!exists b) {
+                # only the name of the option, as the value can be a credential
+                throw "OPTION-ARG-ERROR", sprintf("option %y was passed with a string that is not a boolean value; "
+                    "expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", key);
+            }
+            return b;
         }
         return OptionHelper::getOptionType(opts, key, NT_BOOLEAN, Type::Boolean, required, default_value);
     }
