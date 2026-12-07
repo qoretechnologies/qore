@@ -104,7 +104,9 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
 
     #! Sets the logger of this client and of its control-plane client
     /** The logger is set on the control-plane client first: the router and its control-plane client are created by
-        the same code, so a caller that may not set it is refused before anything is changed
+        the same code, so a caller that may not set it is refused before anything is changed.  The two are not set
+        atomically: concurrent calls can leave the router and its control-plane client with the loggers of different
+        calls
 
         @copydoc RestClientIo::RestClientIo::setLogger()
     */
@@ -117,7 +119,10 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
 
     #! Sets the URL path mask of this client and of its control-plane client
     /** The mask is set on the control-plane client first: the router and its control-plane client are created by the
-        same code, so a caller that may not set it is refused before anything is changed
+        same code, so a caller that may not set it is refused before anything is changed.  The two are not set
+        atomically: concurrent calls can leave the router and its control-plane client with the masks of different
+        calls; the exceptions of the control-plane requests are masked with the router's mask too (see
+        @ref RestClientIo::RestClientIo::maskDiagnosticException() "maskDiagnosticException()")
 
         @copydoc RestClientIo::RestClientIo::setUrlPathMask()
     */
@@ -126,6 +131,38 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
             control.setUrlPathMask(mask);
         }
         AwsRestClient::AwsRestClientIo::setUrlPathMask(mask);
+    }
+
+    #! Returns a copy of this client for another URL, whose control-plane client has the URL path mask of this client
+    /** @copydoc RestClientIo::RestClientIo::copyWithUrl()
+    */
+    RestClient::AbstractRestClient copyWithUrl(string new_url) {
+        RestClient::AbstractRestClient copy = AwsRestClient::AwsRestClientIo::copyWithUrl(new_url);
+        # the copy has the mask of this client (RestClientIo::copyWithUrl()), which its control-plane client gets
+        # too; the exceptions of its control-plane requests are masked with the copy's mask in any case
+        *code<string(string)> mask = getUrlPathMask();
+        if (mask && copy instanceof BedrockEndpointRestClientIo) {
+            cast<BedrockEndpointRestClientIo>(copy).setControlUrlPathMask(mask);
+        }
+        return copy;
+    }
+
+    #! Sets the URL path mask of the control-plane client of a copy of this client
+    /** Code that may not register a mask with the control plane's connection manager (code that a sandbox restricts
+        and that does not own it, which copies a client lent to it) leaves the control-plane client without it: its
+        exceptions are masked by the router, and the manager masks what it logs with the masks registered with it
+    */
+    private:internal setControlUrlPathMask(code<string(string)> mask) {
+        if (!control) {
+            return;
+        }
+        try {
+            control.setUrlPathMask(mask);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "PERMISSION-DENIED" && ex.err != "SANDBOX-OBJECT-ACCESS-ERROR") {
+                rethrow;
+            }
+        }
     }
 
     #! Sends a request to the endpoint owning its path
@@ -138,9 +175,17 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body,
             *hash<auto> hdr) {
         *AwsRestClient::AwsRestClientIo c = getControl(path);
-        return c
-            ? c.restDoRequest(method, path, body, hdr)
-            : AwsRestClient::AwsRestClientIo::restDoRequest(method, path, body, hdr);
+        if (!c) {
+            return AwsRestClient::AwsRestClientIo::restDoRequest(method, path, body, hdr);
+        }
+        # the exceptions of the control plane are masked with the URL path mask of the router
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
+        return c.restDoRequest(method, path, body, hdr);
     }
 
     #! Sends a pre-serialized request to the endpoint owning its path
@@ -153,9 +198,17 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body,
             *hash<auto> hdr) {
         *AwsRestClient::AwsRestClientIo c = getControl(path);
-        return c
-            ? c.restDoEncodedRawRequest(method, path, body, hdr)
-            : AwsRestClient::AwsRestClientIo::restDoEncodedRawRequest(method, path, body, hdr);
+        if (!c) {
+            return AwsRestClient::AwsRestClientIo::restDoEncodedRawRequest(method, path, body, hdr);
+        }
+        # the exceptions of the control plane are masked with the URL path mask of the router
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
+        return c.restDoEncodedRawRequest(method, path, body, hdr);
     }
 
     #! Routes an explicit target to the endpoint owning its path
@@ -163,9 +216,17 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     hash<RestClient::RestResponseInfo> restDoRequestTarget(string method,
             hash<RestClient::RestRequestTarget> target, auto body, *hash<auto> hdr) {
         *AwsRestClient::AwsRestClientIo c = getControl(target.path);
-        return c
-            ? c.restDoRequestTarget(method, target, body, hdr)
-            : AwsRestClient::AwsRestClientIo::restDoRequestTarget(method, target, body, hdr);
+        if (!c) {
+            return AwsRestClient::AwsRestClientIo::restDoRequestTarget(method, target, body, hdr);
+        }
+        # the exceptions of the control plane are masked with the URL path mask of the router
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
+        return c.restDoRequestTarget(method, target, body, hdr);
     }
 
     #! Routes an explicit schema target while preserving SigV4 encoded-path handling
@@ -173,9 +234,17 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     hash<RestClient::RestResponseInfo> restDoRawRequestTarget(string method,
             hash<RestClient::RestRequestTarget> target, *data body, *hash<auto> hdr) {
         *AwsRestClient::AwsRestClientIo c = getControl(target.path);
-        return c
-            ? c.restDoEncodedRawRequestTarget(method, target, body, hdr)
-            : AwsRestClient::AwsRestClientIo::restDoEncodedRawRequestTarget(method, target, body, hdr);
+        if (!c) {
+            return AwsRestClient::AwsRestClientIo::restDoEncodedRawRequestTarget(method, target, body, hdr);
+        }
+        # the exceptions of the control plane are masked with the URL path mask of the router
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
+        return c.restDoEncodedRawRequestTarget(method, target, body, hdr);
     }
 
     #! Returns the control-plane client for a path of the control plane, or @ref nothing for a runtime path

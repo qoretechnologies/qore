@@ -370,6 +370,18 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         sh = mgr.acquireStream(srv.url);
         assertEq(200, sh.submitAsync("GET", "/ok").future.get(HangGuard).status_code, "a request after it");
         assertEq(1, mgr.getStats().total_connections, "a new connection");
+        # a connection with a request in progress is not closed; it is closed when it is idle
+        delete sh;
+        HttpClientStreamHandle hsh = mgr.acquireStream(srv.url);
+        auto future = hsh.submitAsync("GET", "/hold").future;
+        srv.handler.held.get(HangGuard);
+        mgr.closeIdleConnections();
+        assertEq(1, mgr.getStats().total_connections, "the busy connection is open");
+        srv.handler.release.push(True);
+        assertEq(200, future.get(HangGuard).status_code, "the request in progress");
+        delete hsh;
+        mgr.closeIdleConnections();
+        assertEq(0, mgr.getStats().total_connections, "the connection is closed when it is idle");
     }
 
     connectionProviderTest() {
