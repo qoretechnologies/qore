@@ -926,6 +926,20 @@ public hashdecl FileLocationRedirect {
 
     #! Options to merge into the request options, if any
     *hash<auto> opts;
+
+    #! Options of the connection that the options of a \c conn:// location cannot change
+    /** A location option with one of these names is accepted only if its value, after the option's conversion, is
+        the one that \c opts gives; if \c opts gives no value for it, the location option is refused, as the default
+        that applies without it is the connection's setting as well.  The \c conn:// location handler raises
+        \c LOCATION-ERROR for any other value.
+
+        @ref ConnectionProvider::FtpConnection "FtpConnection" fixes \c ssl_verify_cert in this way, so that a
+        location cannot turn off the TLS verification of the connection
+        (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+
+        @since ConnectionProvider 3.1
+    */
+    *list<string> fixed_opts;
 }
 
 #! config informaton
