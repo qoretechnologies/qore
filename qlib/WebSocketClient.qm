@@ -329,7 +329,8 @@ ws.send("Hello from HTTP/3!");
       made; the close of the connection is reported as usual (the
       @ref WebSocketClient::EVENT_WS_CLOSED "EVENT_WS_CLOSED" event)
     - once the request is made, no data message is delivered to the client's callbacks and no thread of the client is
-      started; the connection's open and close reports
+      started in the run, except a @ref WebSocketClient::WebSocketClient::connectAsync() "connectAsync()" worker,
+      whose connect opens a new run (registered with the host as above); the connection's open and close reports
       (@ref WebSocketClient::WebSocketClient::connectionOpened() "connectionOpened()" and
       @ref WebSocketClient::WebSocketClient::closingConnection() "closingConnection()") are still made, so that a
       subclass stops its own work (ex: a heartbeat) there
@@ -1285,13 +1286,29 @@ public class WscActionHandoffs {
 */
 public class WscThreadRuns {
     private {
+        #! the run that counted the worker when it was started, if any, until the worker ends in it
+        *ProducerClose::ProducerCloseRun start_run;
+        #! the runs that the worker's connect opened
         list<ProducerClose::ProducerCloseRun> runs = ();
     }
 
+    #! Creates the object with the run that counted the worker when it was started, if any
+    constructor(*ProducerClose::ProducerCloseRun start_run) {
+        self.start_run = start_run;
+    }
+
     #! Counts the calling thread, the worker, in a run that its connect has just opened
-    /** @return @ref True if the run counts the thread, @ref False if the run's host is closing it already
+    /** The worker no longer works for the run that counted it when it was started, which the connect does not
+        continue (the host is closing it, or it has ended): the worker ends in that run here, so that the run
+        completes without waiting for the new run's connect
+
+        @return @ref True if the run counts the thread, @ref False if the run's host is closing it already
     */
     synchronized bool add(ProducerClose::ProducerCloseRun run) {
+        *ProducerClose::ProducerCloseRun old = remove start_run;
+        on_exit if (old) {
+            old.threadEnded();
+        }
         if (!run.threadStarted()) {
             return False;
         }
@@ -1302,6 +1319,10 @@ public class WscThreadRuns {
 
     #! Ends the calling thread, the worker, in the runs that count it; called when it ends
     synchronized ended() {
+        *ProducerClose::ProducerCloseRun old = remove start_run;
+        if (old) {
+            old.threadEnded();
+        }
         foreach ProducerClose::ProducerCloseRun run in (runs) {
             run.threadEnded();
         }
@@ -2802,7 +2823,7 @@ ws.connect();
             }
             # Do the full HCIO connect (blocking — the caller drives the poll loop
             # but the actual I/O is controller-driven via HCIO)
-            result = connectUnlocked(opts.hdr);
+            result = connectInRunUnlocked(cr.state, opts.hdr);
             # registered before the connection is published: an exception raised once it is published, also by an
             # override of publishConnectionUnlocked(), takes it again
             int seq0 = conn_seq;
@@ -3415,7 +3436,7 @@ ws.connect();
             on_error {
                 releaseFailedConnectUnlocked();
             }
-            h = connectUnlocked(opts.hdr, \info, reconnecting);
+            h = connectInRunUnlocked(cr.state, opts.hdr, \info, reconnecting);
             # registered before the connection is published: an exception raised once it is published, also by an
             # override of publishConnectionUnlocked() after the base method published it, takes it again
             int seq0 = conn_seq;
@@ -5804,6 +5825,32 @@ ws.setEventQueue();
         return {"run": run, "state": state};
     }
 
+    #! Makes the connection of a connect in its run of the close contract (qore#8815)
+    /** A connect that the host's close request of its run ends raises \c WEBSOCKET-ERROR "the client was closed by
+        its host" at any of its steps: the request shuts down the connection manager of a connection acquisition in
+        progress and cancels the stream of a handshake in progress, which end with their own errors
+
+        @param state the state of the connect's run
+        @param hdr the headers of the connect
+        @param info the connect's info
+        @param reconnecting @ref True for an automatic reconnect
+
+        @return the connect's result, as connectUnlocked() returns it
+
+        @throw WEBSOCKET-ERROR the host closed the run, or the client is being destroyed; any error of the connect
+    */
+    private:internal hash<auto> connectInRunUnlocked(WscRunState state, *hash<auto> hdr,
+            *reference<hash<auto>> info, *bool reconnecting) {
+        try {
+            return connectUnlocked(hdr, \info, reconnecting);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "WEBSOCKET-ERROR" && state.isClosing()) {
+                throw "WEBSOCKET-ERROR", "the client was closed by its host";
+            }
+            rethrow;
+        }
+    }
+
     #! Returns the code that makes the close request of a run of the client (qore#8815)
     /** The request is the client's code, which the host calls: it marks the run closing and has its connection
         closed without waiting, and refers to the run and to its state only, never to the client
@@ -5922,10 +5969,12 @@ ws.setEventQueue();
             on_exit if (thread_run) {
                 thread_run.threadEnded();
             }
-            # a connectAsync() worker ends in the runs that its connect opened, after it left the client's threads
+            # a connectAsync() worker ends in the run that counted it at its start and in the runs that its connect
+            # opened, after it left the client's threads; it ends in the first one when its connect opens a new run
             *WscThreadRuns wr;
             if (wrh) {
-                wr = new WscThreadRuns();
+                wr = new WscThreadRuns(thread_run);
+                remove thread_run;
                 wrh.set(wr);
             }
             on_exit if (wr) {

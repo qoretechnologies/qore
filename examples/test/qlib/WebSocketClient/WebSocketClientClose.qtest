@@ -161,6 +161,8 @@ class CloseClient inherits WebSocketClient {
         *code<nothing()> publish_hook;
         #! called with each error message that the client logs, in the thread that logs it
         *code<nothing(string)> error_hook;
+        #! called once by the next connectAsync() worker, in the worker, before its connect
+        *code<nothing()> async_hook;
     }
 
     private {
@@ -199,6 +201,14 @@ class CloseClient inherits WebSocketClient {
 
     private logInfo(string fmt, ...) {
         info_log.push(vsprintf(fmt, argv));
+    }
+
+    private connectAsyncWorker(*hash<auto> opts, *Queue ready_queue, *bool handed_over) {
+        *code<nothing()> hook = remove async_hook;
+        if (hook) {
+            hook();
+        }
+        WebSocketClient::connectAsyncWorker(opts, ready_queue, handed_over);
     }
 
     private logError(string fmt, ...) {
@@ -244,6 +254,10 @@ class WebSocketClientCloseTest inherits QUnit::Test {
             "opens", \asyncConnectWorkerAfterClosedRunTest());
         addTestCase("a connectAsync() worker whose connect is refused ends in the client's run",
             \asyncConnectWorkerRefusedTest());
+        addTestCase("a host's request during the acquisition of a connection ends the connect with the client's error",
+            \acquisitionCloseTest());
+        addTestCase("a connectAsync() worker ends in a run that the host closed when its connect opens a new run",
+            \asyncConnectWorkerLeavesClosedRunTest());
         set_return_value(main());
     }
 
@@ -862,5 +876,98 @@ class WebSocketClientCloseTest inherits QUnit::Test {
         delete c2;
         assertEq("completed 1", host2.log.get(HangGuard), "the run completes when the client is destroyed");
         assertEq(0, host2.log.size());
+    }
+
+    #! a client of a server that accepts the TCP connections and never answers the TLS handshake: its connects wait
+    #! in the acquisition of their connection
+    private CloseClient makeTlsSilentClient(TestHost host, int port, string ver) {
+        ThreadCapabilityScope scope(host.caps());
+        return new CloseClient(host, WebSocketClientCloseTest::makeCallback(host), {
+            "url": sprintf("wss://127.0.0.1:%d", port),
+            "http_version": ver,
+            "ssl_verify_cert": False,
+            # only the host's request ends the acquisition's wait
+            "timeout": 1h,
+        });
+    }
+
+    #! the host's request while the connect waits in the acquisition of its connection (the TLS handshake); with each
+    #! connect method, and with the HTTP/1.1 upgrade and the HTTP/2 negotiation of the connection
+    acquisitionCloseTest() {
+        Socket listener = WebSocketClientCloseTest::makeSilentListener();
+        on_exit listener.close();
+        int port = listener.getSocketInfo().port;
+        list<Socket> conns = ();
+        on_exit map $1.close(), conns;
+        foreach string ver in ("1.1", "2.0") {
+            foreach string method in ("connectAsync", "connect", "startPollConnect") {
+                string what = sprintf("%s, HTTP %s", method, ver);
+                TestHost host();
+                CloseClient c = makeTlsSilentClient(host, port, ver);
+                on_exit delete c;
+                Queue ready();
+                if (method == "connectAsync") {
+                    c.connectAsync(NOTHING, ready);
+                } else {
+                    background sub () {
+                        try {
+                            if (method == "connect") {
+                                c.connect();
+                            } else {
+                                c.startPollConnect();
+                            }
+                            ready.push({});
+                        } catch (hash<ExceptionInfo> ex) {
+                            ready.push({"error": ex});
+                        }
+                    }();
+                }
+                *Socket s = listener.accept(HangGuard);
+                assertTrue(exists s, what + ": the client connected");
+                push conns, s;
+                assertEq("registered 1", host.log.get(HangGuard), what);
+                host.request(1);
+                hash<auto> h = ready.get(HangGuard);
+                assertEq("WEBSOCKET-ERROR", h.error.err, sprintf("%s: %y", what, h.error));
+                assertEq("the client was closed by its host", h.error.desc, what);
+                list<string> l = logUntilAll(host, ("requested 1", "completed 1"));
+                assertEq(1, host.completed(1), what);
+                assertFalse(c.isOpen(), what);
+            }
+        }
+    }
+
+    #! a worker counted in the client's run, which the host closes before the worker's connect: the connect opens a new
+    #! run, and the closed run completes without waiting for it
+    asyncConnectWorkerLeavesClosedRunTest() {
+        # bound and not listening: the first connect is refused, and leaves the client's run open
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0");
+        on_exit listener.close();
+        TestHost host();
+        CloseClient c = makeSilentClient(host, listener.getSocketInfo().port);
+        on_exit delete c;
+        Queue ready();
+        c.connectAsync(NOTHING, ready);
+        assertTrue(exists ready.get(HangGuard).error, "the first connect was refused");
+        assertEq(("registered 1", "worker logged in run 1; completions: 0"), (host.log.get(HangGuard),
+            host.log.get(HangGuard)));
+
+        # the next worker is counted in run 1; the host closes run 1 before the worker's connect, which then waits in
+        # its handshake in run 2
+        listener.listen();
+        c.async_hook = sub () {
+            host.request(1);
+        };
+        c.connectAsync(NOTHING, ready);
+        *Socket s = listener.accept(HangGuard);
+        assertTrue(exists s, "the client connected");
+        on_exit s.close();
+        list<string> l = logUntilAll(host, ("requested 1", "registered 2", "completed 1"));
+        assertOrdered(l, ("registered 2", "completed 1"), "run 1 completes once the worker's connect opened run 2");
+        assertEq(0, host.completed(2), "the worker's connect is in progress");
+        host.request(2);
+        checkWorkerRun(host, ready, 2, "WEBSOCKET-ERROR");
+        assertEq(0, host.log.size());
     }
 }
