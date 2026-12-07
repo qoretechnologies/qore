@@ -595,11 +595,11 @@ hashdecl PortRangeInfo {
 */
 hashdecl SandboxNetworkFixture {
     //! a numeric IPv4 or IPv6 address, such as \c "127.0.0.1" or \c "::1": not a host name, range or zone; an
-    //! IPv4-mapped IPv6 address (such as \c "::ffff:127.0.0.1") is that IPv4 address; IPv6 addresses whose zone a
-    //! lease cannot name (link-local \c fe80::/10, site-local \c fec0::/10, node-local \c ff01::/16 and link-local
-    //! \c ff02::/16 multicast) and the IPv6 forms that carry an IPv4 address that they are routed to (IPv4-compatible,
-    //! NAT64 \c 64:ff9b::/96, 6to4 \c 2002::/16 and Teredo \c 2001::/32) are refused, and a lease of an address never
-    //! allows those forms of it
+    //! IPv4-mapped IPv6 address (such as \c "::ffff:127.0.0.1") is that IPv4 address; multicast and broadcast
+    //! addresses, which name no single host, IPv6 addresses whose zone a lease cannot name (link-local \c fe80::/10 and
+    //! site-local \c fec0::/10) and the IPv6 forms that carry an IPv4 address that they are routed to
+    //! (IPv4-compatible, NAT64 \c 64:ff9b::/96, 6to4 \c 2002::/16 and Teredo \c 2001::/32) are refused, and a lease
+    //! of an address never allows those forms of it
     *string address;
     //! the port: 1 - 65535
     *int port;
@@ -2046,7 +2046,8 @@ SandboxNetworkLease SandboxManager::leaseNetworkFixture(hash<SandboxNetworkFixtu
 /** For a host that ends the leases of a sandbox without the lease objects at hand, such as when the sandbox is
     cleared or replaced; the lease objects remain, and report that their leases are no longer active.  The leases end
     in the copies of the manager as well.  On a copy, the leases of the manager that it was copied from are not
-    revoked (nor counted), but the copy no longer honors them.
+    revoked (nor counted), but the copy no longer honors them; only if the memory to remove their grants from the
+    copy cannot be allocated are they revoked, as the copy would otherwise go on honoring them.
 
     @return the number of leases that this call revoked: those that were neither revoked nor expired before
 

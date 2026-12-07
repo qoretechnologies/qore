@@ -406,6 +406,36 @@ bool sub active() {
         assertEq(1, sm.revokeNetworkLeases());
         assertFalse(l4.isActive());
 
+        # a copy with a lease of its own and one of the manager: it revokes and counts only its own
+        SandboxNetworkLease l5 = sm.leaseNetworkFixture(fixture(address, port), 1h);
+        SandboxManager c5 = sm.copy();
+        SandboxNetworkLease own = c5.leaseNetworkFixture(fixture("127.0.0.3", port), 1h);
+        Program p5 = getProgram(c5);
+        assertEq("allowed", p5.callFunction("check_connect", "127.0.0.3", port));
+        assertEq(1, c5.revokeNetworkLeases());
+        assertFalse(own.isActive());
+        assertTrue(l5.isActive());
+        assertEq(Denied, p5.callFunction("check_connect", "127.0.0.3", port));
+        assertEq(Denied, p5.callFunction("check_connect", address, port));
+
+        # a copy of a copy shares the lease of the manager: its revocation leaves the lease active, that of the
+        # manager ends it in both copies
+        SandboxManager c6 = sm.copy();
+        SandboxManager c7 = c6.copy();
+        Program p6 = getProgram(c6);
+        Program p7 = getProgram(c7);
+        assertEq("allowed", p7.callFunction("check_connect", address, port));
+        assertEq(0, c7.revokeNetworkLeases());
+        assertTrue(l5.isActive());
+        assertEq(Denied, p7.callFunction("check_connect", address, port));
+        assertEq("allowed", p6.callFunction("check_connect", address, port));
+        SandboxManager c8 = c6.copy();
+        Program p8 = getProgram(c8);
+        assertEq("allowed", p8.callFunction("check_connect", address, port));
+        assertEq(1, sm.revokeNetworkLeases());
+        assertEq(Denied, p6.callFunction("check_connect", address, port));
+        assertEq(Denied, p8.callFunction("check_connect", address, port));
+
         # a lease granted on a copy does not apply to the original
         SandboxNetworkLease l3 = c2.leaseNetworkFixture(fixture(address, port), 1h);
         assertEq("allowed", p2.callFunction("check_connect", address, port));
@@ -842,7 +872,10 @@ bool sub active() {
                 "fe80::1%lo", "[::1]", "127.0.0.1:80", "0.0.0.0", "::", "::ffff:0.0.0.0", "256.0.0.1",
                 # IPv6 addresses whose zone a lease cannot name: link-local, site-local, node-local and link-local
                 # multicast
-                "fe80::1", "febf::1", "fec0::1", "feff::1", "ff01::1", "ff02::1", "ff12::fb",
+                "fe80::1", "febf::1", "fec0::1", "feff::1",
+                # multicast and broadcast addresses, which name no single host
+                "ff01::1", "ff02::1", "ff12::fb", "ff05::2", "ff0e::1", "224.0.0.1", "239.1.2.3", "255.255.255.255",
+                "::ffff:224.0.0.1",
                 # the forms that carry an IPv4 address that they are routed to: IPv4-compatible, NAT64, 6to4, Teredo
                 "::7f00:1", "::127.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::1", "2001:0:4136:e378:8000:63bf:80ff:fffe",
                 # an embedded NUL

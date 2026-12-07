@@ -1,0 +1,153 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxNetworkLeaseCppApiTest
+
+#! The network fixture leases of a manager and the C++ API methods QoreNetworkSecurityManager::reset() and copyFrom()
+#! (qore#8854)
+/** Both revoke the leases granted on the manager whose rules they replace, which also ends them in its copies; on a
+    copy, they leave the leases of the manager that it was copied from active, which the copy no longer honors
+*/
+class SandboxNetworkLeaseCppApiTest inherits QUnit::Test {
+    public {
+        #! the code governed by the managers under test, which is sandboxed
+        const Source = "%modern
+string sub check_connect(string host, int port) {
+    try {
+        SandboxManager::checkNetworkConnect(host, port);
+        return \"allowed\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+        #! the error of a connection that the rules deny
+        const Denied = "NETWORK-ACCESS-DENIED";
+
+        #! the port of the fixtures: no connection is made, the checks only
+        const Port = 8854;
+    }
+
+    constructor() : Test("SandboxNetworkLeaseCppApiTest", "1.0") {
+        addTestCase("reset() revokes the leases of the manager", \resetTest());
+        addTestCase("reset() of a copy leaves the leases of the manager active", \resetCopyTest());
+        addTestCase("copyFrom() revokes the leases of the manager and shares those of the other", \copyFromTest());
+        addTestCase("the C++ API refuses another object", \incompatibleTest());
+        set_return_value(main());
+    }
+
+    resetTest() {
+        SandboxManager sm = denyLocalhost();
+        Program p = getProgram(sm);
+        SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture("127.0.0.1"), 1h);
+        SandboxManager copy = sm.copy();
+        Program pc = getProgram(copy);
+        assertEq("allowed", p.callFunction("check_connect", "127.0.0.1", Port));
+        assertEq("allowed", pc.callFunction("check_connect", "127.0.0.1", Port));
+
+        cpp_api_sandbox_network_reset(sm);
+        assertFalse(lease.isActive());
+        # the lease ended in the copy as well
+        assertEq(Denied, pc.callFunction("check_connect", "127.0.0.1", Port));
+        # the manager has the default rules now, and honors no lease: with the same rules as before, it denies
+        sm.setNetworkDefaultPolicy(True);
+        sm.blockLocalhost();
+        assertEq(Denied, p.callFunction("check_connect", "127.0.0.1", Port));
+        assertEq("allowed", p.callFunction("check_connect", "192.0.2.1", Port));
+        # a revoked lease is not revoked again
+        assertFalse(lease.revoke());
+        assertEq(0, sm.revokeNetworkLeases());
+    }
+
+    resetCopyTest() {
+        SandboxManager sm = denyLocalhost();
+        SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture("127.0.0.1"), 1h);
+        SandboxManager copy = sm.copy();
+        SandboxNetworkLease own = copy.leaseNetworkFixture(fixture("127.0.0.2"), 1h);
+        Program p = getProgram(sm);
+        Program pc = getProgram(copy);
+        assertEq("allowed", pc.callFunction("check_connect", "127.0.0.1", Port));
+        assertEq("allowed", pc.callFunction("check_connect", "127.0.0.2", Port));
+
+        cpp_api_sandbox_network_reset(copy);
+        # the lease of the copy ends; that of the manager stays active, in the manager only
+        assertFalse(own.isActive());
+        assertTrue(lease.isActive());
+        assertEq("allowed", p.callFunction("check_connect", "127.0.0.1", Port));
+        # the copy has the default rules now; it honors no lease: block the loopback addresses again to show it
+        copy.blockLocalhost();
+        assertEq(Denied, pc.callFunction("check_connect", "127.0.0.1", Port));
+        assertEq(Denied, pc.callFunction("check_connect", "127.0.0.2", Port));
+        assertTrue(lease.revoke());
+    }
+
+    copyFromTest() {
+        SandboxManager dst = denyLocalhost();
+        SandboxNetworkLease dl = dst.leaseNetworkFixture(fixture("127.0.0.1"), 1h);
+        SandboxManager dcopy = dst.copy();
+        SandboxManager src = denyLocalhost();
+        SandboxNetworkLease sl = src.leaseNetworkFixture(fixture("127.0.0.2"), 1h);
+        Program pd = getProgram(dst);
+        Program pdc = getProgram(dcopy);
+        assertEq("allowed", pdc.callFunction("check_connect", "127.0.0.1", Port));
+
+        cpp_api_sandbox_network_copy_from(dst, src);
+        # the lease of the manager whose rules were replaced ends, also in its copy
+        assertFalse(dl.isActive());
+        assertEq(Denied, pd.callFunction("check_connect", "127.0.0.1", Port));
+        assertEq(Denied, pdc.callFunction("check_connect", "127.0.0.1", Port));
+        # the manager shares the active lease of the other until it ends
+        assertTrue(sl.isActive());
+        assertEq("allowed", pd.callFunction("check_connect", "127.0.0.2", Port));
+        # it does not revoke the lease of the other, which it does not own
+        assertEq(0, dst.revokeNetworkLeases());
+        assertTrue(sl.isActive());
+        assertEq(Denied, pd.callFunction("check_connect", "127.0.0.2", Port));
+        # the lease of the other still allows the other's code
+        assertEq("allowed", getProgram(src).callFunction("check_connect", "127.0.0.2", Port));
+        assertEq(1, src.revokeNetworkLeases());
+    }
+
+    incompatibleTest() {
+        assertThrows("OBJECT-INCOMPATIBLE", \cpp_api_sandbox_network_reset(), new Mutex());
+        SandboxManager sm();
+        assertThrows("OBJECT-INCOMPATIBLE", \cpp_api_sandbox_network_copy_from(), (sm, new Mutex()));
+        assertThrows("OBJECT-INCOMPATIBLE", \cpp_api_sandbox_network_copy_from(), (new Mutex(), sm));
+    }
+
+    #! returns the fixture of the address, for TCP
+    private static hash<SandboxNetworkFixture> fixture(string address) {
+        return <SandboxNetworkFixture>{
+            "address": address,
+            "port": Port,
+            "proto": QSEC_NET_TCP,
+        };
+    }
+
+    #! returns a manager that allows everything but the loopback addresses
+    private static SandboxManager denyLocalhost() {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.blockLocalhost();
+        return sm;
+    }
+
+    #! returns a sandboxed Program governed by the manager
+    private static Program getProgram(SandboxManager sm) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(Source, "sandbox-network-lease");
+        p.setSandboxManager(sm);
+        return p;
+    }
+}

@@ -1417,16 +1417,24 @@ struct qore_net_security_private {
     }
 
     // Returns true if an IPv6 address cannot be the address of a network fixture lease (qore#8854): it carries an IPv4
-    // address that it is routed to, other than an IPv4-mapped address (see embeddedIPv4Offset()), or its scope is
-    // narrower than global (link-local or site-local unicast, node-local or link-local multicast), whose zone a lease
-    // cannot name
+    // address that it is routed to, other than an IPv4-mapped address (see embeddedIPv4Offset()), or it is a
+    // link-local or site-local unicast address, whose zone a lease cannot name
     static bool leaseRefusesAddr(const struct in6_addr& a) {
         if (IN6_IS_ADDR_V4MAPPED(&a)) {
             return false;
         }
         bool xor_bits;
-        return embeddedIPv4Offset(a, xor_bits) >= 0 || IN6_IS_ADDR_LINKLOCAL(&a) || IN6_IS_ADDR_SITELOCAL(&a)
-            || IN6_IS_ADDR_MC_NODELOCAL(&a) || IN6_IS_ADDR_MC_LINKLOCAL(&a);
+        return embeddedIPv4Offset(a, xor_bits) >= 0 || IN6_IS_ADDR_LINKLOCAL(&a) || IN6_IS_ADDR_SITELOCAL(&a);
+    }
+
+    // Returns true if the address of a network fixture lease (as leaseAddr() gives it) names no single host: a
+    // multicast or the IPv4 broadcast address (qore#8854)
+    static bool leaseAddrIsGroup(const struct sockaddr* addr) {
+        if (addr->sa_family == AF_INET) {
+            uint32_t a = ntohl(reinterpret_cast<const struct sockaddr_in*>(addr)->sin_addr.s_addr);
+            return IN_MULTICAST(a) || a == INADDR_BROADCAST;
+        }
+        return IN6_IS_ADDR_MULTICAST(&reinterpret_cast<const struct sockaddr_in6*>(addr)->sin6_addr);
     }
 
     // Returns the address that the rules are applied to: an IPv6 address that embeds an IPv4 address carries it (see
@@ -1808,6 +1816,10 @@ int64 qore_network_security_manager_ops::revokeLeasesImpl(QoreNetworkSecurityMan
     {
         auto rules = b->priv->read();
         rules->readCheck();
+        if (rules->leases.empty()) {
+            // nothing to revoke or drop: a lease granted after the read is granted after this call
+            return 0;
+        }
         count += qore_revoke_own_leases(b, rules->leases);
     }
     try {
@@ -1822,11 +1834,15 @@ int64 qore_network_security_manager_ops::revokeLeasesImpl(QoreNetworkSecurityMan
             return 0;
         });
     } catch (std::bad_alloc&) {
-        // the grants stay in the rules, revoked; a lease granted after the read above is revoked here, with a read,
-        // which allocates nothing
+        // the grants stay in the rules, so they are all revoked here, with a read, which allocates nothing: also a
+        // lease granted after the read above, and the leases of the manager that this one was copied from, which
+        // this manager would otherwise go on honoring; only its own are counted
         auto rules = b->priv->read();
         rules->readCheck();
         count += qore_revoke_own_leases(b, rules->leases);
+        for (const auto& lease : rules->leases) {
+            lease->revoke();
+        }
     }
     return count;
 }
@@ -1937,9 +1953,14 @@ QoreObject* qore_sandbox_grant_network_lease(QoreSandboxManager* sm, const QoreH
     if (state->addr.ss_family == AF_INET6 && qore_net_security_private::leaseRefusesAddr(
             reinterpret_cast<const struct sockaddr_in6*>(&state->addr)->sin6_addr)) {
         xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture ('%s') is an IPv6 address whose "
-            "zone a lease cannot name (link-local, site-local, or node-local or link-local multicast), or an IPv6 "
+            "zone a lease cannot name (link-local or site-local), or an IPv6 "
             "address that carries an IPv4 address that it is routed to (IPv4-compatible, NAT64, 6to4 or Teredo): give "
             "the global address of the host", what, str->c_str());
+        return nullptr;
+    }
+    if (qore_net_security_private::leaseAddrIsGroup(reinterpret_cast<const struct sockaddr*>(&state->addr))) {
+        xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture ('%s') is a multicast or broadcast "
+            "address, which names no single host", what, str->c_str());
         return nullptr;
     }
     if ((state->addr.ss_family == AF_INET
