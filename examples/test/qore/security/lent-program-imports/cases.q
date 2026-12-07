@@ -257,8 +257,12 @@ hash<auto> sub run(Program hp, Program h2, Program hd) {
     });
     # the borrower itself has no debugger, so it cannot make such a child outside of the call either
     rv.\"the borrower's own ProgramControl\" = t(string sub () {
-        object pc = call_static_method(\"ProgramControl\", \"getProgram\");
-        return pc.className();
+        try {
+            object pc = call_static_method(\"ProgramControl\", \"getProgram\");
+            return pc.className();
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf(\"%s%s\", ex.err, ex.desc =~ /\\bDEBUGGER\\b/ ? \" (DEBUGGER)\" : \"\");
+        }
     });
     # module code imports from its module's Program, which is not the Program of the call
     Program x12(PO_NEW_STYLE);
@@ -287,7 +291,8 @@ if (Modes{mode}) {
 hp.importFunction("trusted_info");
 hp.importClass("TrustedInfo");
 LentImportsModule::importInto(hp);
-# only the debug host below allows the debugger (%allow-debugger of this script is inherited)
+# of the Programs that run the cases, only the debug host below allows the debugger (%allow-debugger of this script
+# is inherited)
 hp.disableParseOptions(PO_ALLOW_DEBUGGER);
 hp.parse(HostCode, "hp");
 

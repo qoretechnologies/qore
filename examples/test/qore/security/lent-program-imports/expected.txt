@@ -40,7 +40,7 @@ borrower, a child Program with PO_NO_USER_API made by the host Program's own cod
 borrower, create_object() of an independent Program in the call: child NO-FUNCTION
 borrower, ProgramControl::createEvalProgram() of the host by name in the call: PROGRAM-ERROR
 borrower, ProgramControl::createEvalProgram() by the host Program's own code in the call: PROGRAM-ERROR
-borrower, the borrower's own ProgramControl: INVALID-FUNCTION-ACCESS
+borrower, the borrower's own ProgramControl: INVALID-FUNCTION-ACCESS (DEBUGGER)
 borrower, importFunction() by module code from its own Program in the call: module False string
 borrower, importFunction() by another host Program's code in a lent call of it in the call: FUNCTION-IMPORT-ERROR
 borrower, importFunction() of the borrower's own function: borrower own
