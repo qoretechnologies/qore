@@ -634,10 +634,17 @@ list<TypedHashMember> TypedHash::getMembers() [flags=RET_VALUE_ONLY] {
     @throw RUNTIME-TYPE-ERROR types are not compatible
 
     @since %Qore 0.9.5
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the @ref hashdecl "typed hash (hashdecl)" has been destroyed
     @throw REFLECTION-ACCESS-ERROR the calling code may not perform this operation in the target Program (see @ref reflection_caller_privilege)
 */
 hash<auto> TypedHash::doCast(hash<auto> h) {
     QoreReflectionCaller caller;
+    // hold the Program without entering it: the check below reads the typed hash's namespaces, which another thread
+    // could free by deleting the Program, and decides as the calling code, in its context (qore#8836)
+    QoreExternalProgramHold hold(xsink, thd->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
     // the initializers of a typed hash are evaluated if the caller could name the typed hash itself and so cast to it
     // in the language, or the typed hash is exported by the user module that declares it: visibility decides, not the
     // Program of the handle (see reflection_check_typed_hash_init())
@@ -673,10 +680,17 @@ hash<auto> info = th.doCastWithOverrides(serialized_info, {
     @throw HASHDECL-INIT-ERROR either initializer contains an unknown member
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the @ref hashdecl "typed hash (hashdecl)" has been destroyed
     @throw REFLECTION-ACCESS-ERROR the calling code may not perform this operation in the target Program (see @ref reflection_caller_privilege)
 */
 hash<auto> TypedHash::doCastWithOverrides(hash<auto> h, hash<auto> overrides) {
     QoreReflectionCaller caller;
+    // hold the Program without entering it: the check below reads the typed hash's namespaces, which another thread
+    // could free by deleting the Program, and decides as the calling code, in its context (qore#8836)
+    QoreExternalProgramHold hold(xsink, thd->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
     // the initializers of a typed hash are evaluated if the caller could name the typed hash itself and so cast to it
     // in the language, or the typed hash is exported by the user module that declares it: visibility decides, not the
     // Program of the handle (see reflection_check_typed_hash_init())
@@ -710,10 +724,17 @@ hash<auto> typed_values = th.doCastValues({
     @throw HASHDECL-INIT-ERROR an input hash contains an unknown member
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the @ref hashdecl "typed hash (hashdecl)" has been destroyed
     @throw REFLECTION-ACCESS-ERROR the calling code may not perform this operation in the target Program (see @ref reflection_caller_privilege)
 */
 hash<auto> TypedHash::doCastValues(hash<auto> values) {
     QoreReflectionCaller caller;
+    // hold the Program without entering it: the check below reads the typed hash's namespaces, which another thread
+    // could free by deleting the Program, and decides as the calling code, in its context (qore#8836)
+    QoreExternalProgramHold hold(xsink, thd->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
     // the initializers of a typed hash are evaluated if the caller could name the typed hash itself and so cast to it
     // in the language, or the typed hash is exported by the user module that declares it: visibility decides, not the
     // Program of the handle (see reflection_check_typed_hash_init())
@@ -776,10 +797,17 @@ hash<auto> typed_values = th.doCastValuesWithOverrides({
     @throw HASHDECL-INIT-ERROR an input or matching override hash contains an unknown member
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the @ref hashdecl "typed hash (hashdecl)" has been destroyed
     @throw REFLECTION-ACCESS-ERROR the calling code may not perform this operation in the target Program (see @ref reflection_caller_privilege)
 */
 hash<auto> TypedHash::doCastValuesWithOverrides(hash<auto> values, hash<auto> overrides) {
     QoreReflectionCaller caller;
+    // hold the Program without entering it: the check below reads the typed hash's namespaces, which another thread
+    // could free by deleting the Program, and decides as the calling code, in its context (qore#8836)
+    QoreExternalProgramHold hold(xsink, thd->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
     // the initializers of a typed hash are evaluated if the caller could name the typed hash itself and so cast to it
     // in the language, or the typed hash is exported by the user module that declares it: visibility decides, not the
     // Program of the handle (see reflection_check_typed_hash_init())
