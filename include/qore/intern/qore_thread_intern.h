@@ -7682,6 +7682,23 @@ DLLLOCAL extern thread_local constinit int qore_tp_thread_counter_share;
 DLLLOCAL extern thread_local constinit std::function<void()>* qore_dbg_cancel_before_publish;
 #endif
 
+#ifdef DEBUG
+//! Test hook: starts a foreign thread that registers (with a reserved TID if \a reserved), sets its name (where the
+//! platform has thread names) and ends without deregistering, which leaves its entry active (qore#8714)
+/** @param reuse_ids if true, the IDs saved in the entry of the thread that has ended are then given to the calling
+    thread, as when the system gives them to a new thread (QoreThreadList::dbgReuseThreadIds())
+    @param watched set to true if the end of the thread was watched while it ran
+
+    @return the TID of the thread, or -1 if it could not be started or could not register
+
+    @note the entry of the thread is never released: the thread ended without deregistering
+*/
+DLLLOCAL int qore_dbg_foreign_thread_end_unregistered(const char* name, bool reserved, bool reuse_ids,
+        bool& watched);
+//! Test hook: true if the thread with the TID is active and its end is watched (qore#8714)
+DLLLOCAL bool qore_dbg_thread_end_watched(int tid);
+#endif
+
 #ifdef QORE_HAVE_THREAD_NAME
 DLLLOCAL void q_set_thread_name(const char* name);
 DLLLOCAL void q_get_thread_name(QoreString& str);
