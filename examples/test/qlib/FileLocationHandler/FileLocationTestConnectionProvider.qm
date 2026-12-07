@@ -29,6 +29,7 @@
 %requires(reexport) DataProvider
 %requires FileLocationHandler
 %requires FsUtil
+%requires ../../TestCertificates.qm
 
 module FileLocationTestConnectionProvider {
     version = "1.0";
@@ -103,6 +104,24 @@ public *hash<string, ConnectionProvider::AbstractConnection> sub get_mod_connect
         rv{i.key} = Class::forName(i.value.class_name).newObject(i.value.config);
     }
     return rv;
+}
+
+#! Returns the security options of the "web-sec" test connection (qore#8931)
+/** Every option that an HttpConnection fixes for its conn:// locations has a value; the certificate and key files
+    are in the test root directory, where the test writes them; the proxy goes to a port on which nothing listens
+*/
+public hash<auto> sub flh_test_web_sec_opts() {
+    string root = getenv("FLH_TEST_ROOT") ?? "/nonexistent-flh-test-root";
+    return {
+        "proxy": "http://proxyuser:proxypass@127.0.0.1:1",
+        "ssl_cert_data": TestCertificates::CertPem,
+        "ssl_cert_path": root + "/sec-cert.pem",
+        "ssl_key_data": TestCertificates::KeyPem,
+        "ssl_key_password": "keypass",
+        "ssl_key_path": root + "/sec-key.pem",
+        "ssl_pinned_cert": TestCertificates::CertPem,
+        "ssl_verify_cert": True,
+    };
 }
 
 #! Returns the test connection configuration
@@ -216,6 +235,16 @@ hash<string, hash<auto>> sub ConnectionMap() {
                 "desc": "test HTTPS connection with a client certificate file",
                 "url": "https://localhost:1/base",
                 "opts": {"ssl_cert_path": root + "/no-such-cert.pem"},
+            },
+        },
+        # an HTTPS connection with a value for each option that it fixes for its locations (qore#8931)
+        "web-sec": {
+            "class_name": "ConnectionProvider::HttpConnection",
+            "config": {
+                "name": "web-sec",
+                "desc": "test HTTPS connection with a proxy, client certificate and key, and pinned certificate",
+                "url": "https://webuser:webpass@127.0.0.1:1/base",
+                "opts": flh_test_web_sec_opts(),
             },
         },
         # a connection type with no file location support at all
