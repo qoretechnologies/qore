@@ -4554,8 +4554,8 @@ public:
             return;
         }
         // as CodeEvaluationHelper::initImpl() enters the Program of a call
-        const QoreProgram* caller_code_pgm;
-        QoreParseOptions caller_runtime_po = runtime_take_call_caller_parse_options(caller_code_pgm);
+        QoreCallerCode caller_code;
+        QoreParseOptions caller_runtime_po = runtime_take_call_caller_parse_options(caller_code);
         if (old_pgm) {
             old_call_program_context = get_set_program_call_context(old_pgm);
             restore_call_program_context = true;
@@ -18796,8 +18796,8 @@ public:
 #endif
         // the pending caller options are taken by the call, as by any call
         {
-            const QoreProgram* code_pgm;
-            runtime_take_call_caller_parse_options(td, code_pgm);
+            QoreCallerCode code;
+            runtime_take_call_caller_parse_options(td, code);
         }
         old_receiver_type_info = runtime_set_receiver_type_info(td, self->getClass()->getTypeInfo());
         restore_receiver_type_info = true;
@@ -18925,8 +18925,8 @@ public:
 #endif
         // the pending caller options are taken by the call, as by any call
         {
-            const QoreProgram* code_pgm;
-            runtime_take_call_caller_parse_options(td, code_pgm);
+            QoreCallerCode code;
+            runtime_take_call_caller_parse_options(td, code);
         }
         // the Program context of the class (see CodeEvaluationHelper::initImpl()); the caller has checked that the
         // call enters no module's Program from another one

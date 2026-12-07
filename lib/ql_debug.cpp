@@ -6713,31 +6713,40 @@ static void ut_module_trust_keeps_locked_restrictions(UnitTestCounters& c) {
 //! Program; \a restricted is the Program that compiled the code that runs in the module's Program
 static void ut_module_trust_relieves_own_code_only_cases(UnitTestCounters& c, ExceptionSink& xsink,
         const QoreParseOptions fs, QoreProgram* host, QoreProgram* lib, QoreProgram* restricted) {
-    // the Program of the code running now as a call takes it, which the relief is decided for
-    auto caller_code_pgm = []() -> const QoreProgram* {
-        const QoreProgram* code_pgm = nullptr;
-        runtime_get_call_caller_parse_options(code_pgm);
-        return code_pgm;
+    // the code running now as a call takes it, which the relief is decided for
+    auto caller_code = []() -> QoreCallerCode {
+        QoreCallerCode code;
+        runtime_get_call_caller_parse_options(code);
+        return code;
     };
-    // the Program of the code running now as the capture that a call makes takes it
-    // (runtime_take_call_caller_parse_options(), lib/Function.cpp); outside a callback made on behalf of a Program
-    // (QoreCallbackCallerHelper), which the take consumes, it takes nothing else
-    auto take_caller_code_pgm = []() -> const QoreProgram* {
-        const QoreProgram* code_pgm = nullptr;
-        runtime_take_call_caller_parse_options(code_pgm);
-        return code_pgm;
+    auto caller_code_pgm = [&caller_code]() -> const QoreProgram* {
+        return caller_code().pgm;
+    };
+    // the code running now as the capture that a call makes takes it (runtime_take_call_caller_parse_options(),
+    // lib/Function.cpp); outside a callback made on behalf of a Program (QoreCallbackCallerHelper), which the take
+    // consumes, it takes nothing else
+    auto take_caller_code = []() -> QoreCallerCode {
+        QoreCallerCode code;
+        runtime_take_call_caller_parse_options(code);
+        return code;
+    };
+    auto take_caller_code_pgm = [&take_caller_code]() -> const QoreProgram* {
+        return take_caller_code().pgm;
     };
     // true if the restriction of the declared domain is relieved for the code running now; the checks that take the
     // calling code's Program from the current Program (variants found by argument types, fixed by the caller, listed
     // for a call) decide it as the capture does (runtime_caller_code_program()), and so does the capture that a call
     // takes
-    auto relieved = [&c, fs, lib, &caller_code_pgm, &take_caller_code_pgm]() -> bool {
-        const QoreProgram* code_pgm = caller_code_pgm();
-        UT_ASSERT(c, runtime_caller_code_program(lib) == code_pgm, "module relief: the Program of the calling code "
-            "taken from the current Program is decided as the capture decides it");
-        UT_ASSERT(c, take_caller_code_pgm() == code_pgm, "module relief: the capture that a call takes decides the "
-            "Program of the calling code as the capture that it reads");
-        return !qore_relieve_module_declared_domains(fs, code_pgm).hasAny(fs);
+    auto relieved = [&c, fs, lib, &caller_code, &take_caller_code]() -> bool {
+        const QoreCallerCode code = caller_code();
+        const QoreCallerCode from_pgm = runtime_caller_code_program(lib);
+        UT_ASSERT(c, from_pgm.pgm == code.pgm && from_pgm.dom == code.dom, "module relief: the calling code taken "
+            "from the current Program is decided as the capture decides it");
+        const QoreCallerCode taken = take_caller_code();
+        UT_ASSERT(c, taken.pgm == code.pgm && taken.dom == code.dom, "module relief: the capture that a call takes "
+            "decides the calling code as the capture that it reads");
+        UT_ASSERT(c, code.pgm || !code.dom, "module relief: code without a Program has no domains");
+        return !qore_relieve_module_declared_domains(fs, &code).hasAny(fs);
     };
     // the three checks that take the calling code's Program from the current Program (qore#8634), with a builtin
     // function of the declared domain while the current options have its restriction: the variants listed for a call
@@ -6777,9 +6786,13 @@ static void ut_module_trust_relieves_own_code_only_cases(UnitTestCounters& c, Ex
             "exception only for the module's own code: ") + state).c_str());
         vxsink.clear();
     };
-    UT_ASSERT(c, runtime_caller_code_program(host) == host, "module relief: a Program whose module declares no domain "
-        "is the calling code's Program as it is");
-    UT_ASSERT(c, runtime_caller_code_program(nullptr) == nullptr, "module relief: no Program gives no relief");
+    {
+        const QoreCallerCode host_code = runtime_caller_code_program(host);
+        UT_ASSERT(c, host_code.pgm == host && !host_code.dom, "module relief: a Program whose module declares no "
+            "domain is the calling code's Program as it is, without domains");
+        const QoreCallerCode no_code = runtime_caller_code_program(nullptr);
+        UT_ASSERT(c, !no_code.pgm && !no_code.dom, "module relief: no Program gives no relief");
+    }
     // the override of code compiled in another Program that runs in the current one: only the marker, which pins
     // the marker's test, and with the restrictions of the code as a call of it sets them
     auto foreign_override = [](const QoreProgram* code_pgm) -> QoreCallParseOptionsOverride {
@@ -6857,15 +6870,15 @@ static void ut_module_trust_relieves_own_code_only_cases(UnitTestCounters& c, Ex
         // the module's own code makes a call that enters another Program and sets its override before the
         // options taken for the caller are checked (a call resolved at run time): the decision taken with the
         // options holds
-        const QoreProgram* code_pgm = nullptr;
-        QoreParseOptions caller_po = runtime_get_call_caller_parse_options(code_pgm);
-        UT_ASSERT(c, code_pgm == lib, "module relief: the module's own code is the caller");
+        QoreCallerCode code;
+        QoreParseOptions caller_po = runtime_get_call_caller_parse_options(code);
+        UT_ASSERT(c, code.pgm == lib, "module relief: the module's own code is the caller");
         QoreCallParseOptionsOverride entered;
         entered.mask = fs;
         entered.value = fs;
         entered.override_pgm = host;
         RuntimeParseOptionsOverrideHelper entered_po(entered);
-        UT_ASSERT(c, !qore_relieve_module_declared_domains(caller_po | fs, code_pgm).hasAny(fs),
+        UT_ASSERT(c, !qore_relieve_module_declared_domains(caller_po | fs, &code).hasAny(fs),
             "module relief: the module's own call is relieved after it entered another Program");
     }
     {
@@ -6929,11 +6942,11 @@ static void ut_module_trust_relieves_own_code_only_cases(UnitTestCounters& c, Ex
         {
             QoreCallbackCallerHelper cch(lib);
             UT_ASSERT(c, caller_code_pgm() == lib, "module relief: a callback for the module's Program is its call");
-            UT_ASSERT(c, runtime_caller_code_program(lib) == lib, "module relief: the foreign code's marker is "
+            UT_ASSERT(c, runtime_caller_code_program(lib).pgm == lib, "module relief: the foreign code's marker is "
                 "suspended under a callback for the module's Program");
-            const QoreProgram* code_pgm = nullptr;
-            runtime_take_call_caller_parse_options(code_pgm);
-            UT_ASSERT(c, code_pgm == lib, "module relief: the callback's call is taken for the module's Program");
+            const QoreCallerCode code = take_caller_code();
+            UT_ASSERT(c, code.pgm == lib && (code.dom & QDOM_FILESYSTEM), "module relief: the callback's call is "
+                "taken for the module's Program, with its domains");
         }
         UT_ASSERT(c, !relieved(), "module relief: foreign code is not relieved again after a callback");
     }
@@ -6942,14 +6955,14 @@ static void ut_module_trust_relieves_own_code_only_cases(UnitTestCounters& c, Ex
         RuntimeParseOptionsOverrideHelper foreign_po(foreign_override(restricted));
         QoreCallbackCallerHelper cch(host);
         UT_ASSERT(c, caller_code_pgm() == host, "module relief: a callback for another Program is that Program's");
-        UT_ASSERT(c, qore_relieve_module_declared_domains(fs, caller_code_pgm()).hasAny(fs),
+        const QoreCallerCode cb_code = caller_code();
+        UT_ASSERT(c, qore_relieve_module_declared_domains(fs, &cb_code).hasAny(fs),
             "module relief: a callback for another Program is not relieved by the module's domains");
         // the capture that the callback's call takes (and consumes) gives the same Program
-        const QoreProgram* code_pgm = nullptr;
-        runtime_take_call_caller_parse_options(code_pgm);
-        UT_ASSERT(c, code_pgm == host, "module relief: a callback's call for another Program is taken for that "
+        const QoreCallerCode code = take_caller_code();
+        UT_ASSERT(c, code.pgm == host, "module relief: a callback's call for another Program is taken for that "
             "Program");
-        UT_ASSERT(c, qore_relieve_module_declared_domains(fs, code_pgm).hasAny(fs),
+        UT_ASSERT(c, qore_relieve_module_declared_domains(fs, &code).hasAny(fs),
             "module relief: a callback's call for another Program is not relieved by the module's domains");
     }
 }
@@ -7003,6 +7016,163 @@ static void ut_module_trust_relieves_own_code_only(UnitTestCounters& c) {
             UT_ASSERT(c, !xsink, "module relief: a Program's teardown raises no exception");
             xsink.clear();
         }
+    }
+}
+
+//! the Program whose module's domains the hook of ut_module_trust_relief_uses_decided_domains() applies, once
+static std::atomic<QoreProgram*> dbg_decided_domains_target{nullptr};
+
+//! applies the filesystem domain to the module of dbg_decided_domains_target once its decision has read the domains
+static void dbg_apply_domains_after_decision(const QoreProgram* pgm) {
+    QoreProgram* target = dbg_decided_domains_target.load(std::memory_order_acquire);
+    if (target && target == pgm && dbg_decided_domains_target.compare_exchange_strong(target, nullptr)) {
+        qore_program_private::setModuleOwnDomains(*target, QDOM_FILESYSTEM, true);
+    }
+}
+
+//! sets the hook of the capture for one decision and clears it again
+class DbgDecidedDomainsHook {
+public:
+    DLLLOCAL DbgDecidedDomainsHook(QoreProgram* target) {
+        dbg_decided_domains_target.store(target, std::memory_order_release);
+        qore_dbg_after_caller_code_decision.store(dbg_apply_domains_after_decision, std::memory_order_release);
+    }
+
+    DLLLOCAL ~DbgDecidedDomainsHook() {
+        qore_dbg_after_caller_code_decision.store(nullptr, std::memory_order_release);
+        dbg_decided_domains_target.store(nullptr, std::memory_order_release);
+    }
+
+    //! true if the hook applied the domains
+    DLLLOCAL bool applied() const {
+        return !dbg_decided_domains_target.load(std::memory_order_acquire);
+    }
+};
+
+// the relief that follows the decision of the code making a call lifts the domains that the decision read, not those
+// of the Program when the options are checked: a library module's domains applied to a Program container
+// (Program::loadApplyToUserModule()) between the decision, which read none, and the relief relieve nothing for the
+// call, whose code is not the module's (code of another Program running in the container); the hook of the capture
+// (qore_dbg_after_caller_code_decision) applies them right after the decision has read them, for each of the
+// captures: the take of a call (runtime_take_call_caller_parse_options()), the read of an operation decided as a
+// call (runtime_get_call_caller_parse_options()) and the decision from the current Program
+// (runtime_caller_code_program(), here in qore_check_fixed_call_variant_domains()) (qore#8778)
+static void ut_module_trust_relief_uses_decided_domains(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    const QoreParseOptions fs(PO_NO_FILESYSTEM);
+    QoreProgram* host = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS));
+    // the Program that compiled the code that runs in the container
+    QoreProgram* restricted = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS) | fs);
+    // is_file(string), a builtin function of the filesystem domain, found where nothing restricts it
+    const QoreFunction* is_file = reinterpret_cast<const QoreFunction*>(host->findFunction("is_file"));
+    UT_ASSERT(c, is_file, "decided domains: is_file() is found");
+    const AbstractQoreFunctionVariant* is_file_v = nullptr;
+    if (is_file) {
+        ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+        is_file_v = is_file->runtimeFindVariant(&xsink, type_vec_t{stringTypeInfo}, nullptr);
+        UT_ASSERT(c, is_file_v && !xsink, "decided domains: is_file(string) is found in the host's Program");
+        xsink.clear();
+    }
+    UT_ASSERT(c, is_file_v && (is_file_v->getFunctionality() & QDOM_FILESYSTEM), "decided domains: is_file(string) "
+        "has the filesystem domain");
+    enum Capture {
+        Take,
+        Get,
+        FixedVariant,
+    };
+    for (Capture capture : {Take, Get, FixedVariant}) {
+        const char* what = capture == Take ? "the take of a call" : (capture == Get ? "the read of an operation"
+            : "a variant fixed by the caller");
+        // a Program container that a library module is loaded into, restricted from the filesystem, whose module's
+        // domains are not applied yet
+        QoreProgram* cont = new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_IN_MODULE)
+            | fs);
+        qore_program_private::get(*cont)->module_program.store(true, std::memory_order_release);
+        qore_program_private::get(*cont)->library_module = true;
+        UT_ASSERT(c, !qore_program_private::getModuleTrustedDomains(*cont), (std::string("decided domains: the "
+            "container declares no domain before the load: ") + what).c_str());
+        {
+            ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+            UT_ASSERT(c, !xsink, "decided domains: the host Program is entered");
+            ProgramThreadCountContextHelper cont_ctx(&xsink, cont, true);
+            UT_ASSERT(c, !xsink, "decided domains: the container is entered");
+            // the code of the restricted Program runs in the container
+            ProgramThreadCountContextHelper foreign_ctx(&xsink, cont, true);
+            const int held = foreign_ctx.holdForeignCodeProgram(restricted, &xsink);
+            UT_ASSERT(c, !held && !xsink, "decided domains: the restricted Program is held as the Program of the "
+                "foreign code");
+            if (!held && !xsink) {
+                QoreCallParseOptionsOverride o;
+                o.mask = fs;
+                o.value = fs;
+                o.code_pgm = restricted;
+                RuntimeParseOptionsOverrideHelper foreign_po(o);
+
+                DbgDecidedDomainsHook hook(cont);
+                QoreCallerCode code;
+                bool relieved = false;
+                int rc = 0;
+                if (capture == FixedVariant) {
+                    if (is_file_v) {
+                        ExceptionSink vxsink;
+                        rc = qore_check_fixed_call_variant_domains(is_file, is_file_v, fs, fs, cont, cont, &vxsink);
+                        UT_ASSERT(c, rc && vxsink, (std::string("decided domains: the call is refused: ")
+                            + what).c_str());
+                        vxsink.clear();
+                    }
+                } else {
+                    if (capture == Take) {
+                        runtime_take_call_caller_parse_options(code);
+                    } else {
+                        runtime_get_call_caller_parse_options(code);
+                    }
+                    UT_ASSERT(c, code.pgm == cont && !code.dom, (std::string("decided domains: the decision read no "
+                        "domain and kept the container as the code's Program: ") + what).c_str());
+                    relieved = !qore_relieve_module_declared_domains(fs, &code).hasAny(fs);
+                    UT_ASSERT(c, !relieved, (std::string("decided domains: the call is not relieved by the domains "
+                        "applied after its decision: ") + what).c_str());
+                }
+                UT_ASSERT(c, hook.applied(), (std::string("decided domains: the hook applied the domains after the "
+                    "decision: ") + what).c_str());
+                UT_ASSERT(c, qore_program_private::getModuleTrustedDomains(*cont) & QDOM_FILESYSTEM,
+                    (std::string("decided domains: the container has the domain once the hook ran: ")
+                    + what).c_str());
+                // the next decision of the foreign code sees the domains, and that the code is not the module's
+                QoreCallerCode next;
+                runtime_get_call_caller_parse_options(next);
+                UT_ASSERT(c, !next.pgm && !next.dom, (std::string("decided domains: the next decision of the "
+                    "foreign code gives it no Program and no domains: ") + what).c_str());
+                if (is_file_v) {
+                    ExceptionSink vxsink;
+                    UT_ASSERT(c, qore_check_fixed_call_variant_domains(is_file, is_file_v, fs, fs, cont, cont,
+                        &vxsink) && vxsink, (std::string("decided domains: the foreign code's next call is refused: ")
+                        + what).c_str());
+                    vxsink.clear();
+                }
+            }
+        }
+        {
+            // the container's own code is relieved by the domains from its next decision on
+            ProgramThreadCountContextHelper host_ctx(&xsink, host, true);
+            ProgramThreadCountContextHelper cont_ctx(&xsink, cont, true);
+            UT_ASSERT(c, !xsink, "decided domains: the container is entered again");
+            QoreCallerCode own;
+            runtime_get_call_caller_parse_options(own);
+            UT_ASSERT(c, own.pgm == cont && (own.dom & QDOM_FILESYSTEM), (std::string("decided domains: the "
+                "container's own code is decided with the domains: ") + what).c_str());
+            UT_ASSERT(c, !qore_relieve_module_declared_domains(fs, &own).hasAny(fs), (std::string("decided "
+                "domains: the container's own code is relieved: ") + what).c_str());
+        }
+        UT_ASSERT(c, !xsink, "decided domains: no exception");
+        xsink.clear();
+        cont->waitForTerminationAndDeref(&xsink);
+        UT_ASSERT(c, !xsink, "decided domains: the container's teardown raises no exception");
+        xsink.clear();
+    }
+    for (QoreProgram* p : {restricted, host}) {
+        p->waitForTerminationAndDeref(&xsink);
+        UT_ASSERT(c, !xsink, "decided domains: a Program's teardown raises no exception");
+        xsink.clear();
     }
 }
 
@@ -40909,6 +41079,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_program_system_option_changes(c);
     ut_module_trust_keeps_locked_restrictions(c);
     ut_module_trust_relieves_own_code_only(c);
+    ut_module_trust_relief_uses_decided_domains(c);
     ut_library_names_encoding(c);
     ut_stateful_string_api(c);
     ut_qorefile_timed_read_contract(c);

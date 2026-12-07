@@ -166,13 +166,15 @@ rest (class domain, builtins) is checked as before.
   makes into another Program whose variant is found at run time: the options of the calling module's code are checked
   after the call has entered the callee's Program and set its override (`CodeEvaluationHelper::initImpl()`), so a test
   of the thread's state there would refuse the module's own call.  The decision costs one load for the Programs of
-  modules that declare no domain.  The decision and the relief that follows it read the declared domains separately
-  (`qore_program_private::getModuleTrustedDomainsForDecision()`): a call made while the Program declares none is not
-  decided, and if the domains are applied before its options are checked, the relief applies to it, whatever code
-  made it.  A module's own Program gets its domains while its header is parsed, before any code runs in it; a Program
-  container that a library module is loaded into (`Program::loadApplyToUserModule()`) can already run code, as the
-  comment of `getModuleTrustedDomainsForDecision()` says.  No host code can be parsed into the container before the
-  load, and no path to the window was found.  The rule is a second line behind #7202 for Qore code, which runs in the
+  modules that declare no domain.  The relief lifts only the domains that the decision read
+  (`qore_program_private::getModuleTrustedDomainsForDecision()`), which the capture returns with the Program of the
+  code (`QoreCallerCode`), never the domains of the Program when the options are checked (#8778): a call made while
+  the Program declares none is not decided, and domains applied before its options are checked relieve nothing for
+  it.  A module's own Program gets its domains while its header is parsed, before any code runs in it; a Program
+  container that a library module is loaded into (`Program::loadApplyToUserModule()`) can already run code, so the
+  relief fails closed there.  The reliefs that are not decided on the domains read them when they are made: the
+  module's code that runs with its own override (`qore_relieve_running_module_code_declared_domains()`) and a builtin
+  call reference that the module's Program created (#8553, `qore_relieve_program_declared_domains()`).  The rule is a second line behind #7202 for Qore code, which runs in the
   Program that compiled it (a class's methods in its source Program, closures and call references in their compiling
   Program), so that the code of another Program reaches the module's Program only with the marker, and the
   restrictions of that code are refused by #7202 in any case.  Tests: `ut_module_trust_relieves_own_code_only()`
