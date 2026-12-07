@@ -180,6 +180,10 @@ class GlobalTlsVerifyModeSchemesTest inherits QUnit::Test {
             assertFalse(exists opt.default_value, i.key + ": no default value");
             assertEq(HttpConnection::ConnectionScheme.options.ssl_verify_cert.desc, opt.desc, i.key);
         }
+        # the text says what False and an absent option do (qore#8744)
+        string desc = HttpConnection::ConnectionScheme.options.ssl_verify_cert.desc;
+        assertRegex("if `False`, the server is not verified", desc);
+        assertRegex("if not set, the process-wide TLS verification mode applies", desc);
     }
 
     #! Runs the four cases with a client factory; the factory takes the connection's options
