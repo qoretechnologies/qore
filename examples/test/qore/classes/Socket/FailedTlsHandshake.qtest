@@ -549,6 +549,8 @@ class FailedTlsHandshakeTest inherits QUnit::Test {
             err = <ExceptionInfo>{"err": recorded.err, "desc": recorded.desc};
             recorded_error = True;
         }
+        # an allocation failure is raised on every platform, never recorded: the branch above is a guard
+        assertFalse(recorded_error, sprintf("count %d: the allocation failure was raised", n));
         if (!err) {
             assertTrue(op.isReady(), sprintf("count %d: the upgrade is ready", n));
             assertTrue(sock.isSecure(), sprintf("count %d: the socket is secure", n));

@@ -35,7 +35,8 @@ public namespace ConnectionProvider {
     segments and a trailing \c "/" are ignored) and gives no user name or password other than the connection's, a
     \c "username" or \c "password" constructor option only if it is the connection's, and any other value raises
     \c DATA-PROVIDER-ERROR; a caller that needs to poll another server or directory, or with another login, uses a
-    connection to that target
+    connection to that target; likewise an \c ssl_verify_cert constructor option is accepted only if it is the
+    connection's
 
     The \c ssl_verify_cert connection option sets the verification of the server in \c ftps connections:
     @ref True "True": the certificate chain and the host name of the server are verified; @ref False "False": the
@@ -239,6 +240,14 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
             if (exists v && v !== "" && !isSubtypeTargetValue(v, key == "username" ? users : passwords)) {
                 throwSubtypeTargetError(subtype, key);
             }
+        }
+
+        # the TLS verification of the poller is the connection's (qore#8744): a caller cannot set another one
+        auto sv = constructor_options.ssl_verify_cert;
+        if (exists sv && sv !== "" && (sv.typeCode() != NT_BOOLEAN || sv !== ropts.ssl_verify_cert)) {
+            throw "DATA-PROVIDER-ERROR", sprintf("ftp connection %y: the %y data provider uses the TLS verification of "
+                "the connection; the \"ssl_verify_cert\" option cannot set another one; use a connection with that "
+                "setting instead", name, subtype);
         }
 
         auto v = constructor_options.url;
