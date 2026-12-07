@@ -164,31 +164,94 @@ public:
 QoreNeverDestroyed<QoreSandboxRulesReclaimForkHandler> sandbox_rules_reclaim_fork_handler;
 }
 
+#ifdef DEBUG
+//! the number of read sections of rule sets that the current thread holds (debug builds; qore#8727)
+static thread_local unsigned qore_sandbox_rules_read_depth = 0;
+//! the accesses of published rule sets by the checks (debug builds; see QoreSandboxRulesBase::readCheck())
+static std::atomic<int64> qore_sandbox_rules_checked_reads{0};
+//! the accesses of published rule sets by the checks that were made outside a read section (debug builds)
+static std::atomic<int64> qore_sandbox_rules_unprotected_reads{0};
+#endif
+
+//! the base of the rule sets of the policies (qore#8727)
+/** Every method of a rule set that a check uses to read it calls readCheck().  In debug builds, a set knows if it was
+    published (a copy is not: a change changes its copy before publishing it), and readCheck() counts each access of a
+    published set and each one made outside a read section (QoreSandboxRulesRead); dbg_sandbox_rule_read_stats() gives
+    the counts, so a test that drives a check proves that the check reads the rules in a read section.  The current set
+    of a policy can only be reached through a read (QoreSandboxRulesSlot), so a check cannot load it without one
+*/
+struct QoreSandboxRulesBase {
+#ifdef DEBUG
+    //! true for a published set; a copy is not published
+    struct Published {
+        bool value = false;
+
+        Published() = default;
+
+        Published(const Published&) noexcept {
+        }
+
+        Published& operator=(const Published&) noexcept {
+            return *this;
+        }
+    };
+    Published published;
+#endif
+
+    //! records an access of the set by a check (debug builds)
+    void readCheck() const {
+#ifdef DEBUG
+        if (published.value) {
+            qore_sandbox_rules_checked_reads.fetch_add(1, std::memory_order_relaxed);
+            if (!qore_sandbox_rules_read_depth) {
+                qore_sandbox_rules_unprotected_reads.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+#endif
+    }
+};
+
+template <typename Rules>
+class QoreSandboxRulesSlot;
+
 //! the rule set of a policy as a check reads it: the set that was current when the read began (qore#8727)
 /** The set stays valid while this object lives, also when a change replaces it: a check applies one consistent set,
     and a check that began before a change completes with the rules from before it.  The read takes no lock; only if
     the calling thread's record of the reclamation domain cannot be allocated does it read under the lock of the
     policy's changes, which keeps the set from being replaced (and so retired) while it is read.  No check reads a
     policy within a read of the same policy or changes it within one, so that lock is never taken twice by a thread;
-    the only nested reads (QoreSandboxComposition::dbgHeldRuleRead()) refuse the fallback
+    the only nested reads (QoreSandboxComposition::dbgHeldRuleRead()) refuse the fallback.  As the fallback holds that
+    lock, a check builds no message and calls no other code in a read: it decides in the read and raises its exception
+    after it, and reports are built from a copy (copy())
 */
 template <typename Rules>
 class DLLLOCAL QoreSandboxRulesRead {
 public:
-    QoreSandboxRulesRead(const std::atomic<const Rules*>& current, std::mutex& change_lock)
-            : lck(change_lock, std::defer_lock) {
+    explicit QoreSandboxRulesRead(QoreSandboxRulesSlot<Rules>& slot) : lck(slot.lock, std::defer_lock) {
         if (!guard) {
             lck.lock();
         }
-        rules = current.load(std::memory_order_acquire);
+        rules = slot.current.load(std::memory_order_acquire);
         assert(rules);
+#ifdef DEBUG
+        ++qore_sandbox_rules_read_depth;
+#endif
+    }
+
+    ~QoreSandboxRulesRead() {
+#ifdef DEBUG
+        assert(qore_sandbox_rules_read_depth);
+        --qore_sandbox_rules_read_depth;
+#endif
     }
 
     const Rules* operator->() const {
         return rules;
     }
 
-    const Rules& operator*() const {
+    //! returns a copy of the set, which is not published: for a report built after the read, or for a change
+    Rules copy() const {
+        rules->readCheck();
         return *rules;
     }
 
@@ -206,33 +269,71 @@ private:
     const Rules* rules;
 };
 
-//! changes the rule set of a policy: copies the current set, applies @p change to the copy and publishes it
-/** @p change returns 0 to publish the copy, or nonzero to keep the current set; an exception thrown by it
-    (std::bad_alloc) also keeps the current set.  Changes of one policy are serialized by
-    @p change_lock; the replaced set is retired after the lock is released, and freed once no check can read it
-
-    @return the value of @p change
+//! the current rule set of a policy (qore#8727)
+/** The set can only be read with read() and replaced with change(): no code can load it without a read section
 */
-template <typename Rules, typename F>
-static int qore_sandbox_change_rules(std::atomic<const Rules*>& current, std::mutex& change_lock, F&& change) {
-    // allocated first, so that retiring the replaced set cannot fail once the new set has been published
-    QoreSandboxRulesReclaimer::Retirement retirement;
-    const Rules* old;
-    {
-        std::lock_guard<std::mutex> lock(change_lock);
-        old = current.load(std::memory_order_relaxed);
-        std::unique_ptr<Rules> rules(new Rules(*old));
-        if (change(*rules)) {
-            return -1;
-        }
-        current.store(rules.release(), std::memory_order_release);
+template <typename Rules>
+class QoreSandboxRulesSlot {
+public:
+    QoreSandboxRulesSlot() : current(publish(new Rules)) {
     }
-    retirement.retire(old);
-    return 0;
-}
+
+    ~QoreSandboxRulesSlot() {
+        // no check can read the rules any more: the policy is being destroyed
+        delete current.load(std::memory_order_relaxed);
+    }
+
+    //! returns the current rules for a read
+    QoreSandboxRulesRead<Rules> read() {
+        return QoreSandboxRulesRead<Rules>(*this);
+    }
+
+    //! changes the rule set: copies the current set, applies @p change to the copy and publishes it
+    /** @p change returns 0 to publish the copy, or nonzero to keep the current set; an exception thrown by it
+        (std::bad_alloc) also keeps the current set.  Changes are serialized by the lock of the slot; the replaced set
+        is retired after the lock is released, and freed once no check can read it
+
+        @return the value of @p change
+    */
+    template <typename F>
+    int change(F&& change) {
+        // allocated first, so that retiring the replaced set cannot fail once the new set has been published
+        QoreSandboxRulesReclaimer::Retirement retirement;
+        const Rules* old;
+        {
+            std::lock_guard<std::mutex> lock_guard(lock);
+            old = current.load(std::memory_order_relaxed);
+            std::unique_ptr<Rules> rules(new Rules(*old));
+            if (change(*rules)) {
+                return -1;
+            }
+            current.store(publish(rules.release()), std::memory_order_release);
+        }
+        retirement.retire(old);
+        return 0;
+    }
+
+    QoreSandboxRulesSlot(const QoreSandboxRulesSlot&) = delete;
+    QoreSandboxRulesSlot& operator=(const QoreSandboxRulesSlot&) = delete;
+
+private:
+    friend class QoreSandboxRulesRead<Rules>;
+
+    //! the current set, which checks read without a lock
+    std::atomic<const Rules*> current;
+    //! serializes the changes of the set
+    std::mutex lock;
+
+    static Rules* publish(Rules* rules) noexcept {
+#ifdef DEBUG
+        rules->published.value = true;
+#endif
+        return rules;
+    }
+};
 
 //! the rules of a file-system policy (see qore_fs_security_private); never changed once published (qore#8727)
-struct QoreFilesystemRules {
+struct QoreFilesystemRules : public QoreSandboxRulesBase {
     std::vector<PathRule> allowed_paths;
     std::vector<std::string> denied_paths;
     std::string sandbox_root;
@@ -283,50 +384,106 @@ struct QoreFilesystemRules {
 
     //! true if the policy restricts any access
     bool isRestricting() const {
+        readCheck();
         // the sandbox root confines every access to a subtree, so it restricts like a path rule
         return !default_allow || !allowed_paths.empty() || !denied_paths.empty() || !sandbox_root.empty();
     }
 
-    //! applies the rules of the policy to a canonical path; errors name the path as given (\a path), in the form for
-    //! the code that the messages are built for (qore_msg_path(), see qore_fs_security_private::canonicalize())
-    bool checkRules(const std::string& canon, const char* path, int mode, ExceptionSink* xsink) const {
-        // Check denied paths first (they always take precedence)
+    //! the default policy
+    bool defaultAllow() const {
+        readCheck();
+        return default_allow;
+    }
+
+    //! true if the policy has a sandbox root
+    bool hasSandboxRoot() const {
+        readCheck();
+        return !sandbox_root.empty();
+    }
+
+    //! the decisions of checkRules()
+    enum Decision {
+        ALLOWED,
+        //! the path is in the denied list
+        DENIED_PATH,
+        //! the path is outside the sandbox root
+        OUTSIDE_ROOT,
+        //! the access is not allowed
+        NOT_PERMITTED,
+    };
+
+    //! applies the rules of the policy to a canonical path
+    /** @param root set to the sandbox root for @ref OUTSIDE_ROOT
+
+        The exception is raised by applyDecision() after the read (see QoreSandboxRulesRead)
+    */
+    Decision checkRules(const std::string& canon, int mode, std::string& root) const {
+        readCheck();
+        // denied paths always take precedence
         if (isDenied(canon)) {
-            xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
-                "Access to '%s' denied by security policy (path is in denied list)", qore_msg_path(path).c_str());
-            return false;
+            return DENIED_PATH;
         }
-
-        // Check sandbox root containment
         if (!isInSandboxRoot(canon)) {
-            if (qore_fs_policy_msg_restricted()) {
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
-                    "Access to '%s' denied: path is outside the sandbox root", qore_msg_path(path).c_str());
-            } else {
-                xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
-                    "Access to '%s' denied: path is outside sandbox root '%s'", path, sandbox_root.c_str());
-            }
-            return false;
+            root = sandbox_root;
+            return OUTSIDE_ROOT;
         }
-
-        // Check allowed paths
-        if (isAllowed(canon, mode)) {
-            return true;
+        if (isAllowed(canon, mode) || default_allow) {
+            return ALLOWED;
         }
+        return NOT_PERMITTED;
+    }
 
-        // Fall back to default policy
-        if (default_allow) {
-            return true;
+    //! raises the exception of a decision of checkRules() other than @ref ALLOWED; errors name the path as given
+    //! (\a path), in the form for the code that the messages are built for (qore_msg_path(), see
+    //! qore_fs_security_private::canonicalize())
+    /** @return true if the access is allowed
+    */
+    static bool applyDecision(Decision decision, const std::string& root, const char* path, int mode,
+            ExceptionSink* xsink) {
+        switch (decision) {
+            case ALLOWED:
+                return true;
+
+            case DENIED_PATH:
+                xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                    "Access to '%s' denied by security policy (path is in denied list)", qore_msg_path(path).c_str());
+                return false;
+
+            case OUTSIDE_ROOT:
+                if (qore_fs_policy_msg_restricted()) {
+                    xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                        "Access to '%s' denied: path is outside the sandbox root", qore_msg_path(path).c_str());
+                } else {
+                    xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
+                        "Access to '%s' denied: path is outside sandbox root '%s'", path, root.c_str());
+                }
+                return false;
+
+            case NOT_PERMITTED:
+                break;
         }
 
         // Build mode string for error message
         std::string mode_str;
-        if (mode & QSEC_READ) mode_str += "read,";
-        if (mode & QSEC_WRITE) mode_str += "write,";
-        if (mode & QSEC_EXECUTE) mode_str += "execute,";
-        if (mode & QSEC_DELETE) mode_str += "delete,";
-        if (mode & QSEC_CREATE) mode_str += "create,";
-        if (!mode_str.empty()) mode_str.pop_back();  // Remove trailing comma
+        if (mode & QSEC_READ) {
+            mode_str += "read,";
+        }
+        if (mode & QSEC_WRITE) {
+            mode_str += "write,";
+        }
+        if (mode & QSEC_EXECUTE) {
+            mode_str += "execute,";
+        }
+        if (mode & QSEC_DELETE) {
+            mode_str += "delete,";
+        }
+        if (mode & QSEC_CREATE) {
+            mode_str += "create,";
+        }
+        if (!mode_str.empty()) {
+            // Remove trailing comma
+            mode_str.pop_back();
+        }
 
         xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
             "Access to '%s' denied: %s access not permitted by security policy",
@@ -368,26 +525,18 @@ struct qore_fs_security_private {
     std::atomic<bool> governs{false};
     //! serializes QoreSandboxManager::setIsolationDomain() and the reads of the domain by getIsolationDomain()
     std::mutex domain_lock;
-    //! the current rules of the policy, which checks read without a lock (QoreSandboxRulesRead); a change replaces
-    //! them (qore_sandbox_change_rules(), qore#8727)
-    std::atomic<const QoreFilesystemRules*> rules{new QoreFilesystemRules};
-    //! serializes the changes of the rules
-    std::mutex rules_lock;
-
-    ~qore_fs_security_private() {
-        // no check can read the rules any more: the manager is being destroyed
-        delete rules.load(std::memory_order_relaxed);
-    }
+    //! the current rules of the policy, which checks read without a lock; a change replaces them (qore#8727)
+    QoreSandboxRulesSlot<QoreFilesystemRules> rules;
 
     //! returns the current rules for a read
     QoreSandboxRulesRead<QoreFilesystemRules> read() {
-        return QoreSandboxRulesRead<QoreFilesystemRules>(rules, rules_lock);
+        return rules.read();
     }
 
-    //! changes the rules (see qore_sandbox_change_rules())
+    //! changes the rules (see QoreSandboxRulesSlot::change())
     template <typename F>
     int change(F&& f) {
-        return qore_sandbox_change_rules(rules, rules_lock, std::forward<F>(f));
+        return rules.change(std::forward<F>(f));
     }
 
     //! Splits an absolute path into its parent directory and its final component
@@ -689,7 +838,7 @@ void QoreFilesystemSecurityManager::clearSandboxRoot() {
     // the default policy); remove that rule, so that the configuration is the one from before the root was set.  A
     // rule equal to it that was added separately is indistinguishable from it, and one of the two remains; rules
     // added after the root remain.  Without a root there is nothing to change, and no new rule set is made
-    if (priv->read()->sandbox_root.empty()) {
+    if (!priv->read()->hasSandboxRoot()) {
         return;
     }
     priv->change([](QoreFilesystemRules& rules) -> int {
@@ -711,7 +860,7 @@ void QoreFilesystemSecurityManager::setDefaultPolicy(bool allow) {
 }
 
 bool QoreFilesystemSecurityManager::getDefaultPolicy() const {
-    return priv->read()->default_allow;
+    return priv->read()->defaultAllow();
 }
 
 bool QoreFilesystemSecurityManager::isRestricting() const {
@@ -832,7 +981,10 @@ bool QoreFilesystemSecurityManager::checkAccess(const char* path, int mode, Exce
     }
 #endif
 
-    return priv->read()->checkRules(canon, path, mode, xsink);
+    // decided in the read, raised after it (see QoreSandboxRulesRead)
+    std::string root;
+    QoreFilesystemRules::Decision decision = priv->read()->checkRules(canon, mode, root);
+    return QoreFilesystemRules::applyDecision(decision, root, path, mode, xsink);
 }
 
 bool QoreSandboxComposition::checkCanonicalAccess(QoreFilesystemSecurityManager& fs, const char* canon,
@@ -849,27 +1001,30 @@ bool QoreSandboxComposition::checkCanonicalAccess(QoreFilesystemSecurityManager&
         }
         return true;
     }
-    return fs.priv->read()->checkRules(canon, path, mode, xsink);
+    std::string root;
+    QoreFilesystemRules::Decision decision = fs.priv->read()->checkRules(canon, mode, root);
+    return QoreFilesystemRules::applyDecision(decision, root, path, mode, xsink);
 }
 
 QoreHashNode* QoreFilesystemSecurityManager::getConfiguration(ExceptionSink* xsink) const {
     ReferenceHolder<QoreHashNode> config(new QoreHashNode(hashdeclFilesystemSecurityConfigInfo, xsink), xsink);
 
-    // one set of rules: a change made meanwhile is reported entirely or not at all (qore#8727)
-    auto rules = priv->read();
+    // one set of rules: a change made meanwhile is reported entirely or not at all (qore#8727); the report is built
+    // from a copy, after the read (see QoreSandboxRulesRead)
+    const QoreFilesystemRules rules = priv->read().copy();
 
     // Sandbox root
-    if (!rules->sandbox_root.empty()) {
-        config->setKeyValue("sandbox_root", new QoreStringNode(rules->sandbox_root.c_str()), xsink);
+    if (!rules.sandbox_root.empty()) {
+        config->setKeyValue("sandbox_root", new QoreStringNode(rules.sandbox_root.c_str()), xsink);
     }
 
     // Default policy
     config->setKeyValue("default_policy",
-        new QoreStringNode(rules->default_allow ? "allow" : "deny"), xsink);
+        new QoreStringNode(rules.default_allow ? "allow" : "deny"), xsink);
 
     // Allowed paths
     ReferenceHolder<QoreListNode> allowed(new QoreListNode(hashdeclFilesystemPathInfo->getTypeInfo()), xsink);
-    for (const auto& rule : rules->allowed_paths) {
+    for (const auto& rule : rules.allowed_paths) {
         ReferenceHolder<QoreHashNode> entry(new QoreHashNode(hashdeclFilesystemPathInfo, xsink), xsink);
         entry->setKeyValue("path", new QoreStringNode(rule.path.c_str()), xsink);
         entry->setKeyValue("mode", rule.mode, xsink);
@@ -879,7 +1034,7 @@ QoreHashNode* QoreFilesystemSecurityManager::getConfiguration(ExceptionSink* xsi
 
     // Denied paths
     ReferenceHolder<QoreListNode> denied(new QoreListNode(stringTypeInfo), xsink);
-    for (const auto& path : rules->denied_paths) {
+    for (const auto& path : rules.denied_paths) {
         denied->push(new QoreStringNode(path.c_str()), xsink);
     }
     config->setKeyValue("denied_paths", denied.release(), xsink);
@@ -905,7 +1060,7 @@ void QoreFilesystemSecurityManager::copyFrom(const QoreFilesystemSecurityManager
     priv->composition = other.priv->composition;
     // copied before the change: the copy of the rules of this manager in the change must not read those of the other
     // under the lock of this one
-    QoreFilesystemRules copy = *other.priv->read();
+    QoreFilesystemRules copy = other.priv->read().copy();
     priv->change([&copy](QoreFilesystemRules& rules) -> int {
         rules = std::move(copy);
         return 0;
@@ -958,7 +1113,7 @@ struct PortRange {
 };
 
 //! the rules of a network policy (see qore_net_security_private); never changed once published (qore#8727)
-struct QoreNetworkRules {
+struct QoreNetworkRules : public QoreSandboxRulesBase {
     std::vector<std::string> allowed_hosts;
     std::vector<CIDRRange> allowed_ranges;
     std::vector<CIDRRange> denied_ranges;
@@ -1008,6 +1163,7 @@ struct QoreNetworkRules {
 
     // Check if the host name matches an allowed host pattern
     bool isHostAllowed(const char* hostname) const {
+        readCheck();
         if (!hostname || !*hostname) {
             return false;
         }
@@ -1035,6 +1191,7 @@ struct QoreNetworkRules {
         denies it, so a range that the host denies on an IPv6 translation prefix still applies (issue #6858)
     */
     bool isDeniedAny(const struct sockaddr* orig, const struct sockaddr* addr) const {
+        readCheck();
         if (isDenied(addr) || (orig != addr && isDenied(orig))) {
             return true;
         }
@@ -1051,6 +1208,7 @@ struct QoreNetworkRules {
 
     //! Returns true if an allowed range contains the address as given or the address that the rules apply to
     bool inAllowedRangeAny(const struct sockaddr* orig, const struct sockaddr* addr) const {
+        readCheck();
         return inAllowedRange(addr) || (orig != addr && inAllowedRange(orig));
     }
 
@@ -1066,6 +1224,7 @@ struct QoreNetworkRules {
 
     // Check if port is allowed
     bool isPortAllowed(int port, int proto) const {
+        readCheck();
         if (allowed_ports.empty()) return true;  // No port restrictions
 
         for (const auto& range : allowed_ports) {
@@ -1076,8 +1235,21 @@ struct QoreNetworkRules {
         return false;
     }
 
+    //! the default policy
+    bool defaultAllow() const {
+        readCheck();
+        return default_allow;
+    }
+
+    //! true if the policy has allowed address ranges
+    bool hasAllowedRanges() const {
+        readCheck();
+        return !allowed_ranges.empty();
+    }
+
     //! true if the policy restricts any access
     bool isRestricting() const {
+        readCheck();
         // allowed host patterns alone are not a restriction: with the default policy "allow" they restrict nothing,
         // and with "deny" the default policy counts
         return !default_allow || !allowed_ranges.empty() || !denied_ranges.empty() || !allowed_ports.empty();
@@ -1088,26 +1260,18 @@ struct qore_net_security_private {
     //! the members of a composition, or none: set only before the manager is shared (QoreSandboxComposition::combine(),
     //! QoreSandboxManager::copy()), and never changed afterwards
     std::shared_ptr<const QoreSandboxMembers> composition;
-    //! the current rules of the policy, which checks read without a lock (QoreSandboxRulesRead); a change replaces
-    //! them (qore_sandbox_change_rules(), qore#8727)
-    std::atomic<const QoreNetworkRules*> rules{new QoreNetworkRules};
-    //! serializes the changes of the rules
-    std::mutex rules_lock;
-
-    ~qore_net_security_private() {
-        // no check can read the rules any more: the manager is being destroyed
-        delete rules.load(std::memory_order_relaxed);
-    }
+    //! the current rules of the policy, which checks read without a lock; a change replaces them (qore#8727)
+    QoreSandboxRulesSlot<QoreNetworkRules> rules;
 
     //! returns the current rules for a read
     QoreSandboxRulesRead<QoreNetworkRules> read() {
-        return QoreSandboxRulesRead<QoreNetworkRules>(rules, rules_lock);
+        return rules.read();
     }
 
-    //! changes the rules (see qore_sandbox_change_rules())
+    //! changes the rules (see QoreSandboxRulesSlot::change())
     template <typename F>
     int change(F&& f) {
-        return qore_sandbox_change_rules(rules, rules_lock, std::forward<F>(f));
+        return rules.change(std::forward<F>(f));
     }
 
     // Parse CIDR notation into CIDRRange
@@ -1496,7 +1660,7 @@ void QoreNetworkSecurityManager::setDefaultPolicy(bool allow) {
 }
 
 bool QoreNetworkSecurityManager::getDefaultPolicy() const {
-    return priv->read()->default_allow;
+    return priv->read()->defaultAllow();
 }
 
 bool QoreNetworkSecurityManager::isRestricting() const {
@@ -1510,6 +1674,53 @@ bool QoreNetworkSecurityManager::isRestricting() const {
         return false;
     }
     return priv->read()->isRestricting();
+}
+
+//! the decisions of a network check, made in a read of the rules and raised after it (qore#8727)
+enum class QoreNetDecision {
+    Allowed,
+    //! the address is in a denied range
+    DeniedRange,
+    //! the port is not allowed
+    DeniedPort,
+    //! the address is not in an allowed range
+    NotAllowed,
+    //! the default policy denies the access
+    DefaultDeny,
+};
+
+//! raises the exception of a network decision other than QoreNetDecision::Allowed
+/** @param what the start of the message: \c "Connection to" or \c "Binding to"
+    @param desc the description of the address (not used for QoreNetDecision::DeniedPort)
+
+    @return true if the access is allowed
+*/
+static bool qore_net_apply_decision(QoreNetDecision decision, const char* what, const std::string& desc, int port,
+        ExceptionSink* xsink) {
+    switch (decision) {
+        case QoreNetDecision::Allowed:
+            return true;
+
+        case QoreNetDecision::DeniedRange:
+            xsink->raiseException("NETWORK-ACCESS-DENIED", "%s %s denied by security policy (private/blocked network)",
+                what, desc.c_str());
+            break;
+
+        case QoreNetDecision::DeniedPort:
+            xsink->raiseException("NETWORK-ACCESS-DENIED", "%s port %d denied by security policy", what, port);
+            break;
+
+        case QoreNetDecision::NotAllowed:
+            xsink->raiseException("NETWORK-ACCESS-DENIED", "%s %s denied by security policy (not in allowed list)",
+                what, desc.c_str());
+            break;
+
+        case QoreNetDecision::DefaultDeny:
+            xsink->raiseException("NETWORK-ACCESS-DENIED", "%s %s denied by security policy (default deny)", what,
+                desc.c_str());
+            break;
+    }
+    return false;
 }
 
 bool QoreNetworkSecurityManager::checkConnect(const struct sockaddr* addr, socklen_t len,
@@ -1534,50 +1745,34 @@ bool QoreNetworkSecurityManager::checkConnect(const char* hostname, const struct
     struct sockaddr_storage storage;
     const struct sockaddr* orig = addr;
     addr = qore_net_security_private::normalizeAddr(addr, storage, true);
-    // one set of rules for the whole check: a change made meanwhile applies to the next check (qore#8727)
-    auto rules = priv->read();
-
-    // Check denied ranges first (always take precedence, also over an allowed host name)
-    if (rules->isDeniedAny(orig, addr)) {
-        xsink->raiseException("NETWORK-ACCESS-DENIED",
-            "Connection to %s denied by security policy (private/blocked network)",
-            priv->describeAddr(orig, addr).c_str());
-        return false;
-    }
-
-    // Check port restrictions
     int port = priv->getPort(addr);
-    if (port > 0 && !rules->isPortAllowed(port, proto)) {
-        xsink->raiseException("NETWORK-ACCESS-DENIED",
-            "Connection to port %d denied by security policy", port);
-        return false;
-    }
 
-    // An allowed host name allows the connection
-    if (rules->isHostAllowed(hostname)) {
+    // one set of rules for the whole check: a change made meanwhile applies to the next check (qore#8727); decided
+    // in the read, raised after it (see QoreSandboxRulesRead)
+    QoreNetDecision decision;
+    {
+        auto rules = priv->read();
+        if (rules->isDeniedAny(orig, addr)) {
+            // denied ranges always take precedence, also over an allowed host name
+            decision = QoreNetDecision::DeniedRange;
+        } else if (port > 0 && !rules->isPortAllowed(port, proto)) {
+            decision = QoreNetDecision::DeniedPort;
+        } else if (rules->isHostAllowed(hostname)) {
+            // an allowed host name allows the connection
+            decision = QoreNetDecision::Allowed;
+        } else if (rules->hasAllowedRanges()) {
+            decision = rules->inAllowedRangeAny(orig, addr) ? QoreNetDecision::Allowed : QoreNetDecision::NotAllowed;
+        } else {
+            decision = rules->defaultAllow() ? QoreNetDecision::Allowed : QoreNetDecision::DefaultDeny;
+        }
+    }
+    // the address is described only for a denial whose message names it, as an allowed check is on the path of
+    // every connection
+    if (decision == QoreNetDecision::Allowed) {
         return true;
     }
-
-    // Check allowed ranges
-    if (!rules->allowed_ranges.empty()) {
-        if (rules->inAllowedRangeAny(orig, addr)) {
-            return true;
-        }
-        xsink->raiseException("NETWORK-ACCESS-DENIED",
-            "Connection to %s denied by security policy (not in allowed list)",
-            priv->describeAddr(orig, addr).c_str());
-        return false;
-    }
-
-    // Fall back to default policy
-    if (!rules->default_allow) {
-        xsink->raiseException("NETWORK-ACCESS-DENIED",
-            "Connection to %s denied by security policy (default deny)",
-            priv->describeAddr(orig, addr).c_str());
-        return false;
-    }
-
-    return true;
+    return qore_net_apply_decision(decision, "Connection to", decision == QoreNetDecision::DeniedPort
+        ? std::string() : priv->describeAddr(orig, addr), port, xsink);
 }
 
 bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_t len,
@@ -1597,8 +1792,6 @@ bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_
     struct sockaddr_storage storage;
     const struct sockaddr* orig = addr;
     addr = qore_net_security_private::normalizeAddr(addr, storage, false);
-    // one set of rules for the whole check (qore#8727)
-    auto rules = priv->read();
 
     // denied ranges keep code from reaching networks; a socket bound to a loopback address can only be reached from
     // the local host, which is less than a bind on all interfaces exposes, so denied ranges do not apply to it: only a
@@ -1608,39 +1801,28 @@ bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_
         || (orig->sa_family == AF_INET6
             && IN6_IS_ADDR_V4MAPPED(&reinterpret_cast<const struct sockaddr_in6*>(orig)->sin6_addr)
             && qore_net_security_private::isLoopback(addr));
-    if (!loopback && rules->isDeniedAny(orig, addr)) {
-        xsink->raiseException("NETWORK-ACCESS-DENIED",
-            "Binding to %s denied by security policy (private/blocked network)",
-            priv->describeAddr(orig, addr).c_str());
-        return false;
-    }
-
     // a system-assigned port (port 0) is not restricted
     int port = priv->getPort(addr);
-    if (port > 0 && !rules->isPortAllowed(port, proto)) {
-        xsink->raiseException("NETWORK-ACCESS-DENIED",
-            "Binding to port %d denied by security policy", port);
-        return false;
-    }
 
-    if (!rules->allowed_ranges.empty()) {
-        if (rules->inAllowedRangeAny(orig, addr)) {
-            return true;
+    // one set of rules for the whole check (qore#8727); decided in the read, raised after it
+    QoreNetDecision decision;
+    {
+        auto rules = priv->read();
+        if (!loopback && rules->isDeniedAny(orig, addr)) {
+            decision = QoreNetDecision::DeniedRange;
+        } else if (port > 0 && !rules->isPortAllowed(port, proto)) {
+            decision = QoreNetDecision::DeniedPort;
+        } else if (rules->hasAllowedRanges()) {
+            decision = rules->inAllowedRangeAny(orig, addr) ? QoreNetDecision::Allowed : QoreNetDecision::NotAllowed;
+        } else {
+            decision = rules->defaultAllow() ? QoreNetDecision::Allowed : QoreNetDecision::DefaultDeny;
         }
-        xsink->raiseException("NETWORK-ACCESS-DENIED",
-            "Binding to %s denied by security policy (not in allowed list)",
-            priv->describeAddr(orig, addr).c_str());
-        return false;
     }
-
-    if (!rules->default_allow) {
-        xsink->raiseException("NETWORK-ACCESS-DENIED",
-            "Binding to %s denied by security policy (default deny)",
-            priv->describeAddr(orig, addr).c_str());
-        return false;
+    if (decision == QoreNetDecision::Allowed) {
+        return true;
     }
-
-    return true;
+    return qore_net_apply_decision(decision, "Binding to", decision == QoreNetDecision::DeniedPort
+        ? std::string() : priv->describeAddr(orig, addr), port, xsink);
 }
 
 bool QoreNetworkSecurityManager::checkHostname(const char* hostname, int port, int proto) const {
@@ -1650,7 +1832,7 @@ bool QoreNetworkSecurityManager::checkHostname(const char* hostname, int port, i
     }
     // a matching host name is allowed unless it resolves to a denied range; any other name can only be allowed
     // by the address it resolves to
-    return rules->isHostAllowed(hostname) || !rules->allowed_ranges.empty() || rules->default_allow;
+    return rules->isHostAllowed(hostname) || rules->hasAllowedRanges() || rules->defaultAllow();
 }
 
 bool QoreNetworkSecurityManager::isHostAllowed(const char* hostname) const {
@@ -1660,27 +1842,28 @@ bool QoreNetworkSecurityManager::isHostAllowed(const char* hostname) const {
 QoreHashNode* QoreNetworkSecurityManager::getConfiguration(ExceptionSink* xsink) const {
     ReferenceHolder<QoreHashNode> config(new QoreHashNode(hashdeclNetworkSecurityConfigInfo, xsink), xsink);
 
-    // one set of rules: a change made meanwhile is reported entirely or not at all (qore#8727)
-    auto rules = priv->read();
+    // one set of rules: a change made meanwhile is reported entirely or not at all (qore#8727); the report is built
+    // from a copy, after the read (see QoreSandboxRulesRead)
+    const QoreNetworkRules rules = priv->read().copy();
 
     // Default policy
     config->setKeyValue("default_policy",
-        new QoreStringNode(rules->default_allow ? "allow" : "deny"), xsink);
+        new QoreStringNode(rules.default_allow ? "allow" : "deny"), xsink);
 
     // Allowed hosts
     ReferenceHolder<QoreListNode> hosts(new QoreListNode(stringTypeInfo), xsink);
-    for (const auto& host : rules->allowed_hosts) {
+    for (const auto& host : rules.allowed_hosts) {
         hosts->push(new QoreStringNode(host.c_str()), xsink);
     }
     config->setKeyValue("allowed_hosts", hosts.release(), xsink);
 
     // Note: For security, we don't expose the full CIDR range details
-    config->setKeyValue("allowed_ranges_count", (int64)rules->allowed_ranges.size(), xsink);
-    config->setKeyValue("denied_ranges_count", (int64)rules->denied_ranges.size(), xsink);
+    config->setKeyValue("allowed_ranges_count", (int64)rules.allowed_ranges.size(), xsink);
+    config->setKeyValue("denied_ranges_count", (int64)rules.denied_ranges.size(), xsink);
 
     // Allowed ports
     ReferenceHolder<QoreListNode> ports(new QoreListNode(hashdeclPortRangeInfo->getTypeInfo()), xsink);
-    for (const auto& pr : rules->allowed_ports) {
+    for (const auto& pr : rules.allowed_ports) {
         ReferenceHolder<QoreHashNode> entry(new QoreHashNode(hashdeclPortRangeInfo, xsink), xsink);
         entry->setKeyValue("low", pr.low, xsink);
         entry->setKeyValue("high", pr.high, xsink);
@@ -1710,7 +1893,7 @@ void QoreNetworkSecurityManager::copyFrom(const QoreNetworkSecurityManager& othe
     priv->composition = other.priv->composition;
     // copied before the change: the copy of the rules of this manager in the change must not read those of the other
     // under the lock of this one
-    QoreNetworkRules copy = *other.priv->read();
+    QoreNetworkRules copy = other.priv->read().copy();
     priv->change([&copy](QoreNetworkRules& rules) -> int {
         rules = std::move(copy);
         return 0;
@@ -3831,6 +4014,15 @@ int QoreSandboxComposition::dbgHeldRuleRead(QoreSandboxManager& sm, const std::f
     info.new_paths = sm.fs_mgr.priv->read()->denied_paths.size();
     info.new_ranges = sm.net_mgr.priv->read()->denied_ranges.size();
     return 0;
+}
+
+QoreSandboxComposition::RuleReadStats QoreSandboxComposition::dbgRuleReadStats() {
+    RuleReadStats rv;
+#ifdef DEBUG
+    rv.checked = qore_sandbox_rules_checked_reads.load(std::memory_order_relaxed);
+    rv.unprotected = qore_sandbox_rules_unprotected_reads.load(std::memory_order_relaxed);
+#endif
+    return rv;
 }
 
 bool QoreSandboxComposition::same(const QoreSandboxManager* a, const QoreSandboxManager* b) {

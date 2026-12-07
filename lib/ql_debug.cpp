@@ -33027,6 +33027,19 @@ static QoreValue f_dbg_sandbox_held_rule_read(const QoreListNode* params, Runtim
     return h.release();
 }
 
+//! Returns the accesses of published sandbox rule sets by the checks since the process started (qore#8727)
+/** Returns a hash with \c checked (the accesses) and \c unprotected (those made outside a read section of the rules,
+    each of which is an error), so that a test that drives a check shows that the check reads the rules in a read
+    section
+*/
+static QoreValue f_dbg_sandbox_rule_read_stats(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreSandboxComposition::RuleReadStats stats = QoreSandboxComposition::dbgRuleReadStats();
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("checked", static_cast<int64>(stats.checked), xsink);
+    h->setKeyValue("unprotected", static_cast<int64>(stats.unprotected), xsink);
+    return h.release();
+}
+
 //! Captures the sandbox of the calling code (QoreSandboxCapture) and describes the policy manager of the capture
 /** Returns a hash with \c has_policy (the capture has a policy manager) and \c fs_restricts (it restricts the file
     system), so that a capture of code whose policy cannot be resolved is shown to fail closed (issue #6942)
@@ -54720,6 +54733,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_held_rule_read", f_dbg_sandbox_held_rule_read, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 2, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm", codeTypeInfo,
         QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_sandbox_rule_read_stats", f_dbg_sandbox_rule_read_stats, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
     // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are
     // refused (its policy cannot be resolved) can still describe a capture of its sandbox
     qns.addBuiltinVariant("dbg_sandbox_capture_policy", f_dbg_sandbox_capture_policy, QCF_NO_FLAGS,
