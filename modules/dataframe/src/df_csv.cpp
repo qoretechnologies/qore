@@ -13,6 +13,7 @@
 
 #include <qore/QoreFdStreambuf.h>
 #include <qore/QoreSandboxManager.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <cassert>
 #include <cerrno>
@@ -1043,7 +1044,9 @@ static void appendFieldToColumn(ColumnData& cd, const std::string& field,
 }
 
 #ifdef DEBUG
-static std::mutex g_csv_pass1_hook_mtx;
+// never destroyed: code run at exit can set or clear the hook (#8548; a std::mutex is destroyed at exit with libc++)
+static QoreNeverDestroyed<std::mutex> g_csv_pass1_hook_mtx_storage;
+static std::mutex& g_csv_pass1_hook_mtx = g_csv_pass1_hook_mtx_storage.value;
 static ResolvedCallReferenceNode* g_csv_pass1_hook = nullptr;
 
 QoreValue f_dbg_csv_set_pass1_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
