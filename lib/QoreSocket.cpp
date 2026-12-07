@@ -7430,6 +7430,44 @@ int SSLSocketHelper::dbgInvokeVerifyCallback(int preverify_ok, bool& has_callbac
     out_error = X509_STORE_CTX_get_error(x509_ctx.get());
     return rv;
 }
+
+int SSLSocketHelper::dbgReverifyPeer(int& out_error, ExceptionSink* xsink) {
+    SSLSocketReferenceHelper ssrh(this);
+    QoreOpenSSLErrorScope err_scope;
+    out_error = X509_V_OK;
+    std::unique_ptr<X509, decltype(&X509_free)> peer_cert(SSL_get_peer_certificate(ssl), &X509_free);
+    if (!peer_cert) {
+        return -1;
+    }
+    // the store that OpenSSL verifies the peer with: the one set on the session (an in-memory trust store), else that
+    // of its context (the CA locations or the default CAs)
+    X509_STORE* store = nullptr;
+    SSL_get0_verify_cert_store(ssl, &store);
+    if (!store) {
+        store = SSL_CTX_get_cert_store(SSL_get_SSL_CTX(ssl));
+    }
+    std::unique_ptr<X509_STORE_CTX, decltype(&X509_STORE_CTX_free)> x509_ctx(X509_STORE_CTX_new(),
+        &X509_STORE_CTX_free);
+    if (!x509_ctx) {
+        xsink->raiseException("DEBUG-ERROR", "X509_STORE_CTX_new() failed");
+        return -1;
+    }
+    // the chain that the peer sent; for a client, it starts with the peer's certificate
+    if (!X509_STORE_CTX_init(x509_ctx.get(), store, peer_cert.get(), SSL_get_peer_cert_chain(ssl))) {
+        xsink->raiseException("DEBUG-ERROR", "X509_STORE_CTX_init() failed");
+        return -1;
+    }
+    // the purpose and trust settings of a client verifying a server, or of a server verifying a client, then the
+    // session's own parameters (its host name or IP address, depth and flags), as ssl_verify_cert_chain() sets them
+    X509_STORE_CTX_set_default(x509_ctx.get(), SSL_is_server(ssl) ? "ssl_client" : "ssl_server");
+    if (!X509_VERIFY_PARAM_set1(X509_STORE_CTX_get0_param(x509_ctx.get()), SSL_get0_param(ssl))) {
+        xsink->raiseException("DEBUG-ERROR", "X509_VERIFY_PARAM_set1() failed");
+        return -1;
+    }
+    int rv = X509_verify_cert(x509_ctx.get());
+    out_error = X509_STORE_CTX_get_error(x509_ctx.get());
+    return rv > 0 ? 1 : 0;
+}
 #endif
 
 bool SSLSocketHelper::captureRemoteCert() const {

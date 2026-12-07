@@ -1,0 +1,82 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+
+%exec-class ParseBooleanStrictTest
+
+#! parse_boolean_strict() reads the boolean values that parse_boolean() gives a definite meaning to and returns
+#! NOTHING for any other string, which parse_boolean() reads as False (issue #8857)
+public class ParseBooleanStrictTest inherits QUnit::Test {
+    public {
+        const TrueValues = (
+            "true", "TRUE", "True", "on", "ON", "yes", "Yes", "y", "Y", "enable", "enabled", "ENABLED", "1", "+1",
+            "-1", "42", "0001", "EnableD",
+        );
+
+        #! integers out of the range of the C library's atoi(), whose result parse_boolean() gives
+        const OutOfRangeTrueValues = (
+            "99999999999999999999999", "4294967296", "-4294967296",
+        );
+
+        const FalseValues = (
+            "false", "FALSE", "False", "off", "OFF", "no", "No", "n", "N", "disable", "disabled", "DISABLED", "0",
+            "00", "+0", "-0",
+        );
+
+        const OtherValues = (
+            "", " ", "  ", " true", "true ", " 1", "1 ", "\ttrue", "true\n", "false\n", "1\n", "0\n", "no\n",
+            "verify", "maybe", "tru", "yess", "nope",
+            "1.0", "0.0", "1e3", "0x1", "1abc", "0abc", "+", "-", "t", "f", "ja", "nein", "enabl", "disabl",
+            "enable\n", "enabled\n", "enable junk", "enable-x", "enable1", "disable\n", "disabled\n", "disable junk",
+            "disable_x", "disable0",
+        );
+    }
+
+    constructor() : QUnit::Test("ParseBooleanStrict", "1.0") {
+        addTestCase("true values", \trueValues());
+        addTestCase("false values", \falseValues());
+        addTestCase("other values", \otherValues());
+        set_return_value(main());
+    }
+
+    trueValues() {
+        foreach string str in (TrueValues) {
+            *bool b = parse_boolean_strict(str);
+            assertEq(True, b, sprintf("%y", str));
+            # a recognised value has the meaning that parse_boolean() gives it
+            assertEq(parse_boolean(str), b, sprintf("parse_boolean(%y)", str));
+        }
+        # any integer other than zero is True, whatever atoi() makes of it
+        foreach string str in (OutOfRangeTrueValues) {
+            assertEq(True, parse_boolean_strict(str), sprintf("%y", str));
+        }
+    }
+
+    falseValues() {
+        foreach string str in (FalseValues) {
+            *bool b = parse_boolean_strict(str);
+            # NOTHING == False is True, so the type is checked as well
+            assertEq("bool", b.type(), sprintf("%y", str));
+            assertEq(False, b, sprintf("%y", str));
+            assertEq(parse_boolean(str), b, sprintf("parse_boolean(%y)", str));
+        }
+    }
+
+    otherValues() {
+        foreach string str in (OtherValues) {
+            assertEq(NOTHING, parse_boolean_strict(str), sprintf("%y", str));
+        }
+        # parse_boolean() takes most of them as False, which is what the strict variant refuses
+        assertFalse(parse_boolean(""));
+        assertFalse(parse_boolean("verify"));
+        assertFalse(parse_boolean(" true"));
+    }
+}
