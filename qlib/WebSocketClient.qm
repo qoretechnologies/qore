@@ -1598,7 +1598,13 @@ public class WscRunState {
                 st.closeIntern();
             });
         } catch (hash<ExceptionInfo> ex) {
-            # the I/O controller is stopped: the process is ending, and the connection ends with it
+            # the I/O controller is stopped (the process is ending, and the connection ends with it): the connection
+            # is not closed by the request, and the run completes only when it ends; reported as a last resort, as
+            # the client's own logger is the client's code, which the host's thread does not run
+            if (SandboxManager::isTerminalIoAllowed()) {
+                stderr.printf("WebSocketClient: the host's close request cannot close the connection: %s: %s\n",
+                    ex.err, ex.desc);
+            }
         }
     }
 
@@ -2797,7 +2803,7 @@ ws.connect();
         # acquireActionUnlocked()): the action is not this call's to hand over; the background thread takes its own
         # action after the current one
         if (reentry || action_tid != gettid()) {
-            startLibraryThread(sub () { connectAsyncWorker(opts, ready_queue); });
+            startLibraryThread(sub () { connectAsyncWorker(opts, ready_queue); }, NOTHING, NOTHING, True);
             return;
         }
 
@@ -2813,7 +2819,7 @@ ws.connect();
         # The action is handed over to the background thread, so calls made after this method returns run after the
         # connect.
         WscActionHandoff handoff(action_waiters);
-        startLibraryThread(sub () { connectAsyncWorker(opts, ready_queue, True); }, NOTHING, handoff);
+        startLibraryThread(sub () { connectAsyncWorker(opts, ready_queue, True); }, NOTHING, handoff, True);
         # the worker takes the action over as its connect's action, with the lock held; this call returns once it
         # did, without waiting for the connect
         locked = False;
@@ -5790,22 +5796,29 @@ ws.setEventQueue();
     #! Starts a thread of the client, which the destructor waits for (see waitLibraryThreads())
     /** @param body the code to run
         @param use_start_thread use the \c start_thread option, if set, to start the thread
+        @param handoff the action handed over to the thread, if any
+        @param new_run the thread makes a connect, which opens a new run if the client's run is closing (an
+        asynchronous connect, as connect() does in the calling thread): the thread is then counted in no run, instead
+        of being refused
 
         @return the TID of the new thread
 
+        @throw WEBSOCKET-ERROR the client is being destroyed, or the client's host is closing its run and the thread
+        does not make a new connect (an automatic reconnect)
+
         @since WebSocketClient 2.5
     */
-    /** @throw WEBSOCKET-ERROR the client is being destroyed
-    */
-    private int startLibraryThread(code body, *bool use_start_thread, *WscActionHandoff handoff) {
+    private int startLibraryThread(code body, *bool use_start_thread, *WscActionHandoff handoff, *bool new_run) {
         # the thread is a thread of the client's current run, so that the run completes only after it ended
-        # (qore#8815); none is started in a run that the client's host is closing
+        # (qore#8815); none is started in a run that the client's host is closing, except a connect, which opens a
+        # run of its own then (and is refused with the host's error if the host is closing)
         *ProducerClose::ProducerCloseRun close_run = current_run.getRun();
         if (close_run && !close_run.threadStarted()) {
-            if (close_run.isClosing()) {
+            if (close_run.isClosing() && !new_run) {
                 throw "WEBSOCKET-ERROR", "the client was closed by its host; no thread can be started";
             }
-            # the run has completed: the thread belongs to no run
+            # the run has completed, or the host is closing it and the thread's connect opens a new run: the thread
+            # belongs to no run
             remove close_run;
         }
         WscLibraryThreads lt = lib_threads;

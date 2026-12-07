@@ -1610,6 +1610,11 @@ public class FtpPoller {
         try {
             crun.threadRunning();
         } catch (hash<ExceptionInfo> ex) {
+            # the run does not run: the poller is left stopped
+            {
+                AutoLock al(sleep_m);
+                state.run = False;
+            }
             sc.done();
             crun.threadNotStarted();
             crun.finish();

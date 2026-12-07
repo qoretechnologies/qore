@@ -75,6 +75,17 @@ class TestHost {
         log.push("completed " + id);
     }
 
+    #! calls the request of one run, and keeps accepting registrations
+    request(int id) {
+        code req;
+        {
+            AutoLock al(m);
+            req = requests{id};
+        }
+        req();
+        log.push("requested " + id);
+    }
+
     #! closes: refuses new registrations and calls every request
     closeAll() {
         hash<string, code> reqs;
@@ -146,6 +157,8 @@ class CloseClient inherits WebSocketClient {
         timeout reconnect_delay = 2s;
         #! holds the closing callback until it is released
         *Counter closing_gate;
+        #! called once, with the lock held, after the next connection was published and before its I/O is started
+        *code<nothing()> publish_hook;
     }
 
     private {
@@ -167,6 +180,15 @@ class CloseClient inherits WebSocketClient {
         }
         WebSocketClient::closingConnection();
         test_host.log.push("closing returned");
+    }
+
+    private WscConnection publishConnectionUnlocked() {
+        WscConnection c = WebSocketClient::publishConnectionUnlocked();
+        *code<nothing()> hook = remove publish_hook;
+        if (hook) {
+            hook();
+        }
+        return c;
     }
 
     private timeout getReconnectDelay() {
@@ -203,6 +225,10 @@ class WebSocketClientCloseTest inherits QUnit::Test {
         addTestCase("a connection that ends without a reconnect ends the run", \connectionEndTest());
         addTestCase("an automatic reconnect stays in its run", \reconnectSameRunTest());
         addTestCase("a connection started with startPollConnect() is in a run", \pollConnectTest());
+        addTestCase("an asynchronous connect after the host closed a run whose connect failed opens a new run",
+            \asyncConnectAfterClosedRunTest());
+        addTestCase("a host's request between the publish of a connection and the start of its I/O closes it",
+            \publishWindowTest());
         set_return_value(main());
     }
 
@@ -601,4 +627,90 @@ class WebSocketClientCloseTest inherits QUnit::Test {
         assertOrdered(l, ("closing", "closing returned", "completed 1"), "the connection is closed");
         assertFalse(c.isOpen());
     }
+
+    #! the host closes a run whose connect never got its handshake response: an asynchronous connect afterwards opens
+    #! a new run, and a host that is closing then refuses it with its own error, in the ready queue
+    asyncConnectAfterClosedRunTest() {
+        # a server that accepts the connections and never answers the handshake
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0");
+        listener.listen();
+        on_exit listener.close();
+        int port = listener.getSocketInfo().port;
+        TestHost host();
+        CloseClient c;
+        {
+            ThreadCapabilityScope scope(host.caps());
+            c = new CloseClient(host, WebSocketClientCloseTest::makeCallback(host), {
+                "url": sprintf("ws://127.0.0.1:%d", port),
+                "http_version": "1.1",
+                # only the host's request ends the handshake's wait
+                "timeout": 1h,
+            });
+        }
+        on_exit delete c;
+
+        Queue ready();
+        c.connectAsync(NOTHING, ready);
+        *Socket s1 = listener.accept(HangGuard);
+        assertTrue(exists s1, "the client connected");
+        on_exit s1.close();
+        assertEq("registered 1", host.log.get(HangGuard));
+        host.request(1);
+        assertEq("requested 1", host.log.get(HangGuard));
+        hash<auto> h = ready.get(HangGuard);
+        assertEq("WEBSOCKET-ERROR", h.error.err, sprintf("%y", h.error));
+        assertEq("completed 1", host.log.get(HangGuard), "the run completes when its connect has ended");
+
+        # the run that the host closed is not the client's run anymore: an asynchronous connect opens a new one
+        try {
+            c.connectAsync(NOTHING, ready);
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(False, sprintf("connectAsync() after a closed run threw %s: %s", ex.err, ex.desc));
+        }
+        *Socket s2 = listener.accept(HangGuard);
+        assertTrue(exists s2, "the client connected again");
+        on_exit s2.close();
+        assertEq("registered 2", host.log.get(HangGuard));
+        host.request(2);
+        assertEq("requested 2", host.log.get(HangGuard));
+        h = ready.get(HangGuard);
+        assertEq("WEBSOCKET-ERROR", h.error.err, sprintf("%y", h.error));
+        assertEq("completed 2", host.log.get(HangGuard));
+
+        # a host that is closing refuses the next run with its own error, given in the ready queue
+        host.closing = True;
+        try {
+            c.connectAsync(NOTHING, ready);
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(False, sprintf("connectAsync() with a closing host threw %s: %s", ex.err, ex.desc));
+        }
+        h = ready.get(HangGuard);
+        assertEq("LOCK-ERROR", h.error.err, sprintf("%y", h.error));
+        assertFalse(c.isOpen());
+        assertEq(0, host.log.size());
+    }
+
+    #! the host's request is made after the connection was published and before its I/O was started: the connect
+    #! closes the connection once its I/O started, and the run completes
+    publishWindowTest() {
+        hash<auto> ctx = createServer();
+        on_exit ctx.server.stop();
+        TestHost host();
+        CloseClient c = makeClient(host, ctx.port, WebSocketClientCloseTest::makeCallback(host));
+        on_exit delete c;
+        c.publish_hook = sub () {
+            host.request(1);
+        };
+        c.connect();
+        list<string> l = logUntil(host, "completed 1");
+        assertEq("registered 1", l[0]);
+        assertEq("requested 1", l[1], "the request was made in the publish window");
+        assertOrdered(l, ("closing", "closing returned", "completed 1"),
+            "the connection is closed and reported closed before the run completes");
+        assertEq(1, host.completed(1));
+        assertFalse(c.isOpen(), "the connection was closed");
+        assertEq(0, host.log.size());
+    }
+
 }
