@@ -1481,10 +1481,57 @@ hash<string, *string> names = map {$1: get_thread_name($1)}, thread_list();
 
     Can be run in destructors or thread cleanup code to determine if an exception is active
 
+    @note this function returns @ref True for any exception active on the thread, also one that was already active
+    before the calling code started, as in code called from an @ref on_error "on_error" or @ref on_exit "on_exit"
+    handler while an exception unwinds the block; use active_exception_count() in a scope guard that must tell
+    whether a new exception is leaving its own scope
+
+    @see active_exception_count()
+
     @since %Qore 2.0
 */
 bool active_exception() [dom=PROCESS;flags=CURRENT_THREAD_ONLY] {
     return q_active_exception();
+}
+
+//! Returns the number of exceptions active on the current thread
+/** @par Example:
+    @code{.py}
+# a scope guard that tells whether a new exception is leaving its own scope, also when it is created by code that
+# runs while another exception unwinds (ex: in an on_error or on_exit handler)
+class ScopeGuard {
+    private {
+        int count = active_exception_count();
+    }
+
+    destructor() {
+        if (active_exception_count() > count) {
+            # a new exception is leaving the scope of the guard
+        } else {
+            # the scope ended without a new exception; one that was already active may still be unwinding
+        }
+    }
+}
+    @endcode
+
+    @return the number of exceptions active on the current thread: raised and not yet caught or handled;
+    @ref active_exception() returns @ref True exactly when this count is greater than 0
+
+    Every exception that is raised on the thread increases the count by one, and every exception that is caught in a
+    @ref try "try ... catch" block or otherwise handled decreases it; an exception that a
+    @ref rethrow "rethrow" statement raises again is counted again.  A scope guard (an object that acts in its
+    destructor when the block that holds it ends) can therefore save the count when it is created and compare it
+    when it is destroyed: a greater count means that a new exception is leaving its scope, while the same count
+    means that its scope ended normally, also when an exception caught in it was retried, and also when it was
+    created while an exception that was already active unwinds, which makes @ref active_exception() return
+    @ref True in the scope.  Within a @ref try "catch" block the exception caught is no longer counted.
+
+    @see active_exception()
+
+    @since %Qore 3.0
+*/
+int active_exception_count() [dom=PROCESS;flags=CURRENT_THREAD_ONLY] {
+    return q_active_exception_count();
 }
 
 //! Requests cooperative cancellation of a thread
