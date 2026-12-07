@@ -3212,8 +3212,8 @@
         and logs
       - @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and the \c ServiceTls constants: the
         TLS verification policy of the cloud and AI service clients (see @ref restclient_service_tls)
-      - the \c ssl_verify_cert option given a string that is not a boolean value raises an error (see
-        @ref restclientv2_7; <a href="https://github.com/qoretechnologies/qore/issues/8875">issue 8875</a>)
+      - the \c ssl_verify_cert and \c accept_all_certs options given a string that is not a boolean value raise an
+        error (see @ref restclientv2_7; <a href="https://github.com/qoretechnologies/qore/issues/8875">issue 8875</a>)
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
       - a connection that offers OAuth2 with a key as the fallback and is configured with the key does not use the

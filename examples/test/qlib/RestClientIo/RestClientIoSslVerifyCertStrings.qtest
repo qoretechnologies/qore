@@ -146,7 +146,7 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
         # RestClient inherits HTTPClient, whose constructor reads the option
         foreach string str in (BadStrings) {
             assertThrows("HTTP-CLIENT-OPTION-ERROR", sprintf("^the \"ssl_verify_cert\" option was passed the string "
-                "%s, which is not a boolean value", regex_escape(sprintf("\"%s\"", str))), sub () {
+                "%s, which is not a boolean value", regex_escape(sprintf("%y", str))), sub () {
                 RestClient rest({"url": NoServerUrl, "ssl_verify_cert": str});
             }, NOTHING, sprintf("%y", str));
         }

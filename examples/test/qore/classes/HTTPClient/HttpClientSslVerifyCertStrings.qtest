@@ -84,6 +84,7 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         addTestCase("the spellings of boolean values are read", \goodStrings());
         addTestCase("the strings accepted are those of parse_boolean_strict()", \parity());
         addTestCase("a string in another encoding", \otherEncoding());
+        addTestCase("the value is shown escaped in the error", \escapedValue());
         addTestCase("values of other types are converted as before", \otherTypes());
         addTestCase("the verification of the server follows the value read", \verification());
         addTestCase("a trust store implies verification unless the string is a false value", \trustStore());
@@ -111,7 +112,7 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
     badStrings() {
         foreach string str in (BadStrings) {
             assertThrows("HTTP-CLIENT-OPTION-ERROR", sprintf("^the \"ssl_verify_cert\" option was passed the string "
-                "%s, which is not a boolean value", regex_escape(sprintf("\"%s\"", str))), sub () {
+                "%s, which is not a boolean value", regex_escape(sprintf("%y", str))), sub () {
                 HTTPClient hc({"url": NoServerUrl, "ssl_verify_cert": str});
             }, NOTHING, sprintf("%y", str));
         }
@@ -173,6 +174,43 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         assertRegex("passed the string \"ture\"", ex.desc);
         ex = createClient(convert_encoding("", "UTF-16LE"));
         assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err);
+    }
+
+    #! The value is shown quoted and escaped as with %y, over its whole length: a NUL character does not cut it, and
+    #! control characters are written as escapes; invalid UTF-8 is written as %y writes it
+    escapedValue() {
+        # "y", NUL, "es": cut at the NUL, the value would look like the valid spelling "y"
+        string nul_str = binary_to_string(<79006573>);
+        # "verify", ESC, "[2J", BEL, LF
+        string ctrl_str = binary_to_string(<7665726966791b5b324a070a>);
+        # "tr", an invalid UTF-8 byte, "e"
+        string bad_utf8 = binary_to_string(<7472ff65>, "UTF-8");
+        foreach string str in ((nul_str, ctrl_str, bad_utf8, "\t", "a\"b\\c")) {
+            hash<auto> ex = createClient(str);
+            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, sprintf("%y", str));
+            # the message has the value as %y writes it
+            assertEq(sprintf("the \"ssl_verify_cert\" option was passed the string %y, which is not a boolean value; "
+                "expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", str), ex.desc,
+                sprintf("%y", str));
+            # and no control character; the bytes are checked, as the message can have invalid UTF-8 (as %y writes it)
+            assertFalse(hasControlByte(ex.desc), sprintf("%y", str));
+        }
+        hash<auto> ex = createClient(nul_str);
+        assertRegex("passed the string \"y\\\\x00es\"", ex.desc);
+        ex = createClient(ctrl_str);
+        assertRegex("passed the string \"verify\\\\e\\[2J\\\\a\\\\n\"", ex.desc);
+    }
+
+    #! Returns True if the string has a byte of an ASCII control character
+    private static bool hasControlByte(string str) {
+        binary b = binary(str);
+        for (int i = 0; i < b.size(); ++i) {
+            int c = b[i];
+            if (c < 0x20 || c == 0x7f) {
+                return True;
+            }
+        }
+        return False;
     }
 
     otherTypes() {

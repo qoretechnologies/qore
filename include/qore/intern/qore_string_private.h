@@ -1960,8 +1960,12 @@ DLLLOCAL bool qore_string_get_as_bool(const char* str, size_t len);
 
 //! Parses a string strictly as a boolean value, with the same spellings as Util::parse_boolean_strict()
 /** Accepts only (ASCII letters compared without regard to case; the string is not trimmed):
-    - \c "true", \c "on", \c "yes", \c "y", or \c "enable" followed by ASCII letters only: true
-    - \c "false", \c "off", \c "no", \c "n", or \c "disable" followed by ASCII letters only: false
+    - exactly \c "true", \c "on", \c "yes" or \c "y", or \c "enable" alone or followed by ASCII letters only (ex:
+      \c "enabled"): true
+    - exactly \c "false", \c "off", \c "no" or \c "n", or \c "disable" alone or followed by ASCII letters only
+      (ex: \c "disabled"): false
+    - only \c "enable" and \c "disable" may be followed by more letters: \c "yess" or \c "trueish" is not a
+      boolean value
     - a decimal integer of any size with an optional sign: true if any digit is not zero, otherwise false
 
     Any other string, including an empty or whitespace-only string, a string with any other character (also a NUL

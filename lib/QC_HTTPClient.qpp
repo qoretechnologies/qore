@@ -219,11 +219,12 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     \c HTTP-CLIENT-URL-ERROR, and such a credential origin is refused with \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR.
 
     @anchor httpclient_bool_strings
-    The \c ssl_verify_cert option of the constructor, given as a string, must be a boolean value: \c "true",
-    \c "on", \c "yes", \c "y" or \c "enable" followed by ASCII letters only (ex: \c "enabled") for
-    @ref True "True"; \c "false", \c "off", \c "no", \c "n" or \c "disable" followed by ASCII letters only for
-    @ref False "False" (ASCII letters are compared without regard to case); or a decimal integer with an optional sign,
-    which is @ref True "True" if it is not zero.  These are the spellings that \c parse_boolean_strict() of the
+    The \c ssl_verify_cert option of the constructor, given as a string, must be a boolean value: exactly \c "true",
+    \c "on", \c "yes" or \c "y", or \c "enable" alone or followed by ASCII letters only (ex: \c "enabled"), for
+    @ref True "True"; exactly \c "false", \c "off", \c "no" or \c "n", or \c "disable" alone or followed by
+    ASCII letters only (ex: \c "disabled"), for @ref False "False" (only \c "enable" and \c "disable" may be
+    followed by more letters, and ASCII letters are compared without regard to case); or a decimal integer with an
+    optional sign, which is @ref True "True" if it is not zero.  These are the spellings that \c parse_boolean_strict() of the
     \c Util module accepts.  Any other string, including an empty or whitespace-only string, a string with
     surrounding whitespace and a number in another format (ex: \c "1.0"), raises \c HTTP-CLIENT-OPTION-ERROR; before
     %Qore 3.0, such a string was converted leniently, which could set the verification of the server other than

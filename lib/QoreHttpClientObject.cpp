@@ -4042,9 +4042,16 @@ static int qore_http_client_get_bool_option(QoreValue n, const char* key, bool& 
         return -1;
     }
     if (qore_string_parse_bool_strict(str->c_str(), str->size(), rv)) {
-        xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "the \"%s\" option was passed the string \"%s\", which "
-            "is not a boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or "
-            "\"0\"", key, str->c_str());
+        // the value is shown quoted and escaped as with %y, over its whole length: NUL and other control characters are
+        // written as escapes, so that the message shows the value as it was given
+        SimpleRefHolder<QoreStringNode> desc(new QoreStringNode(QCS_UTF8));
+        desc->sprintf("the \"%s\" option was passed the string ", key);
+        if (q_concat_yaml_quoted(**desc, **str, '"', xsink)) {
+            return -1;
+        }
+        desc->concat(", which is not a boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", "
+            "\"1\" or \"0\"");
+        xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", desc.release());
         return -1;
     }
     return 0;
