@@ -159,6 +159,8 @@ class CloseClient inherits WebSocketClient {
         *Counter closing_gate;
         #! called once, with the lock held, after the next connection was published and before its I/O is started
         *code<nothing()> publish_hook;
+        #! called with each error message that the client logs, in the thread that logs it
+        *code<nothing(string)> error_hook;
     }
 
     private {
@@ -198,6 +200,13 @@ class CloseClient inherits WebSocketClient {
     private logInfo(string fmt, ...) {
         info_log.push(vsprintf(fmt, argv));
     }
+
+    private logError(string fmt, ...) {
+        *code<nothing(string)> hook = error_hook;
+        if (hook) {
+            hook(vsprintf(fmt, argv));
+        }
+    }
 }
 
 #! Tests of the close contract of WebSocketClient (qore#8815)
@@ -229,6 +238,12 @@ class WebSocketClientCloseTest inherits QUnit::Test {
             \asyncConnectAfterClosedRunTest());
         addTestCase("a host's request between the publish of a connection and the start of its I/O closes it",
             \publishWindowTest());
+        addTestCase("the connectAsync() worker of a new client is a thread of the run that its connect opens",
+            \asyncConnectWorkerNewClientTest());
+        addTestCase("a connectAsync() worker after a run closed by the host is a thread of the run that its connect "
+            "opens", \asyncConnectWorkerAfterClosedRunTest());
+        addTestCase("a connectAsync() worker whose connect is refused ends in the client's run",
+            \asyncConnectWorkerRefusedTest());
         set_return_value(main());
     }
 
@@ -713,4 +728,125 @@ class WebSocketClientCloseTest inherits QUnit::Test {
         assertEq(0, host.log.size());
     }
 
+    #! logs the async connect errors of the client's worker in the host's log, with the completions of the host's
+    #! last run at that time, from the worker's thread
+    private static logAsyncConnectErrors(TestHost host, CloseClient c) {
+        c.error_hook = sub (string msg) {
+            if (msg =~ /^async connect error/) {
+                int id = host.registrations();
+                host.log.push(sprintf("worker logged in run %d; completions: %d", id, host.completed(id)));
+            }
+        };
+    }
+
+    #! the worker logs the failed connect and gives its result in the ready queue before its run completes (the run
+    #! that its connect opened, on a new client and after a run that the host closed)
+    private checkWorkerRun(TestHost host, Queue ready, int id, string err) {
+        list<string> l = logUntil(host, "completed " + id);
+        string logged = sprintf("worker logged in run %d; completions: 0", id);
+        assertOrdered(l, (logged, "completed " + id), "the run completes after its worker has ended");
+        assertEq(1, countOf(l, logged), sprintf("%y", l));
+        assertEq(1, ready.size(), "the worker gave its result before its run completed");
+        hash<auto> h = ready.get(HangGuard);
+        assertEq(err, h.error.err, sprintf("%y", h.error));
+        assertEq(1, host.completed(id));
+    }
+
+    #! a client whose connections are accepted and never answered (only the host's request ends the handshake's wait)
+    private CloseClient makeSilentClient(TestHost host, int port) {
+        ThreadCapabilityScope scope(host.caps());
+        CloseClient c(host, WebSocketClientCloseTest::makeCallback(host), {
+            "url": sprintf("ws://127.0.0.1:%d", port),
+            "http_version": "1.1",
+            "timeout": 1h,
+        });
+        WebSocketClientCloseTest::logAsyncConnectErrors(host, c);
+        return c;
+    }
+
+    #! a listener that accepts the connections and never answers the handshake
+    private static Socket makeSilentListener() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", "0");
+        listener.listen();
+        return listener;
+    }
+
+    #! makes an asynchronous connect that the host closes during its handshake
+    private connectAndRequest(TestHost host, CloseClient c, Socket listener, Queue ready, int id,
+            reference<list<Socket>> conns) {
+        c.connectAsync(NOTHING, ready);
+        *Socket s = listener.accept(HangGuard);
+        assertTrue(exists s, "the client connected");
+        push conns, s;
+        assertEq("registered " + id, host.log.get(HangGuard));
+        host.request(id);
+    }
+
+    asyncConnectWorkerNewClientTest() {
+        Socket listener = WebSocketClientCloseTest::makeSilentListener();
+        on_exit listener.close();
+        list<Socket> conns = ();
+        on_exit map $1.close(), conns;
+        TestHost host();
+        CloseClient c = makeSilentClient(host, listener.getSocketInfo().port);
+        on_exit delete c;
+        Queue ready();
+        # the first connect of a new client: its worker is counted in no run when it is started
+        connectAndRequest(host, c, listener, ready, 1, \conns);
+        checkWorkerRun(host, ready, 1, "WEBSOCKET-ERROR");
+        assertEq(0, host.log.size());
+    }
+
+    asyncConnectWorkerAfterClosedRunTest() {
+        Socket listener = WebSocketClientCloseTest::makeSilentListener();
+        on_exit listener.close();
+        list<Socket> conns = ();
+        on_exit map $1.close(), conns;
+        TestHost host();
+        CloseClient c = makeSilentClient(host, listener.getSocketInfo().port);
+        on_exit delete c;
+        Queue ready();
+        # a run that the host closes; its entries are taken whatever their order
+        connectAndRequest(host, c, listener, ready, 1, \conns);
+        assertEq("WEBSOCKET-ERROR", ready.get(HangGuard).error.err);
+        hash<string, bool> seen = {};
+        while (!seen."completed 1" || !seen.worker) {
+            string e = host.log.get(HangGuard);
+            seen{e =~ /^worker logged/ ? "worker" : e} = True;
+        }
+        # a connect after the run that the host closed opens a new run, which counts its worker
+        connectAndRequest(host, c, listener, ready, 2, \conns);
+        checkWorkerRun(host, ready, 2, "WEBSOCKET-ERROR");
+        assertEq(0, host.log.size());
+    }
+
+    asyncConnectWorkerRefusedTest() {
+        Queue ready();
+        # a connect that fails without a request of the host (the connection is refused): the run stays the client's
+        # run, and completes when the client is destroyed, after the worker has ended in it
+        Socket refused();
+        refused.bindINET("127.0.0.1", "0");
+        int refused_port = refused.getSocketInfo().port;
+        refused.close();
+        TestHost host2();
+        CloseClient c2;
+        {
+            ThreadCapabilityScope scope(host2.caps());
+            c2 = new CloseClient(host2, WebSocketClientCloseTest::makeCallback(host2), {
+                "url": sprintf("ws://127.0.0.1:%d", refused_port),
+                "http_version": "1.1",
+            });
+        }
+        WebSocketClientCloseTest::logAsyncConnectErrors(host2, c2);
+        c2.connectAsync(NOTHING, ready);
+        assertEq("registered 1", host2.log.get(HangGuard));
+        assertEq("worker logged in run 1; completions: 0", host2.log.get(HangGuard));
+        hash<auto> h = ready.get(HangGuard);
+        assertTrue(exists h.error, sprintf("%y", h));
+        assertFalse(c2.isOpen());
+        delete c2;
+        assertEq("completed 1", host2.log.get(HangGuard), "the run completes when the client is destroyed");
+        assertEq(0, host2.log.size());
+    }
 }

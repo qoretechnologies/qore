@@ -1277,6 +1277,64 @@ public class WscActionHandoffs {
     }
 }
 
+#! The runs of the close contract that the connect of a connectAsync() worker opened; internal to WebSocketClient
+/** The worker is counted in each run that its connect opens, so that the run completes only after the worker has
+    ended (qore#8815); changed in synchronized methods, which are not cancellation points.
+
+    @since WebSocketClient 2.5
+*/
+public class WscThreadRuns {
+    private {
+        list<ProducerClose::ProducerCloseRun> runs = ();
+    }
+
+    #! Counts the calling thread, the worker, in a run that its connect has just opened
+    /** @return @ref True if the run counts the thread, @ref False if the run's host is closing it already
+    */
+    synchronized bool add(ProducerClose::ProducerCloseRun run) {
+        if (!run.threadStarted()) {
+            return False;
+        }
+        run.threadRunning();
+        push runs, run;
+        return True;
+    }
+
+    #! Ends the calling thread, the worker, in the runs that count it; called when it ends
+    synchronized ended() {
+        foreach ProducerClose::ProducerCloseRun run in (runs) {
+            run.threadEnded();
+        }
+        runs = ();
+    }
+}
+
+#! The runs of the connectAsync() workers of a client, by TID; internal to WebSocketClient
+/** Changed in synchronized methods, which are not cancellation points.
+
+    @since WebSocketClient 2.5
+*/
+public class WscThreadRunsByTid {
+    private {
+        hash<string, WscThreadRuns> h = {};
+    }
+
+    #! Records the runs of the calling thread
+    synchronized set(WscThreadRuns runs) {
+        h{gettid()} = runs;
+    }
+
+    #! Returns the runs of the calling thread, if it is a connectAsync() worker
+    synchronized *WscThreadRuns get() {
+        return h{gettid()};
+    }
+
+    #! Removes the runs of the calling thread
+    synchronized clear() {
+        remove h{gettid()};
+    }
+}
+
 #! The start of a thread of a client, held by the code that the thread runs
 /** When the code is released without having been run (e.g. a \c start_thread hook that dropped it, or a thread that
     ended before it ran it), the start is uncounted, so the client's destructor does not wait for a thread that will
@@ -2004,6 +2062,11 @@ public class WebSocketClient inherits Logger::LoggerWrapper, ConnectionProvider:
         /** @since WebSocketClient 2.5
         */
         WscActionHandoffs action_handoffs();
+
+        #! The runs of the close contract that count the connectAsync() workers of the client, by TID (qore#8815)
+        /** @since WebSocketClient 2.5
+        */
+        WscThreadRunsByTid worker_runs();
 
         #! The number of calls of each thread that act without the action; protected by \c m
         /** See acquireActionUnlocked().
@@ -5727,6 +5790,12 @@ ws.setEventQueue();
         }
         state = new WscRunState(reconnect_wake);
         run = close_ctl.open(WebSocketClient::closeRequestFactory(state));
+        # a connectAsync() worker is a thread of the run that its connect opens: the run completes only after the
+        # worker has ended, also when the connect fails
+        *WscThreadRuns wr = worker_runs.get();
+        if (wr) {
+            wr.add(run);
+        }
         if (!run.addHold()) {
             run.finish();
             throw "WEBSOCKET-ERROR", "the client was closed by its host while it was being connected";
@@ -5805,7 +5874,7 @@ ws.setEventQueue();
         @param handoff the action handed over to the thread, if any
         @param new_run the thread makes a connect, which opens a new run if the client's run is closing (an
         asynchronous connect, as connect() does in the calling thread): the thread is then counted in no run, instead
-        of being refused
+        of being refused, and is counted in the run that its connect opens, if any
 
         @return the TID of the new thread
 
@@ -5841,12 +5910,27 @@ ws.setEventQueue();
         # the action handed over to it, and is uncounted in its run
         WscStartTicket ticket(lt, token, handoff, close_run);
         WscActionHandoffs handoffs = action_handoffs;
+        # the runs that the connect of a connectAsync() worker opens count the worker (qore#8815)
+        *WscThreadRunsByTid wrh;
+        if (new_run) {
+            wrh = worker_runs;
+        }
         code run = sub () {
             ticket.enter();
             # ends the thread in its run last, after it left the client's threads (qore#8815)
             *ProducerClose::ProducerCloseRun thread_run = ticket.enterRun();
             on_exit if (thread_run) {
                 thread_run.threadEnded();
+            }
+            # a connectAsync() worker ends in the runs that its connect opened, after it left the client's threads
+            *WscThreadRuns wr;
+            if (wrh) {
+                wr = new WscThreadRuns();
+                wrh.set(wr);
+            }
+            on_exit if (wr) {
+                wrh.clear();
+                wr.ended();
             }
             # the action handed over to this thread is taken over by its connect (see acquireActionUnlocked())
             if (handoff) {
