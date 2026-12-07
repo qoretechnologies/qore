@@ -58,6 +58,7 @@
 #include "qore/intern/QoreHttpManagerSysEnvOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/qore_url_authority.h"
 
 #ifdef DEBUG
 std::atomic<void (*)(HttpClientConnectionBase*)> qore_http_manager_new_connection_hook{nullptr};
@@ -227,28 +228,15 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
         if (has_port) {
             // the whole port is a decimal number from 1 to 65535: std::stoi() took a number at the start of the text
             // and ignored the rest ("3128abc", "[::1]:31:28" gave 31), and took a sign, leading white space and a
-            // number too large for a port (qore#8705, qore#8674)
-            int port = 0;
-            bool port_ok = !port_str.empty();
-            for (char ch : port_str) {
-                if (ch < '0' || ch > '9') {
-                    port_ok = false;
-                    break;
-                }
-                port = port * 10 + (ch - '0');
-                if (port > 65535) {
-                    port_ok = false;
-                    break;
-                }
-            }
-            if (!port_ok || !port) {
+            // number too large for a port (qore#8705, qore#8674, qore#8710)
+            proxy_port = qore_parse_url_port(port_str.data(), port_str.size());
+            if (proxy_port <= 0) {
                 // the port text is not given: a raw '/', '?' or '#' in a password ends the authority, and then the
                 // "port" is the start of the password (qore#8674)
                 xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL has an invalid port; a port is a "
                     "decimal number from 1 to 65535");
                 return;
             }
-            proxy_port = port;
         }
 
         proxy_info_.reset(new ProxyInfo{std::move(proxy_host), proxy_port, ssl});
