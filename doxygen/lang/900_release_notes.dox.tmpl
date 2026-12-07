@@ -175,9 +175,9 @@
 
     @par HttpServer Answers Unsupported Request Content-Encoding With HTTP 415
     @ref HttpServer::HttpServer "HttpServer" and @ref RestHandler::RestHandler "RestHandler" now answer an unsupported
-    request \c Content-Encoding with HTTP 415 and an \c Accept-Encoding header listing the supported codings instead of
-    HTTP 500 (see @ref HttpServer::AbstractHttpRequestHandler::decodeRequestBody() "decodeRequestBody()";
-    <a href="https://github.com/qoretechnologies/qore/issues/8745">issue 8745</a>).
+    request \c Content-Encoding with HTTP 415 and \c Accept-Encoding instead of HTTP 500, and match coding names
+    case-insensitively (e.g. \c "GZIP" now returns 200 instead of 500 as in 2.x; also in
+    @ref DataStreamUtil::ds_get_content_decode() "ds_get_content_decode()"; issues 8745, 8826).
 
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
@@ -2721,6 +2721,17 @@
     environment and dependencies of its own (@ref aot_module_compile_env;
     <a href="https://github.com/qoretechnologies/qore/issues/8654">issue 8654</a>).
 
+    @par Active Exception Count of the Current Thread
+    @ref Qore::active_exception_count() "active_exception_count()" returns the number of exceptions active on the
+    current thread, so that a scope guard can tell a new exception leaving its scope from one that was already active
+    when it was created (<a href="https://github.com/qoretechnologies/qore/issues/8823">issue 8823</a>).
+
+    @par Per-Thread CPU Time Functions
+    @ref Qore::get_thread_cpu_time_ns() "get_thread_cpu_time_ns()" and
+    @ref Qore::get_process_thread_cpu_times() "get_process_thread_cpu_times()" (returning
+    @ref Qore::ThreadCpuTimeInfo "ThreadCpuTimeInfo" hashes) expose OS per-thread CPU time on Linux and macOS
+    (<a href="https://github.com/qoretechnologies/qore/issues/8776">issue 8776</a>).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0
@@ -3759,6 +3770,11 @@
       <tt>CONSTRAINT</tt> / <tt>FROM</tt> / deferral attributes, and aligning ordinary-SQL <tt>WHEN</tt> templates
       re-created triggers on every run (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19")
       (<a href="https://github.com/qoretechnologies/qore/issues/8824">issue 8824</a>)
+
+    - PostgreSQL trigger descriptions named the table without its schema in the <tt>ON</tt> clause even when outside
+      <tt>search_path</tt>; descriptions now qualify off-path tables, <tt>PgsqlTrigger::getCreateSql()</tt> uses its
+      table argument, and alignment compares triggers with both <tt>ON</tt> targets normalized to the aligned table
+      (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19") (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>)
 
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
