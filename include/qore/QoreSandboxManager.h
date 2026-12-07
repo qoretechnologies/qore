@@ -521,8 +521,9 @@ public:
     //! Clears all rules and resets to default state
     /** Revokes the network fixture leases granted on this manager (also in the copies that share them); the leases of
         another manager that this one shares as its copy are not revoked, only no longer honored by this manager
-        (unless the change of the rules cannot be allocated: then they are revoked before \c std::bad_alloc is thrown,
-        so that this manager does not go on honoring them)
+        (unless the change of the rules that drops them cannot be allocated: then they are revoked, so that this
+        manager does not go on honoring them; \c std::bad_alloc is thrown if the change of the rules still cannot be
+        made)
     */
     DLLEXPORT void reset();
 

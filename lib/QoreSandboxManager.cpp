@@ -1953,9 +1953,9 @@ QoreObject* qore_sandbox_grant_network_lease(QoreSandboxManager* sm, const QoreH
     if (state->addr.ss_family == AF_INET6 && qore_net_security_private::leaseRefusesAddr(
             reinterpret_cast<const struct sockaddr_in6*>(&state->addr)->sin6_addr)) {
         xsink->raiseException("SANDBOX-ERROR", "%s: the address of the fixture ('%s') is an IPv6 address whose "
-            "zone a lease cannot name (link-local or site-local), or an IPv6 "
-            "address that carries an IPv4 address that it is routed to (IPv4-compatible, NAT64, 6to4 or Teredo): give "
-            "the global address of the host", what, str->c_str());
+            "zone a lease cannot name (link-local or site-local), or an IPv6 address that carries an IPv4 address "
+            "that it is routed to (IPv4-compatible, NAT64, 6to4 or Teredo): give the global address of the host",
+            what, str->c_str());
         return nullptr;
     }
     if (qore_net_security_private::leaseAddrIsGroup(reinterpret_cast<const struct sockaddr*>(&state->addr))) {

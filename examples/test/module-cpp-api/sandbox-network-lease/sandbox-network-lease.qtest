@@ -60,7 +60,8 @@ string sub check_connect(string host, int port) {
         assertFalse(lease.isActive());
         # the lease ended in the copy as well
         assertEq(Denied, pc.callFunction("check_connect", "127.0.0.1", Port));
-        # the manager has the default rules now, and honors no lease: with the same rules as before, it denies
+        # the manager has the default rules now: with the same rules as before, it denies the connection that the
+        # revoked lease allowed
         sm.setNetworkDefaultPolicy(True);
         sm.blockLocalhost();
         assertEq(Denied, p.callFunction("check_connect", "127.0.0.1", Port));

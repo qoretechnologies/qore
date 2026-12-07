@@ -595,11 +595,12 @@ hashdecl PortRangeInfo {
 */
 hashdecl SandboxNetworkFixture {
     //! a numeric IPv4 or IPv6 address, such as \c "127.0.0.1" or \c "::1": not a host name, range or zone; an
-    //! IPv4-mapped IPv6 address (such as \c "::ffff:127.0.0.1") is that IPv4 address; multicast and broadcast
-    //! addresses, which name no single host, IPv6 addresses whose zone a lease cannot name (link-local \c fe80::/10 and
-    //! site-local \c fec0::/10) and the IPv6 forms that carry an IPv4 address that they are routed to
-    //! (IPv4-compatible, NAT64 \c 64:ff9b::/96, 6to4 \c 2002::/16 and Teredo \c 2001::/32) are refused, and a lease
-    //! of an address never allows those forms of it
+    //! IPv4-mapped IPv6 address (such as \c "::ffff:127.0.0.1") is that IPv4 address; addresses that name no single
+    //! host (IPv4 multicast \c 224.0.0.0/4, the limited broadcast address \c 255.255.255.255 and IPv6 multicast
+    //! \c ff00::/8; a subnet-directed broadcast address cannot be told from a host address and is not refused), IPv6
+    //! addresses whose zone a lease cannot name (link-local \c fe80::/10 and site-local \c fec0::/10) and the IPv6
+    //! forms that carry an IPv4 address that they are routed to (IPv4-compatible, NAT64 \c 64:ff9b::/96, 6to4
+    //! \c 2002::/16 and Teredo \c 2001::/32) are refused, and a lease of an address never allows those forms of it
     *string address;
     //! the port: 1 - 65535
     *int port;
@@ -2025,14 +2026,14 @@ SandboxNetworkLease lease = sm.leaseNetworkFixture(<SandboxNetworkFixture>{
 
     @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed, or its functional domains are restricted
     @throw SANDBOX-ERROR the fixture lacks its address, port or protocol, its address is not a numeric IPv4 or IPv6
-    address, is the unspecified address or is an IPv6 address that the fixture refuses (see
-    @ref Qore::SandboxNetworkFixture "SandboxNetworkFixture"), its port is not in the range 1 - 65535, its protocol
+    address, is the unspecified address, a multicast or broadcast address or an IPv6 address that the fixture
+    refuses (see @ref Qore::SandboxNetworkFixture "SandboxNetworkFixture"), its port is not in the range 1 - 65535, its protocol
     is not @ref Qore::QSEC_NET_TCP "QSEC_NET_TCP" or @ref Qore::QSEC_NET_UDP "QSEC_NET_UDP", or the timeout is not
     positive
 
     @note A lease cannot be passed to another manager; a copy of the manager (copy()) made while the lease is active
     shares it until it ends, which only this manager or the lease object can bring about early: the copy's
-    revokeNetworkLeases() ends only its own leases
+    revokeNetworkLeases() ends only its own leases (except when out of memory, see revokeNetworkLeases())
 
     @since %Qore 3.0 (qore#8854); use
     @ref Qore::Option::HAVE_SANDBOX_NETWORK_LEASE "HAVE_SANDBOX_NETWORK_LEASE" to check for this feature
@@ -2049,7 +2050,8 @@ SandboxNetworkLease SandboxManager::leaseNetworkFixture(hash<SandboxNetworkFixtu
     revoked (nor counted), but the copy no longer honors them; only if the memory to remove their grants from the
     copy cannot be allocated are they revoked, as the copy would otherwise go on honoring them.
 
-    @return the number of leases that this call revoked: those that were neither revoked nor expired before
+    @return the number of the leases of this manager that this call revoked: those that were neither revoked nor
+    expired before (the leases of another manager that it revokes when out of memory are not counted)
 
     @throw SANDBOX-ACCESS-ERROR the calling code is sandboxed, or its functional domains are restricted
 
