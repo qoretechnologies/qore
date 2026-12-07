@@ -41,7 +41,7 @@
 # qore#8725, 48 B under its budget
 3664 QoreIRInterpreter::execute
 # the inline function and static method calls: 832 B each since qore#8725 (768 and 784 B when calibrated) plus 32 B,
-# the smallest margin: since the calibration their frames hold the context of the callee's frame (qore#7079: the body
+# the minimum margin: since the calibration their frames hold the context of the callee's frame (qore#7079: the body
 # runs without the caller's object, as a call of it does; the function's CalleeContextHelper, the static method's
 # CalleeProgramContextHelper), and the function's frame the clearing of the thread's closure environment; the frames
 # grew by 64 and 48 B, less than those objects, as other parts of them got smaller
