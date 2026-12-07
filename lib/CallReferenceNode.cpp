@@ -4177,8 +4177,9 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_call_reference_lent_dispatch(con
 }
 
 QoreValue FunctionCallReferenceNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
-    // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
-    // so that the other references pay one test
+    // a reference that a Program object gave records the call as the object's methods do (qore#7678), and one that
+    // carries the record of a lent Program call pushes it (qore#8690); out of line, so that the other references pay
+    // one test
     if (__builtin_expect(lent_dispatch, 0)) {
         return dispatchValueLent(args, xsink);
     }
@@ -4194,8 +4195,9 @@ QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::dispatchValueLent(cons
 }
 
 QoreValue FunctionCallReferenceNode::execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const {
-    // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
-    // so that the other references pay one test
+    // a reference that a Program object gave records the call as the object's methods do (qore#7678), and one that
+    // carries the record of a lent Program call pushes it (qore#8690); out of line, so that the other references pay
+    // one test
     if (__builtin_expect(lent_dispatch, 0)) {
         return execValueTmpArgsLent(args, xsink);
     }
@@ -4211,8 +4213,9 @@ QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::execValueTmpArgsLent(Q
 }
 
 QoreValue FunctionCallReferenceNode::dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names, LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
-    // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
-    // so that the other references pay one test
+    // a reference that a Program object gave records the call as the object's methods do (qore#7678), and one that
+    // carries the record of a lent Program call pushes it (qore#8690); out of line, so that the other references pay
+    // one test
     if (__builtin_expect(lent_dispatch, 0)) {
         return dispatchNamedLent(args, arg_names, policy, xsink);
     }
@@ -4229,8 +4232,9 @@ QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::dispatchNamedLent(cons
 }
 
 QoreValue FunctionCallReferenceNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink, const LexicalSemanticPolicy& policy) const {
-    // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
-    // so that the other references pay one test
+    // a reference that a Program object gave records the call as the object's methods do (qore#7678), and one that
+    // carries the record of a lent Program call pushes it (qore#8690); out of line, so that the other references pay
+    // one test
     if (__builtin_expect(lent_dispatch, 0)) {
         return dispatchLexicalValueLent(args, xsink, policy);
     }
@@ -4246,8 +4250,9 @@ QORE_INTERN_NOINLINE QoreValue FunctionCallReferenceNode::dispatchLexicalValueLe
 }
 
 QoreValue StaticMethodCallReferenceNode::dispatchValue(const QoreListNode* args, ExceptionSink* xsink) const {
-    // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
-    // so that the other references pay one test
+    // a reference that a Program object gave records the call as the object's methods do (qore#7678), and one that
+    // carries the record of a lent Program call pushes it (qore#8690); out of line, so that the other references pay
+    // one test
     if (__builtin_expect(lent_dispatch, 0)) {
         return dispatchValueLent(args, xsink);
     }
@@ -4263,8 +4268,9 @@ QORE_INTERN_NOINLINE QoreValue StaticMethodCallReferenceNode::dispatchValueLent(
 }
 
 QoreValue StaticMethodCallReferenceNode::execValueTmpArgs(QoreListNode* args, ExceptionSink* xsink) const {
-    // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
-    // so that the other references pay one test
+    // a reference that a Program object gave records the call as the object's methods do (qore#7678), and one that
+    // carries the record of a lent Program call pushes it (qore#8690); out of line, so that the other references pay
+    // one test
     if (__builtin_expect(lent_dispatch, 0)) {
         return execValueTmpArgsLent(args, xsink);
     }
@@ -4280,8 +4286,9 @@ QORE_INTERN_NOINLINE QoreValue StaticMethodCallReferenceNode::execValueTmpArgsLe
 }
 
 QoreValue StaticMethodCallReferenceNode::dispatchNamed(const QoreListNode* args, const name_vec_t& arg_names, LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
-    // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
-    // so that the other references pay one test
+    // a reference that a Program object gave records the call as the object's methods do (qore#7678), and one that
+    // carries the record of a lent Program call pushes it (qore#8690); out of line, so that the other references pay
+    // one test
     if (__builtin_expect(lent_dispatch, 0)) {
         return dispatchNamedLent(args, arg_names, policy, xsink);
     }
@@ -4298,8 +4305,9 @@ QORE_INTERN_NOINLINE QoreValue StaticMethodCallReferenceNode::dispatchNamedLent(
 }
 
 QoreValue StaticMethodCallReferenceNode::dispatchLexicalValue(const QoreListNode* args, ExceptionSink* xsink, const LexicalSemanticPolicy& policy) const {
-    // a reference that a Program object gave records the call as the object's methods do (qore#7678); out of line,
-    // so that the other references pay one test
+    // a reference that a Program object gave records the call as the object's methods do (qore#7678), and one that
+    // carries the record of a lent Program call pushes it (qore#8690); out of line, so that the other references pay
+    // one test
     if (__builtin_expect(lent_dispatch, 0)) {
         return dispatchLexicalValueLent(args, xsink, policy);
     }
