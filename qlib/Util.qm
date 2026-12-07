@@ -2383,14 +2383,15 @@ b = parse_boolean_strict("");               # NOTHING
     @since Util 3.0
 */
 public *bool sub parse_boolean_strict(string str) {
-    if (str =~ /^(true|on|yes|y)$/i || str =~ /^enable/i) {
+    # \z and not $, which also matches before a newline at the end of the string
+    if (str =~ /^(true|on|yes|y)\z/i || str =~ /^enable/i) {
         return True;
     }
-    if (str =~ /^(false|off|no|n)$/i || str =~ /^disable/i) {
+    if (str =~ /^(false|off|no|n)\z/i || str =~ /^disable/i) {
         return False;
     }
-    if (str =~ /^[-+]?[0-9]+$/) {
-        return str !~ /^[-+]?0+$/;
+    if (str =~ /^[-+]?[0-9]+\z/) {
+        return str !~ /^[-+]?0+\z/;
     }
     return;
 }

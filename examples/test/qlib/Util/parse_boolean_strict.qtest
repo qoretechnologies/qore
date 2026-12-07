@@ -27,7 +27,8 @@ public class ParseBooleanStrictTest inherits QUnit::Test {
         );
 
         const OtherValues = (
-            "", " ", "  ", " true", "true ", " 1", "1 ", "\ttrue", "true\n", "verify", "maybe", "tru", "yess", "nope",
+            "", " ", "  ", " true", "true ", " 1", "1 ", "\ttrue", "true\n", "false\n", "1\n", "0\n", "no\n",
+            "verify", "maybe", "tru", "yess", "nope",
             "1.0", "0.0", "1e3", "0x1", "1abc", "0abc", "+", "-", "t", "f", "ja", "nein", "enabl", "disabl",
         );
     }
