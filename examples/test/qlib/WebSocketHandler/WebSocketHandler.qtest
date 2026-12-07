@@ -660,6 +660,7 @@ class WebSocketHandlerTest inherits QUnit::Test {
         };
 
         Socket s();
+        s.setSslVerifyMode(SSL_VERIFY_NONE);
         s.connectSSL("localhost:" + linfo.port);
 
         hash<auto> info;

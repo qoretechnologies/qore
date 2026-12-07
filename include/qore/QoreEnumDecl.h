@@ -167,6 +167,10 @@ private:
 // system enum declarations
 DLLEXPORT extern const QoreEnumDecl* enumHTTP2Mode;
 DLLEXPORT extern const QoreEnumDecl* enumHTTP3Mode;
+//! the Qore::TlsVerifyMode enum (qore#8721)
+/** @since %Qore 3.0
+*/
+DLLEXPORT extern const QoreEnumDecl* enumTlsVerifyMode;
 DLLEXPORT extern const QoreEnumDecl* enumExecMode;
 //! the Qore::DateUnit enum (qore#2947)
 /** @since %Qore 3.0

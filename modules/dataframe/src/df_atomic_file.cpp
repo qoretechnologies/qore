@@ -11,11 +11,13 @@
 #include "df_atomic_file.h"
 
 #include <qore/QoreSandboxManager.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <cassert>
 #include <cerrno>
 #include <cstring>
 #include <exception>
+#include <mutex>
 #include <random>
 #include <string>
 #include <utility>
@@ -52,6 +54,66 @@ int DataFrameAtomicFile::pinTarget(const std::string& path, int mode, ExceptionS
     return 0;
 }
 
+#ifdef DEBUG
+// never destroyed: code run at exit can set or clear the hook (#8548; a std::mutex is destroyed at exit with libc++)
+static QoreNeverDestroyed<std::mutex> g_atomic_open_hook_mtx_storage;
+static std::mutex& g_atomic_open_hook_mtx = g_atomic_open_hook_mtx_storage.value;
+static ResolvedCallReferenceNode* g_atomic_open_hook = nullptr;
+
+QoreValue f_dbg_atomic_file_set_open_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    if (!qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy)) {
+        xsink->raiseException("SANDBOX-ACCESS-ERROR",
+            "DataFrame::dbg_atomic_file_set_open_hook() is not allowed under sandbox lockdown");
+        return QoreValue();
+    }
+    QoreValue v = get_param_value(params, 0);
+    ResolvedCallReferenceNode* new_cb = nullptr;
+    if (!v.isNullOrNothing()) {
+        new_cb = v.get<ResolvedCallReferenceNode>();
+        new_cb->ref();
+    }
+    ResolvedCallReferenceNode* old_cb = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_atomic_open_hook_mtx);
+        old_cb = g_atomic_open_hook;
+        g_atomic_open_hook = new_cb;
+    }
+    if (old_cb) {
+        old_cb->deref(xsink);
+    }
+    return QoreValue();
+}
+
+void df_atomic_file_clear_debug_hooks() {
+    ResolvedCallReferenceNode* old_cb = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_atomic_open_hook_mtx);
+        old_cb = g_atomic_open_hook;
+        g_atomic_open_hook = nullptr;
+    }
+    if (old_cb) {
+        ExceptionSink xsink;
+        old_cb->deref(&xsink);
+    }
+}
+
+//! calls the one-shot debug hook of open(), if one is set; returns -1 if it raised an exception
+static int run_atomic_open_hook(ExceptionSink* xsink) {
+    ResolvedCallReferenceNode* cb = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_atomic_open_hook_mtx);
+        cb = g_atomic_open_hook;
+        g_atomic_open_hook = nullptr;
+    }
+    if (!cb) {
+        return 0;
+    }
+    ValueHolder rv(cb->execValue(nullptr, xsink), xsink);
+    cb->deref(xsink);
+    return *xsink ? -1 : 0;
+}
+#endif
+
 //! checks that a descriptor opened through the pinned path is the file that the path reached when it was checked
 static int checkSameFile(int fd, const struct stat& st, const std::string& target, ExceptionSink* xsink) {
     struct stat fst;
@@ -84,12 +146,20 @@ int DataFrameAtomicFile::open(const std::string& path, ExceptionSink* xsink) {
     if (!exists && errno != ENOENT) {
         return raiseError(xsink, "cannot open file '%s' for writing", errno);
     }
+#ifdef DEBUG
+    // test hook: a concurrent change of the file system after the type of the file was read
+    if (run_atomic_open_hook(xsink)) {
+        return -1;
+    }
+#endif
     if (exists && !S_ISREG(st.st_mode)) {
         // a device, a FIFO or another file that a rename cannot replace is written to directly; a directory fails
         // here with EISDIR, and a link (one that replaced the file after the path was pinned) is denied.  It is opened
         // without waiting, so that a FIFO that no process reads is an error (ENXIO) instead of a wait, and it must be
-        // the file that the path reached when it was pinned
-        fd = qore_pinned_path_open(pin.get(), nullptr, O_WRONLY | O_TRUNC | O_NONBLOCK, 0, xsink);
+        // the file that the path reached when it was pinned.  It is opened without O_TRUNC, which does not change a
+        // FIFO or a device, but would truncate a regular file that replaced it after the check, before
+        // checkSameFile() refuses it
+        fd = qore_pinned_path_open(pin.get(), nullptr, O_WRONLY | O_NONBLOCK, 0, xsink);
         if (fd == -1) {
             if (*xsink) {
                 return -1;

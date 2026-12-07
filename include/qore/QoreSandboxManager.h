@@ -118,6 +118,10 @@ class QoreSandboxMemoryAccount;
     its rule together, is seen entirely or not at all.  Checks read the rules without taking a lock (see
     @ref QORE_HAVE_SANDBOX_LIVE_RULE_UPDATE).
 
+    A change copies the rule set and publishes the copy, so every method that changes the rules, including
+    setDefaultPolicy(), clearSandboxRoot(), reset() and copyFrom(), can throw \c std::bad_alloc if the copy cannot be
+    allocated; the rules are then left unchanged.
+
     @since Qore 3.0
 */
 class QoreFilesystemSecurityManager : public AbstractPrivateData {
@@ -313,6 +317,10 @@ private:
     rules that it began with.  Each check applies one consistent set of rules: the ranges that blockPrivateNetworks()
     or blockLocalhost() add are seen all together or not at all.  Checks read the rules without taking a lock (see
     @ref QORE_HAVE_SANDBOX_LIVE_RULE_UPDATE).
+
+    A change copies the rule set and publishes the copy, so every method that changes the rules, including
+    setDefaultPolicy(), addAllowedPort(), addAllowedPortRange(), the presets, reset() and copyFrom(), can throw
+    \c std::bad_alloc if the copy cannot be allocated; the rules are then left unchanged.
 
     @since Qore 3.0
 */

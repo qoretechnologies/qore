@@ -108,7 +108,7 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
         addTestCase("the configured trust is accepted", \configuredTrustTest());
         addTestCase("the system trust is accepted", \systemTrustTest());
         addTestCase("the explicit opt-out disables verification", \optOutTest());
-        addTestCase("the clients of fixed endpoints verify by default", \fixedEndpointTest());
+        addTestCase("the clients of fixed endpoints follow the process-wide TLS verification mode", \fixedEndpointTest());
         set_return_value(main());
     }
 
@@ -332,44 +332,46 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
     }
 
     fixedEndpointTest() {
+        # the clients set no verification: they follow the process-wide TLS verification mode, which verifies by
+        # default (qore#8721); an opt-out of another source is not taken
         # the Vertex AI data provider's client of the regional endpoint
         VertexAiDataProvider vdp({"gcp_project_id": "p"});
-        assertEq(True, vdp.getRestClient().getConstructorOptions().ssl_verify_cert);
+        assertEq(NOTHING, vdp.getRestClient().getConstructorOptions().ssl_verify_cert);
 
         # the inference client of the Hugging Face inference provider
         HfInferenceProbe hf({"apikey": "k"});
-        assertEq(True, hf.inference().getConstructorOptions().ssl_verify_cert);
+        assertEq(NOTHING, hf.inference().getConstructorOptions().ssl_verify_cert);
         # ... with the trust options of the Hub client
         hf = new HfInferenceProbe({"apikey": "k", "restclient_options": {"ssl_ca_file": "/test/ca.pem"}});
         hash<auto> hf_opts = hf.inference().getConstructorOptions();
         assertEq("/test/ca.pem", hf_opts.ssl_ca_file);
-        assertEq(True, hf_opts.ssl_verify_cert);
+        assertEq(NOTHING, hf_opts.ssl_verify_cert);
 
         # the IAM client of the signed-URL provider takes the provider's trust options
         GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo gcs({});
         SignedUrlProbe su(gcs, <GcsAuthContext>{"project_id": "p", "tls_trust": {"ssl_ca_file": "/test/ca.pem"}});
         hash<auto> opts = su.iam().getConstructorOptions();
-        assertEq(True, opts.ssl_verify_cert);
+        assertEq(NOTHING, opts.ssl_verify_cert);
         assertEq("/test/ca.pem", opts.ssl_ca_file);
         # ... which the provider takes from its restclient_options (the trust options only, not an opt-out)
         SignedUrlProbe su2({"gcp_project_id": "p", "restclient_options": {"ssl_ca_path": "/test/ca",
             "ssl_verify_cert": False}});
         opts = su2.iam().getConstructorOptions();
-        assertEq(True, opts.ssl_verify_cert);
+        assertEq(NOTHING, opts.ssl_verify_cert);
         assertEq("/test/ca", opts.ssl_ca_path);
         # the storage client itself verifies by default
-        assertEq(True, gcs.getConstructorOptions().ssl_verify_cert);
+        assertEq(NOTHING, gcs.getConstructorOptions().ssl_verify_cert);
 
         # the Document AI client of a provider created from options verifies by default ...
         DocumentAiProbe dai({"gcp_project_id": "p"});
         opts = dai.client().getConstructorOptions();
-        assertEq(True, opts.ssl_verify_cert);
+        assertEq(NOTHING, opts.ssl_verify_cert);
         assertFalse(opts.hasKey("ssl_ca_file"));
         # ... and takes the options of the client, the trust options among them, from restclient_options
         dai = new DocumentAiProbe({"gcp_project_id": "p", "restclient_options": {"ssl_ca_file": "/test/ca.pem",
             "timeout": 12s}});
         opts = dai.client().getConstructorOptions();
-        assertEq(True, opts.ssl_verify_cert);
+        assertEq(NOTHING, opts.ssl_verify_cert);
         assertEq("/test/ca.pem", opts.ssl_ca_file);
         assertEq(12s, opts.timeout);
         # ... while the provider's own options take precedence over them
@@ -381,7 +383,7 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
         dai = new DocumentAiProbe({"gcp_project_id": "p", "restclient_options": {"ssl_ca_file": ""}});
         opts = dai.client().getConstructorOptions();
         assertFalse(opts.hasKey("ssl_ca_file"));
-        assertEq(True, opts.ssl_verify_cert);
+        assertEq(NOTHING, opts.ssl_verify_cert);
         # restclient_options does not apply to a client object given with the restclient option
         GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo given({});
         dai = new DocumentAiProbe({"gcp_project_id": "p", "restclient": given,

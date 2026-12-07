@@ -697,6 +697,7 @@ public class ConnectionSchemeCache {
         return publisher();
     }
 
+    # process-wide registry getter (qore#8245)
     #! Loads all possible schemes and returns the entire cache
     static hash<string, hash<ConnectionSchemeInfo>> getLoadAll() {
         # Drain pending initializers outside the lock. A pending registration resets load_all, and the final locked
@@ -743,6 +744,7 @@ public class ConnectionSchemeCache {
         }
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the entire cache
     static hash<string, hash<ConnectionSchemeInfo>> get() {
         bool needs_lock = !lck.lockOwner();
@@ -811,6 +813,7 @@ public class ConnectionSchemeCache {
         return sort(keys schemes);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns info for the given connection scheme or @ref nothing if not present
     /** @param scheme the scheme for the connection
 
@@ -821,6 +824,7 @@ public class ConnectionSchemeCache {
         return getSchemeImpl(scheme, False);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns info for the given connection scheme or throws an exception if not present
     /** @param scheme the scheme for the connection provider
 

@@ -49,7 +49,9 @@ namespace QoreDataFrameNS {
       process: rename() fails with EPERM
     - an existing target that is not a regular file (a device such as \c /dev/null, a FIFO) cannot be replaced by a
       rename, so it is written to directly, as before; it is opened without waiting (a FIFO that no process reads
-      is an error, \c ENXIO), and only if it is the file that the path reached when it was pinned
+      is an error, \c ENXIO) and without truncation (which does not change a FIFO or a device, but would truncate
+      a regular file that replaced it after the check), and only if it is the file that the path reached when it was
+      pinned
     - the file is synced before the rename, so that a crash after the write does not leave an empty or a partial
       file where the rename was persisted before the data; the rename itself is not synced (the directory is not),
       so after a crash the path has either the old or the new file
@@ -119,6 +121,16 @@ private:
     //! Pins the target path for the access given; returns 0 for success, -1 if an exception was raised
     DLLLOCAL int pinTarget(const std::string& path, int mode, ExceptionSink* xsink);
 };
+
+#ifdef DEBUG
+//! Debug hook: sets a one-shot callback that DataFrameAtomicFile::open() calls after it read the type of the target
+//! and before it opens it, so that a test can change the file system there, as a concurrent change would (qore#8548)
+DLLLOCAL QoreValue f_dbg_atomic_file_set_open_hook(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink);
+
+//! Clears the debug hook of DataFrameAtomicFile::open() at module teardown
+DLLLOCAL void df_atomic_file_clear_debug_hooks();
+#endif
 
 } // namespace QoreDataFrameNS
 

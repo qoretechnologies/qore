@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+# test-platform: macos - Program teardown order and AOT executables
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ConstantTeardownDestructorsTest
+
+#! qore#8590: the destructors that run at the end of a Program can read its constants
+/** A Program deleted its constants before its top-level local and global variables, so a destructor run by the
+    release of a variable that read a constant whose value is made at run time (the code refers to such a constant,
+    not to its value) read a freed constant: it got no value, or the process crashed at its end.  The constants are
+    now released after the variables, and the objects of the Program's own classes that the constants hold are
+    deleted first, while all of its data is there (#6791), and then the objects that only the constants hold, which
+    were destroyed before the variables when the constants were released first: their destructors read and assign
+    global and static class variables, which have their values then.
+
+    The script next to the test (constant-teardown-destructors/teardown.q) has a top-level local variable, a global
+    variable, an object in a list of a global variable, a namespace variable, a class static variable and a constant
+    whose objects' destructors read constants of the script, and a child Program whose global variable's destructor
+    reads a constant of the child; it runs in every execution mode, on the IR tier and as AOT executables (qcc -O0 and
+    -O3), and every destructor must read the constants.
+*/
+class ConstantTeardownDestructorsTest inherits QUnit::Test {
+    public {
+        #! the lines that the script prints, sorted (the variables are released in no fixed order)
+        const Expected = (
+            "captured variable shared with a global's closure: captured",
+            "child global: ok",
+            "class static: ok",
+            "closure receiver held by a static: receiver",
+            "constant closure: ok",
+            "constant list held by a global: list",
+            "constant object: ok",
+            "constant queue: ok",
+            "constant-only object held by another one: global set, static set, assigned",
+            "constant-only object holding another one: global set, static set, assigned",
+            "constant-only object in a list: global set, static set, assigned",
+            "constant-only object: global set, static set, assigned",
+            "first read: class constant released, namespace constant released, top-level constant released, "
+                "literal [1, \"two\"]",
+            "global list: ok",
+            "global: ok",
+            "namespace variable: ok",
+            "object in nested lists held by a global: nested",
+            "objects handed to a global: hand, queue size 0",
+            "sole constant object: ok",
+            "top-level local: ok",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string env;
+    }
+
+    constructor() : QUnit::Test("constant teardown destructors", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        # the script has only top-level code and destructors, which tiered execution does not compile
+        ExecModeHarness::set_default_check(NativeCheck::Jit);
+
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! runs the script in every execution mode and on the IR tier
+    private modesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(Expected, lines(ExecModeHarness::run_stdout(sprintf("%s %s --exec-mode=%s %s", env, qore_bin,
+                mode, scriptPath()))), mode);
+        }
+        assertEq(Expected, lines(ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s", env, qore_bin,
+            scriptPath()))), ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the script with qcc -O0 and -O3 and checks the output of the executables
+    private aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("constant-teardown-destructors-aot-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = sprintf("%s/teardown%s", dir.path, opt);
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe,
+                scriptPath()));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", env, exe));
+            assertEq(0, r.rc, sprintf("AOT %s: exit status; stderr: %s", opt, r.stderr));
+            assertEq(Expected, lines(r.stdout), "AOT " + opt);
+        }
+    }
+
+    #! returns the path of the script
+    private string scriptPath() {
+        return get_script_dir() + "/constant-teardown-destructors/teardown.q";
+    }
+
+    #! returns the lines of the output, sorted
+    private static list<string> lines(string out) {
+        return sort(select out.split("\n"), $1 != "");
+    }
+}

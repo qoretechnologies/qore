@@ -119,6 +119,10 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
             \trustedGovernedTest());
         addTestCase("a caller restricted with PO_NO_UNCONTROLLED_APIS gets the options that the catalog worker built",
             \restrictedTest());
+        addTestCase("a caller restricted with PO_NO_DATABASE gets the options that the catalog worker built",
+            \otherDomainTest());
+        addTestCase("the host's code that a restricted Program calls gets the options that the catalog worker built",
+            \hostCodeForRestrictedTest());
         addTestCase("a sandboxed caller that is loading a module is refused", \moduleLoadTest());
         addTestCase("options are not published into an action replaced while they were built", \replacedTest());
         addTestCase("options are not published into an action registered again with the same call reference",
@@ -168,6 +172,21 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
 
     restrictedTest() {
         workerTest(getReader(PO_NO_UNCONTROLLED_APIS));
+    }
+
+    #! Checks that a caller restricted in another functional domain gets the options that the catalog worker built
+    /** What the callback creates on the caller's thread would record the caller's restrictions (qore#8804)
+    */
+    otherDomainTest() {
+        workerTest(getReader(PO_NO_DATABASE));
+    }
+
+    #! Checks that the host's code that a restricted Program calls gets the options that the catalog worker built
+    /** The host's code has no restrictions of its own, but what it creates for the restricted Program records the
+        Program's restrictions (qore#8804)
+    */
+    hostCodeForRestrictedTest() {
+        workerTest(getReader(PO_NO_DATABASE), True);
     }
 
     #! Checks that a sandboxed caller that is loading a module is refused, and that nothing is built
@@ -451,12 +470,17 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
     /** The callback runs on the worker, where no sandbox governs it and no restriction of the caller applies, and the
         worker publishes the options for every caller (qore#8804)
     */
-    private workerTest(Program reader) {
+    private workerTest(Program reader, bool host = False) {
         string app = registerFixture();
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
         string key = app + "/act";
 
-        hash<auto> rv = reader.callFunction("get", app);
+        # the host's closure, which the reader calls
+        code get = hash<auto> sub () {
+            hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, "act");
+            return {"desc": info.desc, "callback": exists info.get_dynamic_options};
+        };
+        hash<auto> rv = host ? reader.callFunction("call_host", get) : reader.callFunction("get", app);
         assertEq("options built for trusted code", rv.desc, "the caller gets the options");
         assertFalse(rv.callback);
         assertEq((False,), Calls::sandboxed{key}, "the callback ran where no sandbox governs");
@@ -480,6 +504,7 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
             "    hash<DataProviderActionInfo> info = DataProviderActionCatalog::checkAppActionOptions(app, \"act\");\n"
             "    return {\"desc\": info.desc, \"callback\": exists info.get_dynamic_options};\n"
             "}\n"
+            "hash<auto> sub call_host(code get) { return get(); }\n"
             "hash<auto> sub get_error(string app) {\n"
             "    try {\n"
             "        DataProviderActionCatalog::checkAppActionOptions(app, \"act\");\n"

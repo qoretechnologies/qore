@@ -78,6 +78,17 @@ public:
     DLLLOCAL static int dbgHeldRuleRead(QoreSandboxManager& sm, const std::function<void()>& change,
         HeldRuleReadInfo& info);
 
+    //! the accesses of published rule sets by the checks (qore#8727; counted in debug builds only, else 0)
+    struct RuleReadStats {
+        //! the accesses
+        int64_t checked = 0;
+        //! the accesses made outside a read section of the rules: each one is an error
+        int64_t unprotected = 0;
+    };
+
+    //! for the tests: returns the accesses of published rule sets by the checks since the process started (qore#8727)
+    DLLLOCAL static RuleReadStats dbgRuleReadStats();
+
     //! The mixed isolation domain value: never a domain that can be set (see qore_isolation_domain_is_mixed())
     DLLLOCAL static const std::string& MixedIsolationDomain;
 
@@ -141,6 +152,24 @@ class QoreObject;
 DLLLOCAL QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm = nullptr,
     bool spans = false, bool* capability = nullptr, QoreSandboxContext** undetached = nullptr,
     bool builtin_class = false, bool* lent_state = nullptr);
+
+//! Returns true if an object of a module's class that the calling code creates now would record a provenance
+/** As qore_capture_sandbox_provenance() decides for module code: a governing sandbox (also a trusted one, unless a
+    detached call leaves it out), any restriction of the creating code, of every functional domain, including those of
+    a restricted Program that calls code without restrictions of its own (the host's code, for example), or the
+    restrictions for the creation of Programs that the thread carries (qore#8804)
+
+    Such an object (and what it holds) could not be registered for every caller of the process by trusted code
+    (SandboxManager::isProcessWideRegistrationAllowedFor()), so trusted infrastructure that publishes what it builds
+    has trusted code build it instead.  Fails closed: a provenance that would record an unresolved restriction counts,
+    and so do the restrictions of the calling code for a value of other code (a %Program's own class or a closure),
+    whose provenance records less.
+
+    @throw std::bad_alloc if the context of a detached call cannot be allocated
+
+    @note keep in step with qore_capture_sandbox_provenance()
+*/
+DLLLOCAL bool qore_creation_records_provenance();
 
 //! Calls code whose creations do not record the trusting sandboxes that govern its caller (qore#7745)
 /** See SandboxManager::callDetached(): refused (\c SANDBOX-CAPABILITY-ERROR) to restricted code and when a sandbox

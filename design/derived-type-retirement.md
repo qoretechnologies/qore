@@ -193,10 +193,13 @@ only), and the plugin type descriptors (module types).
   - A consequence: the main thread runs Qore code for its whole run, and a thread that deletes a Program is in Qore
     code while it retires the Program's types, so without the quiescent waits of stage 1c nothing retired is ever
     freeable while the main thread runs.  Stage 1c is what makes the frees happen.
-- **Blocked threads are quiescent.**
-  - The blocking primitives store 0 before they wait, and republish the current global epoch when they wake.  These
-    are `QoreCondition::wait*`, `QoreQueue` waits, `SmartMutex`/`RWLock`/`VLock` waits, sleep, `Thread` joins and
-    the socket, poll and async I/O waits.
+- **Blocked threads are quiescent at the listed waits.**
+  - A quiescent wait stores 0 before it blocks, and republishes the current global epoch when it wakes.  Only the
+    waits listed in "Quiescent waits (1c)" below are quiescent: the builtin waits made for the program (`Queue` reads,
+    `Condition::wait()`, `Counter`/`WaitGroup` waits, sleep, `Thread` joins, file, stream and backquote I/O, and
+    synchronous socket I/O through the result `Queue` of the async I/O controller), and the waits of binary modules
+    made with the public `QoreQuiescentWaitHelper` (qore#8758).  The C++ `QoreCondition`, `QoreThreadLock`, the
+    `SmartMutex`/`RWLock`/`VLock` waits and every other wait of library or module code are not.
   - This is safe only at waits that no type check spans.  A thread that loaded an element type through a derived
     type's spec and then blocks in an object or lvalue lock with that pointer in a local would break it.
   - Stage 1 therefore publishes quiescence only at the waits a Qore builtin performs on behalf of the program:
@@ -479,9 +482,33 @@ unless the thread runs an unsafe frame (below); then it frees what can be freed.
 | `thread_join()` | around `QoreThreadList::joinThread()` | no type is read |
 | `sleep()`, `usleep()`, `Socket::poll()`'s sleep, the file lock retry | `qore_cancellable_sleep()` | no type is read |
 | file, stream and backquote I/O | `qore_quiescent_cancellable_poll()` in `QoreFile.cpp`, `InputStream.cpp`, `OutputStream.cpp`, `BackquoteNode.cpp` | no type is read; not in `qore_cancellable_poll()` itself, as the AOT jobserver wait uses it in the middle of a compilation |
+| the blocking waits of binary modules (qore#8758) | `QoreQuiescentWaitHelper` (public, qore/qore_thread.h), made by the module around the blocking call | the module's contract (see the class): in the scope it dereferences no value, checks, converts or creates no value of a non-builtin type, calls no Qore code and raises no exception; debug builds assert that no Qore code is entered (below) |
 
 Not quiescent: the lock waits (`Mutex`, `RWLock`, `VLock`, `SmartMutex`, the lvalue locks), the `Queue` write waits,
 and every wait of library code that is not listed.
+
+A binary module's wait made without `QoreQuiescentWaitHelper` holds back the free of every declaration retired after
+the thread entered Qore code, for as long as it blocks.  A server's threads that block in a module's receive for the
+life of the process (the ZeroMQ receivers and the event caches of Qorus, qorus#1548) kept every declaration retired
+after startup, with what each keeps (the copies of the classes that it inherits, its code): the Programs of services
+whose initialization failed leaked a class graph each.  The ZeroMQ module makes its waits with the helper.
+
+The internal `QoreTypeQuiescentWaitHelper` and the public helper share one implementation
+(`qore_quiescent_wait_enter()`/`qore_quiescent_wait_leave()` in `lib/thread.cpp`): every wait is counted in the
+thread's `ThreadData::quiescent_wait_depth`, whether or not it cleared the epoch (an unsafe frame, an outer wait, a
+thread outside Qore code), and the epoch is published again and the free run when the wait that cleared it ends.
+
+- **No Qore code in a quiescent wait** (debug builds): `CodeContextHelperBase::init()`, which every frame of Qore
+  code enters (user and builtin functions and methods, call references, destructors, the JIT and AOT entries),
+  asserts that the depth is 0 and that the thread is not freeing retired declarations
+  (`qore_quiescent_wait_check_entry()`); the type-check assertion (`qore_type_check_epoch_assert()`) reports the
+  depth.  The hook `dbg_quiescent_wait_misuse()` makes the entry check count instead of assert, for the tests.
+- **The free at the end of a wait** runs with the locks that the waiting code holds (the queue lock, the smart lock
+  of a `Condition`, a module's own lock), as it runs no Qore or module code: a retired class has released its
+  methods, static variables and data when it was retired, and freeing it only drops links, purges caches and
+  releases declarations.  The entry assertion above covers the free too.
+- `q_deregister_foreign_thread()` asserts that the thread is in no quiescent wait: the wait would write to its freed
+  `ThreadData` when it ends.
 
 ### Frames that hold types read through derived types (the audit)
 

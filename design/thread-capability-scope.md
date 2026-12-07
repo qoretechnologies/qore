@@ -284,8 +284,10 @@ the scope is left, as an option given to the constructor is kept.
 
 ### Names
 
-`start_thread` and `call_wrapper`, with the signatures of the module options above.  The names are documented
-with the lookup function; a host may set other names, which no module looks up.
+`start_thread` and `call_wrapper`, with the signatures of the module options above, and
+`register_producer_close` (`code<code<nothing()>(code<nothing()>)>`: registers the close request of a producer's run
+and returns the completion; the `ProducerClose` module looks it up, qore#8815).  The names are documented with the
+lookup function; a host may set other names, which no module looks up.
 
 ### ABI
 

@@ -91,3 +91,83 @@ lib/thread.cpp | QoreCondWakerForkHandler cond_waker_fork_handler | handles cond
 lib/thread.cpp | external_thread_reaper_destroyer | its destructor stops the reaper thread (qore#7239)
 lib/thread.cpp | QoreThreadReaperForkHandler thread_reaper_fork_handler | handles the reaper
 lib/thread.cpp | static QoreDbgFinishHoldReleaser dbg_finish_hold_releaser | its destructor releases a thread that a test holds
+# the statics of the binary modules built in this repository (#8548) that have no destructor; the object code of
+# each has no call of __cxa_atexit
+modules/avro/src/AvroEncoder.cpp | static const Avro | an array of enumerations
+modules/avro/src/AvroSchema.cpp | static const AvroFingerprintTable table | a table of 64-bit integers (AvroFingerprintTable)
+modules/dataframe/src/df_csv.cpp | static locale_t classic | a pointer (a locale that is never freed)
+modules/ml/src/MLPipeline.cpp | static const Entry table[] | names, an enumeration and pointers
+modules/ml/src/ml-module.cpp | static const Entry table[] | names and pointers
+modules/avro/src/AvroCppApi.cpp | static const QoreAvroApi avro_cpp_api | a C structure of a version header and function pointers (QoreAvroApi.h)
+modules/json/src/JsonCppApi.cpp | static const QoreJsonApi json_cpp_api | a C structure of a version header and function pointers (QoreJsonApi.h)
+modules/dbi_test/src/dbi_test-module.cpp | static DbiTestCallStats dbitest_calls | atomic integers
+modules/ml/src/ml_tokenizer_bridge.cpp | static create_fn fn_create | a function pointer
+modules/ml/src/ml_tokenizer_bridge.cpp | static count_fn fn_count | a function pointer
+modules/ml/src/ml_tokenizer_bridge.cpp | static tokenize_fn fn_tokenize | a function pointer
+modules/ml/src/ml_tokenizer_bridge.cpp | static free_tokens_fn fn_free_tokens | a function pointer
+modules/ml/src/ml_tokenizer_bridge.cpp | static destroy_fn fn_destroy | a function pointer
+modules/mongodb/src/QoreMongoStream.cpp | qore_socket_stream_t | the name of a typedef of a C structure, not an object
+modules/protobuf/src/protobuf-module.cpp | QORE_MODULE_ISOLATED_DEPENDENCIES | a macro that emits an ELF note or declares an extern int, not an object
+modules/yaml/src/yaml-module.cpp | yaml_version_directive_t yaml_ver_1_0 | C structures of integers
+# the pre-existing statics of the binary modules that have a destructor, to be reviewed (qore#8833): make each one
+# never destroyed or show that no code run at exit uses it, and remove its entry
+modules/astparser/src/CSTSearcher.cpp | static const std::unordered_set<std::string> kw | pre-existing, has a destructor; review: qore#8833
+modules/ml/src/OnnxModel.cpp | static const std::vector<std::string> preferred | pre-existing, has a destructor; review: qore#8833
+modules/ml/src/ml_serialization.cpp | static std::map<std::string, DeserializeFunc> registry | pre-existing, has a destructor; review: qore#8833
+modules/tokenizer/src/utils/byte_level_mapping.cpp | static auto mapping | pre-existing, has a destructor; review: qore#8833
+modules/ml/src/QC_OnnxModel.h | static std::string empty | pre-existing, has a destructor; review: qore#8833
+modules/astparser/src/AstHighlighter.cpp | std::string highlighterError | pre-existing, has a destructor; review: qore#8833
+modules/astparser/src/astparser-module.cpp | QoreNamespace AstParserNS | pre-existing, has a destructor; review: qore#8833
+modules/avro/src/avro-module.cpp | QoreNamespace AvroNs | pre-existing, has a destructor; review: qore#8833
+modules/dataframe/src/dataframe-module.cpp | QoreNamespace DFNS | pre-existing, has a destructor; review: qore#8833
+modules/dbi_test/src/dbi_test-module.cpp | static QoreNamespace DbiTestNS | pre-existing, has a destructor; review: qore#8833
+modules/i18n/src/i18n-module.cpp | QoreNamespace I18nNS | pre-existing, has a destructor; review: qore#8833
+modules/json/src/json-module.cpp | QoreNamespace JNS | pre-existing, has a destructor; review: qore#8833
+modules/krb5/src/krb5-module.cpp | static QoreNamespace krb5ns | pre-existing, has a destructor; review: qore#8833
+modules/linenoise/src/linenoise-module.cpp | QoreNamespace LinenoiseNS | pre-existing, has a destructor; review: qore#8833
+modules/linenoise/src/linenoise-module.cpp | QoreRecursiveThreadLock lock | pre-existing, has a destructor; review: qore#8833
+modules/linenoise/src/linenoise-module.cpp | std::map<int, ResolvedCallReferenceNode*> keyBindingCallbacks | pre-existing, has a destructor; review: qore#8833
+modules/linenoise/src/linenoise-module.cpp | std::map<int64_t, linenoiseState*> activeSessions | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/QoreLoggerEvent.cpp | SimpleRefHolder<DateTimeNode> QoreLoggerEvent::startTime | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/QoreLoggerEvent.cpp | Sequence QoreLoggerEvent::sequence | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/QoreLoggerEvent.cpp | QoreThreadLock QoreLoggerEvent::m | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/QoreLoggerLayoutPattern.cpp | SimpleRefHolder<QoreStringNode> QoreLoggerLayoutPattern::HostName | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/QoreLoggerLayoutPattern.cpp | SimpleRefHolder<QoreStringNode> QoreLoggerLayoutPattern::LineDelimeter | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/QoreLoggerLevel.cpp | QoreLoggerLevel::lsmap_t QoreLoggerLevel::lsmap | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/QoreLoggerLevel.cpp | QoreLoggerLevel::limap_t QoreLoggerLevel::limap | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/QoreLoggerLevel.cpp | QoreLoggerLevel::llsmap_t QoreLoggerLevel::llsmap | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/QoreLoggerLevel.cpp | QoreLoggerLevel::llimap_t QoreLoggerLevel::llimap | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/QoreLoggerPattern.cpp | QoreRegexInterface QoreLoggerPattern::te | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/QoreLoggerPattern.cpp | QoreRegexInterface QoreLoggerPattern::t1 | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/QoreLoggerPattern.cpp | QoreRegexInterface QoreLoggerPattern::t2 | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/QoreLoggerPattern.cpp | QoreRegexInterface QoreLoggerPattern::t3 | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/QoreLoggerPattern.cpp | QoreRegexInterface QoreLoggerPattern::t4 | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/QoreLoggerPattern.cpp | QoreRegexSubstInterface QoreLoggerPattern::t5 | pre-existing, has a destructor; review: qore#8833
+modules/logger_bin/src/logger-module.cpp | QoreNamespace LoggerNS | pre-existing, has a destructor; review: qore#8833
+modules/ml/src/DateTimeFeatures.cpp | static const std::unordered_set<std::string> VALID_FEATURES | pre-existing, has a destructor; review: qore#8833
+modules/ml/src/OnnxModel.cpp | std::mutex auto_provider_mutex | pre-existing, has a destructor; review: qore#8833
+modules/ml/src/OnnxModel.cpp | std::unordered_map<std::string, AutoProviderFailure> unusable_auto_providers | pre-existing, has a destructor; review: qore#8833
+modules/ml/src/OnnxModel.cpp | static const std::unordered_set<std::string> onnx_sandbox_session_config_allowed | pre-existing, has a destructor; review: qore#8833
+modules/ml/src/OnnxModel.cpp | static const std::unordered_map<std::string, int> onnx_sandbox_session_config_paths | pre-existing, has a destructor; review: qore#8833
+modules/ml/src/OnnxModel.cpp | static const std::unordered_map<std::string, const char*> onnx_sandbox_session_config_flags | pre-existing, has a destructor; review: qore#8833
+modules/ml/src/OnnxModel.cpp | static const std::unordered_set<std::string> onnx_sandbox_run_config_allowed | pre-existing, has a destructor; review: qore#8833
+modules/ml/src/OnnxModel.cpp | static const std::unordered_map<std::string, std::unordered_set<std::string>> onnx_sandbox_provider_options | pre-existing, has a destructor; review: qore#8833
+modules/ml/src/ml-module.cpp | QoreNamespace MLNS | pre-existing, has a destructor; review: qore#8833
+modules/ml/src/ml_common.cpp | MLDbgHold ml_dbg_hold | pre-existing, has a destructor; review: qore#8833
+modules/mongodb/src/mongodb-module.cpp | QoreNamespace MongoDBNS | pre-existing, has a destructor; review: qore#8833
+modules/ocr/src/TesseractEngine.cpp | static const std::unordered_set<std::string> ocr_sandbox_config_params | pre-existing, has a destructor; review: qore#8833
+modules/ocr/src/ocr-module.cpp | static QoreNamespace OcrNS | pre-existing, has a destructor; review: qore#8833
+modules/protobuf/src/QoreProtobufSchema.cpp | static const std::map<std::string, google::protobuf::FieldDescriptorProto::Type> scalar_type_map | pre-existing, has a destructor; review: qore#8833
+modules/protobuf/src/protobuf-module.cpp | QoreNamespace ProtobufNs | pre-existing, has a destructor; review: qore#8833
+modules/reflection/src/reflection-module.cpp | QoreNamespace ReflectionNS | pre-existing, has a destructor; review: qore#8833
+modules/sshutil/src/sshutil-module.cpp | QoreNamespace SshUtilNS | pre-existing, has a destructor; review: qore#8833
+modules/sshutil/src/sshutil.cpp | static QoreThreadLock sshutil_registry_lock | pre-existing, has a destructor; review: qore#8833
+modules/sshutil/src/sshutil.cpp | static SshUtilObjectMap client_identity_providers | pre-existing, has a destructor; review: qore#8833
+modules/sshutil/src/sshutil.cpp | static SshUtilObjectMap server_host_key_providers | pre-existing, has a destructor; review: qore#8833
+modules/sshutil/src/sshutil.cpp | static SshUtilObjectMap host_key_stores | pre-existing, has a destructor; review: qore#8833
+modules/tokenizer/src/decoders/MetaspaceDecoder.cpp | static const std::string DEFAULT_METASPACE | pre-existing, has a destructor; review: qore#8833
+modules/tokenizer/src/tokenizer-module.cpp | static QoreNamespace TokNS | pre-existing, has a destructor; review: qore#8833
+modules/yaml/src/yaml-module.cpp | QoreString NullStr | pre-existing, has a destructor; review: qore#8833
+modules/yaml/src/yaml-module.cpp | QoreString SqlNullStr | pre-existing, has a destructor; review: qore#8833
+modules/yaml/src/yaml-module.cpp | event_map_t event_map | pre-existing, has a destructor; review: qore#8833
+modules/yaml/src/yaml-module.cpp | QoreNamespace YNS | pre-existing, has a destructor; review: qore#8833

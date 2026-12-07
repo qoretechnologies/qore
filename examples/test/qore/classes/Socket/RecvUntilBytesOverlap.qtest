@@ -106,6 +106,7 @@ class RecvUntilBytesOverlapTest inherits QUnit::Test {
 
         Socket client();
         if (tls) {
+            client.setSslVerifyMode(SSL_VERIFY_NONE);
             client.connectSSL(sprintf("localhost:%d", port), Timeout);
         } else {
             client.connect(sprintf("localhost:%d", port), Timeout);

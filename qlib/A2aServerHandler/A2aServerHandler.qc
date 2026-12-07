@@ -1367,11 +1367,15 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
     #! Returns the options of the connection manager that delivers push notifications
     /** A host that builds the manager itself (@ref setPushConnectionManager()) uses these options, so that its
         deliveries behave as the handler's own: the push notification timeout, no cookies, and the verification of
-        the webhook server's TLS certificate and host name (see @ref A2aServerHandler_push_tls).
+        the webhook server's TLS certificate and host name, which follows the process-wide TLS verification mode
+        unless \a tls_opts sets it (see @ref A2aServerHandler_push_tls).
 
         @param tls_opts the TLS options of the deliveries, if any: \c ssl_ca_file, \c ssl_ca_path or
-        \c ssl_trust_store (a private CA), or an explicit opt-out (\c ssl_verify_cert @ref False "False",
-        \c accept_all_certs @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_NONE); other keys are ignored
+        \c ssl_trust_store (a private CA), an explicit opt-out (\c ssl_verify_cert @ref False "False",
+        \c accept_all_certs @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_NONE), or an explicit verification
+        (\c ssl_verify_cert @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_PEER); other keys are ignored;
+        without a verification option, the returned options have no \c ssl_verify_mode, so that the deliveries
+        follow the process-wide TLS verification mode (see set_global_tls_verify_mode())
 
         @return the options of the push notification connection manager
 
@@ -1384,7 +1388,8 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
             "request_timeout": PushNotificationTimeoutMs,
             "enable_cookies": False,
         };
-        # the webhook server is verified unless the options opt out
+        # without an explicit setting in the options, the deliveries follow the process-wide TLS verification mode,
+        # which verifies the webhook server by default (qore#8721)
         rv += HttpClientIo::http_client_tls_manager_options(
             RestClient::rest_service_tls_options(tls_opts{RestClient::ServiceTlsOptions} ?? {}));
         return rv;
@@ -1392,9 +1397,10 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
 
     #! Sets the TLS options of the push notification deliveries of the handler's own connection manager
     /** @param tls_opts \c ssl_ca_file, \c ssl_ca_path or \c ssl_trust_store (a private CA that verifies the
-        webhook servers), or an explicit opt-out (\c ssl_verify_cert @ref False "False", \c accept_all_certs
-        @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_NONE); other keys are ignored; see
-        @ref A2aServerHandler_push_tls
+        webhook servers), an explicit opt-out (\c ssl_verify_cert @ref False "False", \c accept_all_certs
+        @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_NONE), or an explicit verification (\c ssl_verify_cert
+        @ref True "True" or \c ssl_verify_mode \c SSL_VERIFY_PEER), which wins over the process-wide TLS
+        verification mode; other keys are ignored; see @ref A2aServerHandler_push_tls
 
         @throw A2A-SERVER-ERROR the handler already has a connection manager, whose options are set
 

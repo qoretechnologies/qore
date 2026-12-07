@@ -76,4 +76,34 @@ static inline std::string qore_url_authority(const std::string& host, int port) 
     return rv;
 }
 
+//! the result of qore_parse_url_port() for a port that is not only decimal digits
+constexpr int QORE_URL_PORT_NOT_DECIMAL = -1;
+//! the result of qore_parse_url_port() for decimal digits with a value outside 1 - 65535
+constexpr int QORE_URL_PORT_OUT_OF_RANGE = 0;
+
+//! parses the port of a URL: the whole text must be decimal digits (leading zeros allowed) with a value from 1 to 65535
+/** used for every port of an HTTP client URL that is read from text, so that a sign, a space, trailing text or a value
+    too large for an int is never cut to a port (qore#8705, qore#8710)
+
+    @return the port (1 - 65535), @ref QORE_URL_PORT_OUT_OF_RANGE if the text is decimal digits with another value, or
+    @ref QORE_URL_PORT_NOT_DECIMAL if it is empty or not only decimal digits
+*/
+static inline int qore_parse_url_port(const char* str, size_t len) {
+    if (!len) {
+        return QORE_URL_PORT_NOT_DECIMAL;
+    }
+    int port = 0;
+    for (size_t i = 0; i < len; ++i) {
+        char ch = str[i];
+        if (ch < '0' || ch > '9') {
+            return QORE_URL_PORT_NOT_DECIMAL;
+        }
+        // stops growing once too large, so that it cannot overflow
+        if (port <= 65535) {
+            port = port * 10 + (ch - '0');
+        }
+    }
+    return (port >= 1 && port <= 65535) ? port : QORE_URL_PORT_OUT_OF_RANGE;
+}
+
 #endif

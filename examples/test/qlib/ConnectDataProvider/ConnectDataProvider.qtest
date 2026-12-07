@@ -94,6 +94,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("unary RPC via provider", \testUnaryRpc());
         addTestCase("connection data provider", \testConnectionDataProvider());
         addTestCase("connection ping", \testConnectionPing());
+        addTestCase("connection TLS verification", \testConnectionTlsVerification());
         addTestCase("connection getImpl", \testConnectionGetImpl());
         addTestCase("connection URL conversion", \testUrlConversion());
         addTestCase("connection type", \testConnectionType());
@@ -280,6 +281,34 @@ l50Xb2GWQesIt9k5jF5IOw==
         ping = bad_conn.ping();
         assertEq(False, ping.ok);
         assertEq(True, exists ping.info);
+    }
+
+    #! the client and the ping of a connection do not verify the server unless accept_all_certs is False; then the
+    #! process-wide TLS verification mode applies to both (qore#8721)
+    testConnectionTlsVerification() {
+        TlsVerifyMode saved = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(saved);
+        string conn_url = sprintf("connects://localhost:%d", port);
+
+        # the default (accept_all_certs True) reaches the self-signed server under Strict
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        ConnectConnection conn("tls-default", "default", conn_url);
+        assertTrue(conn.ping().ok);
+        assertEq("Hello, Default!", conn.get().call("Greeter", "SayHello", {"name": "Default"}).message);
+
+        # accept_all_certs False under Strict: the self-signed server is refused by the client and the ping
+        ConnectConnection verify_conn("tls-verify", "verify", conn_url, {}, {"accept_all_certs": False});
+        hash<PingInfo> ping = verify_conn.ping();
+        assertFalse(ping.ok);
+        assertRegex("verify", ping.info ?? "");
+        assertThrows("SOCKET-SSL-ERROR", \verify_conn.get().call(), ("Greeter", "SayHello", {"name": "Strict"}));
+
+        # accept_all_certs False under Tolerant: the client and the ping follow the process-wide mode
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        ConnectConnection tolerant_conn("tls-tolerant", "tolerant", conn_url, {}, {"accept_all_certs": False});
+        ping = tolerant_conn.ping();
+        assertTrue(ping.ok, ping.info ?? "");
+        assertEq("Hello, Tolerant!", tolerant_conn.get().call("Greeter", "SayHello", {"name": "Tolerant"}).message);
     }
 
     testConnectionGetImpl() {

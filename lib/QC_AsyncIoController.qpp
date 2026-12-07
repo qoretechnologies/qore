@@ -1099,6 +1099,7 @@ static nothing AsyncIoController::setLogger(*LoggerInterfaceBase logger) [flags=
     ctrl->setLogger(const_cast<QoreObject*>(logger), xsink);
 }
 
+// process-wide registry getter (qore#8245)
 //! Returns the logger of the global singleton
 /** @return the logger set with @ref setLogger(), or @ref nothing "NOTHING" if none is set or if the caller is code
     that is restricted or acts for restricted code, which does not get the logger of the process (see

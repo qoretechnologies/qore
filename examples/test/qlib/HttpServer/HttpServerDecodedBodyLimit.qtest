@@ -408,7 +408,7 @@ class HttpServerDecodedBodyLimitTest inherits QUnit::Test {
         assertThrows("HTTP-BODY-TOO-LARGE", "maximum decoded body size of 9 bytes",
             \AbstractHttpRequestHandler::decodeRequestBody(), ("gzip", body, NOTHING, 9));
         assertEq("xxxxxxxxxx", AbstractHttpRequestHandler::decodeRequestBody("gzip", body, "utf-8", -1));
-        assertThrows("UNSUPPORTED-CONTENT-ENCODING", \AbstractHttpRequestHandler::decodeRequestBody(),
+        assertThrows("HTTP-UNSUPPORTED-CONTENT-ENCODING", \AbstractHttpRequestHandler::decodeRequestBody(),
             ("compress", body, NOTHING, 10));
     }
 }

@@ -38,6 +38,7 @@
 #include "qore/intern/StringReaderHelper.h"
 #include "qore/intern/QoreAsciiCompatStringHelper.h"
 #include "qore/intern/QoreHashKeyHelper.h"
+#include "qore/intern/qore_encoding_private.h"
 
 #include <memory>
 #include <vector>
@@ -454,13 +455,21 @@ number number() [flags=CONSTANT] {
 string str = string(100);
     @endcode
 
+    A string in a generic Unicode encoding (\c "UTF-16" or \c "UTF-32") that starts with a byte order mark is
+    converted to its own encoding too, as with @ref Qore::convert_encoding() "convert_encoding()": the mark gives the
+    byte order of the text and is removed (see @ref utf16_byte_order)
+
     @since the \c encoding argument was added in %Qore 0.8.12
 */
 string string(softstring value, *string encoding) [flags=CONSTANT,NAMED_ARGS] {
    if (encoding) {
       const QoreEncoding* e = QEM.findCreate(encoding);
-      if (e != value->getEncoding())
+      // a string in a generic Unicode encoding that starts with a byte order mark is converted to its own encoding
+      // too, which resolves the mark (qore#8709)
+      if (e != value->getEncoding() || (qore_encoding_private::get(*e)->isGenericUnicode()
+            && qore_encoding_private::get(*e)->startsWithBom(value->c_str(), value->size()))) {
          return value->convertEncoding(e, xsink);
+      }
    }
    return value->refSelf();
 }

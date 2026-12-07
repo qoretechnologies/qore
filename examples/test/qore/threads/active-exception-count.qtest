@@ -1,0 +1,519 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Tests for active_exception_count() (qore#8823): the number of exceptions active on the current thread, the count
+    behind active_exception().  A scope guard saves the count when it is created and compares it when it is destroyed,
+    so that it can tell a new exception leaving its own scope from one that was already active when it was created,
+    as in a helper called from an on_error or on_exit handler while an exception unwinds the block.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ActiveExceptionCountTest
+
+#! what a helper does in the scope of its guard
+enum HelperMode : string {
+    #! returns normally
+    Normal = "normal",
+    #! catches a transient exception and retries, then returns normally
+    Retry = "retry",
+    #! throws a new exception
+    Throw = "throw",
+}
+
+#! the count and active_exception() at one point of a scenario
+hashdecl CountCheckpoint {
+    #! the label of the point
+    string label;
+    #! active_exception_count() there
+    int count;
+    #! active_exception() there
+    bool active;
+}
+
+#! the counts of a scope guard
+hashdecl GuardResult {
+    #! the name of the guard
+    string name;
+    #! active_exception_count() when the guard was created
+    int start;
+    #! active_exception_count() when the guard was destroyed
+    int end;
+    #! active_exception() when the guard was destroyed
+    bool active_at_end;
+}
+
+#! records the checkpoints and guard results of a scenario
+class Recorder {
+    public {
+        list<hash<CountCheckpoint>> checkpoints = ();
+        hash<string, hash<GuardResult>> guards = {};
+    }
+
+    #! records the count and active_exception() at a point
+    checkpoint(string label) {
+        checkpoints += <CountCheckpoint>{
+            "label": label,
+            "count": active_exception_count(),
+            "active": active_exception(),
+        };
+    }
+
+    #! returns the count recorded at the given checkpoint
+    int countAt(string label) {
+        foreach hash<CountCheckpoint> cp in (checkpoints) {
+            if (cp.label == label) {
+                return cp.count;
+            }
+        }
+        throw "MISSING-CHECKPOINT", sprintf("no checkpoint %y in %y", label, (map $1.label, checkpoints));
+    }
+
+    #! returns the result of the given guard
+    hash<GuardResult> guard(string name) {
+        *hash<GuardResult> rv = guards{name};
+        if (!rv) {
+            throw "MISSING-GUARD", sprintf("no guard %y in %y", name, keys guards);
+        }
+        return rv;
+    }
+}
+
+#! a scope guard: saves the count when created, records it with the count when destroyed
+class CountGuard {
+    private:internal {
+        Recorder rec;
+        string name;
+        int start;
+    }
+
+    constructor(Recorder rec, string name) {
+        self.rec = rec;
+        self.name = name;
+        start = active_exception_count();
+        rec.checkpoint(name + ":constructor");
+    }
+
+    destructor() {
+        rec.checkpoint(name + ":destructor");
+        rec.guards{name} = <GuardResult>{
+            "name": name,
+            "start": start,
+            "end": active_exception_count(),
+            "active_at_end": active_exception(),
+        };
+    }
+}
+
+#! an ordinary helper with a guard in its scope
+sub guarded_helper(Recorder rec, string name, HelperMode mode) {
+    CountGuard guard(rec, name);
+    switch (mode) {
+        case HelperMode::Normal:
+            rec.checkpoint(name + ":work");
+            break;
+
+        case HelperMode::Retry: {
+            int attempts = 0;
+            while (True) {
+                try {
+                    ++attempts;
+                    if (attempts == 1) {
+                        throw "TRANSIENT-ERROR", "first attempt";
+                    }
+                    rec.checkpoint(name + ":retried");
+                    break;
+                } catch (hash<ExceptionInfo> ex) {
+                    @assert(ex.err == "TRANSIENT-ERROR");
+                    rec.checkpoint(name + ":caught-transient");
+                }
+            }
+            break;
+        }
+
+        case HelperMode::Throw:
+            rec.checkpoint(name + ":throw");
+            throw "HELPER-ERROR", name;
+    }
+}
+
+#! an outer function whose on_error handler calls the helper while its own exception unwinds
+sub outer_on_error(Recorder rec, HelperMode mode) {
+    on_error guarded_helper(rec, "on_error", mode);
+    rec.checkpoint("outer:body");
+    throw "OUTER-ERROR", "on_error";
+}
+
+#! an outer function whose on_exit handler calls the helper while its own exception unwinds
+sub outer_on_exit(Recorder rec, HelperMode mode) {
+    on_exit guarded_helper(rec, "on_exit", mode);
+    rec.checkpoint("outer:body");
+    throw "OUTER-ERROR", "on_exit";
+}
+
+#! an outer function whose on_exit handler calls the helper when it returns normally
+sub outer_on_exit_normal(Recorder rec, HelperMode mode) {
+    on_exit guarded_helper(rec, "on_exit", mode);
+    rec.checkpoint("outer:body");
+}
+
+#! nested helpers: the outer one has its own guard and calls the inner one
+sub nested_helpers(Recorder rec, HelperMode outer_mode, HelperMode inner_mode) {
+    CountGuard guard(rec, "nested-outer");
+    try {
+        guarded_helper(rec, "nested-inner", inner_mode);
+    } catch (hash<ExceptionInfo> ex) {
+        # the outer helper consumes a failure of the inner one
+        @assert(ex.err == "HELPER-ERROR");
+        rec.checkpoint("nested-outer:caught-inner");
+    }
+    if (outer_mode == HelperMode::Throw) {
+        rec.checkpoint("nested-outer:throw");
+        throw "NESTED-OUTER-ERROR";
+    }
+    rec.checkpoint("nested-outer:done");
+}
+
+#! an outer function whose on_error handler calls the nested helpers while its own exception unwinds
+sub outer_nested(Recorder rec, HelperMode outer_mode, HelperMode inner_mode) {
+    on_error nested_helpers(rec, outer_mode, inner_mode);
+    throw "OUTER-ERROR", "nested";
+}
+
+#! a helper that catches an exception and rethrows it
+sub rethrow_helper(Recorder rec) {
+    CountGuard guard(rec, "rethrow");
+    try {
+        throw "RETHROWN-ERROR";
+    } catch (hash<ExceptionInfo> ex) {
+        rec.checkpoint("rethrow:caught");
+        rethrow;
+    }
+}
+
+#! returns the count in a new thread
+int sub count_in_other_thread() {
+    Queue q();
+    background q.push(active_exception_count());
+    return q.get();
+}
+
+public class ActiveExceptionCountTest inherits QUnit::Test {
+    #! how often each scenario of a handler runs: more often than the IR and JIT thresholds of the tiered mode
+    #! (CI runs it with --jit-ir-threshold=3 --jit-jit-threshold=10)
+    const Repeats = 12;
+
+    constructor() : Test("ActiveExceptionCountTest", "1.0") {
+        addTestCase("baseline and catch", \baselineAndCatch());
+        addTestCase("helper through on_error", \helperOnError());
+        addTestCase("helper through on_exit", \helperOnExit());
+        addTestCase("helper through on_exit without an exception", \helperOnExitNormal());
+        addTestCase("nested helpers", \nestedHelpers());
+        addTestCase("catch in a handler", \catchInHandler());
+        addTestCase("rethrow", \rethrowCount());
+        addTestCase("current thread only", \currentThreadOnly());
+        addTestCase("functional domain", \functionalDomain());
+        set_return_value(main());
+    }
+
+    #! checks active_exception() == (active_exception_count() > 0) at every checkpoint
+    private checkInvariant(Recorder rec, string label) {
+        assertGt(0, rec.checkpoints.size(), label + ": checkpoints were recorded");
+        foreach hash<CountCheckpoint> cp in (rec.checkpoints) {
+            assertGe(0, cp.count, sprintf("%s: %s: the count is not negative", label, cp.label));
+            assertEq(cp.count > 0, cp.active, sprintf("%s: %s: active_exception() == (active_exception_count() > 0)",
+                label, cp.label));
+        }
+    }
+
+    #! checks the guard of the helper and the exception that its caller caught
+    private checkHelper(Recorder rec, string label, string guard, HelperMode mode, int outer_count,
+            hash<ExceptionInfo> ex) {
+        hash<GuardResult> g = rec.guard(guard);
+        # the helper was called while the outer exception unwound
+        assertEq(outer_count, g.start, label + ": the guard sees the outer exception when created");
+        switch (mode) {
+            case HelperMode::Normal:
+            case HelperMode::Retry:
+                assertEq(g.start, g.end, label + ": a helper that returns normally leaves the count unchanged");
+                break;
+            case HelperMode::Throw:
+                assertEq(g.start + 1, g.end, label + ": a helper that throws increases the count by one");
+                break;
+        }
+        # active_exception() is True for the outer exception in every mode, so it cannot tell them apart
+        assertTrue(g.active_at_end, label + ": active_exception() is True in the guard's destructor");
+
+        if (mode == HelperMode::Retry) {
+            # the transient exception was counted while it was raised and is no longer counted once caught
+            assertEq(g.start, rec.countAt(guard + ":caught-transient"),
+                label + ": the caught transient exception is not counted in its catch block");
+            assertEq(g.start, rec.countAt(guard + ":retried"), label + ": the count after the retry");
+        }
+
+        # the outer exception still propagates to the caller, followed by the new exception of a helper that threw
+        assertEq("OUTER-ERROR", ex.err, label + ": the caller catches the outer exception");
+        if (mode == HelperMode::Throw) {
+            assertEq("HELPER-ERROR", ex.next.err, label + ": the helper's exception follows the outer one");
+            assertEq(guard, ex.next.desc, label + ": the helper's exception description");
+            assertEq(NOTHING, ex.next.next, label + ": no further exception");
+        } else {
+            assertEq(NOTHING, ex.next, label + ": no other exception propagates");
+        }
+        # the caller has caught the exceptions
+        assertEq(0, active_exception_count(), label + ": no exception is active after the caller's catch");
+        assertFalse(active_exception(), label + ": active_exception() after the caller's catch");
+        checkInvariant(rec, label);
+    }
+
+    baselineAndCatch() {
+        assertEq(0, active_exception_count(), "no exception is active in a test case");
+        assertFalse(active_exception());
+
+        int in_catch;
+        bool active_in_catch;
+        try {
+            throw "TEST-ERROR";
+        } catch (hash<ExceptionInfo> ex) {
+            in_catch = active_exception_count();
+            active_in_catch = active_exception();
+        }
+        # a catch block that has consumed its exception: as active_exception() is False there today
+        assertEq(0, in_catch, "the caught exception is not counted in its catch block");
+        assertFalse(active_in_catch, "active_exception() is False in a catch block that consumed its exception");
+        assertEq(0, active_exception_count(), "no exception is active after the catch block");
+
+        # a catch block of an inner try nested in another catch block
+        int inner;
+        int after_inner;
+        try {
+            throw "OUTER-TEST-ERROR";
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                throw "INNER-TEST-ERROR";
+            } catch (hash<ExceptionInfo> ex1) {
+                inner = active_exception_count();
+            }
+            after_inner = active_exception_count();
+        }
+        assertEq(0, inner, "nested catch blocks");
+        assertEq(0, after_inner, "after a nested catch block");
+    }
+
+    #! runs the helper in each mode through the handler of the given outer function while its exception unwinds
+    private checkHandler(string kind, code<nothing(Recorder, HelperMode)> outer) {
+        # each scenario runs more often than the thresholds of the tiered mode, so that its compiled code is checked
+        foreach int i in (xrange(Repeats)) {
+            foreach HelperMode mode in (HelperMode::Normal, HelperMode::Retry, HelperMode::Throw) {
+                string label = sprintf("%s %s #%d", kind, mode, i);
+                Recorder rec();
+                hash<ExceptionInfo> ex;
+                try {
+                    outer(rec, mode);
+                    fail(label + ": no exception");
+                } catch (hash<ExceptionInfo> ex1) {
+                    ex = ex1;
+                }
+                assertEq(0, rec.countAt("outer:body"),
+                    label + ": no exception is active in the body before it throws");
+                checkHelper(rec, label, kind, mode, 1, ex);
+                assertEq(kind, ex.desc, label + ": outer exception description");
+            }
+        }
+    }
+
+    helperOnError() {
+        checkHandler("on_error", \outer_on_error());
+    }
+
+    helperOnExit() {
+        checkHandler("on_exit", \outer_on_exit());
+    }
+
+    helperOnExitNormal() {
+        foreach HelperMode mode in (HelperMode::Normal, HelperMode::Retry) {
+            string label = sprintf("on_exit normal %s", mode);
+            Recorder rec();
+            outer_on_exit_normal(rec, mode);
+            hash<GuardResult> g = rec.guard("on_exit");
+            assertEq(0, g.start, label + ": no exception is active when the guard is created");
+            assertEq(0, g.end, label + ": no exception is active when the guard is destroyed");
+            assertFalse(g.active_at_end, label + ": active_exception() in the destructor");
+            checkInvariant(rec, label);
+        }
+
+        # the helper throws in an on_exit handler of a block that returned normally
+        Recorder rec();
+        try {
+            outer_on_exit_normal(rec, HelperMode::Throw);
+            fail("on_exit normal Throw: no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HELPER-ERROR", ex.err, "on_exit normal Throw: the helper's exception propagates");
+            assertEq(NOTHING, ex.next, "on_exit normal Throw: no other exception");
+        }
+        hash<GuardResult> g = rec.guard("on_exit");
+        assertEq(0, g.start, "on_exit normal Throw: guard start");
+        assertEq(1, g.end, "on_exit normal Throw: the helper's exception is counted in the destructor");
+        assertTrue(g.active_at_end, "on_exit normal Throw: active_exception() in the destructor");
+        checkInvariant(rec, "on_exit normal Throw");
+    }
+
+    nestedHelpers() {
+        # the inner helper fails and the outer one does not: it catches the inner failure and returns normally
+        {
+            Recorder rec();
+            try {
+                outer_nested(rec, HelperMode::Normal, HelperMode::Throw);
+                fail("inner fails: no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("OUTER-ERROR", ex.err, "inner fails: the outer exception propagates");
+                assertEq(NOTHING, ex.next, "inner fails: the inner exception was consumed by the outer helper");
+            }
+            hash<GuardResult> outer = rec.guard("nested-outer");
+            hash<GuardResult> inner = rec.guard("nested-inner");
+            assertEq(1, outer.start, "inner fails: outer guard start");
+            assertEq(1, inner.start, "inner fails: inner guard start");
+            assertEq(2, inner.end, "inner fails: the inner guard sees its new exception");
+            assertEq(1, rec.countAt("nested-outer:caught-inner"), "inner fails: count in the outer helper's catch");
+            assertEq(1, outer.end, "inner fails: the outer guard sees no new exception");
+            checkInvariant(rec, "inner fails");
+        }
+
+        # the inner helper succeeds and the outer one fails
+        {
+            Recorder rec();
+            try {
+                outer_nested(rec, HelperMode::Throw, HelperMode::Normal);
+                fail("outer fails: no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("OUTER-ERROR", ex.err, "outer fails: the outer exception propagates");
+                assertEq("NESTED-OUTER-ERROR", ex.next.err, "outer fails: the outer helper's exception follows");
+                assertEq(NOTHING, ex.next.next, "outer fails: no further exception");
+            }
+            hash<GuardResult> outer = rec.guard("nested-outer");
+            hash<GuardResult> inner = rec.guard("nested-inner");
+            assertEq(1, inner.start, "outer fails: inner guard start");
+            assertEq(1, inner.end, "outer fails: the inner guard sees no new exception");
+            assertEq(1, outer.start, "outer fails: outer guard start");
+            assertEq(2, outer.end, "outer fails: the outer guard sees its new exception");
+            checkInvariant(rec, "outer fails");
+        }
+
+        # both fail: the inner failure is consumed by the outer helper, which then fails itself
+        {
+            Recorder rec();
+            try {
+                outer_nested(rec, HelperMode::Throw, HelperMode::Throw);
+                fail("both fail: no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("OUTER-ERROR", ex.err, "both fail: the outer exception propagates");
+                assertEq("NESTED-OUTER-ERROR", ex.next.err, "both fail: the outer helper's exception follows");
+                assertEq(NOTHING, ex.next.next, "both fail: no further exception");
+            }
+            assertEq(2, rec.guard("nested-inner").end, "both fail: inner guard end");
+            assertEq(2, rec.guard("nested-outer").end, "both fail: outer guard end");
+            checkInvariant(rec, "both fail");
+        }
+
+        # nested helpers without an outer exception
+        {
+            Recorder rec();
+            nested_helpers(rec, HelperMode::Normal, HelperMode::Throw);
+            assertEq(0, rec.guard("nested-inner").start, "no outer exception: inner guard start");
+            assertEq(1, rec.guard("nested-inner").end, "no outer exception: inner guard end");
+            assertEq(0, rec.guard("nested-outer").end, "no outer exception: outer guard end");
+            checkInvariant(rec, "no outer exception");
+        }
+    }
+
+    catchInHandler() {
+        # a catch block in an on_error handler: the count goes back to that of the outer exception
+        Recorder rec();
+        code<nothing()> handler = sub () {
+            rec.checkpoint("handler:before");
+            try {
+                throw "HANDLER-ERROR";
+            } catch (hash<ExceptionInfo> ex) {
+                rec.checkpoint("handler:catch");
+            }
+            rec.checkpoint("handler:after");
+        };
+        code<nothing()> body = sub () {
+            on_error handler();
+            throw "OUTER-ERROR";
+        };
+        try {
+            body();
+            fail("catch in handler: no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("OUTER-ERROR", ex.err, "catch in handler: the outer exception propagates");
+            assertEq(NOTHING, ex.next, "catch in handler: the handler's exception was consumed");
+        }
+        assertEq(1, rec.countAt("handler:before"), "catch in handler: the outer exception is counted");
+        assertEq(1, rec.countAt("handler:catch"), "catch in handler: only the outer exception in the catch block");
+        assertEq(1, rec.countAt("handler:after"), "catch in handler: after the catch block");
+        checkInvariant(rec, "catch in handler");
+    }
+
+    rethrowCount() {
+        # a rethrown exception is counted again: the guard of a helper that rethrows sees a new exception
+        Recorder rec();
+        try {
+            rethrow_helper(rec);
+            fail("rethrow: no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RETHROWN-ERROR", ex.err, "rethrow: the rethrown exception propagates");
+            assertEq(0, active_exception_count(), "rethrow: count in the caller's catch block");
+        }
+        assertEq(0, rec.countAt("rethrow:caught"), "rethrow: the caught exception is not counted before rethrow");
+        hash<GuardResult> g = rec.guard("rethrow");
+        assertEq(0, g.start, "rethrow: guard start");
+        assertEq(1, g.end, "rethrow: the rethrown exception is counted in the destructor");
+        checkInvariant(rec, "rethrow");
+    }
+
+    currentThreadOnly() {
+        # the count is that of the current thread: another thread does not see the exception that unwinds here
+        int other = -1;
+        int here = -1;
+        code<nothing()> body = sub () {
+            on_error {
+                here = active_exception_count();
+                other = count_in_other_thread();
+            }
+            throw "OUTER-ERROR";
+        };
+        try {
+            body();
+            fail("current thread only: no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("OUTER-ERROR", ex.err);
+        }
+        assertEq(1, here, "the exception is counted on the thread that raised it");
+        assertEq(0, other, "the exception is not counted on another thread");
+    }
+
+    functionalDomain() {
+        # active_exception_count() has the functional domain of active_exception(): PROCESS
+        foreach string func in ("active_exception", "active_exception_count") {
+            Program unrestricted(PO_NEW_STYLE);
+            unrestricted.parse(sprintf("auto sub get() { return %s(); }", func), "unrestricted");
+            # the function was found and runs: no exception is active in the call
+            assertEq(func == "active_exception" ? False : 0, unrestricted.callFunction("get"),
+                func + "() in an unrestricted Program");
+
+            Program restricted(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+            assertThrows("PARSE-EXCEPTION",
+                sprintf("builtin function '%s\\(\\)'; functional domain: PROCESS_CONTROL "
+                    + "\\(restricted by PO_NO_PROCESS_CONTROL\\)", func),
+                \restricted.parse(), (sprintf("auto sub get() { return %s(); }", func), "restricted"),
+                func + "() in a Program with PO_NO_PROCESS_CONTROL");
+        }
+    }
+}

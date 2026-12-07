@@ -120,6 +120,8 @@ class QuicDatagramTest inherits QUnit::Test {
         Socket client_sock();
         client_sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
 
+        client_sock.setSslVerifyMode(SSL_VERIFY_NONE);
+
         return {
             "server_sock": server_sock,
             "client_sock": client_sock,

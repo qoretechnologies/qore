@@ -294,7 +294,8 @@ class HttpClientResponseBoundaryReuseTest inherits QUnit::Test {
             server.after_done.waitForZero(Timeout);
             second = hc.send(NOTHING, "GET", "/second", NOTHING, True);
         } else {
-            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1",
+                "ssl_verify_mode": SSL_VERIFY_NONE});
             # the client's connections are closed before the server is stopped
             on_exit delete mgr;
             first = mgr.request(url, method, "/first", response == Switching ? UpgradeHeaders : NOTHING, NOTHING,

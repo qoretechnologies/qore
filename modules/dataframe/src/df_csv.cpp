@@ -11,7 +11,9 @@
 #include "df_csv.h"
 #include "df_atomic_file.h"
 
+#include <qore/QoreFdStreambuf.h>
 #include <qore/QoreSandboxManager.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <cassert>
 #include <cerrno>
@@ -385,7 +387,7 @@ public:
     //! so a record with millions of small/empty fields cannot grow memory without bound (qore#8507)
     static constexpr size_t MaxRecordSize = 128 * 1024 * 1024;
 
-    CsvRecordReader(std::ifstream& stream, const std::string& path, char sep, char quote)
+    CsvRecordReader(std::istream& stream, const std::string& path, char sep, char quote)
             : stream(&stream), path(path), sep(sep), quote(quote), buf(std::make_unique<char[]>(BufSize)),
               buf_ptr(buf.get()) {
     }
@@ -699,7 +701,7 @@ private:
         return true;
     }
 
-    std::ifstream* stream;
+    std::istream* stream;
     const std::string& path;
     char sep;
     char quote;
@@ -1042,7 +1044,9 @@ static void appendFieldToColumn(ColumnData& cd, const std::string& field,
 }
 
 #ifdef DEBUG
-static std::mutex g_csv_pass1_hook_mtx;
+// never destroyed: code run at exit can set or clear the hook (#8548; a std::mutex is destroyed at exit with libc++)
+static QoreNeverDestroyed<std::mutex> g_csv_pass1_hook_mtx_storage;
+static std::mutex& g_csv_pass1_hook_mtx = g_csv_pass1_hook_mtx_storage.value;
 static ResolvedCallReferenceNode* g_csv_pass1_hook = nullptr;
 
 QoreValue f_dbg_csv_set_pass1_hook(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -1152,11 +1156,12 @@ QoreDataFrame* QoreDataFrame::readCSV(const std::string& path, const QoreHashNod
         return nullptr;
     }
 
-    // Open file in binary mode so embedded CR/CRLF inside quoted fields are preserved verbatim
-    std::ifstream file(path, std::ios::binary);
+    // Open file with O_CLOEXEC and moved off standard descriptors 0-2 (qore#8639);
+    // QoreFdIStream opens in binary mode on Windows, preserving embedded CR/CRLF verbatim.
+    QoreFdIStream file(path);
     if (!file.is_open()) {
         xsink->raiseException("DATAFRAME-IO-ERROR",
-            "cannot open file '%s': %s", path.c_str(), strerror(errno));
+            "cannot open file '%s': %s", path.c_str(), strerror(file.getErrno()));
         return nullptr;
     }
 
@@ -1461,8 +1466,7 @@ public:
     CsvOutputFile& operator=(const CsvOutputFile&) = delete;
 
     //! Opens the output file for the target path; the sandbox of the calling program has allowed writing the path
-    /** @param sm the sandbox manager of the calling program, if any
-        @return 0 for success, -1 if an exception was raised
+    /** @return 0 for success, -1 if an exception was raised
     */
     DLLLOCAL int open(const std::string& path, ExceptionSink* xsink) {
         return file.open(path, xsink);

@@ -25,7 +25,7 @@
 */
 
 #include <cerrno>
-#include <fstream>
+#include <qore/QoreFdStreambuf.h>
 
 #include "qore/Qore.h"
 #include "qore/QoreSandboxManager.h"
@@ -104,15 +104,16 @@ AstTree::printTree(string file) [dom=FILESYSTEM] {
         return QoreValue();
     }
 
-    std::ofstream ofs(file->c_str(), std::ofstream::out | std::ofstream::trunc);
+    QoreFdOStream ofs(file->c_str());
     if (!ofs.is_open()) {
-        xsink->raiseErrnoException("FILE-OPEN-ERROR", errno, "cannot open '%s' for writing", file->c_str());
+        xsink->raiseErrnoException("FILE-OPEN-ERROR", ofs.getErrno(), "cannot open '%s' for writing", file->c_str());
         return QoreValue();
     }
     ath->printTree(ofs, xsink);
     if (*xsink) {
         return QoreValue();
     }
+    ofs.close();
     if (!ofs) {
         xsink->raiseException("FILE-WRITE-ERROR", "cannot write the tree to '%s'", file->c_str());
     }

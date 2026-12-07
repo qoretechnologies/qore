@@ -150,8 +150,11 @@ public class ServerSentEventConnection {
     }
 
     #! Pushes an already-encoded message for sending via the async I/O controller
-    /** Never waits for the client.
+    /** Never waits for the client.  The message is sent in UTF-8, the encoding of an event stream (see
+        @ref httpserverasyncio_sse_encoding).
 
+        @throw SSE-EVENT-ERROR the message is not in UTF-8 and cannot be converted to it; nothing is sent, and the
+        stream stays open
         @throw SSE-CLIENT-OVERFLOW the message would take the data held for the client over its bound; the message
         is not sent, and the client has been dropped and deregistered: its close hooks (@ref connectionClosed())
         run on the calling thread (see
@@ -174,8 +177,12 @@ public class ServerSentEventConnection {
     }
 
     #! Encodes and queues an SSE message for sending
-    /** Never waits for the client.
+    /** Never waits for the client.  The message is sent in UTF-8, the encoding of an event stream (see
+        @ref httpserverasyncio_sse_encoding).
 
+        @throw SSE-EVENT-ERROR the event type or ID contains a NUL, CR or LF character, or the retry value is
+        negative (see @ref ServerSentEventHandler::ServerSentEventHandler::encodeMessage() "encodeMessage()"), or the
+        encoded message cannot be converted to UTF-8; nothing is sent, and the stream stays open
         @throw SSE-CLIENT-OVERFLOW the message would take the data held for the client over its bound; the message
         is not sent, and the client has been dropped (see
         @ref ServerSentEventHandler::ServerSentEventHandler::setSseMaxBufferSize() "ServerSentEventHandler::setSseMaxBufferSize()")

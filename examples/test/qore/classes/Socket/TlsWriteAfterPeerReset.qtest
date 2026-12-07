@@ -155,6 +155,7 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
                 }
             }();
             Socket sock();
+            sock.setSslVerifyMode(SSL_VERIFY_NONE);
             sock.connectSSL(sprintf("localhost:%d", listener.getPort()), Timeout);
             auto conn = accepted.get(Timeout);
             assertEq(NT_OBJECT, conn.typeCode(), sprintf("the peer accepted the connection: %y", conn));
@@ -194,6 +195,7 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
             }
         }();
         Socket client();
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
         client.connectSSL(sprintf("localhost:%d", listener.getPort()), Timeout);
         auto conn = accepted.get(Timeout);
         assertEq(NT_OBJECT, conn.typeCode(), sprintf("the server accepted the connection: %y", conn));
@@ -234,6 +236,7 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
             }
         }();
         Socket sock();
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
         sock.connectSSL(sprintf("localhost:%d", listener.getPort()), Timeout);
         auto conn = accepted.get(Timeout);
         on_exit if (conn.typeCode() == NT_OBJECT) {
@@ -278,6 +281,7 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
             }
         }();
         Socket sock();
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
         sock.connectSSL(sprintf("localhost:%d", listener.getPort()), Timeout);
         on_exit sock.close();
         auto conn = accepted.get(Timeout);
@@ -333,6 +337,7 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
                 }
             }();
             Socket sock();
+            sock.setSslVerifyMode(SSL_VERIFY_NONE);
             sock.connectSSL(sprintf("localhost:%d", listener.getPort()), Timeout);
             on_exit sock.close();
             auto conn = accepted.get(Timeout);
@@ -381,6 +386,7 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
             }
         }();
         Socket sock();
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
         sock.connectSSL(sprintf("localhost:%d", listener.getPort()), Timeout);
         try {
             sock.send(strmul("w", WriteSize), Timeout);
@@ -428,6 +434,7 @@ class TlsWriteAfterPeerResetTest inherits QUnit::Test {
 
         Socket sock();
         if (tls) {
+            sock.setSslVerifyMode(SSL_VERIFY_NONE);
             sock.connectSSL(sprintf("localhost:%d", listener.getPort()), Timeout);
         } else {
             sock.connect(sprintf("localhost:%d", listener.getPort()), Timeout);

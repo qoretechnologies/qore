@@ -758,26 +758,21 @@ struct qore_list_private {
     }
 
     //! Initialize a new slot, possibly out of order when binding named arguments.
-    /** Keep in sync with initEntryInline(), which has the same body
-    */
     DLLLOCAL void initEntry(size_t index, QoreValue val) {
-        QoreValue& slot = getEntryReference(index);
-        assert(slot.isNothing());
-        bool scan = qore_store_needs_scan(val);
-        slot = val;
-        if (scan) {
-            incScanCount(1);
-        }
+        initEntryInline(index, val);
     }
 
-    //! initEntry(), inlined explicitly into the hot callers that call it through pushInternInline()
+    //! the body of initEntry(), inlined explicitly into it and into the hot callers that call it through
+    //! pushInternInline(); \a val is the caller's copy of the value, which this can replace (qore_store_needs_scan())
     /** GCC decides whether to inline initEntry() into each of its many callers by the size of the whole unit, and
         stopped inlining it into the arguments of a direct function call of the JIT when the unit grew elsewhere
-        (qore#8717: +20 instructions per iteration of the cfa jit row; tools/hot-inlining.txt).  initEntry() keeps its
-        own copy of the body rather than calling this: when it called this, GCC compiled initEntry() with a stack
-        protector check (0x1b0 to 0x1de bytes, measured with GCC 15.2), which its other callers would run
+        (qore#8717: +20 instructions per iteration of the cfa jit row; tools/hot-inlining.txt).  \a val is taken by
+        reference, so that inlining this into initEntry() adds no local copy of it: with a copy (\a val taken by
+        value), GCC compiled initEntry() with a stack protector check (0x1b0 to 0x1de bytes, measured with GCC 15.2),
+        which its other callers would run; with the reference, initEntry() is compiled as it was with the body of its
+        own
     */
-    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void initEntryInline(size_t index, QoreValue val) {
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE void initEntryInline(size_t index, QoreValue& val) {
         QoreValue& slot = getEntryReference(index);
         assert(slot.isNothing());
         bool scan = qore_store_needs_scan(val);

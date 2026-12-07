@@ -705,7 +705,11 @@ public namespace HttpClientIo {
         int max_request_retries = DefaultMaxRequestRetries;
 
         #! SSL/TLS verification mode
-        /** @see Qore::SSL_VERIFY_NONE, Qore::SSL_VERIFY_PEER, etc.
+        /** If not set, the connections follow the process-wide TLS verification mode (see
+            set_global_tls_verify_mode()), which verifies the certificate chain and the host name of the server by
+            default; an explicit mode, also @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE", takes precedence
+
+            @see Qore::SSL_VERIFY_NONE, Qore::SSL_VERIFY_PEER, etc.
         */
         *int ssl_verify_mode;
 

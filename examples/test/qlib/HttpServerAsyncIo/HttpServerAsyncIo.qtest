@@ -1383,26 +1383,20 @@ public class HttpServerAsyncIoTest inherits QUnit::Test {
 
         # Client connects with HTTP/2 preference
         Socket client();
+        # this test is about ALPN, not peer verification: the server uses a self-signed test certificate
+        client.acceptAllCertificates();
         client.setAlpnProtocols(("h2", "http/1.1"));
-        try {
-            client.connectSSL("127.0.0.1:" + port, HangGuard);
-            *string proto = client.getAlpnProtocol();
-            if (proto == "h2") {
-                assertTrue(client.isHttp2());
-            }
-        } catch (hash<ExceptionInfo> ex) {
-            # SSL connection may fail in test environment - that's OK
+        client.connectSSL("127.0.0.1:" + port, HangGuard);
+        *string proto = client.getAlpnProtocol();
+        if (proto == "h2") {
+            assertTrue(client.isHttp2());
         }
 
         # Get server result
         auto result = q.get(HangGuard);
-        if (result.error) {
-            # Skip if accept failed (can happen in test environments)
-            testSkip("ALPN test skipped: " + result.error);
-        } else {
-            # Either HTTP/2 or HTTP/1.1 should be negotiated
-            assertTrue(result.negotiated_protocol.val() || !result.is_http2);
-        }
+        assertEq(NOTHING, result.error, "the HTTP/2 accept poll operation completed: " + (result.desc ?? ""));
+        # Either HTTP/2 or HTTP/1.1 should be negotiated
+        assertTrue(result.negotiated_protocol.val() || !result.is_http2);
 
         client.close();
         server2.close();

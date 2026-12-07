@@ -73,10 +73,15 @@ class ReadLineBomTest inherits QUnit::Test {
     }
 
     #! reads all lines of a file, checking the encoding of each, and returns them in UTF-8
-    private list<string> readLines(ReadOnlyFile f, string enc, bool incl_eol, *string eol, string label) {
+    /** @param later_enc the encoding of the lines after the first, if not \a enc: the lines after the start of a
+        file in a generic encoding without a mark are read in its explicit big-endian encoding (qore#8686)
+    */
+    private list<string> readLines(ReadOnlyFile f, string enc, bool incl_eol, *string eol, string label,
+            *string later_enc) {
         list<string> rv = ();
         while (exists (*string line = f.readLine(incl_eol, eol))) {
-            assertEq(enc, line.encoding(), label + ": encoding of line " + (rv.size() + 1));
+            assertEq(rv && later_enc ? later_enc : enc, line.encoding(),
+                label + ": encoding of line " + (rv.size() + 1));
             rv += convert_encoding(line, "UTF-8");
         }
         return rv;
@@ -182,7 +187,8 @@ class ReadLineBomTest inherits QUnit::Test {
                 assertThrows("INVALID-ENCODING", \f.readLine(), False, label + ": generic encoding set again");
             } else {
                 line = f.readLine(False);
-                assertEq(c[0], line.encoding(), label + ": generic encoding set again after the start");
+                # text after the start is read in the explicit big-endian encoding (qore#8686)
+                assertEq("UTF-16BE", line.encoding(), label + ": generic encoding set again after the start");
                 # read big-endian, the little-endian line ends are other characters: the rest is one line
                 assertEq(binary(convert_encoding("çd\r\n€\rz", "UTF-16LE")), binary(line),
                     label + ": the bytes of the line read big-endian after the encoding was set again");
@@ -235,7 +241,7 @@ class ReadLineBomTest inherits QUnit::Test {
             foreach bool incl_eol in ((False, True)) {
                 File f();
                 f.open2(path, O_RDONLY, 0, c[0]);
-                assertEq(incl_eol ? LinesEol : Lines, readLines(f, c[0], incl_eol, NOTHING, c[0]),
+                assertEq(incl_eol ? LinesEol : Lines, readLines(f, c[0], incl_eol, NOTHING, c[0], c[1]),
                     sprintf("%s file without a mark (include_eol: %y)", c[0], incl_eol));
             }
         }

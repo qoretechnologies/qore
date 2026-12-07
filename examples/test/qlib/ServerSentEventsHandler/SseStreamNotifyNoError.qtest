@@ -278,6 +278,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
         *HTTPClient hc = new HTTPClient({
             "url": sprintf("https://127.0.0.1:%d", port),
+            "ssl_verify_cert": False,
             "http_version": proto == "h2" ? "2.0" : "3.0",
             "error_passthru": True,
         });
