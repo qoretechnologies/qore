@@ -1172,7 +1172,8 @@ authenticate();
     the client identity providers, server host key providers and host key stores of the \c sshutil module's
     \c SshUtilRegistry, which also refuses to give its providers to sandboxed code, as they can hold credentials;
     the entries of the process-wide type cache of \c DataProvider refuse changes with
-    \c DATA-PROVIDER-REGISTRATION-DENIED.  The storage of these registries is \c private:internal, so a subclass
+    \c DATA-PROVIDER-REGISTRATION-DENIED, and its factories and types are published (see
+    @ref sandbox_published_objects).  The storage of these registries is \c private:internal, so a subclass
     cannot change it either.  A module that keeps a
     registry of its own calls
     @ref Qore::SandboxManager::checkProcessWideRegistrationOf() "SandboxManager::checkProcessWideRegistrationOf()"
@@ -1856,6 +1857,23 @@ authenticate();
     "LazySharedValue::setPublicationClasses()": the process-shared commit of its value is then a publication (see
     @ref sandbox_lazy_shared_values).  C++ code uses \c qore_freeze_published_objects()
     (<tt>qore/QoreSharedObject.h</tt>, \c QORE_HAVE_FREEZE_PUBLISHED_OBJECTS).
+
+    The registries of \c DataProvider publish what they store: a factory that
+    @ref DataProvider::DataProvider::registerFactory() "DataProvider::registerFactory()" registers, and every type
+    that the process-wide type cache stores (with the free-form information of its entry), are published before they
+    are stored, and a refused publication, also \c SANDBOX-REGISTRATION-BUSY, fails the registration with
+    \c DATA-PROVIDER-REGISTRATION-DENIED and stores nothing.  The type cache and its entries, which trusted code
+    keeps changing, are not frozen, but get the shared mark when trusted code creates them, so that restricted code
+    cannot change, delete, copy or serialize them, also through their own methods.  A module that is not library code
+    takes the restrictions of the code that loads it first (see @ref sandbox_module_init): if restricted code loads it
+    first, its classes are declared by restricted code, which a publication refuses, so its factories and types cannot
+    be registered (\c DATA-PROVIDER-REGISTRATION-DENIED, which names the module and its file); install such a module in
+    a directory of library code, or load it first from code that is not restricted.  This also applies to a module
+    that an entry of \c QORE_DATA_PROVIDERS given as a path names, which the code that reads the environment variable
+    loads.  A deferred registration that trusted code made (see
+    @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()") never runs on the thread
+    of a sandboxed or restricted reader, also one that only parse options restrict: the catalog's worker runs it as
+    trusted code while the reader waits, so that what it registers is published with the provenance of trusted code.
 
     @since %Qore 3.0
 

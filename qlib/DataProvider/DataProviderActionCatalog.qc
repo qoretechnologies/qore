@@ -1308,8 +1308,10 @@ AbstractDataProviderType output_type = action.output_type;
     when it is made, on the registering thread, as before registrations were
     deferred, and so do the callbacks of an action that it registers (\c get_output_type, \c get_dynamic_options):
     no code registered under a sandbox runs later on another thread, where it could block other tenants or trusted
-    code.  For the same reason, sandboxed code cannot add a catalog change listener or set a process-wide callback
-    (setSchemeLookupCallback(), setGenericApiCallActionBuilder()), and the listeners, which belong to trusted code,
+    code.  For the same reason, sandboxed code cannot add a catalog change listener, restricted code cannot set a
+    process-wide callback (setSchemeLookupCallback(), setGenericApiCallActionBuilder()), and code that a trusted
+    (governed) sandbox governs sets only one that records no sandbox (one that it created in
+    Qore::SandboxManager::callDetached()), and the listeners, which belong to trusted code,
     never run on a sandboxed thread: a worker delivers the changes that it makes, and those made on a sandboxed
     thread. When the pool has capacity, a busy worker's next reader can start another worker. If that
     start fails, the reader gets \c DATA-PROVIDER-LAZY-INIT-ERROR and can retry the pending registration.
@@ -3829,14 +3831,16 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @return @ref True if the builder was successfully set (first call) or if the same builder is being
         re-registered; @ref False if a different builder is already registered
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller (see @ref dataprovider_lazy_actions)
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
+        it and the callback records the provenance of a sandbox (see @ref dataprovider_lazy_actions): the callback
+        would run on the threads of other tenants and of trusted code
 
         @since DataProvider 3.5
     */
     static bool setGenericApiCallActionBuilder(
             code<hash<DataProviderActionInfo>(hash<DataProviderAppInfo>)> builder) [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("set the generic API call action builder");
+        DataProviderActionCatalog::checkProcessWideCallback("set the generic API call action builder", builder);
         list<hash<DataProviderAppInfo>> to_register;
         {
             bool needs_lock = !lck.lockOwner();
@@ -3872,13 +3876,14 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     #! Clears the registered generic API call action builder
     /** This method is primarily for testing purposes.
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller (see @ref dataprovider_lazy_actions)
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code (see
+        @ref dataprovider_lazy_actions)
 
         @since DataProvider 3.5
     */
     static clearGenericApiCallActionBuilder() [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("clear the generic API call action builder");
+        DataProviderActionCatalog::checkProcessWideCallback("clear the generic API call action builder", NOTHING);
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -3916,13 +3921,15 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @return @ref True if the callback was successfully set (first call) or if the same callback
         is being re-registered; @ref False if a different callback is already registered
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller (see @ref dataprovider_lazy_actions)
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
+        it and the callback records the provenance of a sandbox (see @ref dataprovider_lazy_actions): the callback
+        would run on the threads of other tenants and of trusted code
 
         @since DataProvider 3.5
     */
     static bool setSchemeLookupCallback(code<*hash<auto>(string)> cb) [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("set the scheme lookup callback");
+        DataProviderActionCatalog::checkProcessWideCallback("set the scheme lookup callback", cb);
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -3941,13 +3948,14 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     #! Clears the registered scheme-lookup callback
     /** This method is primarily for testing purposes.
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller (see @ref dataprovider_lazy_actions)
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code (see
+        @ref dataprovider_lazy_actions)
 
         @since DataProvider 3.5
     */
     static clearSchemeLookupCallback() [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("clear the scheme lookup callback");
+        DataProviderActionCatalog::checkProcessWideCallback("clear the scheme lookup callback", NOTHING);
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -3959,15 +3967,23 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         delete cb_lookup_scheme;
     }
 
-    #! Throws \c DATA-PROVIDER-CALLBACK-ERROR if a sandbox governs the caller, who cannot change a process-wide callback
-    /** Such a callback runs on the threads of every caller of the catalog, of other tenants and of trusted code; a
-        module that sandboxed code loads by path cannot set it either (a module from the module path is initialized
-        with no sandbox provenance, and can)
+    #! Throws \c DATA-PROVIDER-CALLBACK-ERROR if the caller cannot change a process-wide callback with the given value
+    /** Such a callback runs on the threads of every caller of the catalog, of other tenants and of trusted code: code
+        that is restricted or acts for restricted code cannot change it, also under a policy barrier, and code that a
+        trusted (governed) sandbox governs cannot set a callback that records the provenance of a sandbox or runs the
+        code of a sandboxed Program (Qore::SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7939,
+        qore#8245), so a module that sandboxed code loads by path cannot set it (a module from the module path is
+        initialized with no sandbox provenance, and can).  Fails closed.
+
+        @param what what the caller tried to do, for the error
+        @param value the callback set; @ref nothing for a removal
     */
-    private:internal static checkNotGoverned(string what) {
-        if (DataProviderActionCatalog::isGoverned()) {
-            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that a sandbox governs cannot %s: it would run on the "
-                "threads of other tenants and of trusted code", what);
+    private:internal static checkProcessWideCallback(string what, auto value) {
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
+            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that is restricted or acts for restricted code cannot "
+                "%s, nor code that a sandbox governs with a callback that records the provenance of a sandbox or runs "
+                "the code of a sandboxed Program: it would run on the threads of other tenants and of trusted code",
+                what);
         }
     }
 
@@ -6464,8 +6480,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         Each pending registration runs once, and an exception it raises is retained as an initialization failure (see
         doInit()); lazy registrations run as doLazyInit() describes.
 
-        A reader that no sandbox governs runs the registrations on its own thread, as the module would have run them
-        when it was loaded.  A sandboxed reader runs only those made under a sandbox, of which there are none, as they
+        A reader that no sandbox governs and that is not restricted runs the registrations on its own thread, as the
+        module would have run them when it was loaded; a reader that restricting parse options restrict is served as
+        a sandboxed reader is (see needsTrustedRunner()), as what it creates records its restrictions.  A sandboxed reader runs only those made under a sandbox, of which there are none, as they
         run when they are made (see registerLazyAppActions()): what a
         registration that trusted code made creates, which every reader of the catalog shares afterwards, would keep
         the reader's sandbox, including its interrupts (an object created while serving sandboxed code keeps that
@@ -6474,14 +6491,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         it (see initLazyWorker()).  The reader waits for the worker; an interrupt or limit of the reader ends only its
         wait, and the registrations run to their end for every reader.
 
-        A sandboxed thread that is loading a module is refused with \c DATA-PROVIDER-LAZY-INIT-ERROR when trusted
+        A sandboxed or restricted thread that is loading a module is refused with \c DATA-PROVIDER-LAZY-INIT-ERROR when trusted
         registrations are pending: it cannot run them itself, and it cannot wait for the worker, because a
         registration can load a module, and the module that this thread is loading cannot be loaded by another thread
         until this thread has loaded it, whose wait the module loader does not see, so the threads would wait for
         each other for ever.  Without a worker, as after the worker was stopped at the end of the process, a
-        sandboxed reader is refused as well.  The registrations stay pending for the next reader.
+        sandboxed or restricted reader is refused as well.  The registrations stay pending for the next reader.
 
-        @throw DATA-PROVIDER-LAZY-INIT-ERROR a sandboxed reader needs a trusted registration and is loading a module,
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR a sandboxed or restricted reader needs a trusted registration and is loading a module,
         or there is no worker
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the worker ended before it ran the registrations
     */
@@ -6492,12 +6509,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         DataProviderActionCatalog::checkFork();
         int filter = RunAll;
-        # a sandboxed reader runs no registration that trusted code made: the catalog worker does (see initPending())
-        if (DataProviderActionCatalog::isGoverned() && !DataProviderActionCatalog::isLazyWorker()) {
+        # a sandboxed or restricted reader runs no registration that trusted code made: the catalog worker does (see
+        # initPending())
+        if (DataProviderActionCatalog::needsTrustedRunner() && !DataProviderActionCatalog::isLazyWorker()) {
             if (DataProviderActionCatalog::hasTrustedPending(app, what, action)) {
                 if (get_module_context_path()) {
                     throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("the deferred registrations of application %y "
-                        "have not run, and a sandboxed thread that is loading a module cannot run them or wait for "
+                        "have not run, and a sandboxed or restricted thread that is loading a module cannot run them or "
+                        "wait for "
                         "them", app);
                 }
                 hash<auto> job = {"app": app, "what": what};
@@ -6935,6 +6954,23 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     */
     private:internal static bool isGoverned() {
         return SandboxManager::isSandboxed();
+    }
+
+    #! Returns @ref True if a deferred registration that trusted code made must not run on the current thread
+    /** That is, if a sandbox governs the current thread's code (see isGoverned()), if the code is restricted or acts
+        for restricted code (Qore::SandboxManager::createsSharedObjects() is @ref False), or if the code that calls
+        the catalog is restricted from any functional domain (Qore::SandboxManager::isCallerRestricted()), as a reader
+        with restricting parse options and no sandbox is: the objects that the registration created on such a thread
+        would record the reader's restrictions, so their publication in the process-wide catalog would be refused, and
+        the app would fail for every caller (qore#8245); the catalog worker runs it as trusted code.
+
+        Called only when a registration is pending.  Qore::SandboxManager::isCallChainFreeOfRestrictedCode() does not
+        serve here: it is @ref False also for trusted code on a thread whose origin is not attested, and in a module's
+        initialization
+    */
+    private:internal static bool needsTrustedRunner() {
+        return DataProviderActionCatalog::isGoverned() || !SandboxManager::createsSharedObjects()
+            || SandboxManager::isCallerRestricted(-1);
     }
 
     #! Starts a catalog worker if needed before queuing a job; lazy_worker_lck is held

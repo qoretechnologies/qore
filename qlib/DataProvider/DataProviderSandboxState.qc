@@ -50,6 +50,12 @@ class DataProviderSandboxState {
         #! Incremented after each change of @ref uncontrolled_modules or @ref pending_modules, so that
         #! DataProviderSandboxCheck objects can cache their decision
         static int generation = 0;
+
+        #! The classes whose objects the publication of a type freezes (see publish(); qore#8245)
+        const TypeClasses = ("DataProvider::AbstractDataProviderType", "DataProvider::AbstractDataField");
+
+        #! The classes whose objects the publication of a factory freezes (see publish(); qore#8245)
+        const FactoryClasses = ("DataProvider::AbstractDataProviderFactory",) + TypeClasses;
     }
 
     private:internal {
@@ -103,6 +109,58 @@ class DataProviderSandboxState {
                 && (SandboxManager::isSandboxed() || !(value instanceof AbstractDataProviderType))) {
             SandboxManager::checkProcessWideRegistrationOf(sprintf("register %s %y in the process-wide data provider "
                 "catalog", what, name), value);
+        }
+    }
+
+    #! Refuses the publication of a factory or type in the process-wide catalog to restricted code, and to code that
+    #! a sandbox governs if the value records the provenance of a sandbox (qore#8245)
+    /** As checkRegistrationOf(), without its exception for a deferred initialization: the value is then published
+        (see publish()), which registers it with the admission of the calling code.  A deferred initialization that
+        trusted code registered runs on a thread that no sandbox governs and that is not restricted (the reader's own
+        thread if the reader is neither, else the catalog worker; see DataProviderActionCatalog), where it is admitted
+        as trusted code; one
+        that code that a trusted (governed) sandbox registered runs when it is registered, detached from that sandbox,
+        and is admitted by the governed rules
+
+        @param what the kind of registration, for the error
+        @param name the name registered
+        @param value the value registered
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the registration is refused
+    */
+    static checkPublicationOf(string what, string name, auto value) {
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)
+                && !DataProviderSandboxState::inCheckedRegistration()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "
+                "cannot register %s %y in the process-wide data provider catalog, nor code that a sandbox governs a "
+                "value that records the provenance of a sandbox or runs the code of a sandboxed Program", what, name);
+        }
+    }
+
+    #! Publishes a factory or type to every Program before the registry stores it (qore#8245)
+    /** Registers the value process-wide and sets the shared mark on every object of the given classes that it
+        reaches, with Qore::SandboxManager::freezePublishedObjects() (see @ref sandbox_published_objects), so that
+        restricted code cannot change, delete, copy or serialize what every caller of the registry gets.  The registry
+        publishes the value before any other thread can reach it through the registry, and holds no lock that the
+        publication can wait for, so a lock that another thread holds (\c SANDBOX-REGISTRATION-BUSY) means that the
+        value is in use elsewhere: it fails the registration, which is not retried
+
+        @param what the kind of registration, for the error
+        @param name the name registered
+        @param value the value to publish
+        @param classes the classes whose objects are frozen
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the publication was refused; the message gives its cause
+    */
+    static publish(string what, string name, auto value, list<string> classes) {
+        try {
+            SandboxManager::freezePublishedObjects(value, classes);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SANDBOX-REGISTRATION-ERROR" || ex.err == "SANDBOX-REGISTRATION-BUSY") {
+                throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("%s %y cannot be published in the process-wide "
+                    "data provider catalog: %s: %s", what, name, ex.err, ex.desc);
+            }
+            rethrow;
         }
     }
 

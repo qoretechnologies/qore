@@ -127,6 +127,12 @@
     @ref HttpServer::HttpServer "HttpServer" now dispatches stream requests with the process-wide module and still refuses them
     with a module from a directory the %Program added (see @ref module_parse_option_masks, <a href="https://github.com/qoretechnologies/qore/issues/6874">issue 6874</a> and <a href="https://github.com/qoretechnologies/qore/issues/8205">issue 8205</a>).
 
+    @par Restricted Code Cannot Register the Data Provider Factories and Types of a Module Outside the Library Directories
+    @ref DataProvider::DataProvider::registerFactory() "registerFactory()" and \c registerType() refuse the factories and
+    types of a module outside the library directories that restricted code loads first, also by a path in
+    \c QORE_DATA_PROVIDERS (see @ref sandbox_published_objects;
+    <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
+
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
     A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type
     error otherwise (ex: a class type), also to select a variant, for a scalar <tt>cast&lt;&gt;</tt> and \c instanceof

@@ -55,33 +55,22 @@ module RestClientDataProvider {
         # register the data provider factory
         DataProvider::registerFactory(new RestClientDataProviderFactory());
 
-        # the process-wide builders below run on the threads of every caller: from the module path, this module is
-        # initialized with no sandbox provenance and registers them, and so when code that a trusted (governed)
-        # sandbox governs loads it, also a copy of it by path (qore#7745); when restricted code loads a copy of it by
-        # path, its initialization is governed by that sandbox, and they are not registered: REST apps then have no
-        # framework-injected generic API call child or action
-        if (SandboxManager::isSandboxed()) {
-            return;
-        }
-
-        # register the framework-injected generic API call child builder; the DataProvider framework calls
+        # the framework-injected generic API call child builder; the DataProvider framework calls
         # this to construct the auto-injected "__call__" child of every REST-capable data provider.
         # The builder accepts any AbstractRestClient subclass — the common parent of both the synchronous
         # RestClient and the async RestClientIo — so this works uniformly for qore-side and module-v8
         # TypeScript providers regardless of which transport they use.
-        AbstractDataProvider::setGenericApiCallChildBuilder(
-            *AbstractDataProvider sub (object rest_client) {
-                if (rest_client instanceof RestClient::AbstractRestClient) {
-                    return new GenericApiCallProvider(cast<RestClient::AbstractRestClient>(rest_client));
-                }
-                return NOTHING;
-            },
-        );
+        code<*AbstractDataProvider(object)> child_builder = *AbstractDataProvider sub (object rest_client) {
+            if (rest_client instanceof RestClient::AbstractRestClient) {
+                return new GenericApiCallProvider(cast<RestClient::AbstractRestClient>(rest_client));
+            }
+            return NOTHING;
+        };
 
-        # register the framework-injected "make-api-call" action builder; the DataProvider framework calls
+        # the framework-injected "make-api-call" action builder; the DataProvider framework calls
         # this for every REST-capable app (apps with a scheme that have not opted out via
         # disable_generic_api_call) to construct the auto-registered DPAT_API action
-        DataProviderActionCatalog::setGenericApiCallActionBuilder(
+        code<hash<DataProviderActionInfo>(hash<DataProviderAppInfo>)> action_builder =
             hash<DataProviderActionInfo> sub (hash<DataProviderAppInfo> app) {
                 return <DataProviderActionInfo>{
                     "app": app.name,
@@ -196,8 +185,19 @@ module RestClientDataProvider {
                     # the lean status/headers/body[+debug] shape, not the legacy response type
                     "output_type": GenericApiCallResponseDataType,
                 };
-            },
-        );
+            };
+
+        # the process-wide builders run on the threads of every caller: from the module path, this module is
+        # initialized with no sandbox provenance and registers them, and so when code that a trusted (governed)
+        # sandbox governs loads it (qore#7745); they are not registered when the setters would refuse them, with the
+        # setters' own value-aware check (qore#7939, qore#8245): when restricted code loads a copy of the module by
+        # path, or code that a sandbox governs does, whose builders then record that sandbox; REST apps then have no
+        # framework-injected generic API call child or action
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor((child_builder, action_builder))) {
+            return;
+        }
+        AbstractDataProvider::setGenericApiCallChildBuilder(child_builder);
+        DataProviderActionCatalog::setGenericApiCallActionBuilder(action_builder);
 
         # register the data provider application
         DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{

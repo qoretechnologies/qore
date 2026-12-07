@@ -165,6 +165,76 @@ object itself, never from data that a caller gives; every scope of the library a
 with the class of what it writes and checked by `examples/test/runner/test_shared_update_scopes.py` (see
 `design/shared-update-scopes.md`).
 
+## DataProvider's factories, types and type cache (qore#8245)
+
+`DataProvider::registerFactory()` publishes the factory with the factory, type and field classes, and the type cache
+publishes each type that an entry of the process-wide cache stores (`DataProviderTypeEntry::freezeShared()`, used by
+`setType()` and `setOrReplaceType()`, which also publishes the entry's free-form information) with the type and field
+classes; both go through `DataProviderSandboxState::publish()`, before the registry stores the value. The admission
+check before it, `DataProviderSandboxState::checkPublicationOf()`, is `checkRegistrationOf()` without its exception
+for a deferred initialization of trusted code: the publication decides with the admission of the calling code.
+
+- **No retry.** The registries publish a value before any other thread can reach it through them, and hold no lock
+  that the publication waits for, so `SANDBOX-REGISTRATION-BUSY` means that the value is in use elsewhere; it fails
+  the registration with `DATA-PROVIDER-REGISTRATION-DENIED` (whose message gives the cause), and nothing is stored.
+- **The type cache.** The process-wide `DataProviderTypeCache` and its `DataProviderTypeEntry` objects are not frozen:
+  trusted code keeps changing them. Trusted code marks them as shared objects (`SandboxManager::shareObject()`) when
+  it creates them (the cache's constructor, `markShared()`, `newChild()`, and the constructor of the entry of a field),
+  so that restricted code cannot change, delete, copy or serialize them, also through their own methods; the type and
+  the free-form information that an entry stores are published at the store, with the type classes
+  (`DataProviderSandboxState::TypeClasses`).  Residual: an object of another class in the free-form information is
+  registered (restricted code cannot store it elsewhere process-wide or delete it), not shared: restricted code that
+  gets it through `getFreeFormInfo()` can change its members; the information is meant to be plain data, and an object
+  in it would need a publication of every class (the all-class selection of the C++ publication that step 3c adds). The inventory class of these registries is
+  `shared-trusted-mutable`, which `test_process_wide_registry_inventory.py` enforces (`share` lines).
+- **Deferred registrations.** No registration of trusted code runs on the thread of a reader that a sandbox governs
+  or that is restricted, so dropping the exception for a deferred initialization from the factory and type checks
+  needs no new capability:
+  - a deferred registration is stored only when the catalog has a worker and no sandbox governs the registrar
+    (`registerPendingApp()`, `registerPendingAppAction()`, `registerLazyAppActions()`); otherwise it runs when it is
+    registered, on the registrar's thread (`runInitNow()`: detached for a governed registrar, which is then admitted
+    by the governed rules), and a restricted registrar is refused by the value-aware check before anything runs;
+  - so every stored registration has `governed: False`, and `initPending()` runs only the governed ones
+    (`RunGoverned`) on the own thread of a reader that `needsTrustedRunner()` selects: none; the trusted ones go to a
+    catalog worker (`runOnWorker()`), a thread that no sandbox governs, where they are admitted as trusted code and
+    what they create has the provenance of trusted code.  `needsTrustedRunner()` selects a reader that a sandbox
+    governs (`isGoverned()`), one that is restricted or acts for restricted code
+    (`SandboxManager::createsSharedObjects()` is False), and one whose calling code is restricted from any functional
+    domain (`SandboxManager::isCallerRestricted(-1)`), as a reader with restricting parse options (such as
+    `PO_NO_TERMINAL_IO`) and no sandbox is: `createsSharedObjects()` is True for such a reader, but on its own thread
+    the objects that the registration created would record the reader's restrictions (their creation origin), their
+    publication would be refused, and the app would fail for every caller.
+    `SandboxManager::isCallChainFreeOfRestrictedCode()` does not serve: it is False also for trusted code on a thread
+    whose origin no host attestation captured, and in a module's initialization, so trusted readers there would be
+    sent to the worker, and refused in a module load;
+  - the reader waits for the worker's job (`runOnWorker()`); a reader that is loading a module cannot wait (the module
+    cannot be loaded by another thread meanwhile) and is refused with `DATA-PROVIDER-LAZY-INIT-ERROR`, and the
+    registration stays pending for the next reader;
+  - nothing sticks because of the reader: a registration that fails by itself fails as it does for every reader (as
+    before #8245: it is removed, and its error is retained, see `reportInitializationFailure()` and
+    `getInitializationFailures()`), as the worker runs it as trusted code; a transient failure (the reader's thread
+    stopped) is restored for the next reader as before;
+  - `doInitIntern()` is reached only from `doInit()`, `doLazyInit()` and the registration-time `runInitNow()` paths,
+    and `doInit()` / `doLazyInit()` only from those paths and `runGated()`, which only `runPending()` calls (from
+    `initPending()` and from the worker).
+  Should a trusted registration still run on a restricted thread, its factories and types are refused, never
+  published as trusted, and a type that the type cache would store unpublished (its code cannot create shared
+  objects) is refused (`DataProviderTypeEntry::freezeShared()`).
+
+- **Modules that are not library code.** Such a module takes the restrictions of the code that loads it first, so
+  if restricted code loads it first, its classes are declared by restricted code: a sandboxed loader's module
+  initialization is refused by the admission check (as before), and one with a restricting parse option (such as
+  `PO_NO_TERMINAL_IO`) by the publication's check of the classes, which is new: `registerFactory()` stored such a
+  factory or type before.  Both refusals name the module, its file and the remedy (install the module in a directory
+  of library code, or load it first from code that is not restricted; `explainPublication()`), for factories and for
+  types (`registerType()` and the type cache's publication), unless the refusal can have another cause: a busy
+  publication, or a caller other than the module's initialization that may not register process-wide itself (a
+  restricted or sandboxed caller).  A library module
+  that restricted code loads first is library code and registers its factories, as does a module outside of library
+  code that unrestricted code loads first (coordinator decision, option A).
+
+`examples/test/qlib/DataProvider/PublishedRegistries.qtest` tests each of these.
+
 ## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
 
 - `dbg_publication_busy_next(int n)`: the n-th try-lock of the next publication of the thread reports busy (counted in
