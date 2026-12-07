@@ -2610,6 +2610,15 @@ pgm.setTempDir(tmp);
     the borrower calls it later, outside such a call; a host that lends a %Program is responsible for what its code
     returns.
 
+    A function or a class that the %Program imported from another %Program
+    (@ref Qore::Program::importFunction() "Program::importFunction()",
+    @ref Qore::Program::importClass() "Program::importClass()") is a host grant: its code runs in the %Program that
+    compiled it (see @ref sandbox_program_capability) and answers for that %Program also in such a call, whether the
+    borrower calls it through the %Program object (or a reference that
+    @ref Qore::Program::getCallReference() "Program::getCallReference()" gave it) or the lent %Program's own code calls
+    it during the call; the lent %Program's own code still answers as the borrower before and after it.  A host that
+    lends a %Program is responsible for what it imported into it, as for what its code returns (qore#8782).
+
     @anchor sandbox_lent_program_callables
     A callable that a builtin makes from a name in such a call is part of the call, not a hand-out: a call reference
     that @ref Qore::get_call_reference() "get_call_reference()" or <tt><object>::getCallReference()</tt> makes in the
