@@ -4173,6 +4173,17 @@ void Http1ClientPollOperationPriv::installSseState(int64_t stream_id, Queue* que
     The Qore Http1ClientPollOperation class inherits from this base to get
     the C++ fast path while providing the high-level HTTP/1.1 API.
 
+    @par Errors
+    An error of the connection, of the TLS handshake or upgrade, or of a request is recorded on the operation, not
+    raised: the operation goes to the \c "closed" state,
+    @ref Qore::Http1ClientPollOperationBase::hasError() "hasError()" returns @ref True, and
+    @ref Qore::Http1ClientPollOperationBase::getError() "getError()" returns the error, while
+    @ref Qore::Http1ClientPollOperationBase::continuePoll() "continuePoll()" returns no poll information; a caller that
+    gets no @ref Qore::SocketPollInfo "SocketPollInfo" from
+    @ref Qore::Http1ClientPollOperationBase::continuePoll() "continuePoll()" while
+    @ref Qore::Http1ClientPollOperationBase::isReady() "isReady()" returns @ref False must read the error with
+    @ref Qore::Http1ClientPollOperationBase::getError() "getError()"
+
     @since %Qore 3.0
 */
 qclass Http1ClientPollOperationBase [
@@ -4303,7 +4314,13 @@ bool Http1ClientPollOperationBase::goalReached() [flags=RET_VALUE_ONLY] {
 }
 
 //! Continues the poll operation
-/** @return socket poll info for the next poll cycle, or NOTHING if complete
+/** An error of the connection, of the TLS handshake or upgrade, or of a request is recorded on the operation, not
+    raised: the operation goes to the \c "closed" state and this method returns no poll information; a caller that gets
+    no @ref Qore::SocketPollInfo "SocketPollInfo" while @ref Qore::Http1ClientPollOperationBase::isReady() "isReady()"
+    returns @ref False must read the error with @ref Qore::Http1ClientPollOperationBase::getError() "getError()" (a
+    later call of this method on the closed operation raises the recorded error)
+
+    @return socket poll info for the next poll cycle, or NOTHING if complete or if the operation ended with an error
 */
 *hash<SocketPollInfo> Http1ClientPollOperationBase::continuePoll() {
     return priv->continuePoll(xsink);

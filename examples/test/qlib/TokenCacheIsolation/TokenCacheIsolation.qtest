@@ -83,6 +83,20 @@ string sub mds(string endpoint) {
     return call(string sub () { return GcpAuth::getAccessTokenFromMetadataServer(
         (\"https://www.googleapis.com/auth/cloud-platform\",), {\"metadata_endpoint\": endpoint}); });
 }
+string sub clear_azure() {
+    return call(string sub () { AzureAuth::clearTokenCache(); return \"ok\"; });
+}
+string sub inv_cc() {
+    return call(string sub () { AzureAuth::invalidateClientCredentialsToken(\"tenant\", \"client\",
+        \"https://cognitiveservices.azure.com/.default\"); return \"ok\"; });
+}
+string sub inv_mi() {
+    return call(string sub () { AzureAuth::invalidateManagedIdentityToken(\"https://cognitiveservices.azure.com\",
+        \"client\"); return \"ok\"; });
+}
+string sub clear_gcp() {
+    return call(string sub () { GcpAuth::clearTokenCache(); return \"ok\"; });
+}
 ";
 
         const TestPrivateKey =
@@ -171,6 +185,10 @@ string sub mds(string endpoint) {
         addTestCase("service account file: no token without file access", \serviceAccountAccessTest());
         addTestCase("authorized user file: no token without file access", \authorizedUserAccessTest());
         addTestCase("metadata server: no host token for a tenant", \metadataServerAccessTest());
+        addTestCase("governed callers cannot clear or invalidate process-wide token caches (qore#8834)",
+            \governedCacheClearRefusedTest());
+        addTestCase("trusted host callers can clear and invalidate process-wide token caches (qore#8834)",
+            \trustedCacheClearAllowedTest());
         set_return_value(main());
     }
 
@@ -246,6 +264,89 @@ string sub mds(string endpoint) {
         assertRegex("^b-", GcpAuth::getAccessTokenFromMetadataServer(GcpScopes, {"metadata_endpoint": getUrl(port_b)}));
         assertEq("GCP-AUTH-ERROR", tenant_b.callFunction("mds", getUrl(port_b)));
         assertEq("GCP-AUTH-ERROR", tenant_a.callFunction("mds", getUrl(port_b)));
+    }
+
+    #! governed callers (restricting sandbox, trusted governed sandbox, isolation domain) cannot clear or invalidate
+    #! the process-wide AzureAuth/GcpAuth token caches (qore#8834)
+    governedCacheClearRefusedTest() {
+        string host_cc = AzureAuth::getEntraTokenClientCredentials("tenant", "client", "host-secret", Scope,
+            {"base_url": getUrl(port_b)});
+        string host_mi = AzureAuth::getEntraTokenManagedIdentity(Resource, "client",
+            {"imds_endpoint": getUrl(port_b)});
+        string host_gcp = GcpAuth::getAccessTokenFromMetadataServer(GcpScopes,
+            {"metadata_endpoint": getUrl(port_b)});
+
+        # 1. restricting sandbox (tenant_a)
+        # 2. trusted (governed) sandbox (allows uncontrolled APIs, still governed by a SandboxManager)
+        Program governed(PO_NO_CHILD_PO_RESTRICTIONS);
+        governed.parse(TenantSource, "governed");
+        SandboxManager sm_gov();
+        sm_gov.setUncontrolledApiPolicy(True);
+        governed.setSandboxManager(sm_gov);
+
+        # 3. isolation-domain tenant sandbox
+        Program isolated(PO_NO_CHILD_PO_RESTRICTIONS);
+        isolated.parse(TenantSource, "isolated");
+        SandboxManager sm_iso();
+        sm_iso.setUncontrolledApiPolicy(True);
+        sm_iso.setIsolationDomain("tenant-iso");
+        isolated.setSandboxManager(sm_iso);
+
+        hash<string, Program> callers = {
+            "restricted": tenant_a,
+            "trusted-governed": governed,
+            "isolation-domain": isolated,
+        };
+        foreach hash<auto> i in (callers.pairIterator()) {
+            assertEq("SANDBOX-REGISTRATION-ERROR", i.value.callFunction("clear_azure"),
+                i.key + ": AzureAuth::clearTokenCache refused");
+            assertEq("SANDBOX-REGISTRATION-ERROR", i.value.callFunction("inv_cc"),
+                i.key + ": AzureAuth::invalidateClientCredentialsToken refused");
+            assertEq("SANDBOX-REGISTRATION-ERROR", i.value.callFunction("inv_mi"),
+                i.key + ": AzureAuth::invalidateManagedIdentityToken refused");
+            assertEq("SANDBOX-REGISTRATION-ERROR", i.value.callFunction("clear_gcp"),
+                i.key + ": GcpAuth::clearTokenCache refused");
+        }
+
+        # host cached entries must all still be present (not evicted by any governed caller)
+        assertEq(host_cc, AzureAuth::getEntraTokenClientCredentials("tenant", "client", "host-secret", Scope,
+            {"base_url": getUrl(port_b)}), "host CC token still cached");
+        assertEq(host_mi, AzureAuth::getEntraTokenManagedIdentity(Resource, "client",
+            {"imds_endpoint": getUrl(port_b)}), "host MI token still cached");
+        assertEq(host_gcp, GcpAuth::getAccessTokenFromMetadataServer(GcpScopes,
+            {"metadata_endpoint": getUrl(port_b)}), "host GCP token still cached");
+    }
+
+    #! trusted (ungoverned) host callers can still invalidate and clear the token caches (qore#8834)
+    trustedCacheClearAllowedTest() {
+        string cc1 = AzureAuth::getEntraTokenClientCredentials("tenant", "client", "host-secret", Scope,
+            {"base_url": getUrl(port_b)});
+        string mi1 = AzureAuth::getEntraTokenManagedIdentity(Resource, "client",
+            {"imds_endpoint": getUrl(port_b)});
+        string gcp1 = GcpAuth::getAccessTokenFromMetadataServer(GcpScopes,
+            {"metadata_endpoint": getUrl(port_b)});
+
+        AzureAuth::invalidateClientCredentialsToken("tenant", "client", Scope);
+        string cc2 = AzureAuth::getEntraTokenClientCredentials("tenant", "client", "host-secret", Scope,
+            {"base_url": getUrl(port_b)});
+        assertNeq(cc1, cc2, "trusted invalidateClientCredentialsToken evicted CC entry");
+        assertEq(mi1, AzureAuth::getEntraTokenManagedIdentity(Resource, "client",
+            {"imds_endpoint": getUrl(port_b)}), "MI entry untouched by CC invalidation");
+
+        AzureAuth::invalidateManagedIdentityToken(Resource, "client");
+        string mi2 = AzureAuth::getEntraTokenManagedIdentity(Resource, "client",
+            {"imds_endpoint": getUrl(port_b)});
+        assertNeq(mi1, mi2, "trusted invalidateManagedIdentityToken evicted MI entry");
+
+        AzureAuth::clearTokenCache();
+        assertNeq(cc2, AzureAuth::getEntraTokenClientCredentials("tenant", "client", "host-secret", Scope,
+            {"base_url": getUrl(port_b)}), "trusted AzureAuth::clearTokenCache evicted CC entry");
+        assertNeq(mi2, AzureAuth::getEntraTokenManagedIdentity(Resource, "client",
+            {"imds_endpoint": getUrl(port_b)}), "trusted AzureAuth::clearTokenCache evicted MI entry");
+
+        GcpAuth::clearTokenCache();
+        assertNeq(gcp1, GcpAuth::getAccessTokenFromMetadataServer(GcpScopes,
+            {"metadata_endpoint": getUrl(port_b)}), "trusted GcpAuth::clearTokenCache evicted GCP entry");
     }
 
     private static string getUrl(int port) {

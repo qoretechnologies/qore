@@ -7658,9 +7658,15 @@ sock.resetSslVerifyMode();
 
     A socket that does not set a verification mode with
     @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" follows the process-wide TLS verification mode
-    (see set_global_tls_verify_mode()) in the TLS client connections that it sets up afterwards; a connection that is
-    already established is not affected.  The "accept all certificates" flag
+    (see set_global_tls_verify_mode()) in its TLS client connections; an established TLS client connection applies
+    the process-wide mode as a connection set up now would, and an established server connection stops verifying its
+    client, as the process-wide mode applies to client connections only.  The "accept all certificates" flag
     (@ref Qore::Socket::acceptAllCertificates() "Socket::acceptAllCertificates()") is not changed.
+
+    @throw SOCKET-SSL-ERROR if an SSL client connection is already established and the peer host name or CA
+    verification configuration cannot be applied, or the connection has no target host name for the verification of
+    the process-wide @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict"; the session fails closed on any subsequent
+    certificate verification
 
     @see
     - @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()"
@@ -7730,9 +7736,13 @@ sock.acceptAllCertificates();
     connections, whatever the process-wide TLS verification mode (see set_global_tls_verify_mode()); this is an
     explicit opt-out from the verification of the server (since %Qore 3.0)
 
+    An established TLS client connection of a socket that sets no mode applies the process-wide mode as a connection
+    set up now would; an established server connection applies only the mode set on the socket
+
     @throw SOCKET-SSL-ERROR if an SSL connection is already established, \a accept_all is @ref False "False", and
-    the peer host name or CA verification configuration cannot be applied; the session fails closed on any subsequent
-    certificate verification
+    the peer host name or CA verification configuration cannot be applied, or the client connection has no target
+    host name for the verification of the process-wide @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict"; the
+    session fails closed on any subsequent certificate verification
 
     @note Starting in %Qore 3.0.0, any exception raised by the underlying socket setup call (such as an invalid
     socket state, async I/O controller error, or thread cancellation, in addition to \c SOCKET-SSL-ERROR) is

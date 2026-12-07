@@ -10049,7 +10049,9 @@ void ProgramThreadCountContextHelper::markCapability(const QoreObject* obj) {
     const QoreSandboxProvenanceHelper* frame = td->sandbox_provenance;
     const QoreSandboxContext* own = qore_object_private::get(*obj)->sandbox_provenance;
     // (the object's own frame can be applied more than once: again after a switch between Programs, qore#7302)
-    while (frame && own && frame->getContext() == own) {
+    // a frame of the host attestation's tag alone is no provenance for this decision either (qore#8257): it is not the
+    // frame of a reference that restricted code created, and it must not hide one below it
+    while (frame && ((own && frame->getContext() == own) || frame->getContext()->isAttestTagOnly())) {
         frame = frame->getPrevious();
     }
     if (frame) {
@@ -14090,6 +14092,29 @@ static void qore_walk_call_chain(ThreadData* td, QoreChainWalk& w) {
     if (td->sandboxed_caller || qore_calling_class_is_restricted()) {
         w.fail(QAR_UNTRUSTED_FRAME, true);
         return;
+    }
+    // the code of the calling class counts as the code of its source Program, also where no frame of that Program is
+    // on the chain: qore_calling_class_is_restricted() counts sandboxed code only, while a frame of a Program with
+    // restrictions is untrusted as well (qore_program_code_is_untrusted())
+    {
+        const qore_class_private* cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
+            : runtime_get_class();
+        if (cls && !cls->sys) {
+            // a reference, as the class's Program can be another than the current one
+            SimpleRefHolder<QoreProgram> spgm(cls->getReferencedSourceProgram());
+            if (*spgm) {
+                w.frame(*spgm);
+                if (w.reason != QAR_OK) {
+                    return;
+                }
+            } else if (qore_program_id_t id = cls->released_spgm_id.load()) {
+                // a released (or deleted) source Program: its sandboxed state is recorded
+                // (qore_calling_class_is_restricted() has tested it), but not its parse options, and it can no longer
+                // be judged as a frame; the mask that the Program has now by its ID counts, which is 0 for a Program
+                // that is gone, so this fails closed
+                w.mask &= qore_program_private::getAttestationMaskById(id);
+            }
+        }
     }
     // code compiled in another Program than the one it runs in (qore#7202): the code of the Program that compiled it
     for (const QoreProgram* pgm : td->foreign_code_entries) {
@@ -21910,6 +21935,10 @@ int q_get_visible_thread_name(int tid, QoreString& str, const QoreThreadVisibili
 
 bool q_active_exception() {
     return thread_data.get()->active_exceptions ? true : false;
+}
+
+unsigned q_active_exception_count() {
+    return thread_data.get()->active_exceptions;
 }
 
 void init_qore_threads() {

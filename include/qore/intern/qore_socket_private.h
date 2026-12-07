@@ -6599,17 +6599,20 @@ public:
 
     DLLLOCAL int setSslVerifyMode(int mode, ExceptionSink* xsink = nullptr) {
         //printd(5, "qore_socket_private::setSslVerifyMode() this: %p mode: %d\n", this, mode);
+        const char* mname;
         if (mode == QORE_SSL_VERIFY_MODE_UNSET) {
-            // the socket follows the process-wide mode again in the connections that it sets up afterwards
+            // the client connections of the socket follow the process-wide mode again
             ssl_verify_mode = SSL_VERIFY_NONE;
             ssl_verify_mode_set = false;
-            return 0;
+            mname = "resetSslVerifyMode";
+        } else {
+            ssl_verify_mode = mode;
+            ssl_verify_mode_set = true;
+            mname = "setSslVerifyMode";
         }
-        ssl_verify_mode = mode;
-        ssl_verify_mode_set = true;
+        // an established session applies the settings as a connection set up now would (qore#8721)
         if (SslRef s = getSsl()) {
-            return s->applyVerifyMode(xsink, "setSslVerifyMode", ssl_verify_mode, ssl_accept_all_certs,
-                getClientVerifyHost());
+            return s->reapplyVerifyMode(xsink, mname);
         }
         return 0;
     }
@@ -6663,9 +6666,9 @@ public:
 
     DLLLOCAL int acceptAllCertificates(bool accept_all = true, ExceptionSink* xsink = nullptr) {
         ssl_accept_all_certs = accept_all;
+        // an established session applies the settings as a connection set up now would (qore#8721)
         if (SslRef s = getSsl()) {
-            return s->applyVerifyMode(xsink, "acceptAllCertificates", ssl_verify_mode, ssl_accept_all_certs,
-                getClientVerifyHost());
+            return s->reapplyVerifyMode(xsink, "acceptAllCertificates");
         }
         return 0;
     }

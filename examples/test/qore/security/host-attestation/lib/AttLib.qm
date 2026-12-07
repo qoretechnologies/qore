@@ -48,6 +48,15 @@ public class Runner {
     }
 }
 
+#! a library class whose method reports whether the code that it runs for is restricted from the network: a method of
+#! an object of the host runs for restricted code when a reference that restricted code created is the innermost
+#! provenance on the thread (qore#7052)
+public class NetProbe {
+    bool restricted() {
+        return SandboxManager::isCallerRestricted(DOM_NETWORK);
+    }
+}
+
 #! library code that creates an object of a library class
 public Runner sub make_runner() {
     return new Runner();
