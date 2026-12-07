@@ -1,0 +1,10 @@
+host, the host Program's own code: own True string
+host, the imported function: trusted True string
+borrower, the host Program's own code: own False INVALID-FUNCTION-ACCESS
+borrower, the imported function, called directly: trusted True string
+borrower, the imported function, called by the host Program's code: trusted True string
+borrower, own code, the imported function and own code in one call: own False INVALID-FUNCTION-ACCESS, trusted True string, own False INVALID-FUNCTION-ACCESS
+borrower, a static method of the imported class, called directly: trusted True string
+borrower, a static method of the imported class, called by the host Program's code: trusted True string
+borrower, a method of the imported class, called by the host Program's code: trusted True string
+borrower, a reference to the imported function from Program::getCallReference(): trusted True string

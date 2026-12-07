@@ -1,0 +1,104 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes whose caller Programs set their own execution modes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class LentProgramImportsTest
+
+#! A function and a class that a host Program imported from another Program are host grants in a lent Program call:
+#! they answer for the Program that compiled them (qore#8782)
+/** Code restricted from external information (with or without a sandbox) calls a host Program through the methods of
+    its Program object, a lent Program call, in which the host Program's own code answers the requests of information
+    of the host as the borrower would (qore#7678).  A function that the host Program imported from a trusted Program
+    (Program::importFunction()) and the methods of a class that it imported from it (Program::importClass()) run in
+    the Program that compiled them, so they answer for that Program, called directly by the borrower, called by the
+    host Program's own code in the call, or through a reference that Program::getCallReference() gave the borrower:
+    the host that lends a Program is responsible for what it imported into it.  In the same call, the host Program's
+    own code answers as the borrower before and after the imported function, so the test fails if the rule breaks in
+    either direction.
+
+    The worker (\c lent-program-imports/cases.q) prints each case for a sandboxed and for a restricted caller; every
+    execution mode of the Programs, the IR tier and qcc executables must print \c lent-program-imports/expected.txt.
+*/class LentProgramImportsTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir() + "/lent-program-imports";
+        string worker = dir + "/cases.q";
+
+        const Kinds = ("sandboxed", "restricted");
+    }
+
+    constructor() : QUnit::Test("LentProgramImportsTest", "1.0", \ARGV) {
+        addTestCase("every execution mode prints the expected output", \testModes());
+        addTestCase("the IR tier prints the expected output", \testIrTier());
+        addTestCase("qcc executables print the expected output", \testCompiled());
+        set_return_value(main());
+    }
+
+    private string env() {
+        return "QORE_MODULE_DIR=" + quote(get_script_dir() + "/../../../../qlib") + ":${QORE_MODULE_DIR} ";
+    }
+
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string expected() {
+        return ReadOnlyFile::readTextFile(dir + "/expected.txt");
+    }
+
+    testModes() {
+        foreach string kind in (Kinds) {
+            foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s -b --enable-debug "
+                    "%s %s %s %s", env(), quote(qore_bin), mode == "default" ? "" : "--exec-mode=" + mode,
+                    quote(worker), kind, mode));
+                string desc = sprintf("%s, %s", kind, mode);
+                assertEq(0, r.rc, sprintf("%s: exit status (stderr: %s)", desc, r.stderr));
+                assertEq(expected(), r.stdout, sprintf("%s (stderr: %s)", desc, r.stderr));
+                assertEq("", r.stderr, desc + ": stderr");
+            }
+        }
+    }
+
+    testIrTier() {
+        foreach string kind in (Kinds) {
+            assertEq(expected(), ExecModeHarness::run_ir_tier(sprintf("%s%s -b --enable-debug --exec-mode=tiered %s "
+                "%s tiered", env(), quote(qore_bin), quote(worker), kind)), kind);
+        }
+    }
+
+    testCompiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("lentpgmimports");
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/cases-O%s", tmp.path, opt);
+            int rc;
+            string out = backquote(sprintf("%s%s -O%s -o %s %s 2>&1", env(), quote(qcc_bin), opt, quote(exe),
+                quote(worker)), \rc);
+            assertEq(0, rc, sprintf("-O%s: qcc compiles the worker: %s", opt, out));
+            if (rc || !is_file(exe)) {
+                continue;
+            }
+            foreach string kind in (Kinds) {
+                # -b must be the first argument of a compiled program; its output apart from the warnings of the module
+                # loader, which are about the environment (qore#7805)
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s -b %s jit", env(),
+                    quote(exe), kind));
+                string desc = sprintf("-O%s, %s", opt, kind);
+                assertEq(0, r.rc, sprintf("%s: exit status (stderr: %s)", desc, r.stderr));
+                assertEq(expected(), r.stdout, desc);
+                assertEq("", r.stderr, desc + ": stderr");
+            }
+        }
+    }
+}
