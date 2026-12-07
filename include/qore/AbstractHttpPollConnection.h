@@ -97,35 +97,20 @@ public:
 
     // --- App thread ---
 
-    //! Blocks until state leaves CONNECTING or timeout expires
-    /** @param timeout_ms timeout in milliseconds (-1 = no timeout)
-        @return true if state is READY after wait
+    //! Blocks until the state leaves CONNECTING, the timeout expires, or the thread is cancelled
+    /** Every state transition broadcasts the condition this waits on, so a transition is never missed.  The wait ends
+        at once if the thread is cancelled (with cancel_thread() or by the request of a cancellation scope) or its
+        program is interrupted, as waitForStateChange() does (qore#8883).
+
+        @param timeout_ms the maximum time to wait in milliseconds; 0 does not wait; < 0 means no timeout
+        @param xsink raises \c THREAD-CANCELLED or \c PROGRAM-INTERRUPTED if the wait was interrupted
+
+        @return true if the state is READY after the wait; false if the timeout expired, the connection left
+        CONNECTING for another state, or an exception was raised
+
+        @since %Qore 3.0
     */
-    DLLEXPORT bool waitForReady(int64_t timeout_ms) {
-        AutoLocker al(lock);
-        if (timeout_ms < 0) {
-            // No timeout — wait indefinitely
-            while (state.load(std::memory_order_acquire) == CONNECTING) {
-                ready_cond.wait(lock);
-            }
-        } else {
-            // the deadline is on the monotonic clock, as the condition's wait: a step of the system clock does not end
-            // or extend it (#6150)
-            int64_t deadline_us = q_get_monotonic_us() + timeout_ms * 1000;
-            while (state.load(std::memory_order_acquire) == CONNECTING) {
-                int64_t now_us = q_get_monotonic_us();
-                int64_t remaining_us = deadline_us - now_us;
-                if (remaining_us <= 0) {
-                    return false;
-                }
-                int64_t remaining_ms = (remaining_us + 999) / 1000;
-                if (ready_cond.wait2(lock, remaining_ms)) {
-                    break;  // timeout
-                }
-            }
-        }
-        return state.load(std::memory_order_acquire) == READY;
-    }
+    DLLEXPORT bool waitForReady(int64_t timeout_ms, ExceptionSink* xsink);
 
     //! Blocks until the state differs from @a from_state, the timeout expires, or the thread is cancelled
     /** Every state transition broadcasts the condition this waits on, so a change is never missed: if the state

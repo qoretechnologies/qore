@@ -67,6 +67,11 @@ class ModuleDomainsProcessInfoTest inherits QUnit::Test {
             \testDeclaredAot());
         addTestCase("a library module not declaring EXTERNAL_INFO has its own options", \testUndeclared());
         addTestCase("a module loaded by its path keeps the restriction", \testByPath());
+        addTestCase("a library module declaring EXTERNAL_INFO under a module mask adding the restriction",
+            \testMaskDeclared());
+        addTestCase("the AOT image of a library module declaring EXTERNAL_INFO under a module mask",
+            \testMaskDeclaredAot());
+        addTestCase("a library module not declaring EXTERNAL_INFO under a module mask", \testMaskUndeclared());
         addTestCase("an application that embeds the library without a command line", \testEmbeddedHost());
         set_return_value(main());
     }
@@ -76,13 +81,15 @@ class ModuleDomainsProcessInfoTest inherits QUnit::Test {
     }
 
     #! runs the child and returns its standard output; its standard error is returned in \a err
-    private string run(string mode, string order, string mod, string ns, string mod_dir, *reference<string> err) {
-        string err_path = sprintf("%s/%s-%s-%s.err", tmp.path, ns, mode, order);
+    #! with \a mask, a module parse option mask of the child adds PO_NO_EXTERNAL_INFO to the modules (qore#8766)
+    private string run(string mode, string order, string mod, string ns, string mod_dir, *reference<string> err,
+            bool mask = False) {
+        string err_path = sprintf("%s/%s-%s-%s%s.err", tmp.path, ns, mode, order, mask ? "-mask" : "");
         string cmd = sprintf("env QORE_MODULE_DIR_ONLY=1 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
-            "QORE_MODULE_DIR=%s Q6954_PROCESS_INFO_VAR=%s %s -b --enable-debug %s %s %s %s %s 2>%s",
+            "QORE_MODULE_DIR=%s Q6954_PROCESS_INFO_VAR=%s %s%s -b --enable-debug %s %s %s %s %s 2>%s",
             shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(libqore_dir), shellQuote(mod_dir),
-            DummyValue, shellQuote(qore_bin), shellQuote(child), mode, order, shellQuote(mod), ns,
-            shellQuote(err_path));
+            DummyValue, mask ? "Q8766_MODULE_MASK=1 " : "", shellQuote(qore_bin), shellQuote(child), mode, order,
+            shellQuote(mod), ns, shellQuote(err_path));
         string out = backquote(cmd);
         err = ReadOnlyFile::readTextFile(err_path) ?? "";
         return out;
@@ -103,10 +110,11 @@ class ModuleDomainsProcessInfoTest inherits QUnit::Test {
     }
 
     #! checks the output of the child in every execution mode
-    private check(string order, string mod, string ns, string mod_dir, string module_view, string label) {
+    private check(string order, string mod, string ns, string mod_dir, string module_view, string label,
+            bool mask = False) {
         foreach string mode in (Modes) {
             string err;
-            string out = run(mode, order, mod, ns, mod_dir, \err);
+            string out = run(mode, order, mod, ns, mod_dir, \err, mask);
             string exp = expected(order, module_view);
             string l = sprintf("%s: %s, %s", label, mode, order);
             if (out != exp) {
@@ -124,19 +132,63 @@ class ModuleDomainsProcessInfoTest inherits QUnit::Test {
     }
 
     testDeclaredAot() {
+        compileAot("Q6954ProcInfo");
+        # the AOT image alone is in the module path
+        foreach string order in (Orders) {
+            check(order, "Q6954ProcInfo", "Q6954ProcInfo", aot_dir, processValues(), "qmod");
+        }
+    }
+
+    #! compiles the AOT image of a test module into the AOT directory; skips the test case without qcc
+    private compileAot(string mod) {
         *string qcc_bin = TestInterpreter::qcc_compiler();
         if (!qcc_bin) {
             testSkip("qcc is not available");
         }
+        string qmod = sprintf("%s/%s.qmod", aot_dir, mod);
+        if (is_file(qmod)) {
+            return;
+        }
         int rc;
         string output = backquote(sprintf("env QORE_MODULE_DIR_ONLY=1 LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s "
             "QORE_MODULE_DIR=%s %s --module -o %s %s 2>&1", shellQuote(libqore_dir), shellQuote(libqore_dir),
-            shellQuote(fixture_dir), shellQuote(qcc_bin), shellQuote(aot_dir + "/Q6954ProcInfo.qmod"),
-            shellQuote(fixture_dir + "/Q6954ProcInfo.qm")), \rc);
-        assertEq(0, rc, "qcc Q6954ProcInfo: " + output.substr(-2000));
-        # the AOT image alone is in the module path
+            shellQuote(fixture_dir), shellQuote(qcc_bin), shellQuote(qmod),
+            shellQuote(sprintf("%s/%s.qm", fixture_dir, mod))), \rc);
+        assertEq(0, rc, sprintf("qcc %s: %s", mod, output.substr(-2000)));
+    }
+
+    #! what the module that reads its environment when it is loaded reads with the process's values (qore#8766)
+    private static string initProcessValues() {
+        return sprintf("init ENV=%s %s", DummyValue, processValues());
+    }
+
+    #! a host whose module parse option mask adds PO_NO_EXTERNAL_INFO to every module: the functional domains that a
+    #! library module declares remove it again, so a module declaring EXTERNAL_INFO reads the process's values, also
+    #! when it is loaded, as a module that takes its configuration from the environment does (qore#8766)
+    testMaskDeclared() {
         foreach string order in (Orders) {
-            check(order, "Q6954ProcInfo", "Q6954ProcInfo", aot_dir, processValues(), "qmod");
+            check(order, "Q6954ProcInfo", "Q6954ProcInfo", fixture_dir, processValues(), "mask", True);
+            check(order, "Q8766InitInfo", "Q8766InitInfo", fixture_dir, initProcessValues(), "mask, at load",
+                True);
+        }
+    }
+
+    testMaskDeclaredAot() {
+        compileAot("Q6954ProcInfo");
+        compileAot("Q8766InitInfo");
+        # the AOT images alone are in the module path
+        foreach string order in (Orders) {
+            check(order, "Q6954ProcInfo", "Q6954ProcInfo", aot_dir, processValues(), "qmod, mask", True);
+            check(order, "Q8766InitInfo", "Q8766InitInfo", aot_dir, initProcessValues(), "qmod, mask, at load",
+                True);
+        }
+    }
+
+    #! the restriction that the mask adds stays on a library module that does not declare EXTERNAL_INFO: its
+    #! variables are empty for every caller (qore#8766)
+    testMaskUndeclared() {
+        foreach string order in (Orders) {
+            check(order, "Q6954NoInfo", "Q6954NoInfo", fixture_dir, Empty, "undeclared, mask", True);
         }
     }
 

@@ -124,6 +124,9 @@ public:
     //! Get the number of cached entries (for testing)
     DLLLOCAL size_t size() const;
 
+    //! Returns the keys of the cached entries, in no particular order (for testing; qore#8723)
+    DLLLOCAL std::vector<std::string> keys() const;
+
     //! Clear all cached entries (call before OpenSSL cleanup to avoid use-after-free)
     DLLLOCAL void clear();
 

@@ -1,0 +1,1627 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+/*  qore#8731: a logger that raises an exception on the async I/O controller's message of a drain or a stop does not
+    cut the drain or the stop off part-way: the logger's error is dropped, and the drain or the stop runs to completion
+    (the accepts are canceled, the listening sockets and the connections are closed, the drain ends), for:
+    - the drain of the server (HttpAsyncSocketIoController::startDrain())
+    - the stop of the controller (HttpAsyncSocketIoController::stop())
+    - the drain of a listener (HttpAsyncSocketIoController::startListenerDrain())
+    - the close of the connections of a listener (HttpAsyncSocketIoController::closeListenerConnections())
+    - the server's message that the requests in progress did not finish in the drain timeout, and its debug messages
+      of the stop (HttpServer::stop())
+    - the controller's debug messages of the stop and close paths (the persistent sessions that are told to close,
+      the socket wakes of a drain, the removal of a listener)
+    - the errors of the cancel of delayed responses, of the removal of a listener from the controller, and the
+      controller's message that a listener was removed (which is not reported as an error of the removal)
+    - the controller's message that a client closed its connection (the connection is removed, and its persistent
+      session told to close, so that a drain does not wait for it)
+    The controller's and the server's logging helpers drop the errors of the logger, so that a logging failure never
+    interrupts their logic.  Also:
+    - a logger whose isEnabledFor() raises does not cut off the routing of a request to a persistent session, nor,
+      at the info level, a request or the stop of a listener (the server's logger, a listener's own logger, and a
+      subclass whose isLogInfoEnabled() raises), nor the response to a request that no handler matches
+    - a subclass whose log() or logError() raises does not keep a listener that could not be added registered and
+      counted, nor fail the add of a listener whose start notification failed, nor keep the listeners that a failed
+      add started running, nor change the 500 response to the error of a handler into a closed connection, nor cut
+      off a request of another handler that makes itself persistent on the connection of a persistent session, or the
+      session; nor does sendHttpError() raise its error
+    - a controller subclass whose log() raises does not cut off a request, and its log() gets the format and the
+      arguments of a message as they are
+    - an HttpListener subclass (see HttpServer::getListener()) whose log() raises does not cut off a request, on its
+      own message or on the server's, nor the stop of the listener
+    The server, its listeners and the controller call the overridable logging methods only through wrappers that drop
+    the error: an internal log, error log or check of the log level never cuts off a request, a stop, an add or a
+    cleanup (the logging call; the arguments of a message are evaluated before it).  handlerSentErrorTest is
+    behaviour coverage only: the error that it logs is the last step of the handling of its request.
+*/
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires AsyncSocketIo
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%exec-class HttpServerRaisingLoggerShutdownTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! an appender that raises an error on the messages that match a pattern, after it has recorded them, as an
+#! application's appender that fails can
+class RaisingCapture inherits LoggerAppenderWithLayout {
+    public {
+        #! the pattern of the messages on which the appender raises; none: it raises on no message
+        *string raise_pattern;
+        #! the messages on which the appender raised
+        Queue raised();
+        #! the other messages
+        Queue messages();
+        #! called with the message before the appender raises on it, if set
+        *code<nothing(string)> on_raise;
+    }
+
+    constructor(string layout = "%m") : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern(layout)) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        *string pattern = raise_pattern;
+        if (pattern && regex(params, pattern)) {
+            raised.push(params);
+            *code<nothing(string)> c = on_raise;
+            if (c) {
+                c(params);
+            }
+            throw "APPENDER-ERROR", "the appender fails";
+        }
+        messages.push(params);
+    }
+
+    #! returns the messages other than those on which the appender raised that match the given pattern
+    list<string> getMessages(string pattern) {
+        list<string> rv = ();
+        while (!messages.empty()) {
+            string msg = messages.get();
+            if (regex(msg, pattern)) {
+                push rv, msg;
+            }
+        }
+        return rv;
+    }
+}
+
+#! answers every request
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! a socket whose send of an HTTP response fails, with an error that is not a send error of the connection
+class FailingSendSocket inherits Socket {
+    bool isOpen() {
+        return True;
+    }
+
+    nothing sendHTTPResponse(softint status_code, string status_description, string http_version, hash<auto> headers,
+            string body, timeout timeout_ms = -1) {
+        throw "TEST-SEND-ERROR", "the send of the response fails";
+    }
+}
+
+#! does what the end of the path of the request says; otherwise answers with its name:
+#! - \c throw: raises an error
+#! - \c sent-throw: sends its response through the socket of the request, then raises an error
+#! - \c persist: makes the connection persistent
+#! - \c send-error: sends an error response with HttpServer::sendHttpError() on a socket whose send fails, and
+#!   answers with the error that the call raised, or \c "none"
+class ActionHandler inherits AbstractHttpRequestHandler {
+    private {
+        string name;
+        HttpServer server;
+    }
+
+    #! with \a socket_view, the handler gets the socket of its request (see setHandlerSocketView()), whose response
+    #! the server tracks; otherwise it gets the connection's socket
+    constructor(string name, HttpServer server, bool socket_view = False) {
+        self.name = name;
+        self.server = server;
+        if (socket_view) {
+            setHandlerSocketView();
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path =~ /sent-throw$/) {
+            s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "text/plain"}, "sent by " + name);
+            throw "TEST-HANDLER-ERROR", "the handler fails after its response";
+        }
+        if (hdr.path =~ /throw$/) {
+            throw "TEST-HANDLER-ERROR", "the handler fails";
+        }
+        if (hdr.path =~ /persist$/) {
+            setPersistent(True);
+        }
+        if (hdr.path =~ /send-error$/) {
+            string res = "none";
+            try {
+                server.sendHttpError(listener, cx, new FailingSendSocket(), 500, "error", NOTHING, NOTHING, NOTHING,
+                    False);
+            } catch (hash<ExceptionInfo> ex) {
+                res = ex.err;
+            }
+            return <HttpResponseInfo>{"code": 200, "body": res};
+        }
+        return <HttpResponseInfo>{"code": 200, "body": name};
+    }
+}
+
+#! answers a request when the test releases it
+class BlockHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the handler waits for a value here
+        Queue gate();
+        #! decremented when the handler has been called
+        Counter entered(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        entered.dec();
+        # a hang guard only
+        gate.get(HangGuard);
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! an async I/O controller wrapper whose timer cancels, callback flushes by owner and socket wakes, which it counts,
+#! raise an error after they have been made, when the test says so
+class FailingIo inherits AsyncSocketIoController {
+    public {
+        #! when set, the calls raise an error after they have been made
+        bool fail;
+        #! the number of timer cancels while failing
+        int cancels;
+        #! the number of flushes of the callbacks of delayed responses while failing
+        int flushes;
+        #! the number of socket wakes while failing
+        int wakes;
+    }
+
+    constructor() : AsyncSocketIoController() {
+    }
+
+    bool cancelTimer(int timer_id) {
+        bool rv = AsyncSocketIoController::cancelTimer(timer_id);
+        if (fail) {
+            ++cancels;
+            throw "TEST-ERROR", sprintf("timer %d cannot be canceled", timer_id);
+        }
+        return rv;
+    }
+
+    flushCallbacksByOwner(string owner) {
+        AsyncSocketIoController::flushCallbacksByOwner(owner);
+        # only the flushes of the callbacks of delayed responses fail
+        if (fail && owner =~ /:delayed-response$/) {
+            ++flushes;
+            throw "TEST-ERROR", sprintf("the callbacks of %y cannot be flushed", owner);
+        }
+    }
+
+    wakeSocket(AbstractPollableIoObjectBase sock) {
+        if (fail) {
+            ++wakes;
+            throw "TEST-ERROR", "the socket cannot be woken";
+        }
+        AsyncSocketIoController::wakeSocket(sock);
+    }
+}
+
+#! a controller that gives the test its state and its helpers, and whose removal of a listener can fail
+class TestController inherits HttpAsyncSocketIoController {
+    public {
+        #! when set, the removal of a listener by its hash fails
+        bool fail_remove;
+        #! the number of listener additions that succeed before the next one fails; negative: none fails
+        int fail_add_after = -1;
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger) : HttpAsyncSocketIoController(ctrl, logger) {
+    }
+
+    #! fails the addition of a listener when the test says so; see HttpAsyncSocketIoController::addListener()
+    addListener(Socket listener, HttpAsyncTarget target, bool ssl = False,
+            *union<SSLCertificate, string, binary> cert = NOTHING,
+            *union<SSLPrivateKey, string, binary> key = NOTHING, string http_version = HttpVersionMode::Auto,
+            int ssl_verify_flags = SSL_VERIFY_NONE, bool ssl_accept_all_certs = True,
+            bool get_remote_certs = False, int max_request_body_size = 0,
+            *HttpServer::HttpListenerInterface http_listener) {
+        if (fail_add_after == 0) {
+            throw "TEST-ERROR", "the listener cannot be added";
+        }
+        if (fail_add_after > 0) {
+            --fail_add_after;
+        }
+        HttpAsyncSocketIoController::addListener(listener, target, ssl, cert, key, http_version, ssl_verify_flags,
+            ssl_accept_all_certs, get_remote_certs, max_request_body_size, http_listener);
+    }
+
+    #! makes the addition of a listener fail after the given number of additions; negative: none fails
+    setFailAdd(int after) {
+        fail_add_after = after;
+    }
+
+    #! fails the removal of a listener when the test says so; see HttpAsyncSocketIoController::removeListener()
+    removeListener(string listener_hash) {
+        if (fail_remove) {
+            throw "TEST-ERROR", "the listener cannot be removed";
+        }
+        HttpAsyncSocketIoController::removeListener(listener_hash);
+    }
+
+    #! returns the keys of the connections
+    list<string> getConnectionKeys() {
+        AutoReadLock al(m);
+        return keys connections;
+    }
+
+    #! returns True if the listener with the given hash is registered
+    bool hasListener(string lhash) {
+        AutoReadLock al(m);
+        return listeners.hasKey(lhash);
+    }
+
+    #! wakes the given socket for a drain; see wakeSocketIfPresent()
+    bool wake(*AbstractPollableIoObjectBase sock) {
+        return wakeSocketIfPresent(sock, "test-connection", "drain");
+    }
+
+    #! tells the persistent sessions whose keys start with the given prefix to close
+    signalPrefix(string prefix) {
+        signalPersistentQueuesForPrefix(prefix);
+    }
+
+    #! makes the removal of a listener fail, or succeed again
+    setFailRemove(bool fail) {
+        fail_remove = fail;
+    }
+
+    #! delays a response of the given connection, which an hour-long timer would send
+    bool delayResponse(string owner) {
+        return deferRequestResult(owner, 1h, sub () {});
+    }
+
+    #! returns the number of delayed responses
+    int getDelayedCount() {
+        AutoReadLock al(m);
+        return delayed_responses.size();
+    }
+}
+
+#! a server with a test controller that gives the test the async I/O controller's drain of a listener
+class DrainServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts, *AsyncSocketIoController ctrl) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new TestController(ctrl ?? AsyncSocketIo::getGlobalAsyncIoController(), opts.logger);
+        asyncIo.start();
+    }
+
+    #! returns the test controller
+    TestController io() {
+        return cast<TestController>(asyncIo);
+    }
+
+    #! returns the unique hash of the listener with the given ID
+    string getListenerHash(int id) {
+        return listeners{id}.uniqueHash();
+    }
+
+    #! starts the drain of the listener with the given ID with the async I/O controller; see
+    #! HttpAsyncSocketIoController::startListenerDrain()
+    bool startListenerDrain(int id) {
+        return asyncIo.startListenerDrain(listeners{id}, HangGuard);
+    }
+
+    #! waits for the drain of the listener with the given ID; see HttpAsyncSocketIoController::waitListenerDrain()
+    bool waitListenerDrain(int id) {
+        return asyncIo.waitListenerDrain(listeners{id});
+    }
+}
+
+#! a server whose reimplemented log() and logError() raise an error on the messages that match a pattern, and whose
+#! listener start notification can fail
+class RaisingLogServer inherits DrainServer {
+    public {
+        #! the pattern of the messages on which log() and logError() raise; none: they raise on no message
+        *string raise_pattern;
+        #! the messages on which they raised
+        Queue raised();
+        #! when set, the start notification of a listener fails
+        bool fail_started;
+        #! when set, isLogInfoEnabled() raises
+        bool fail_info_enabled;
+    }
+
+    bool isLogInfoEnabled() {
+        if (fail_info_enabled) {
+            throw "LOG-ERROR", "the log level cannot be checked";
+        }
+        return DrainServer::isLogInfoEnabled();
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : DrainServer(opts) {
+    }
+
+    log(string fmt, ...) {
+        string msg = vsprintf(fmt, argv);
+        checkRaise(msg);
+        DrainServer::log("%s", msg);
+    }
+
+    logError(string fmt, ...) {
+        string msg = vsprintf(fmt, argv);
+        checkRaise(msg);
+        DrainServer::logError("%s", msg);
+    }
+
+    listenerStarted(int id, hash<auto> sinfo) {
+        if (fail_started) {
+            throw "STARTED-ERROR", sprintf("the start notification of listener %d fails", id);
+        }
+        DrainServer::listenerStarted(id, sinfo);
+    }
+
+    #! adds listeners for the given resolved addresses, as an add of a host name with several addresses does
+    list<hash<auto>> addResolved(list<hash<auto>> al) {
+        hash<string, string> errmap;
+        return addINETListenersInternResolved(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}, al,
+            \errmap);
+    }
+
+    private checkRaise(string msg) {
+        *string pattern = raise_pattern;
+        if (pattern && regex(msg, pattern)) {
+            raised.push(msg);
+            throw "LOG-ERROR", "the log fails";
+        }
+    }
+}
+
+#! a controller whose log() raises on the messages that match a pattern, after it has recorded the call
+class RaisingLogController inherits TestController {
+    public {
+        #! the pattern of the messages on which log() raises; none: it raises on no message
+        *string raise_pattern;
+        #! the calls on which log() raised: the level, the format and the arguments as log() got them
+        Queue raised();
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger) : TestController(ctrl, logger) {
+    }
+
+    private log(int level, string fmt) {
+        string msg = vsprintf(fmt, argv);
+        *string pattern = raise_pattern;
+        if (pattern && regex(msg, pattern)) {
+            raised.push({"level": level, "fmt": fmt, "args": argv});
+            throw "LOG-ERROR", "the log fails";
+        }
+        TestController::log(level, "%s", msg);
+    }
+}
+
+#! a logger that counts how the controller's log implementation was reached for the messages that it checks: from
+#! logIntern() directly, or through log()
+class PathLogger inherits Logger {
+    public {
+        #! the messages checked through log()
+        Counter via_log();
+        #! the messages checked from logIntern() directly
+        Counter direct();
+    }
+
+    constructor() : Logger("path", LoggerLevel::getLevelInfo()) {
+    }
+
+    bool isEnabledFor(int level) {
+        list<string> fns = map $1.function, get_thread_call_stack();
+        int i = 0;
+        while (i < fns.size() && fns[i] != "HttpAsyncSocketIoController::logImpl") {
+            ++i;
+        }
+        if (fns[i + 1] == "HttpAsyncSocketIoController::log") {
+            via_log.inc();
+        } else if (fns[i + 1] == "HttpAsyncSocketIoController::logIntern") {
+            direct.inc();
+        }
+        return Logger::isEnabledFor(level);
+    }
+}
+
+#! a controller subclass that does not reimplement log()
+class PlainController inherits HttpAsyncSocketIoController {
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger) : HttpAsyncSocketIoController(ctrl, logger) {
+    }
+}
+
+namespace OtherNs {
+#! a controller subclass that has the name of the controller's class in another namespace, and reimplements log()
+#! (and has a method of the name of the controller's log implementation)
+class HttpAsyncSocketIoController inherits HttpServerAsyncIo::HttpAsyncSocketIoController {
+    public {
+        #! the messages that log() got
+        Queue messages();
+    }
+
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger)
+            : HttpServerAsyncIo::HttpAsyncSocketIoController(ctrl, logger) {
+    }
+
+    private log(int level, string fmt) {
+        messages.push(vsprintf(fmt, argv));
+    }
+
+    private logImpl() {
+    }
+}
+}
+
+#! a server with the given async I/O controller
+class ControllerServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts, HttpAsyncSocketIoController ctrl) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = ctrl;
+        asyncIo.start();
+    }
+}
+
+#! a server whose async I/O controller is a RaisingLogController
+class ControllerLogServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new RaisingLogController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger);
+        asyncIo.start();
+    }
+
+    #! returns the controller
+    RaisingLogController io() {
+        return cast<RaisingLogController>(asyncIo);
+    }
+}
+
+#! a listener whose log(), logError() and logWarn() raise on the messages that match the pattern of its server
+class RaisingListener inherits HttpListener {
+    private {
+        ListenerRaisingServer srv;
+    }
+
+    constructor(ListenerRaisingServer srv, code<nothing(...)> handler, int id, Sequence ss,
+            *hash<HttpListenerOptionInfo> info) : HttpListener(srv, handler, id, ss, info) {
+        self.srv = srv;
+    }
+
+    log(string fmt, ...) {
+        string msg = vsprintf(fmt, argv);
+        srv.checkRaise(msg);
+        HttpListener::log("%s", msg);
+    }
+
+    logError(string fmt, ...) {
+        string msg = vsprintf(fmt, argv);
+        srv.checkRaise(msg);
+        HttpListener::logError("%s", msg);
+    }
+
+    logWarn(string fmt, ...) {
+        string msg = vsprintf(fmt, argv);
+        srv.checkRaise(msg);
+        HttpListener::logWarn("%s", msg);
+    }
+}
+
+#! a server whose listeners are RaisingListeners (see HttpServer::getListener())
+class ListenerRaisingServer inherits HttpServer {
+    public {
+        #! the pattern of the messages on which the listeners' logging methods raise; none: they raise on no message
+        *string raise_pattern;
+        #! the messages on which they raised
+        Queue raised();
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    #! raises an error on a message that matches the pattern, after it has recorded it
+    checkRaise(string msg) {
+        *string pattern = raise_pattern;
+        if (pattern && regex(msg, pattern)) {
+            raised.push(msg);
+            throw "LOG-ERROR", "the log fails";
+        }
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        return new RaisingListener(self, \handleRequest(), id, seqSessions, info);
+    }
+}
+
+#! a logger whose isEnabledFor() raises an error for a level, when the test says so
+class EnabledRaisingLogger inherits Logger {
+    public {
+        #! when set, isEnabledFor() raises for the level
+        bool fail;
+        #! the level for which isEnabledFor() raises
+        int fail_level;
+        #! the number of calls that raised
+        Counter raised();
+    }
+
+    constructor(int fail_level = LoggerLevel::DEBUG) : Logger("test", LoggerLevel::getLevelInfo()) {
+        self.fail_level = fail_level;
+    }
+
+    bool isEnabledFor(int level) {
+        if (fail && level == fail_level) {
+            raised.inc();
+            throw "LOGGER-ERROR", "the level cannot be checked";
+        }
+        return Logger::isEnabledFor(level);
+    }
+}
+
+class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpServerRaisingLoggerShutdown", "1.0") {
+        addTestCase("a logger that fails on the message of the server's drain does not cut the drain or the stop off",
+            \serverDrainTest());
+        addTestCase("a logger that fails on the message of the controller's stop does not cut the stop off",
+            \controllerStopTest());
+        addTestCase("a logger that fails on the message of a listener's drain does not cut the drain off",
+            \listenerDrainTest());
+        addTestCase("a logger that fails on the message of the close of a listener's connections does not keep "
+            "them open", \listenerCloseTest());
+        addTestCase("a logger that fails on the server's message of the drain timeout does not cut the stop off",
+            \drainTimeoutTest());
+        addTestCase("a logger that fails on the server's debug messages of the stop does not cut the stop off",
+            \serverDebugStopTest());
+        addTestCase("a logger that fails on the controller's debug messages does not cut the stop of a listener off",
+            \controllerDebugListenerStopTest());
+        addTestCase("a logger that fails on the controller's debug messages does not cut its helpers off",
+            \controllerDebugHelpersTest());
+        addTestCase("a logger that fails on the errors of the cancel of delayed responses does not cut it off",
+            \delayedResponseErrorsTest());
+        addTestCase("a logger that fails on the messages of the removal of a listener does not keep it listed, nor "
+            "is reported as an error", \listenerRemovalTest());
+        addTestCase("a logger that fails on the message of a connection closed by its client does not keep the "
+            "connection registered", \connectionClosedTest());
+        addTestCase("a logger whose isEnabledFor() fails does not cut off the routing of a request to a persistent "
+            "session", \persistentRouteTest());
+        addTestCase("a log() that fails on the message of a listener that could not be started does not keep it "
+            "registered", \listenerStartFailureTest());
+        addTestCase("a logError() that fails on the error of the start notification does not fail the add",
+            \listenerStartedErrorTest());
+        addTestCase("a logError() that fails on the error of an add does not keep the listeners added running",
+            \failedAddTest());
+        addTestCase("a server logger whose isEnabledFor() fails at the info level does not cut off a request or the "
+            "stop of a listener", \serverInfoLevelTest());
+        addTestCase("a listener logger whose isEnabledFor() fails at the info level does not cut off a request or "
+            "the stop of the listener", \listenerInfoLevelTest());
+        addTestCase("a subclass whose isLogInfoEnabled() fails does not cut off a request or the stop of a listener",
+            \serverInfoEnabledTest());
+        addTestCase("a subclass whose isLogInfoEnabled() or log() fails does not change the response to a request "
+            "that no handler matches", \noHandlerTest());
+        addTestCase("a logError() that fails on the error of a handler does not keep the error response from being "
+            "sent", \handlerErrorTest());
+        addTestCase("behaviour coverage: a handler that fails after it sent its response, with a logError() that "
+            "fails on its error", \handlerSentErrorTest());
+        addTestCase("a logError() that fails on the error of the send of an error response does not reach the caller "
+            "of sendHttpError()", \sendHttpErrorTest());
+        addTestCase("a log() that fails on the message of a persistence that is not granted does not cut off the "
+            "request or the persistent session", \persistenceNotGrantedTest());
+        addTestCase("a controller subclass whose log() fails does not cut off a request, and gets the format and "
+            "arguments of the message", \controllerLogTest());
+        addTestCase("an HttpListener subclass whose log() fails does not cut off a request or the stop of the "
+            "listener", \listenerLogTest());
+        addTestCase("the controller and a subclass that does not reimplement log() log without calling log()",
+            \controllerDirectLogTest());
+        addTestCase("a subclass with the name of the controller's class in another namespace gets its log() called",
+            \controllerSameNameTest());
+        set_return_value(main());
+    }
+
+    #! the drain of the server: stop() drains the connections, closes the listening sockets and returns without an
+    #! error (qore#8731)
+    serverDrainTest() {
+        hash<auto> s = startServer(2, HangGuard);
+        DrainServer srv = s.server;
+        RaisingCapture cap = s.capture;
+        on_exit {
+            remove cap.raise_pattern;
+            srv.stopImmediate();
+        }
+        Socket idle = openIdle(s.ports[0]);
+
+        cap.raise_pattern = "^Async HTTP drain started:";
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stop();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", errStr(err), "stop() returns without an error");
+        assertEq(1, cap.raised.size(), "the logger was called on the drain's message, and raised");
+        assertRegex("^Async HTTP drain started:", cap.raised.get(), "the logger raised on the drain's message");
+        assertEq({}, srv.getListeners(), "the server lists no listener");
+        assertEq("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the first listening socket is closed");
+        assertEq("SOCKET-CONNECT-ERROR", get(s.ports[1]), "the second listening socket is closed");
+        assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the idle connection is closed");
+        assertEq((), cap.getMessages("APPENDER-ERROR"), "the logger's error is not logged as an error of the stop");
+    }
+
+    #! the stop of the async I/O controller: stopImmediate() closes the connections, and returns (qore#8731)
+    controllerStopTest() {
+        hash<auto> s = startServer(2, 0s);
+        DrainServer srv = s.server;
+        RaisingCapture cap = s.capture;
+        on_exit {
+            remove cap.raise_pattern;
+            srv.stopImmediate();
+        }
+        Socket idle = openIdle(s.ports[0]);
+
+        cap.raise_pattern = "^Async HTTP controller stopping:";
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stopImmediate();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", errStr(err), "stopImmediate() returns without an error");
+        assertEq(1, cap.raised.size(), "the logger was called on the stop's message, and raised");
+        assertRegex("^Async HTTP controller stopping: closing 1 connection", cap.raised.get(),
+            "the logger raised on the stop's message");
+        assertEq({}, srv.getListeners(), "the server lists no listener");
+        assertEq("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the first listening socket is closed");
+        assertEq("SOCKET-CONNECT-ERROR", get(s.ports[1]), "the second listening socket is closed");
+        assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the idle connection is closed");
+        assertEq((), cap.getMessages("APPENDER-ERROR"), "the logger's error is not logged as an error of the stop");
+    }
+
+    #! the drain of a listener: the drain starts, closes the listener's idle connection and ends; the listener's stop
+    #! then removes it, and the other listener serves on (qore#8731)
+    listenerDrainTest() {
+        hash<auto> s = startServer(2, HangGuard);
+        DrainServer srv = s.server;
+        RaisingCapture cap = s.capture;
+        on_exit {
+            remove cap.raise_pattern;
+            srv.stopImmediate();
+        }
+        int id = s.ids[0];
+        Socket idle = openIdle(s.ports[0]);
+
+        cap.raise_pattern = "^Async HTTP drain of listener ";
+        *hash<ExceptionInfo> err;
+        bool started;
+        try {
+            started = srv.startListenerDrain(id);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", errStr(err),
+            "the drain of the listener starts without an error");
+        assertTrue(started, "the drain of the listener runs");
+        assertEq(1, cap.raised.size(), "the logger was called on the drain's message, and raised");
+        assertRegex("^Async HTTP drain of listener .* started: 1 connection", cap.raised.get(),
+            "the logger raised on the drain's message");
+        # the drain closes the idle connection at once: the drain ends (the hang guard is the drain timeout only)
+        assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the drain closes the idle connection");
+        assertTrue(srv.waitListenerDrain(id), "the drain of the listener ends");
+        remove cap.raise_pattern;
+
+        srv.stopListenerID(id);
+        assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
+        assertEq("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        assertEq((), cap.getMessages("APPENDER-ERROR|error starting the drain"),
+            "no error of the drain is logged");
+        assertTrue(srv.getListeners().hasKey(s.ids[1]), "the other listener is still listed");
+        assertEq("HTTP/1.1 200 OK", get(s.ports[1]), "the other listener serves on");
+    }
+
+    #! the close of the connections of a listener that is stopped without a drain: its idle connection is closed, the
+    #! listener is removed, and the other listener serves on (qore#8731)
+    listenerCloseTest() {
+        hash<auto> s = startServer(2, 0s);
+        DrainServer srv = s.server;
+        RaisingCapture cap = s.capture;
+        on_exit {
+            remove cap.raise_pattern;
+            srv.stopImmediate();
+        }
+        int id = s.ids[0];
+        Socket idle = openIdle(s.ports[0]);
+
+        cap.raise_pattern = "^Async HTTP listener .*: closing \\d+ connection";
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stopListenerID(id);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", errStr(err),
+            "the stop of the listener returns without an error");
+        # the stop closes the listener's connections, and again after the requests whose handlers still run
+        assertGt(0, cap.raised.size(), "the logger was called on the close's message, and raised");
+        assertRegex("^Async HTTP listener .*: closing 1 connection", cap.raised.get(),
+            "the logger raised on the close's message");
+        assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the idle connection is closed");
+        remove cap.raise_pattern;
+        assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
+        assertEq("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        assertEq((), cap.getMessages("APPENDER-ERROR|error closing the connections"),
+            "no error of the close is logged");
+        assertTrue(srv.getListeners().hasKey(s.ids[1]), "the other listener is still listed");
+        assertEq("HTTP/1.1 200 OK", get(s.ports[1]), "the other listener serves on");
+    }
+
+    #! the server's message that the requests in progress did not finish in the drain timeout: the appender, which
+    #! releases the request in progress first, raises, and stop() closes the connections and returns (qore#8731)
+    drainTimeoutTest() {
+        BlockHandler handler();
+        hash<auto> s = startServer(1, 10ms, handler);
+        DrainServer srv = s.server;
+        RaisingCapture cap = s.capture;
+        on_exit {
+            remove cap.raise_pattern;
+            handler.gate.push(True);
+            srv.stopImmediate();
+        }
+        Socket client();
+        client.connect(sprintf("127.0.0.1:%d", s.ports[0]), HangGuard);
+        client.send("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        # the request is in progress in its handler: it does not finish in the drain timeout
+        handler.entered.waitForZero(HangGuard);
+        assertEq(0, handler.entered.getCount(), "the request is in progress");
+
+        cap.raise_pattern = "did not finish in the drain timeout";
+        # the request is released before the appender raises, so that the stop can end it
+        cap.on_raise = sub (string msg) {
+            handler.gate.push(True);
+        };
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stop();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", errStr(err), "stop() returns without an error");
+        assertEq(1, cap.raised.size(), "the logger was called on the drain timeout's message, and raised");
+        assertRegex("did not finish in the drain timeout", cap.raised.get(),
+            "the logger raised on the drain timeout's message");
+        assertEq({}, srv.getListeners(), "the server lists no listener");
+        assertEq("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        # the connection of the request is closed (after its response, if it was sent)
+        assertEq("CLOSED", readToClose(client), "the connection of the request is closed by the server");
+        assertEq((), cap.getMessages("APPENDER-ERROR"), "the logger's error is not logged as an error of the stop");
+    }
+
+    #! the server's debug messages of the stop (with debugging enabled): stop() goes on, and returns (qore#8731)
+    serverDebugStopTest() {
+        if (!debugEnabled()) {
+            testSkip("the debug messages are logged with debugging enabled (--enable-debug) only");
+        }
+        hash<auto> s = startServer(1, 0s);
+        DrainServer srv = s.server;
+        RaisingCapture cap = s.capture;
+        on_exit {
+            remove cap.raise_pattern;
+            srv.stopImmediate();
+        }
+        Socket idle = openIdle(s.ports[0]);
+
+        cap.raise_pattern = "^HttpServer: stop: (calling cancelByOwner|cancelByOwner\\(\\) canceled)";
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stopImmediate();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", errStr(err), "stopImmediate() returns without an error");
+        assertEq(2, cap.raised.size(), "the logger was called on both debug messages, and raised");
+        assertRegex("calling cancelByOwner", cap.raised.get(), "the logger raised on the first debug message");
+        assertRegex("cancelByOwner\\(\\) canceled", cap.raised.get(),
+            "the logger raised on the second debug message");
+        assertEq({}, srv.getListeners(), "the server lists no listener");
+        assertEq("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the idle connection is closed");
+    }
+
+    #! the controller's debug messages of the stop of a listener: the persistent session of the listener's
+    #! connection is told to close, the connection is closed, and the listener is removed from the controller and
+    #! from the server (qore#8731)
+    controllerDebugListenerStopTest() {
+        hash<auto> s = startServer(2, 0s, NOTHING, True);
+        DrainServer srv = s.server;
+        RaisingCapture cap = s.capture;
+        on_exit {
+            remove cap.raise_pattern;
+            srv.stopImmediate();
+        }
+        int id = s.ids[0];
+        string lhash = srv.getListenerHash(id);
+        Socket idle = openIdle(s.ports[0]);
+        list<string> conn_keys = srv.io().getConnectionKeys();
+        assertEq(1, conn_keys.size(), "the idle connection is registered");
+        # a persistent session of the connection, which the close of the listener's connections tells to close
+        Queue session();
+        srv.io().registerPersistentQueue(conn_keys[0], session);
+
+        cap.raise_pattern = "^DEBUG ";
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stopListenerID(id);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        remove cap.raise_pattern;
+        assertEq("", errStr(err), "the stop of the listener returns without an error");
+        assertGt(0, cap.raised.size(), "the logger was called on the controller's debug messages, and raised");
+        assertEq(1, session.size(), "the persistent session is told to close");
+        assertEq("close", session.get().type, "the persistent session gets the close");
+        assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(idle), "the idle connection is closed");
+        # the completion of the connection's canceled operation, which logs too, has run
+        flushCallbacks(conn_keys[0]);
+        assertFalse(inlist(conn_keys[0], srv.io().getConnectionKeys()), "the connection is no longer registered");
+        assertFalse(srv.io().hasListener(lhash), "the controller no longer has the listener");
+        assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
+        assertEq("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        assertEq((), cap.getMessages("APPENDER-ERROR|error removing listener|error closing the connections"),
+            "no error of the stop is logged");
+        assertEq("HTTP/1.1 200 OK", get(s.ports[1]), "the other listener serves on");
+    }
+
+    #! the controller's helpers of the stop and drain paths log debug messages: a logger that fails on them does not
+    #! keep a socket wake from returning, nor the persistent sessions from being told to close (qore#8731)
+    controllerDebugHelpersTest() {
+        RaisingCapture cap("%p %m");
+        Logger logger("test", LoggerLevel::getLevelDebug());
+        logger.addAppender(cap);
+        FailingIo fio();
+        fio.fail = True;
+        TestController io(fio, logger);
+        cap.raise_pattern = "^DEBUG ";
+        on_exit {
+            remove cap.raise_pattern;
+            fio.fail = False;
+            io.stop();
+        }
+
+        # a missing socket, and a wake that fails
+        *hash<ExceptionInfo> err;
+        bool missing = True;
+        bool failed = True;
+        try {
+            missing = io.wake();
+            failed = io.wake(new Socket());
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", errStr(err), "the wakes return without an error");
+        assertFalse(missing, "a missing socket is not woken");
+        assertFalse(failed, "a socket whose wake fails is not woken");
+        assertEq(1, fio.wakes, "the wake was attempted");
+
+        # the persistent sessions of an HTTP/3 listener, by their prefix
+        Queue s1();
+        Queue s2();
+        io.registerPersistentQueue("L:quic:1", s1);
+        io.registerPersistentQueue("L:quic:2", s2);
+        remove err;
+        try {
+            io.signalPrefix("L:");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", errStr(err), "the sessions are told to close without an error");
+        assertEq("close", s1.get(0).type, "the first session is told to close");
+        assertEq("close", s2.get(0).type, "the second session is told to close");
+
+        # a persistent session of a connection; one registered by another owner is not told to close
+        Queue s3();
+        Queue s4();
+        io.registerPersistentQueue("C:1", s3);
+        io.registerPersistentQueue("C:2", s4, NOTHING, new Mutex());
+        bool signaled;
+        bool other;
+        remove err;
+        try {
+            signaled = io.signalPersistentQueuesForConnection("C:1");
+            other = io.signalPersistentQueuesForConnection("C:2", NOTHING, new Mutex());
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", errStr(err), "the sessions are signalled without an error");
+        assertTrue(signaled, "the session of the connection is told to close");
+        assertEq("close", s3.get(0).type, "the session of the connection gets the close");
+        assertFalse(other, "the session of another owner is not told to close");
+        assertEq(0, s4.size(), "the session of another owner gets nothing");
+
+        # missing socket, failed wake, 2 prefix sessions, the session of the connection, the other owner's session
+        assertEq(6, cap.raised.size(), "the logger was called on each debug message, and raised");
+    }
+
+    #! the errors of the cancel of the delayed responses of a listener's connections, which the stop of the listener
+    #! closes: each timer is canceled, the callbacks of each connection are flushed, and the persistent sessions of the
+    #! connections are told to close, also when the logger fails on the errors (qore#8731)
+    delayedResponseErrorsTest() {
+        FailingIo fio();
+        hash<auto> s = startServer(2, 0s, NOTHING, False, fio);
+        DrainServer srv = s.server;
+        RaisingCapture cap = s.capture;
+        on_exit {
+            remove cap.raise_pattern;
+            fio.fail = False;
+            srv.stopImmediate();
+        }
+        Socket c1 = openIdle(s.ports[0]);
+        Socket c2 = openIdle(s.ports[0]);
+        list<string> conn_keys = srv.io().getConnectionKeys();
+        assertEq(2, conn_keys.size(), "the idle connections are registered");
+        list<Queue> sessions = ();
+        foreach string uh in (conn_keys) {
+            assertTrue(srv.io().delayResponse(uh), "a response of the connection is delayed");
+            Queue q();
+            srv.io().registerPersistentQueue(uh, q);
+            push sessions, q;
+        }
+        assertEq(2, srv.io().getDelayedCount(), "the delayed responses are registered");
+
+        fio.fail = True;
+        cap.raise_pattern = "^failed to (cancel|flush) delayed response";
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stopListenerID(s.ids[0]);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        remove cap.raise_pattern;
+        fio.fail = False;
+        assertEq("", errStr(err), "the stop of the listener returns without an error");
+        assertEq(2, fio.cancels, "each timer cancel is made");
+        assertEq(2, fio.flushes, "the callbacks of each connection are flushed");
+        assertEq(4, cap.raised.size(), "the logger was called on each error, and raised");
+        assertEq(0, srv.io().getDelayedCount(), "no delayed response is left");
+        foreach Queue q in (sessions) {
+            assertEq(1, q.size(), "the persistent session of the connection is told to close");
+        }
+        assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(c1), "the first connection is closed");
+        assertRegex("^SOCKET-(CLOSED|RECV-ERROR)$", readError(c2), "the second connection is closed");
+        assertFalse(srv.getListeners().hasKey(s.ids[0]), "the server no longer lists the listener");
+        assertEq("HTTP/1.1 200 OK", get(s.ports[1]), "the other listener serves on");
+    }
+
+    #! the removal of a listener from the controller: an error of the removal that the logger fails on does not keep
+    #! the listener listed, and the controller's message that the listener was removed, which the logger fails on, is
+    #! not reported as an error of the removal (qore#8731)
+    listenerRemovalTest() {
+        hash<auto> s = startServer(3, 0s);
+        DrainServer srv = s.server;
+        RaisingCapture cap = s.capture;
+        on_exit {
+            remove cap.raise_pattern;
+            srv.io().setFailRemove(False);
+            srv.stopImmediate();
+        }
+
+        # the removal fails, and the logger fails on its error
+        srv.io().setFailRemove(True);
+        cap.raise_pattern = "error removing listener";
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stopListenerID(s.ids[0]);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        srv.io().setFailRemove(False);
+        assertEq("", errStr(err), "the stop of the listener returns without an error");
+        assertEq(1, cap.raised.size(), "the logger was called on the error of the removal, and raised");
+        assertRegex("error removing listener .*TEST-ERROR", cap.raised.get(),
+            "the logger raised on the error of the removal");
+        assertFalse(srv.getListeners().hasKey(s.ids[0]), "the server no longer lists the listener");
+
+        # the logger fails on the controller's message that the listener was removed
+        cap.raise_pattern = "^Removed listener";
+        remove err;
+        try {
+            srv.stopListenerID(s.ids[1]);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        remove cap.raise_pattern;
+        assertEq("", errStr(err), "the stop of the listener returns without an error");
+        # the listener is removed by its stop, and again when the server is told of the stop
+        assertGt(0, cap.raised.size(), "the logger was called on the message of the removal, and raised");
+        assertRegex("^Removed listener", cap.raised.get(), "the logger raised on the message of the removal");
+        assertTrue(srv.io().hasListener(srv.getListenerHash(s.ids[2])), "the third listener is still registered");
+        assertFalse(srv.getListeners().hasKey(s.ids[1]), "the server no longer lists the listener");
+        assertEq((), cap.getMessages("error removing listener|APPENDER-ERROR"),
+            "the logger's error is not reported as an error of the removal");
+        assertEq("HTTP/1.1 200 OK", get(s.ports[2]), "the third listener serves on");
+    }
+
+    #! returns the error of a call that should not fail, or an empty string if it did not fail
+    private string errStr(*hash<ExceptionInfo> err) {
+        return err ? sprintf("%s: %s", err.err, err.desc) : "";
+    }
+
+    #! the controller's message that a client closed its idle connection: the connection is removed, its persistent
+    #! session is told to close, and a stop with a drain does not wait for it (qore#8731)
+    connectionClosedTest() {
+        hash<auto> s = startServer(1, 3s);
+        DrainServer srv = s.server;
+        RaisingCapture cap = s.capture;
+        on_exit {
+            remove cap.raise_pattern;
+            srv.stopImmediate();
+        }
+        Socket idle = openIdle(s.ports[0]);
+        list<string> conn_keys = srv.io().getConnectionKeys();
+        assertEq(1, conn_keys.size(), "the idle connection is registered");
+        string uh = conn_keys[0];
+        Queue session();
+        srv.io().registerPersistentQueue(uh, session);
+
+        cap.raise_pattern = "^Connection closed";
+        idle.close();
+        # the controller's handling of the close has logged (the hang guard is the only wait)
+        assertRegex("^Connection closed", cap.raised.get(HangGuard), "the logger raised on the message of the close");
+        # and has returned
+        flushCallbacks(uh);
+        remove cap.raise_pattern;
+        assertFalse(inlist(uh, srv.io().getConnectionKeys()), "the connection is no longer registered");
+        assertEq(1, session.size(), "the persistent session is told to close");
+        assertEq("close", session.get().type, "the persistent session gets the close");
+
+        # the drain of the stop has no connection to wait for
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stop();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", errStr(err), "stop() returns without an error");
+        assertEq((), cap.getMessages("did not finish in the drain timeout"),
+            "the stop does not wait for the drain timeout");
+        assertEq({}, srv.getListeners(), "the server lists no listener");
+    }
+
+    #! a logger whose isEnabledFor() raises for the debug level, on which the controller logs the routing of a request
+    #! to the persistent session of its connection: the request is routed, and the connection is handed over to the
+    #! session (qore#8731)
+    persistentRouteTest() {
+        EnabledRaisingLogger logger();
+        DrainServer srv(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 0s});
+        on_exit {
+            logger.fail = False;
+            srv.stopImmediate();
+        }
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        Socket conn = openIdle(h.port);
+        list<string> conn_keys = srv.io().getConnectionKeys();
+        assertEq(1, conn_keys.size(), "the idle connection is registered");
+        string uh = conn_keys[0];
+        Queue session();
+        srv.io().registerPersistentQueue(uh, session);
+
+        logger.fail = True;
+        conn.sendHTTPMessage("GET", "/next", "1.1", {"Host": "localhost"});
+        # the hang guard is the only wait
+        hash<auto> entry = session.get(HangGuard);
+        assertEq("request", entry.type, "the request is routed to the persistent session");
+        assertEq("/next", entry.conn_info.hdr.path, "the session gets the request");
+        assertGt(0, logger.raised.getCount(), "the logger raised on the debug level");
+        assertFalse(inlist(uh, srv.io().getConnectionKeys()), "the connection is handed over to the session");
+    }
+
+    #! a subclass whose log() raises on the message of a listener that could not be started: the listener is removed
+    #! and not counted, and the add raises the error of the start (qore#8731)
+    listenerStartFailureTest() {
+        RaisingLogServer srv = newRaisingLogServer();
+        on_exit {
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.io().setFailAdd(0);
+        srv.raise_pattern = "^ERROR: listener \\d+ could not be started";
+        *hash<ExceptionInfo> err;
+        try {
+            srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq({}, srv.getListeners(), "the listener is not listed");
+        assertEq(0, srv.getRunningListenerCount(), "the listener is not counted as running");
+        assertEq(1, srv.raised.size(), "log() was called on the message of the failed start, and raised");
+        assertEq("TEST-ERROR", err.err, "the add raises the error of the start, not that of log()");
+
+        # the server adds and serves a listener after the failure
+        remove srv.raise_pattern;
+        srv.io().setFailAdd(-1);
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        assertEq("HTTP/1.1 200 OK", get(h.port), "a listener added after the failure serves");
+        assertEq(1, srv.getRunningListenerCount(), "only the listener added after the failure is counted");
+    }
+
+    #! a subclass whose logError() raises on the error of a listener's start notification, which fails: the add
+    #! returns the listener, which is registered and serves (qore#8731)
+    listenerStartedErrorTest() {
+        RaisingLogServer srv = newRaisingLogServer();
+        on_exit {
+            remove srv.raise_pattern;
+            srv.fail_started = False;
+            srv.stopImmediate();
+        }
+        srv.fail_started = True;
+        srv.raise_pattern = "^error in listenerStarted\\(\\) notification";
+        *hash<ExceptionInfo> err;
+        *hash<auto> h;
+        try {
+            h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(1, srv.raised.size(), "logError() was called on the error of the notification, and raised");
+        assertEq("", errStr(err), "the add returns without an error");
+        assertTrue(srv.getListeners().hasKey(h.id), "the listener is listed");
+        srv.waitForAsyncIo();
+        assertEq("HTTP/1.1 200 OK", get(h.port), "the listener serves");
+    }
+
+    #! a subclass whose logError() raises on the error of an add of a bind address with several addresses, whose
+    #! second listener cannot be added: the listener added for the first address is stopped, and the add raises the
+    #! error of the second (qore#8731)
+    failedAddTest() {
+        RaisingLogServer srv = newRaisingLogServer();
+        on_exit {
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.io().setFailAdd(1);
+        srv.raise_pattern = "^add listener ";
+        hash<auto> addr = {"address": "127.0.0.1", "address_desc": "ipv4 127.0.0.1", "port": 0, "family": AF_INET};
+        *hash<ExceptionInfo> err;
+        try {
+            srv.addResolved((addr, addr));
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq({}, srv.getListeners(), "the listener added for the first address is not listed");
+        assertEq(0, srv.getRunningListenerCount(), "no listener is counted as running");
+        assertEq(1, srv.raised.size(), "logError() was called on the error of the add, and raised");
+        assertEq("TEST-ERROR", err.err, "the add raises the error of the second listener, not that of logError()");
+    }
+
+    #! a server logger whose isEnabledFor() raises at the info level, which the server and its listener (which has no
+    #! logger of its own) check before they log: the server tells that its messages are to be prepared, a request is
+    #! answered, and the stop of the listener returns, with the listener removed (qore#8731)
+    serverInfoLevelTest() {
+        EnabledRaisingLogger logger(LoggerLevel::INFO);
+        DrainServer srv(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": 0s});
+        on_exit {
+            logger.fail = False;
+            srv.stopImmediate();
+        }
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        logger.fail = True;
+        *hash<ExceptionInfo> err;
+        bool enabled;
+        try {
+            enabled = srv.isLogInfoEnabled();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", errStr(err), "isLogInfoEnabled() returns without an error");
+        assertTrue(enabled, "the messages are prepared, and log() decides");
+        checkInfoLevelListener(srv, h, \logger.raised);
+    }
+
+    #! a listener's own logger whose isEnabledFor() raises at the info level, which the listener checks before it
+    #! logs: a request is answered, and the stop of the listener returns, with the listener removed (qore#8731)
+    listenerInfoLevelTest() {
+        EnabledRaisingLogger logger(LoggerLevel::INFO);
+        DrainServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        on_exit {
+            logger.fail = False;
+            srv.stopImmediate();
+        }
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+            "logger": logger});
+        srv.waitForAsyncIo();
+
+        logger.fail = True;
+        checkInfoLevelListener(srv, h, \logger.raised);
+    }
+
+    #! a subclass whose isLogInfoEnabled() raises, which the listener checks before it logs: a request is answered,
+    #! and the stop of the listener returns, with the listener removed (qore#8731)
+    serverInfoEnabledTest() {
+        RaisingLogServer srv = newRaisingLogServer();
+        on_exit {
+            srv.fail_info_enabled = False;
+            srv.stopImmediate();
+        }
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        srv.fail_info_enabled = True;
+        checkInfoLevelListener(srv, h);
+    }
+
+    #! a request that no handler matches, with a subclass whose isLogInfoEnabled() raises, then whose log() raises on
+    #! the message of the request: the request is answered with 501 (Not Implemented), not with an error of the
+    #! server (qore#8731)
+    noHandlerTest() {
+        RaisingLogServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        on_exit {
+            srv.fail_info_enabled = False;
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        assertEq("HTTP/1.1 501 No", get(h.port), "a request that no handler matches is answered with 501");
+
+        srv.fail_info_enabled = True;
+        assertEq("HTTP/1.1 501 No", get(h.port), "the request is answered with 501 when isLogInfoEnabled() fails");
+
+        srv.fail_info_enabled = False;
+        srv.raise_pattern = "^no handler for ";
+        assertEq("HTTP/1.1 501 No", get(h.port), "the request is answered with 501 when log() fails");
+        assertEq(1, srv.raised.size(), "log() was called on the message of the request, and raised");
+    }
+
+    #! a subclass whose logError() raises on the error of a handler: the request is answered with the 500 error
+    #! response, and the connections of the listener are answered after it (qore#8731)
+    handlerErrorTest() {
+        RaisingLogServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        on_exit {
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.setDefaultHandler("action", new ActionHandler("action", srv));
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        srv.raise_pattern = "TEST-HANDLER-ERROR";
+        assertEq("HTTP/1.1 500 In", get(h.port, "/throw"), "the error of the handler is answered with 500");
+        assertEq(1, srv.raised.size(), "logError() was called on the error of the handler, and raised");
+        assertEq("HTTP/1.1 500 In", get(h.port, "/throw"), "the next error of the handler is answered with 500");
+        assertEq(2, srv.raised.size(), "logError() raised on the next error of the handler");
+        assertEq("HTTP/1.1 200 OK", get(h.port), "a request after them is answered");
+    }
+
+    #! behaviour coverage: a handler that fails after it sent its response through the socket of its HTTP/1.1
+    #! request, with a subclass whose logError() raises on its error: the client gets the handler's response, and the
+    #! server closes the connection; the error is logged as the last step of the handling of the request, so this
+    #! does not show the fix of qore#8731, which it was also right without
+    handlerSentErrorTest() {
+        RaisingLogServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        on_exit {
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        # the handler gets the socket of its request: the server knows that it sent its response (qore#7305)
+        srv.setDefaultHandler("action", new ActionHandler("action", srv, True));
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        srv.raise_pattern = "TEST-HANDLER-ERROR";
+        Socket s();
+        s.connect(sprintf("127.0.0.1:%d", h.port), HangGuard);
+        on_exit s.close();
+        # a keep-alive request: the server closes the connection after the handler's response, as its handler failed
+        s.send("GET /sent-throw HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        string r = readAll(s);
+        assertRegex("^HTTP/1.1 200 OK", r, "the client gets the handler's response");
+        assertRegex("sent by action$", r, "the client gets the body of the handler's response, and nothing after it");
+        # the error is logged after the handler's response has been sent: the queue is the event (hang guard only)
+        assertRegex("TEST-HANDLER-ERROR", srv.raised.get(HangGuard),
+            "logError() was called on the error of the handler, and raised");
+        assertEq("HTTP/1.1 200 OK", get(h.port), "a request after it is answered");
+        assertEq(0, srv.raised.size(), "logError() raised once");
+    }
+
+    #! a subclass whose logError() raises on the error of the send of an error response: sendHttpError() does not
+    #! raise it (qore#8731)
+    sendHttpErrorTest() {
+        RaisingLogServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        on_exit {
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.setDefaultHandler("action", new ActionHandler("action", srv));
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        assertEq("none", getBody(h.port, "/send-error"), "the error of the send is not raised");
+        srv.raise_pattern = "TEST-SEND-ERROR";
+        assertEq("none", getBody(h.port, "/send-error"), "the error of logError() is not raised");
+        assertEq(1, srv.raised.size(), "logError() was called on the error of the send, and raised");
+    }
+
+    #! a subclass whose log() raises on the message that the persistence of another handler is not granted on the
+    #! connection of a persistent session: the request is answered, and the session continues (qore#8731)
+    persistenceNotGrantedTest() {
+        RaisingLogServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        on_exit {
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.setHandler("session", <HttpHandlerConfigInfo>{"path": "^session", "isregex": True,
+            "handler": new ActionHandler("session", srv)});
+        srv.setHandler("other", <HttpHandlerConfigInfo>{"path": "^other", "isregex": True,
+            "handler": new ActionHandler("other", srv)});
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        srv.raise_pattern = "cannot make the connection persistent";
+        HTTPClient client({"url": "http://127.0.0.1:" + h.port, "timeout": HangGuard});
+        on_exit client.disconnect();
+        hash<auto> info;
+        assertEq("session", client.send(NOTHING, "GET", "/session/persist", NOTHING, False, \info).body,
+            "the session's handler makes the connection persistent");
+        assertEq("other", client.send(NOTHING, "GET", "/other/persist", NOTHING, False, \info).body,
+            "the request of another handler that makes itself persistent is answered");
+        assertEq(200, info."response-headers".status_code, "the other handler's response is sent");
+        assertEq(1, srv.raised.size(), "log() was called on the message of the persistence, and raised");
+        assertEq("session", client.send(NOTHING, "GET", "/session/next", NOTHING, False, \info).body,
+            "the session continues");
+    }
+
+    #! a controller subclass whose log() raises on a message of every request: the request is answered, and log() gets
+    #! the format and the arguments of the message as they are (qore#8731)
+    controllerLogTest() {
+        ControllerLogServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        RaisingLogController ctl = srv.io();
+        on_exit {
+            remove ctl.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        ctl.raise_pattern = "^Header complete for keep-alive: ";
+        assertEq("HTTP/1.1 200 OK", get(h.port), "the request is answered when the controller's log() raises");
+        # the call was made before the response (hang guard only)
+        hash<auto> call = ctl.raised.get(HangGuard);
+        assertEq(LoggerLevel::DEBUG, call.level, "log() gets the level of the message");
+        assertEq("Header complete for keep-alive: %y", call.fmt, "log() gets the format of the message");
+        assertEq(1, call.args.size(), "log() gets the arguments of the message");
+        assertEq(Type::String, call.args[0].type(), "log() gets the argument of the message as it is");
+        assertEq("HTTP/1.1 200 OK", get(h.port), "the next request is answered");
+    }
+
+    #! an HttpListener subclass whose log() raises on the messages of a request (its own, and the server's message
+    #! that it logs) and on the message of its stop: the request is answered, and the stop returns with the listener
+    #! removed (qore#8731)
+    listenerLogTest() {
+        ListenerRaisingServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        on_exit {
+            remove srv.raise_pattern;
+            srv.stopImmediate();
+        }
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+
+        # the listener's own message of the request, and the server's message of the reply
+        srv.raise_pattern = "^cid [0-9]+ src |^sendReply: code=";
+        assertEq("HTTP/1.1 200 OK", get(h.port), "the request is answered when the listener's log() raises");
+        assertRegex("^cid [0-9]+ src ", srv.raised.get(HangGuard), "log() raised on the message of the request");
+        assertRegex("^sendReply: code=200", srv.raised.get(HangGuard), "log() raised on the server's message");
+
+        srv.raise_pattern = "^stopped listener$";
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stopListenerID(h.id);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("", errStr(err), "the stop of the listener returns without an error");
+        assertEq("stopped listener", srv.raised.get(HangGuard), "log() raised on the message of the stop");
+        assertFalse(srv.getListeners().hasKey(h.id), "the listener is removed");
+        assertEq("SOCKET-CONNECT-ERROR", get(h.port), "the listening socket is closed");
+    }
+
+    #! the controller, and a subclass that does not reimplement log(), log their messages with the log implementation
+    #! of the controller directly, not through log() (qore#8731)
+    controllerDirectLogTest() {
+        foreach string kind in ("controller", "subclass") {
+            PathLogger logger();
+            HttpAsyncSocketIoController ctl = kind == "controller"
+                ? new HttpAsyncSocketIoController(AsyncSocketIo::getGlobalAsyncIoController(), logger)
+                : new PlainController(AsyncSocketIo::getGlobalAsyncIoController(), logger);
+            ControllerServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s}, ctl);
+            on_exit srv.stopImmediate();
+            srv.setDefaultHandler("ok", new OkHandler());
+            srv.waitForAsyncIo();
+            hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+            srv.waitForAsyncIo();
+            assertEq("HTTP/1.1 200 OK", get(h.port), kind + ": the request is answered");
+            assertGt(0, logger.direct.getCount(), kind + ": messages are logged directly");
+            assertEq(0, logger.via_log.getCount(), kind + ": no message is logged through log()");
+        }
+    }
+
+    #! a subclass with the name of the controller's class in another namespace that reimplements log() gets every
+    #! message of the controller in its log() (qore#8731)
+    controllerSameNameTest() {
+        OtherNs::HttpAsyncSocketIoController ctl(AsyncSocketIo::getGlobalAsyncIoController());
+        ControllerServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s}, ctl);
+        on_exit srv.stopImmediate();
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        srv.waitForAsyncIo();
+        assertEq("HTTP/1.1 200 OK", get(h.port), "the request is answered");
+        # the message is logged when the header of the request has been received, before the request is dispatched
+        list<string> msgs;
+        while (!ctl.messages.empty()) {
+            msgs += ctl.messages.get();
+        }
+        assertGt(0, (select msgs, $1 =~ /^Header complete for keep-alive: /).size(),
+            "log() gets the message of the request");
+    }
+
+    #! checks that a request to the given listener is answered and that its stop returns, with the listener removed
+    private checkInfoLevelListener(HttpServer srv, hash<auto> h, *reference<Counter> raised) {
+        assertEq("HTTP/1.1 200 OK", get(h.port), "the request is answered");
+        if (exists raised) {
+            assertGt(0, raised.getCount(), "the logger raised on the info level");
+        }
+        *hash<ExceptionInfo> err;
+        try {
+            srv.stopListenerID(h.id);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertFalse(srv.getListeners().hasKey(h.id), "the listener is removed");
+        assertEq("SOCKET-CONNECT-ERROR", get(h.port), "the listening socket is closed");
+        assertEq("", errStr(err), "the stop of the listener returns without an error");
+    }
+
+    #! returns a server whose log() and logError() raise on the messages that the test says, with no listener
+    private RaisingLogServer newRaisingLogServer() {
+        RaisingLogServer srv(<HttpServerOptionInfo>{"drain_timeout": 0s});
+        srv.setDefaultHandler("ok", new OkHandler());
+        srv.waitForAsyncIo();
+        return srv;
+    }
+
+    #! waits for the running callbacks of the given owner on the async I/O controller to return
+    private flushCallbacks(string owner) {
+        AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
+        ctrl.flushCallbacksByOwner(owner);
+    }
+
+    #! returns True if debugging is enabled (--enable-debug), which logs the debug messages of the stop
+    private bool debugEnabled() {
+        bool rv = False;
+        @debug(rv = True);
+        return rv;
+    }
+
+    #! reads a connection until it is closed; returns the error that ends the read (the timeout is a hang guard)
+    private string readToClose(Socket s) {
+        try {
+            readAll(s);
+            return "CLOSED";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! returns the data of the connection up to its end, which the peer's close is (hang guard only)
+    /** Socket::recv(-1) returns the data that is available, not the data up to the end of the connection: a later
+        part, such as a second response, would not be read.  A read that gets the end of the connection closes the
+        socket: with the last data (the close had arrived with it), or with no data
+    */
+    private string readAll(Socket s) {
+        string rv = "";
+        while (s.isOpen()) {
+            string chunk = s.recv(0, HangGuard);
+            if (chunk.empty()) {
+                return rv;
+            }
+            rv += chunk;
+        }
+        return rv;
+    }
+
+    private hash<auto> startServer(int n, timeout drain_timeout, *AbstractHttpRequestHandler handler,
+            bool debug = False, *AsyncSocketIoController ctrl) {
+        RaisingCapture cap(debug ? "%p %m" : "%m");
+        Logger logger("test", debug ? LoggerLevel::getLevelDebug() : LoggerLevel::getLevelInfo());
+        logger.addAppender(cap);
+        DrainServer srv(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": drain_timeout}, ctrl);
+        srv.setDefaultHandler("ok", handler ?? new OkHandler());
+        srv.waitForAsyncIo();
+        list<int> ids;
+        list<int> ports;
+        for (int i = 0; i < n; ++i) {
+            hash<auto> h = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+            ids += h.id;
+            ports += h.port;
+        }
+        srv.waitForAsyncIo();
+        return {"server": srv, "capture": cap, "ids": ids, "ports": ports};
+    }
+
+    #! returns a keep-alive connection to the given port that has been answered a request, and is idle
+    private Socket openIdle(int port) {
+        Socket s();
+        s.connect(sprintf("127.0.0.1:%d", port), HangGuard);
+        s.sendHTTPMessage("GET", "/", "1.1", {"Host": "localhost"});
+        hash<auto> resp = s.readHTTPHeader(HangGuard);
+        assertEq(200, resp.status_code, "the request on the keep-alive connection is answered");
+        assertEq("ok", s.recv(resp."content-length".toInt(), HangGuard), "the response body is received");
+        return s;
+    }
+
+    #! returns the error of a read of a connection that the server closed (the timeout is a hang guard only)
+    private string readError(Socket s) {
+        try {
+            string r = s.recv(1, HangGuard);
+            return sprintf("DATA: %y", r);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! returns the start of the response to a request, or the error of the connection
+    private string get(int port, string path = "/") {
+        Socket s();
+        try {
+            s.connect(sprintf("127.0.0.1:%d", port), HangGuard);
+            s.send("GET " + path + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+            # a closed connection ends the read (hang guard only)
+            string r = s.recv(-1, HangGuard);
+            return r.substr(0, 15);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+    #! returns the body of the response to a GET request for the given path, or the error of the request
+    private string getBody(int port, string path) {
+        HTTPClient client({"url": "http://127.0.0.1:" + port, "timeout": HangGuard});
+        on_exit client.disconnect();
+        try {
+            return client.get(path);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}

@@ -100,8 +100,20 @@ bool b = e1.isEqual(e2);
 
     @note if this method is called on user enums created from the same source code but in different
     @ref Qore::Program "Program" containers, it will return @ref False
+
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding either enum has been destroyed
 */
-bool Enum::isEqual(Enum[QoreReflectionEnum] en) [flags=CONSTANT] {
+bool Enum::isEqual(Enum[QoreReflectionEnum] en) [flags=RET_VALUE_ONLY] {
+    // the comparison reads both enum declarations, which are freed with their Programs: both Programs are entered
+    // (qore#8836)
+    QoreExternalProgramContextHelper tch(xsink, e->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
+    QoreExternalProgramContextHelper otch(xsink, en->pgm);
+    if (*xsink) {
+        return QoreValue();
+    }
     return e->ed->equal(en->ed);
 }
 
@@ -326,6 +338,7 @@ Namespace ns = e.getNamespace();
     @endcode
 
     @return the namespace for the enum
+    @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the enum has been destroyed
     @throw REFLECTION-ACCESS-ERROR the reflection object belongs to another Program that the calling code may not navigate the namespaces of (see @ref reflection_caller_privilege)
     @throw UNKNOWN-NAMESPACE the namespace is not visible in the Program of the reflection object (see @ref reflection_caller_privilege)
  */
@@ -333,6 +346,11 @@ Namespace Enum::getNamespace() [flags=RET_VALUE_ONLY] {
     // the calling code's privileges apply (see @ref reflection_caller_privilege)
     QoreReflectionCaller caller;
     if (reflection_check_structural_access(caller, e->pgm, "navigate the namespaces of", xsink)) {
+        return QoreValue();
+    }
+    // get read access to program object; its namespaces, classes and symbols are freed when it is deleted (qore#8836)
+    QoreExternalProgramContextHelper tch(xsink, e->pgm);
+    if (*xsink) {
         return QoreValue();
     }
     // the declaring namespace of an inherited symbol belongs to the declaring Program; navigation stays in the

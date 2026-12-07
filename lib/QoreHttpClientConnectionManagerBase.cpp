@@ -1045,6 +1045,7 @@ static Http1SslConfig get_ssl_config(const HttpClientConnectionManagerBase::Opti
     ssl_cfg.ca_file = opts.ssl_ca_file;
     ssl_cfg.ca_path = opts.ssl_ca_path;
     ssl_cfg.trust_store = opts.ssl_trust_store;
+    ssl_cfg.pinned_cert_der = opts.ssl_pinned_cert_der;
     return ssl_cfg;
 }
 
@@ -1152,7 +1153,8 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
             conn = new Http3ClientConnection(host, port,
                 opts_.max_streams_per_connection, xsink, this,
                 opts_.ssl_verify_mode, opts_.accept_all_certs,
-                opts_.client_cert, opts_.client_key, opts_.ssl_ca_file, opts_.ssl_ca_path, opts_.ssl_trust_store);
+                opts_.client_cert, opts_.client_key, opts_.ssl_ca_file, opts_.ssl_ca_path, opts_.ssl_trust_store,
+                opts_.ssl_pinned_cert_der);
             break;
         case HttpClientProtocol::NEGOTIATE:
         negotiate_case: {

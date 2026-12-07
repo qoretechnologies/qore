@@ -100,7 +100,9 @@ if (!h) {
     @subsection pop3client_v2_1 Pop3Client 2.1
     - the new \c ssl_verify_cert option sets the verification of the server in TLS connections; without it, the
       process-wide TLS verification mode applies (see set_global_tls_verify_mode()), which verifies the server by
-      default (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>)
+      default (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>); it is also an option
+      of @ref Pop3Client::Pop3Connection "Pop3Connection"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
     - the constructors of the client are in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted
       from the network cannot create a client, and a UNIX domain socket is refused to code restricted from the file
       system (\c PERMISSION-DENIED; <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
@@ -2657,6 +2659,13 @@ public class Pop3FetchPollOperation {
     - \c "log": a closure accepting a single string for logging
     - \c "dbglog": a closure taking a single string for detailed technical connection logging
 
+    The \c ssl_verify_cert connection option sets the verification of the server in TLS connections:
+    @ref True "True": the certificate chain and the host name of the server are verified; @ref False "False": the
+    server is not verified; if it is not set, the process-wide TLS verification mode applies (see
+    @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server by default.
+    The option is given to the client only when it is set
+    (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+
     @since %Pop3Client 1.5
 */
 public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithInfo {
@@ -2699,6 +2708,8 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
                     "desc": "The password for authentication; conflicts with the `token` option",
                     "sensitive": True,
                 },
+                # no default value: without it, the process-wide TLS verification mode applies (qore#8744)
+                "ssl_verify_cert": ConnectionProvider::HttpConnection::ConnectionScheme.options.ssl_verify_cert,
                 "tls": <ConnectionOptionInfo>{
                     "display_name": "Secure?",
                     "short_desc": "Use the STLS command after connecting with insecure connections",

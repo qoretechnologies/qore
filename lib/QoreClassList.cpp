@@ -447,8 +447,13 @@ void QoreClassList::runtimeAssimilate(QoreClassList& n, qore_ns_private& ns) {
         }
         // "move" data to new list
         releaseAdded(hm[i->first] = i->second);
-        // move class to new namespace
-        qore_class_private::get(*i->second.cls)->updateNamespace(&ns);
+        // move class to new namespace — only for the owning wrapper that declared the class; a copy shared with
+        // another namespace (e.g. from QoreNamespace::copy()) must not redirect the original class's decl_ns
+        // (qore#8708)
+        qore_class_private* qc = qore_class_private::get(*i->second.cls);
+        if (i->second.cls == qc->cls) {
+            qc->updateNamespace(&ns);
+        }
         i = n.hm.erase(i);
     }
 }

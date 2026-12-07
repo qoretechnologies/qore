@@ -684,6 +684,19 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       trust store, so that no file is read by its name when a certificate is verified (only the files with hashed
       names of \c ssl_ca_path are read, each of which, or the file that it links to, the policy must allow to be
       read)
+    - \c ssl_pinned_cert: the certificate pinned for the server: an @ref Qore::SSLCertificate "SSLCertificate" object,
+      a string with the certificate in PEM format, or a binary value with the certificate in DER format; a connection
+      accepts the server if and only if the server's leaf certificate is the pinned certificate (the same DER bytes):
+      no certificate chain and no host name is verified, and any other certificate is refused, also one that is valid
+      for its CA and the host name, with a \c SOCKET-SSL-ERROR exception that says that the certificate does not
+      match the pinned certificate; the pin takes precedence over \c ssl_verify_cert, the trust options and the
+      process-wide TLS verification mode, applies to HTTP/1.1, HTTP/2 and HTTP/3 connections, also to the TLS
+      connection to the target server through a proxy, and not to the TLS connection to an HTTPS proxy; redirects are
+      followed with the pin, so a redirect to a server whose certificate is not the pinned certificate fails with the
+      pinned certificate mismatch, also a redirect to another origin; the configuration (@ref Qore::HTTPClient::getHttpConfig() "getHttpConfig()") and
+      the serialization of the client give it in PEM format (in DER format as a binary value if the PEM encoding
+      fails) (since %Qore 3.0; see
+      @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate()")
     - \c ssl_trust_store: an @ref Qore::SSLTrustStore "SSLTrustStore" object: the server's certificate is verified
       against its CA certificates, which were read when it was created, instead of \c ssl_ca_file, \c ssl_ca_path and
       the default CA certificates of the system, on every connection path (HTTP/1.1, HTTP/2, HTTP/3); no file is read
@@ -700,7 +713,8 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
     - \c username: The username for HTTP basic authentication; only used if no username or password is set in the
       URL and if the \c password option is also used
 
-    @throw HTTP-CLIENT-OPTION-ERROR invalid or unknown option passed in option hash, or the \c username, \c password, \c default_path or \c http_version option or a name or value of the \c headers option contains a NUL or another control character than horizontal tab (since %Qore 3.0); passwords, paths and header values are not shown in the exception
+    @throw HTTP-CLIENT-OPTION-ERROR invalid or unknown option passed in option hash (also a value of
+    \c ssl_pinned_cert that is not a certificate, which is not shown), or the \c username, \c password, \c default_path or \c http_version option or a name or value of the \c headers option contains a NUL or another control character than horizontal tab (since %Qore 3.0); passwords, paths and header values are not shown in the exception
     @throw HTTP-CLIENT-URL-ERROR invalid URL string, or the URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
     @throw HTTP-CLIENT-UNKNOWN-PROTOCOL unknown protocol passed in URL
     @throw HTTP-CLIENT-URL-ERROR the \c url or \c proxy option gives a port that is not from 1 to 65535 (since
@@ -756,6 +770,7 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       - \c max_response_body_size
       - \c ssl_ca_file
       - \c ssl_ca_path
+      - \c ssl_pinned_cert
       - \c ssl_trust_store
 */
 HTTPClient::constructor(hash<auto> options) [flags=NAMED_ARGS] {

@@ -1,0 +1,18 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# invalid module: declares a public thread_local variable in builtin namespace Qore (qore#8708, qore#5662)
+
+%modern
+
+module BnsBadTl {
+    version = "1.0";
+    desc = "invalid module declaring a public thread_local variable in Qore";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace Qore {
+    public thread_local int qtl;
+}

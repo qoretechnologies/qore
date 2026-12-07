@@ -701,8 +701,16 @@ public class HttpClientStreamHandle {
         so that another request cannot take the stream before the submission has ended (qore#7309).  A stream
         cancelled during such a submission stays cancelled, and its reservation is released here, as @ref cancel() left
         it to the submitting thread.
+
+        This is the cleanup of the submission: it runs with a pending cancellation of the thread deferred, as a
+        submission that a cancellation ends (in its wait for the connection, qore#8883) must leave the stream usable
     */
     private endSubmission() {
+        defer_thread_cancel(\endSubmissionIntern());
+    }
+
+    #! Ends a submission started on this stream, see endSubmission()
+    private endSubmissionIntern() {
         bool release;
         {
             AutoLock al(lock);

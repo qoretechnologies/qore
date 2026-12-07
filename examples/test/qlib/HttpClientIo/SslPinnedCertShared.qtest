@@ -1,0 +1,394 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - TLS certificate pinning of HTTP client connections with shared connection managers, through CONNECT proxies, on redirects and for OAuth2 token requests
+# test-loopback: localhost - a pinned certificate is accepted for a host name that it is not issued for; the TLS servers listen on both loopback addresses with the same port
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Logger
+%requires Mime
+%requires json
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+%requires ../../TestCertificates.qm
+%requires ../../ServiceTlsTestPki.qm
+
+%include ../../qore/classes/TestConnectProxy.qc
+
+%exec-class SslPinnedCertSharedTest
+
+#! Tests the ssl_pinned_cert option with shared connection managers, proxies, redirects and OAuth2 tokens (qore#8723)
+/** The endpoints answer:
+    - \c /token with an OAuth2 token
+    - <tt>/redirect/<host>/<port></tt> with a redirect to <tt>https://<host>:<port>/ok</tt>
+    - any other path with an empty JSON object
+*/
+class SslPinnedCertSharedTest inherits QUnit::Test {
+    private {
+        *TmpDir tmp;
+        *ServiceTlsPki pki;
+        #! "trusted": a certificate of the test CA for localhost; "other": one of the test CA for other.invalid only
+        hash<string, TlsTestEndpoint> ep;
+    }
+
+    constructor() : QUnit::Test("SslPinnedCertSharedTest", "1.0") {
+        addTestCase("RestClientIo: a shared connection manager must pin the same certificate", \sharedManagerTest(),
+            (False,));
+        addTestCase("RestClientIoPool: a shared connection manager must pin the same certificate",
+            \sharedManagerTest(), (True,));
+        addTestCase("RestClientIo: the blocking OAuth2 token request uses the pin", \blockingTokenTest());
+        addTestCase("RestClientIo: the async OAuth2 token client uses the pin of a shared connection manager",
+            \sharedManagerTokenTest());
+        addTestCase("redirects are followed with the pin", \redirectTest());
+        addTestCase("the pin applies to the target server through a CONNECT proxy", \proxyTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (ServiceTlsPki::unavailable()) {
+            return;
+        }
+        tmp = new TmpDir("http-tls-pin-shared-");
+        pki = new ServiceTlsPki(tmp.path);
+        code responder = hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            if (path =~ /^\/?token/) {
+                return {"body": make_json({"access_token": "tok", "token_type": "Bearer", "expires_in": 3600})};
+            }
+            *list<*string> m = (path =~ x/^\/?redirect\/([^\/]+)\/([0-9]+)/);
+            if (m) {
+                return {
+                    "code": 302,
+                    "hdr": {"Location": sprintf("https://%s:%s/ok", m[0], m[1]), "Content-Type": MimeTypeText},
+                };
+            }
+            return {"body": "{}"};
+        };
+        ep.trusted = new TlsTestEndpoint("trusted", pki, responder);
+        ep.other = new TlsTestEndpoint("other", pki, responder);
+    }
+
+    globalTearDown() {
+        remove ep;
+        remove pki;
+        remove tmp;
+    }
+
+    setUp() {
+        if (!pki) {
+            testSkip(ServiceTlsPki::unavailable());
+        }
+    }
+
+    tearDown() {
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+    }
+
+    #! Returns the URL of an endpoint for the given host
+    private string url(string name, string host = "localhost") {
+        return sprintf("https://%s:%d", host, ep{name}.port);
+    }
+
+    #! Returns the error of the given code, or NOTHING if it succeeds
+    private *string errorOf(code c) {
+        try {
+            c();
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! Returns a new connection manager with the given options
+    private HttpClientConnectionManager manager(hash<auto> opts) {
+        return new HttpClientConnectionManager(cast<hash<HttpClientConnectionManagerOptions>>({"protocol": "h1",
+            "connect_timeout": 10s, "request_timeout": 15s, "max_request_retries": 0} + opts));
+    }
+
+    #! Returns a new RestClientIo or RestClientIoPool with the given connection manager
+    private RestClientIo restClient(hash<auto> opts, HttpClientConnectionManager mgr, bool pool) {
+        hash<auto> o = {"connect_timeout": 10s, "timeout": 20s, "http_version": "1.1"} + opts;
+        return pool ? new RestClientIoPool(o, NOTHING, mgr) : new RestClientIo(o, mgr);
+    }
+
+    sharedManagerTest(bool pool) {
+        string label = pool ? "RestClientIoPool" : "RestClientIo";
+        SSLCertificate other(pki.other_cert);
+        # managers that do not pin the client's certificate: the client is refused, before a request is made
+        hash<string, hash<auto>> refused = {
+            "a manager without a pin": {},
+            "a manager with another pin": {"ssl_pinned_cert": pki.localhost_cert},
+            "a manager with accept_all_certs": {"accept_all_certs": True},
+            "a manager with SSL_VERIFY_NONE": {"ssl_verify_mode": SSL_VERIFY_NONE},
+        };
+        foreach hash<auto> i in (refused.pairIterator()) {
+            HttpClientConnectionManager mgr = manager(i.value);
+            on_exit mgr.closeAll();
+            foreach auto pin in ((other, pki.other_cert, other.getDER())) {
+                string what = sprintf("%s, %s, the client's pin as %s", label, i.key, pin.type());
+                assertRegex("^RESTCLIENTIO-OPTION-ERROR: .*ssl_pinned_cert.*does not pin the same certificate",
+                    errorOf(sub () { restClient({"url": url("trusted"), "ssl_pinned_cert": pin}, mgr, pool); })
+                    ?? "", what);
+            }
+        }
+        assertEq(0, ep.trusted.getHits(), "no request reaches the server whose certificate is not pinned");
+        # an invalid pin of the client is refused as without a shared manager
+        {
+            HttpClientConnectionManager mgr = manager({"ssl_pinned_cert": other});
+            on_exit mgr.closeAll();
+            assertRegex("^HTTPCLIENT-OPTION-ERROR: .*ssl_pinned_cert", errorOf(sub () {
+                restClient({"url": url("other"), "ssl_pinned_cert": "not a certificate"}, mgr, pool);
+            }) ?? "", label + ": an invalid pin");
+        }
+
+        # a manager that pins the same certificate, given in any form to the manager and to the client
+        foreach auto mgr_pin in ((other, pki.other_cert, other.getDER())) {
+            HttpClientConnectionManager mgr = manager({"ssl_pinned_cert": mgr_pin});
+            on_exit mgr.closeAll();
+            assertEq(other.getDER(), mgr.getSslPinnedCertificate().getDER(), "the manager gives its pin");
+            foreach auto pin in ((other, pki.other_cert, other.getDER())) {
+                string what = sprintf("%s, the manager's pin as %s, the client's as %s", label, mgr_pin.type(),
+                    pin.type());
+                RestClientIo rest = restClient({"url": url("other"), "ssl_pinned_cert": pin}, mgr, pool);
+                assertEq(200, rest.restDoRequest("GET", "/").status_code, what + ": the pinned server is accepted");
+                # a copy shares the manager and has the same pin (RestClientIoPool cannot be copied with
+                # copyWithUrl(): its constructor takes the manager as its third argument)
+                if (!pool) {
+                    RestClientIo copy = cast<RestClientIo>(rest.copyWithUrl(url("other", "127.0.0.1")));
+                    assertEq(200, copy.restDoRequest("GET", "/").status_code, what + ": a copy");
+                }
+                RestClientIo bad = restClient({"url": url("trusted"), "ssl_pinned_cert": pin, "ssl_ca_file":
+                    pki.ca_file}, mgr, pool);
+                assertRegex("pinned certificate", errorOf(sub () { bad.restDoRequest("GET", "/"); }) ?? "",
+                    what + ": another server is refused");
+            }
+        }
+        # a client without a pin may share a pinned manager, whose pin applies
+        {
+            HttpClientConnectionManager mgr = manager({"ssl_pinned_cert": other});
+            on_exit mgr.closeAll();
+            RestClientIo bad = restClient({"url": url("trusted"), "ssl_ca_file": pki.ca_file}, mgr, pool);
+            assertRegex("pinned certificate", errorOf(sub () { bad.restDoRequest("GET", "/"); }) ?? "",
+                label + ": an unpinned client of a pinned manager");
+        }
+        # the manager's own getter: no pin
+        {
+            HttpClientConnectionManager mgr = manager({});
+            on_exit mgr.closeAll();
+            assertNothing(mgr.getSslPinnedCertificate());
+        }
+        assertEq(0, ep.trusted.getHits(), "no request reaches the server whose certificate is not pinned");
+    }
+
+    #! Returns the number of token requests that the given endpoint received
+    private int tokenRequests(string name) {
+        return (select ep{name}.getLog(), $1.method == "POST" && $1.path =~ /token/).size();
+    }
+
+    #! Creates a RestClientIo that requests an OAuth2 token in its constructor (the blocking token request)
+    private RestClientIo tokenClient(string token_url, hash<auto> opts) {
+        return new RestClientIo({"url": url("other") + "/api", "connect_timeout": 10s, "timeout": 20s,
+            "http_version": "1.1", "oauth2_grant_type": "client_credentials", "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret", "oauth2_token_url": token_url} + opts);
+    }
+
+    blockingTokenTest() {
+        hash<auto> opts = {"ssl_pinned_cert": pki.other_cert, "ssl_verify_cert": False};
+        # a token endpoint of the client's origin, given by its path or by an absolute URL, is reached with the pin:
+        # the server's certificate is not valid for its CA nor for the host name, and is accepted under Strict
+        foreach string token_url in (("/token", url("other") + "/token", url("other", "LOCALHOST") + "/token")) {
+            int before = tokenRequests("other");
+            RestClientIo rest = tokenClient(token_url, opts);
+            assertEq(before + 1, tokenRequests("other"), "the token was requested, token URL " + token_url);
+            assertEq(200, rest.restDoRequest("GET", "/x").status_code, "token URL " + token_url);
+        }
+        # the blocking request uses the client's own manager, whose pin applies to every server it connects to: a
+        # token endpoint of another origin whose certificate is not the pinned one fails closed with a pinned
+        # certificate mismatch, whatever the client's verification and trust settings
+        foreach hash<auto> o in ((opts, opts + {"accept_all_certs": True}, opts + {"ssl_verify_mode": SSL_VERIFY_NONE},
+                opts + {"ssl_ca_file": pki.ca_file}, {"ssl_pinned_cert": pki.other_cert})) {
+            assertRegex("pinned certificate", errorOf(sub () { tokenClient(url("trusted") + "/token", o); }) ?? "",
+                sprintf("another origin, options %y", keys o));
+        }
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        assertRegex("pinned certificate", errorOf(sub () {
+            tokenClient(url("trusted") + "/token", {"ssl_pinned_cert": pki.other_cert});
+        }) ?? "", "another origin, Tolerant");
+        assertEq(0, tokenRequests("trusted"), "no token request reaches the server whose certificate is not pinned");
+        # a token endpoint of another origin of the pinned server (another host name) has the pinned certificate
+        int before = tokenRequests("other");
+        tokenClient(url("other", "127.0.0.1") + "/token", opts);
+        assertEq(before + 1, tokenRequests("other"), "another origin of the pinned server");
+    }
+
+    #! Returns the error of the request of the async OAuth2 token client of a RestClientIo with a shared manager
+    private *string asyncToken(HttpClientConnectionManager mgr, string url, string token_url, hash<auto> opts) {
+        try {
+            RestClientIo rest({"url": url, "connect_timeout": 10s, "timeout": 20s, "http_version": "1.1",
+                "oauth2_grant_type": "client_credentials", "oauth2_client_id": "id", "oauth2_client_secret": "secret",
+                "oauth2_token_url": token_url, "skip_login": True} + opts, mgr);
+            hash<auto> h = rest.startOAuth2PollRefreshToken();
+            RestClientIo token_client = h.rcio;
+            on_exit token_client.close();
+            token_client.restDoRequest("POST", h.path, h.body, h.headers);
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    sharedManagerTokenTest() {
+        # a client without a pin of its own whose shared manager pins the certificate of the "other" server: its
+        # requests are checked with the manager's pin, and so is the client of its token endpoint, which gets the
+        # client secret
+        HttpClientConnectionManager mgr = manager({"ssl_pinned_cert": pki.other_cert});
+        on_exit mgr.closeAll();
+        # the control: the main request fails closed
+        RestClientIo main = restClient({"url": url("trusted") + "/api", "ssl_ca_file": pki.ca_file}, mgr, False);
+        assertRegex("pinned certificate", errorOf(sub () { main.restDoRequest("GET", "/"); }) ?? "",
+            "the main request");
+        # a token endpoint of the client's origin, whose certificate is not the pinned one, is refused, whatever the
+        # client's own verification and trust options
+        foreach hash<auto> o in ({"ssl_ca_file": pki.ca_file}, {"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {}) {
+            assertRegex("pinned certificate", asyncToken(mgr, url("trusted") + "/api", "/token", o) ?? "",
+                sprintf("same origin, options %y", o));
+            assertRegex("pinned certificate", asyncToken(mgr, url("trusted") + "/api", url("trusted") + "/token", o)
+                ?? "", sprintf("same origin by an absolute URL, options %y", o));
+        }
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        assertRegex("pinned certificate", asyncToken(mgr, url("trusted") + "/api", "/token", {}) ?? "",
+            "same origin, Tolerant");
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        assertEq(0, tokenRequests("trusted"), "no token request reaches the server whose certificate is not pinned");
+        # the pinned server: its token endpoint is accepted with the manager's pin, although its certificate is not
+        # valid for its CA nor for the host name
+        int before = tokenRequests("other");
+        assertNothing(asyncToken(mgr, url("other") + "/api", "/token", {}), "the pinned server");
+        assertEq(before + 1, tokenRequests("other"), "the token was requested from the pinned server");
+        # a token endpoint of another origin gets neither the manager's pin nor the client's opt-outs: it is verified
+        # (here: refused, as its CA is not trusted by the system), and it is accepted with the client's trust options
+        foreach hash<auto> o in ({"ssl_verify_cert": False}, {"accept_all_certs": True}) {
+            *string err = asyncToken(mgr, url("other") + "/api", url("trusted") + "/token", o);
+            assertRegex("verif", err ?? "", sprintf("another origin, options %y: verified", o));
+            assertFalse((err ?? "") =~ /pinned certificate/, sprintf("another origin, options %y: no pin", o));
+        }
+        assertNothing(asyncToken(mgr, url("other") + "/api", url("trusted") + "/token", {"ssl_ca_file": pki.ca_file}),
+            "another origin: the client's trust options");
+        assertEq(1, tokenRequests("trusted"), "the token request to the verified server of another origin");
+    }
+
+    redirectTest() {
+        SSLCertificate other(pki.other_cert);
+        # a redirect to another server, whose certificate is not the pinned one, also a certificate that is valid for
+        # its CA and the host name (with ssl_ca_file), fails closed
+        string to_trusted = sprintf("/redirect/localhost/%d", ep.trusted.port);
+        # a redirect to another origin (host name) of the pinned server is followed
+        string to_other_ip = sprintf("/redirect/127.0.0.1/%d", ep.other.port);
+        hash<auto> base = {"url": url("other"), "connect_timeout": 10s, "timeout": 20s, "max_redirects": 5};
+        foreach string version in (("1.1", "2.0")) {
+            hash<auto> o = base + {"http_version": version, "http3_mode": "disabled", "ssl_pinned_cert": other,
+                "ssl_ca_file": pki.ca_file};
+            assertRegex("pinned certificate", errorOf(sub () {
+                HTTPClient hc(o);
+                hc.get(to_trusted);
+            }) ?? "", "HTTPClient " + version + ": a redirect to another server");
+            HTTPClient hc(o);
+            hash<auto> info;
+            hc.get(to_other_ip, NOTHING, \info);
+            assertEq(1, info.redirects.size(), "HTTPClient " + version + ": a redirect to another origin of the "
+                "pinned server");
+            assertRegex("pinned certificate", errorOf(sub () {
+                RestClient rc(o, True);
+                rc.get(to_trusted);
+            }) ?? "", "RestClient " + version + ": a redirect to another server");
+        }
+        foreach hash<auto> o in ((base + {"ssl_pinned_cert": other, "ssl_ca_file": pki.ca_file},
+                base + {"ssl_pinned_cert": other, "accept_all_certs": True})) {
+            o += {"http_version": "1.1"};
+            RestClientIo rest(o);
+            assertRegex("pinned certificate", errorOf(sub () { rest.restDoRequest("GET", to_trusted); }) ?? "",
+                sprintf("RestClientIo, options %y: a redirect to another server", keys o));
+            assertEq(200, rest.restDoRequest("GET", to_other_ip).status_code, sprintf("RestClientIo, options %y: a "
+                "redirect to another origin of the pinned server", keys o));
+        }
+        assertEq(0, (select ep.trusted.getLog(), $1.path =~ /^\/?ok/).size(), "no redirected request reaches the "
+            "server whose certificate is not pinned");
+        assertTrue((select ep.other.getLog(), $1.path =~ /^\/?ok/).size() > 0, "the redirects to the pinned server");
+    }
+
+    #! Returns the CONNECT requests that the proxy received from the given index
+    private list<string> connects(TestConnectProxy proxy, int from) {
+        return map $1.line, proxy.getRequests()[from..], $1.line =~ /^CONNECT /;
+    }
+
+    proxyTest() {
+        SSLCertificate other(pki.other_cert);
+        int trusted_hits = ep.trusted.getHits();
+        # an HTTP proxy, and an HTTPS proxy, whose certificate is neither of the target servers': the pin applies to
+        # the target server through the tunnel, and not to the TLS connection to the proxy
+        TestConnectProxy http_proxy();
+        on_exit http_proxy.shutdown();
+        TestConnectProxy https_proxy(NOTHING, new SSLCertificate(TestCertificates::CertPem),
+            new SSLPrivateKey(TestCertificates::KeyPem));
+        on_exit https_proxy.shutdown();
+        hash<string, TestConnectProxy> proxies = {
+            sprintf("http://127.0.0.1:%d", http_proxy.getPort()): http_proxy,
+            sprintf("https://127.0.0.1:%d", https_proxy.getPort()): https_proxy,
+        };
+        foreach hash<auto> pi in (proxies.pairIterator()) {
+            string proxy_url = pi.key;
+            TestConnectProxy proxy = pi.value;
+            bool https = proxy_url =~ /^https/;
+            foreach string version in (("1.1", "2.0")) {
+                # HTTPClient: ssl_verify_cert False accepts the HTTPS proxy; the pin checks the target server
+                hash<auto> o = {"connect_timeout": 10s, "timeout": 20s, "http_version": version, "http3_mode":
+                    "disabled", "proxy": proxy_url, "ssl_pinned_cert": other, "ssl_verify_cert": False};
+                string label = sprintf("HTTPClient %s through %s", version, proxy_url);
+                int start = proxy.getRequests().size();
+                assertNothing(errorOf(sub () {
+                    HTTPClient hc(o + {"url": url("other")});
+                    hc.get("/");
+                }), label + ": the pinned server is accepted");
+                assertRegex("pinned certificate", errorOf(sub () {
+                    HTTPClient hc(o + {"url": url("trusted"), "ssl_ca_file": pki.ca_file});
+                    hc.get("/");
+                }) ?? "", label + ": another server is refused");
+                assertEq((sprintf("CONNECT localhost:%d HTTP/1.1", ep.other.port),
+                    sprintf("CONNECT localhost:%d HTTP/1.1", ep.trusted.port)),
+                    map $1 =~ x/^(CONNECT \S+ HTTP\/1\.1)/[0], connects(proxy, start), label + ": the tunnels");
+                if (https) {
+                    assertTrue(proxy.getRequests()[start].ssl, label + ": the proxy connection uses TLS");
+                }
+
+                # RestClientIo (HttpClientConnectionManager): accept_all_certs accepts the HTTPS proxy
+                o = {"connect_timeout": 10s, "timeout": 20s, "http_version": version, "proxy": proxy_url,
+                    "ssl_pinned_cert": pki.other_cert, "accept_all_certs": True};
+                label = sprintf("RestClientIo %s through %s", version, proxy_url);
+                start = proxy.getRequests().size();
+                assertNothing(errorOf(sub () {
+                    RestClientIo rest(o + {"url": url("other")});
+                    on_exit rest.close();
+                    rest.restDoRequest("GET", "/");
+                }), label + ": the pinned server is accepted");
+                assertRegex("pinned certificate", errorOf(sub () {
+                    RestClientIo rest(o + {"url": url("trusted"), "ssl_ca_file": pki.ca_file});
+                    on_exit rest.close();
+                    rest.restDoRequest("GET", "/");
+                }) ?? "", label + ": another server is refused");
+                assertEq((sprintf("CONNECT localhost:%d HTTP/1.1", ep.other.port),
+                    sprintf("CONNECT localhost:%d HTTP/1.1", ep.trusted.port)),
+                    map $1 =~ x/^(CONNECT \S+ HTTP\/1\.1)/[0], connects(proxy, start), label + ": the tunnels");
+            }
+        }
+        assertEq(trusted_hits, ep.trusted.getHits(), "no request reaches the server whose certificate is not pinned");
+    }
+}
