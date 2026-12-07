@@ -1368,10 +1368,25 @@ try {
     err = ex.err;
 }
 printf(\"bad: %y %y %y %y\\n\", exists bad.output_type, exists bad.get_output_type, exists bad.get_dynamic_options, err);
+# an action whose only callback fails: the reader gets the failure of its dynamic options
+DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"badopts\",
+    \"path\": \"/badopts\", \"display_name\": \"badopts\", \"short_desc\": \"badopts\", \"desc\": \"badopts\",
+    \"action_code\": DPAT_API,
+    \"get_dynamic_options\": sub (reference<hash<DataProviderActionInfo>> info) { throw \"BAD-OPTIONS\", \"options\"; },
+});
+hash<DataProviderActionInfo> badopts = (map $1, DataProviderActionCatalog::getActionsNoInit(app),
+    $1.action == \"badopts\")[0];
+remove err;
+try {
+    DataProviderActionCatalog::checkAppActionOptions(app, \"badopts\");
+} catch (hash<ExceptionInfo> ex) {
+    err = ex.err;
+}
+printf(\"badopts: %y %y\\n\", exists badopts.get_dynamic_options, err);
 ");
         assertEq(0, r.rc, r.output);
         assertLines(("registered: [1, 2] True False \"built\" False", "reader: True \"built\" [1, 2]",
-            "bad: False True True \"ACTION-OUTPUT-TYPE-ERROR\""), r.output);
+            "bad: False True True \"ACTION-OUTPUT-TYPE-ERROR\"", "badopts: True \"BAD-OPTIONS\""), r.output);
     }
 
     listenerPolicyTest() {

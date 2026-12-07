@@ -58,6 +58,29 @@ class Reregister {
     }
 }
 
+#! A dynamic-options callback given as a call reference, which fails every time it is called
+class FailingOptions {
+    public {
+        #! Calls per application
+        static hash<string, int> count = {};
+
+        #! The applications that the next call registers again, with the same callback, before it fails
+        static hash<string, bool> reregister = {};
+    }
+
+    #! Fails with the number of the call; registers the application again first if requested
+    static run(reference<hash<DataProviderActionInfo>> info) {
+        string app = info.app;
+        int n = ++FailingOptions::count{app};
+        if (remove FailingOptions::reregister{app}) {
+            DataProviderActionCatalog::deregisterDynamicApp(app);
+            DynamicActionOptionsTest::registerApp(app);
+            DynamicActionOptionsTest::registerAction(app, \FailingOptions::run());
+        }
+        throw "FIXTURE-ERROR", sprintf("call %d", n);
+    }
+}
+
 #! Verifies that checkAppActionOptions() publishes the dynamic options of an action only when trusted code built them
 /** The catalog is shared by every caller of the process (qore#8803): the catalog worker builds and publishes the
     options for code that may not publish what it builds, as code that a sandbox governs or code restricted with
@@ -104,6 +127,10 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         addTestCase("a sandboxed caller gets the retained failure of the callback", \sandboxedFailureTest());
         addTestCase("a restricted caller gets the retained failure of the callback", \restrictedFailureTest());
         addTestCase("callers that may not publish wait for the job that builds the options", \mergedJobTest());
+        addTestCase("a failure is not retained for an action registered again with the same call reference",
+            \equalRegistrationFailureTest());
+        addTestCase("a failure is not retained for an action registered again while its callback ran",
+            \replacedFailureTest());
         set_return_value(main());
     }
 
@@ -313,6 +340,58 @@ public class DynamicActionOptionsTest inherits QUnit::Test {
         assertEq("options built for trusted code", rv.desc);
         assertEq(3, Calls::count{key});
         assertPublished(app, "options built for trusted code");
+    }
+
+    #! Checks that the failure retained for an action is dropped when the action is registered again, also when
+    #! the registration is equal to the one whose callback failed (qore#8804)
+    equalRegistrationFailureTest() {
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerAction(app, \FailingOptions::run());
+        Program reader = getReader(PO_NO_UNCONTROLLED_APIS);
+
+        hash<auto> rv = reader.callFunction("get_error", app);
+        assertEq("call 1", rv.desc);
+        rv = reader.callFunction("get_error", app);
+        assertEq("call 1", rv.desc, "the failure is retained");
+        assertEq(1, FailingOptions::count{app});
+
+        # the same registration again: the callback is called again
+        hash<DataProviderActionInfo> before = DataProviderActionCatalog::getAppActionEx(app, "act");
+        DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerApp(app);
+        registerAction(app, \FailingOptions::run());
+        assertEq(before, DataProviderActionCatalog::getAppActionEx(app, "act"), "the registrations are equal");
+        rv = reader.callFunction("get_error", app);
+        assertEq("call 2", rv.desc, "the callback of the new registration is called");
+        assertEq(2, FailingOptions::count{app});
+        rv = reader.callFunction("get_error", app);
+        assertEq("call 2", rv.desc, "its failure is retained");
+        assertEq(2, FailingOptions::count{app});
+    }
+
+    #! Checks that the failure of a callback is not retained for the registration that replaced the action while
+    #! the callback ran, also when it is equal to the one whose callback failed (qore#8804)
+    replacedFailureTest() {
+        string app = sprintf("QoreTestDynamicOptions%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerAction(app, \FailingOptions::run());
+        Program reader = getReader(PO_NO_UNCONTROLLED_APIS);
+
+        # the first call registers the action again before it fails
+        FailingOptions::reregister{app} = True;
+        hash<auto> rv = reader.callFunction("get_error", app);
+        assertEq("call 1", rv.desc);
+        assertEq(1, FailingOptions::count{app});
+        # its failure was not retained for the new registration, whose callback is called
+        rv = reader.callFunction("get_error", app);
+        assertEq("call 2", rv.desc, "the callback of the new registration is called");
+        assertEq(2, FailingOptions::count{app});
+        rv = reader.callFunction("get_error", app);
+        assertEq("call 2", rv.desc, "its failure is retained");
+        assertEq(2, FailingOptions::count{app});
     }
 
     #! Checks that a caller that may not publish waits for the job of the catalog worker that builds the options of

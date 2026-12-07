@@ -1668,13 +1668,24 @@ public class DataProviderActionCatalog {
         */
         static hash<string, string> lazy_output_types = {};
 
-        #! The retained failures of \c get_dynamic_options callbacks: \c "app/action" -> the action as registered when
-        #! its callback failed (\c action) and the exception (\c error); set under @ref options_failure_lck
-        /** A failure holds while the action is registered as it was; see checkAppActionOptions()
+        #! The retained failures of \c get_dynamic_options callbacks: app -> action -> the exception; set under
+        #! @ref options_failure_lck
+        /** A failure holds only for the registration of the action whose callback failed: registering, replacing or
+            removing the action drops it (see setOptionsGeneration()); see checkAppActionOptions()
         */
-        static hash<string, hash<auto>> options_failures = {};
+        static hash<string, hash<string, hash<ExceptionInfo>>> options_failures = {};
 
-        #! Guards @ref options_failures; no other lock is acquired while it is held
+        #! The registration of each action with a \c get_dynamic_options callback: app -> action -> generation; set
+        #! under @ref options_failure_lck
+        /** A failure is retained only for the generation whose callback was called, so a callback of a registration
+            that was replaced while it ran, also by an equal one, retains nothing
+        */
+        static hash<string, hash<string, int>> options_generations = {};
+
+        #! The last generation given to a registration in @ref options_generations; set under @ref options_failure_lck
+        static int options_generation = 0;
+
+        #! Guards @ref options_failures and @ref options_generations; no other lock is acquired while it is held
         static Mutex options_failure_lck();
 
         #! The deferred output types that each queued or running job attempts: job ID -> \c "app/action" keys; set
@@ -3626,6 +3637,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                             int removed_code = app_actionmap{app.name}{mac_name}.action_code;
                             remove app_actionmap{app.name}{mac_name};
                             remove top_actionmap{app.name + "/" + mac_name};
+                            DataProviderActionCatalog::setOptionsGeneration(app.name, mac_name, False);
                             remove actionmodmap{app.name}{mac_name};
                             if (existing_app.scheme && smap{existing_app.scheme}) {
                                 smap{existing_app.scheme} = map $1, smap{existing_app.scheme},
@@ -4146,6 +4158,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         remove app_serials{name};
         remove resolve_output_types{name};
         remove resolved_output_type_callbacks{name};
+        DataProviderActionCatalog::removeOptionsGenerations(name);
         DataProviderActionCatalog::removeExternalIoModuleApp(name);
         remove app_sandbox_state{name};
         remove appmodmap{name};
@@ -4341,8 +4354,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         # registration; without a catalog worker (see initLazyWorker()) they run now as well, as a reader that may not
         # build them (see mayPublishBuiltValue()) could not have them built later, but a callback that fails is kept,
         # and its failure is reported when a reader needs what it builds, as for a deferred callback
-        if (!lazy_worker_start || DataProviderActionCatalog::isGoverned()) {
-            bool governed = DataProviderActionCatalog::isGoverned();
+        bool governed = DataProviderActionCatalog::isGoverned();
+        if (!lazy_worker_start || governed) {
             if (has_get_output_type) {
                 if (*code get_output_type = action.get_output_type) {
                     try {
@@ -4481,6 +4494,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         # add to caches
         top_actionmap{key} = action;
         app_actionmap{action.app}{action.action} = action;
+        DataProviderActionCatalog::setOptionsGeneration(action.app, action.action, exists action.get_dynamic_options);
         ++catalog_revision;
         if (exists _lazy_reg_id) {
             lazy_action_regs{action.app}{action.action} = _lazy_reg_id;
@@ -4507,6 +4521,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             bool has_get_output_type) {
         top_actionmap{key} = action;
         app_actionmap{action.app}{action.action} = action;
+        DataProviderActionCatalog::setOptionsGeneration(action.app, action.action, exists action.get_dynamic_options);
         if (app.scheme && smap{app.scheme}) {
             smap{app.scheme} = map ($1.app == action.app && $1.action == action.action) ? action : $1,
                 smap{app.scheme};
@@ -5948,9 +5963,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         can both call it, and the first result is published.  Nothing is published into an action that was removed,
         changed or registered again while the callback ran.
 
-        A failure of the callback is retained while the action stays registered as it was: a caller that may not
-        publish what it builds gets the retained failure, and only a caller that may publish calls the callback
-        again, as for a deferred output type (see @ref dataprovider_deferred_output_types).
+        A failure of the callback is retained for the registration of the action whose callback failed: a caller
+        that may not publish what it builds gets the retained failure, and only a caller that may publish calls the
+        callback again, as for a deferred output type (see @ref dataprovider_deferred_output_types).  Registering the
+        action again, also with an equal definition, or removing it drops the failure; a failure of a callback whose
+        action was registered again while it ran is not retained.
 
         A caller that may not publish what it builds (a caller that a sandbox governs, also a trusted (governed)
         sandbox, that may not change a process-wide registry, also when its sandbox cannot be determined, or that is
@@ -5985,6 +6002,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (!registered.get_dynamic_options) {
             return registered;
         }
+        # the generation is read before the action, so that a registration that replaces the action after the
+        # generation is read gives a generation of its own, and the failure of this callback is not retained for it
+        *int generation = DataProviderActionCatalog::getOptionsGeneration(app, action);
+        registered = getAppActionEx(app, action);
+        if (!registered.get_dynamic_options) {
+            return registered;
+        }
         # a caller that may not publish what it builds runs no callback that trusted code registered: the catalog
         # worker builds and publishes the options (qore#8804)
         if (!DataProviderActionCatalog::isLazyWorker() && !DataProviderActionCatalog::mayPublishBuiltValue()) {
@@ -5997,7 +6021,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             list<string> job_keys = (DataProviderActionCatalog::optionsJobKey(app, action),);
             while (True) {
                 # a failure is not attempted again for such a caller, so that it cannot keep the worker busy
-                DataProviderActionCatalog::throwOptionsFailure(app, action, registered);
+                DataProviderActionCatalog::throwOptionsFailure(app, action);
                 DataProviderActionCatalog::checkFork();
                 # a hash of any values: a literal would be narrowed to the type of its values
                 hash<auto> job;
@@ -6023,10 +6047,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         try {
             get_dynamic_options(\info);
         } catch (hash<ExceptionInfo> ex) {
-            DataProviderActionCatalog::retainOptionsFailure(app, action, registered, ex);
+            DataProviderActionCatalog::retainOptionsFailure(app, action, generation, ex);
             rethrow;
         }
-        DataProviderActionCatalog::clearOptionsFailure(app, action);
+        DataProviderActionCatalog::clearOptionsFailure(app, action, generation);
         # the catalog is shared by every caller of the process: it gets no value built for code that may not publish
         # it; on this path, only the catalog worker and callers that may publish call the callback
         if (DataProviderActionCatalog::mayPublishBuiltValue()) {
@@ -6045,38 +6069,100 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Throws the retained failure of the \c get_dynamic_options callback of an action, if any
-    /** A failure holds only while the action is registered as it was when the callback failed
+    /** A failure holds only for the registration whose callback failed; see @ref options_failures
     */
-    private:internal static throwOptionsFailure(string app, string action, hash<DataProviderActionInfo> registered) {
-        string key = app + "/" + action;
+    private:internal static throwOptionsFailure(string app, string action) {
         *hash<ExceptionInfo> error;
         {
             AutoLock al(options_failure_lck);
-            if (*hash<auto> failure = options_failures{key}) {
-                if (failure.action == registered) {
-                    error = failure.error;
-                } else {
-                    # the action was registered again: the failure is dropped
-                    remove options_failures{key};
-                }
-            }
+            error = options_failures{app}{action};
         }
         if (error) {
             throw error.err, error.desc, error.arg;
         }
     }
 
-    #! Retains the failure of the \c get_dynamic_options callback of an action as registered when it was called
-    private:internal static retainOptionsFailure(string app, string action, hash<DataProviderActionInfo> registered,
-            hash<ExceptionInfo> ex) {
+    #! Returns the generation of the registration of an action with a \c get_dynamic_options callback, if any
+    private:internal static *int getOptionsGeneration(string app, string action) {
         AutoLock al(options_failure_lck);
-        options_failures{app + "/" + action} = {"action": registered, "error": ex};
+        return options_generations{app}{action};
     }
 
-    #! Drops the retained failure of the \c get_dynamic_options callback of an action
-    private:internal static clearOptionsFailure(string app, string action) {
-        AutoLock al(options_failure_lck);
-        remove options_failures{app + "/" + action};
+    #! Starts a registration of an action: the failure retained for the one it replaces is dropped
+    /** Called when an action is registered, replaced or removed; the catalog lock is held
+
+        @param app the application name
+        @param action the action name
+        @param has_dynamic_options if the action registered has a \c get_dynamic_options callback; for an action
+        removed, \c False
+    */
+    private:internal static setOptionsGeneration(string app, string action, bool has_dynamic_options) {
+        # released after the lock: the exception can hold the last reference to an object, whose destructor runs
+        *hash<ExceptionInfo> dropped;
+        {
+            AutoLock al(options_failure_lck);
+            if (exists options_failures{app}{action}) {
+                dropped = remove options_failures{app}{action};
+                if (!options_failures{app}) {
+                    remove options_failures{app};
+                }
+            }
+            if (has_dynamic_options) {
+                options_generations{app}{action} = ++options_generation;
+            } else if (exists options_generations{app}{action}) {
+                remove options_generations{app}{action};
+                if (!options_generations{app}) {
+                    remove options_generations{app};
+                }
+            }
+        }
+    }
+
+    #! Drops the registrations and retained failures of the actions of an app that is removed; the catalog lock is
+    #! held
+    private:internal static removeOptionsGenerations(string app) {
+        # released after the lock (see setOptionsGeneration())
+        *hash<string, hash<ExceptionInfo>> dropped;
+        {
+            AutoLock al(options_failure_lck);
+            dropped = remove options_failures{app};
+            remove options_generations{app};
+        }
+    }
+
+    #! Retains the failure of the \c get_dynamic_options callback of an action for the registration whose callback
+    #! was called
+    /** Nothing is retained when the action was registered again, replaced or removed after \a generation was read
+    */
+    private:internal static retainOptionsFailure(string app, string action, *int generation, hash<ExceptionInfo> ex) {
+        # released after the lock (see setOptionsGeneration())
+        *hash<ExceptionInfo> dropped;
+        {
+            AutoLock al(options_failure_lck);
+            if (!exists generation || options_generations{app}{action} != generation) {
+                return;
+            }
+            dropped = options_failures{app}{action};
+            options_failures{app}{action} = ex;
+        }
+    }
+
+    #! Drops the retained failure of the \c get_dynamic_options callback of an action, if it was retained for the
+    #! registration whose callback succeeded
+    private:internal static clearOptionsFailure(string app, string action, *int generation) {
+        # released after the lock (see setOptionsGeneration())
+        *hash<ExceptionInfo> dropped;
+        {
+            AutoLock al(options_failure_lck);
+            if (!exists generation || options_generations{app}{action} != generation
+                    || !exists options_failures{app}{action}) {
+                return;
+            }
+            dropped = remove options_failures{app}{action};
+            if (!options_failures{app}) {
+                remove options_failures{app};
+            }
+        }
     }
 
     #! Returns a data type for the action options
@@ -6634,6 +6720,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         remove unregistered_init_map{name};
         remove resolve_output_types{name};
         remove resolved_output_type_callbacks{name};
+        DataProviderActionCatalog::removeOptionsGenerations(name);
         DataProviderActionCatalog::removeExternalIoModuleApp(name);
         remove app_sandbox_state{name};
         remove appmodmap{name};
