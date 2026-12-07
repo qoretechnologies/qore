@@ -248,7 +248,7 @@ static bool is_zone_start(const char* p) {
 static int read_utc_offset(const char* str, const char*& p, bool allow_seconds, int& offset, ExceptionSink* xsink) {
     int mult = *p == '-' ? -1 : 1;
     ++p;
-    if (!isdigit(*p)) {
+    if (!qore_isdigit(*p)) {
         if (xsink) {
             if (*p) {
                 xsink->raiseException("INVALID-DATE", "cannot parse date/time string %s; encountered unknown char "
@@ -263,7 +263,7 @@ static int read_utc_offset(const char* str, const char*& p, bool allow_seconds, 
 
     int utc_h = *p - '0';
     ++p;
-    if (isdigit(*p)) {
+    if (qore_isdigit(*p)) {
         utc_h = utc_h * 10 + (*p - '0');
         ++p;
     }
@@ -276,7 +276,7 @@ static int read_utc_offset(const char* str, const char*& p, bool allow_seconds, 
         if (*q == ':') {
             ++q;
         }
-        if (!isdigit(*q)) {
+        if (!qore_isdigit(*q)) {
             if (q != p) {
                 // a ':' without what it separates
                 const char* what = i ? "seconds" : "minutes";
@@ -304,7 +304,7 @@ static int read_utc_offset(const char* str, const char*& p, bool allow_seconds, 
         }
         int v = *q - '0';
         ++q;
-        if (isdigit(*q)) {
+        if (qore_isdigit(*q)) {
             v = v * 10 + (*q - '0');
             ++q;
         }
@@ -345,7 +345,7 @@ static bool is_weekday_abbr(const char* p) {
 static int read_date_suffix(const char* str, const char* p, bool after_time, const AbstractQoreZoneInfo*& zone,
         ExceptionSink* xsink) {
     // a weekday name, which is not checked against the date, as in the RFC 7231 formats
-    if (after_time && *p == ' ' && is_weekday_abbr(p + 1) && !isalpha(*(p + 4))) {
+    if (after_time && *p == ' ' && is_weekday_abbr(p + 1) && !qore_isalpha(*(p + 4))) {
         p += 4;
     }
 
@@ -355,11 +355,11 @@ static int read_date_suffix(const char* str, const char* p, bool after_time, con
     if (*q == ' ') {
         ++q;
     }
-    if (is_utc_designator(*q) && !isalpha(*(q + 1))) {
+    if (is_utc_designator(*q) && !qore_isalpha(*(q + 1))) {
         zone = nullptr;
         p = q + 1;
         have_zone = true;
-    } else if ((!strncasecmp(q, "UTC", 3) || !strncasecmp(q, "GMT", 3)) && !isalpha(*(q + 3))) {
+    } else if ((!strncasecmp(q, "UTC", 3) || !strncasecmp(q, "GMT", 3)) && !qore_isalpha(*(q + 3))) {
         zone = nullptr;
         p = q + 3;
         have_zone = true;
@@ -634,12 +634,12 @@ static inline void skip_ws(const char*& p) {
 
 // helper: parse a variable-width unsigned integer (1 or 2 digits)
 static int get_uint_var(const char*& p) {
-    if (!isdigit(*p)) {
+    if (!qore_isdigit(*p)) {
         return -1;
     }
     int rc = *p - '0';
     ++p;
-    if (isdigit(*p)) {
+    if (qore_isdigit(*p)) {
         rc = rc * 10 + (*p - '0');
         ++p;
     }
@@ -657,12 +657,12 @@ static bool try_parse_rfc7231(const char* str, qore_absolute_time& target, Excep
     const char* p = str;
 
     // RFC 7231 / RFC 2822 dates start with a day-of-week name (alpha chars)
-    if (!isalpha(*p)) {
+    if (!qore_isalpha(*p)) {
         return false;
     }
 
     // Skip day-of-week name (we don't validate it — just skip past it)
-    while (isalpha(*p)) {
+    while (qore_isalpha(*p)) {
         ++p;
     }
 
@@ -683,12 +683,12 @@ static bool try_parse_rfc7231(const char* str, qore_absolute_time& target, Excep
     if (is_asctime) {
         // asctime format: Mon Nov  6 08:49:37 1994
         // Parse month abbreviation (3 chars)
-        if (!isalpha(*p)) {
+        if (!qore_isalpha(*p)) {
             return false;
         }
         char mon_buf[4];
         for (int i = 0; i < 3; ++i) {
-            if (!isalpha(p[i])) {
+            if (!qore_isalpha(p[i])) {
                 return false;
             }
             mon_buf[i] = p[i];
@@ -751,12 +751,12 @@ static bool try_parse_rfc7231(const char* str, qore_absolute_time& target, Excep
         ++p;
 
         // Parse month abbreviation (3 chars)
-        if (!isalpha(*p)) {
+        if (!qore_isalpha(*p)) {
             return false;
         }
         char mon_buf[4];
         for (int i = 0; i < 3; ++i) {
-            if (!isalpha(p[i])) {
+            if (!qore_isalpha(p[i])) {
                 return false;
             }
             mon_buf[i] = p[i];
@@ -776,14 +776,14 @@ static bool try_parse_rfc7231(const char* str, qore_absolute_time& target, Excep
         ++p;
 
         // Parse year: 4 digits (IMF-fixdate / RFC 2822) or 2 digits (RFC 850)
-        if (!isdigit(*p)) {
+        if (!qore_isdigit(*p)) {
             return false;
         }
         year = get_uint(p, 2);
         if (year < 0) {
             return false;
         }
-        if (isdigit(*p)) {
+        if (qore_isdigit(*p)) {
             // 4-digit year: we already have the first 2 digits, read 2 more
             int low = get_uint(p, 2);
             if (low < 0) {
@@ -864,7 +864,7 @@ static bool try_parse_rfc7231(const char* str, qore_absolute_time& target, Excep
                 {"MST", -7}, {"MDT", -6}, {"PST", -8}, {"PDT", -7},
             };
             for (const auto& zone : obs_zones) {
-                if (!strncasecmp(p, zone.name, 3) && !isalpha(p[3])) {
+                if (!strncasecmp(p, zone.name, 3) && !qore_isalpha(p[3])) {
                     utc_offset = zone.offset * 3600;
                     break;
                 }
@@ -882,7 +882,7 @@ static bool try_parse_rfc7231(const char* str, qore_absolute_time& target, Excep
 
 void qore_absolute_time::set(const char* str, const AbstractQoreZoneInfo* n_zone, ExceptionSink* xsink) {
     // Try RFC 7231 / RFC 2822 format first (starts with alpha = day-of-week name)
-    if (isalpha(*str)) {
+    if (qore_isalpha(*str)) {
         if (try_parse_rfc7231(str, *this, xsink)) {
             return;
         }
@@ -1027,7 +1027,7 @@ void qore_absolute_time::set(const char* str, const AbstractQoreZoneInfo* n_zone
     if (*tp == ' ' || time_designator || *tp == '-') {
         ++tp;
     }
-    if (!isdigit(*tp) || !isdigit(*(tp + 1))) {
+    if (!qore_isdigit(*tp) || !qore_isdigit(*(tp + 1))) {
         // a date without a time: it can be followed by a zone designator and white space, and by nothing else
         const AbstractQoreZoneInfo* zone = n_zone;
         if (read_date_suffix(str, p, false, zone, xsink)) {
@@ -1080,7 +1080,7 @@ void qore_absolute_time::set(const char* str, const AbstractQoreZoneInfo* n_zone
 
         // the seconds, which ISO 8601 reduced precision allows to be left out in both the extended ("10:00Z",
         // "10:00+02:00") and the basic ("1000Z", "1000+0200") formats
-        if (needs_sep ? *p == ':' : isdigit(*p)) {
+        if (needs_sep ? *p == ':' : qore_isdigit(*p)) {
             if (needs_sep) {
                 ++p;
             }
@@ -1107,7 +1107,7 @@ void qore_absolute_time::set(const char* str, const AbstractQoreZoneInfo* n_zone
     // the decimal sign of a fraction of a second, which is a comma or a full stop in ISO 8601
     if (have_seconds && (*p == '.' || *p == ',')) {
         ++p;
-        if (!isdigit(*p)) {
+        if (!qore_isdigit(*p)) {
             if (xsink) {
                 if (*p) {
                     xsink->raiseException("INVALID-DATE", "cannot parse date/time string %s; encountered unknown "
@@ -1124,7 +1124,7 @@ void qore_absolute_time::set(const char* str, const AbstractQoreZoneInfo* n_zone
 
         // read all digits
         int dlen = 0;
-        while (isdigit(*p)) {
+        while (qore_isdigit(*p)) {
             // ignore excess digits beyond microsecond resolution
             if (dlen < 6) {
                 us *= 10;

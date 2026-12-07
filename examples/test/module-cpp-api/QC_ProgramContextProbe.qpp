@@ -255,3 +255,62 @@ static hash<auto> ProgramContextProbe::commitProgram(Program[QoreProgram] progra
         return !*entry_xsink;
     });
 }
+
+//! Holds a Program with QoreExternalProgramHold, runs code while it is held, then enters it, and reports each step
+/** As a binary module that reads declarations of another Program in its caller's context before it enters the
+    Program (qore#8856): the hold must leave the thread's current Program as it is, and an entry made while the
+    Program is held must switch to it and be undone when it is left.  The code given runs while the Program is held,
+    before the entry: when it deletes the Program, the deletion is deferred until the hold is released (the thread is
+    counted in the Program), so the entry is still made.
+
+    @param program the Program to hold
+    @param during code to run while the Program is held, before it is entered
+
+    @return a hash with the keys \c held (True once the hold raised no exception), \c unchanged (True if the calling
+    Program was the current one while the Program was held), \c entered (True if the entry made @p program the current
+    Program), \c restored (True if the calling Program was the current one after the entry was left and after the
+    hold was released) and, if the entry raised an exception, \c entry_error (its name)
+*/
+static hash<auto> ProgramContextProbe::holdProgram(Program[QoreProgram] program, *code during) {
+    QoreProgram* pgm = *program;
+    QoreProgram* before = getProgram();
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    bool restored;
+    {
+        QoreExternalProgramHold hold(xsink, pgm);
+        if (*xsink) {
+            return QoreValue();
+        }
+        rv->setKeyValue("held", true, xsink);
+        rv->setKeyValue("unchanged", getProgram() == before, xsink);
+        if (during) {
+            during->execValue(nullptr, xsink).discard(xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+        }
+        ExceptionSink entry_xsink;
+        {
+            QoreExternalProgramContextHelper pch(&entry_xsink, pgm);
+            rv->setKeyValue("entered", !entry_xsink && getProgram() == pgm, xsink);
+        }
+        if (entry_xsink) {
+            rv->setKeyValue("entry_error", entry_xsink.getExceptionErr().refSelf(), xsink);
+            entry_xsink.clear();
+        }
+        restored = getProgram() == before;
+    }
+    rv->setKeyValue("restored", restored && getProgram() == before, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    return rv.release();
+}
+
+//! Takes a QoreExternalProgramHold of no Program, which raises \c PROGRAM-ERROR (qore#8856)
+/** @throw PROGRAM-ERROR always: no Program was given to be held
+*/
+static nothing ProgramContextProbe::holdNullProgram() {
+    QoreExternalProgramHold hold(xsink, nullptr);
+    assert(*xsink);
+}
