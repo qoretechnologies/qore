@@ -982,7 +982,8 @@ def shared_trusted_problems(listed, comments, paths=None):
         for key, code in codes.items():
             if key not in marking and code is not None and calls_any(code, names):
                 marking.add(key)
-                names.add(key[1].split("::")[-1])
+                # called by its bare name (a method of the same class) or by its qualified name (a static call)
+                names |= {key[1], key[1].split("::")[-1]}
                 changed = True
     for key, (_, _, n, _) in sorted(shares.items(), key=lambda kv: kv[1][2]):
         if codes[key] is not None and key not in marking:
@@ -1005,7 +1006,7 @@ def shared_trusted_problems(listed, comments, paths=None):
                 code = store_codes[key]
                 if code is not None and calls_any(code, reg_names):
                     pending.discard(key)
-                    reg_names.add(key[1].split("::")[-1])
+                    reg_names |= {key[1], key[1].split("::")[-1]}
                     changed = True
         for key in sorted(pending, key=lambda k: stores[k][2]):
             problems.append("line %d: %s stores in registry %s without marking or publishing what it stores (and "
@@ -1695,6 +1696,9 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
                             "    setOuter(auto v) {\n        other.set(v);\n    }\n"
                             "    setBare(auto v) {\n        h.v = v;\n    }\n"
                             "    remove() {\n        remove h.v;\n    }\n"
+                            "    static S create() {\n        S s();\n        SandboxManager::shareObject(s);\n"
+                            "        return s;\n    }\n"
+                            "    static setQualified() {\n        h.v = S::create();\n    }\n"
                             "    noMark() {\n    }\n}\n",
                             encoding="utf-8")
             paths = {"s.qc": path}
@@ -1708,10 +1712,13 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
                 ("s.qc", "S::remove"): ("entry", SHARED_TRUSTED, 7, "s"),
                 ("s.qc", "S::noMark"): ("share", "-", 8, "s"),
                 ("s.qc", "S::get"): ("getter", SHARED_TRUSTED, 9, "s"),
+                ("s.qc", "S::create"): ("share", "-", 10, "s"),
+                ("s.qc", "S::setQualified"): ("entry", SHARED_TRUSTED, 11, "s"),
             }
             comments = {("s.qc", "S::remove"): "stores no object: a removal"}
-            # a store through a chain of share lines and through another store counts; a bare store and a share
-            # line that marks nothing do not; a removal that says so is not a store
+            # a store through a chain of share lines and through another store counts, also a static call of a share
+            # line by its qualified name (S::create()); a bare store and a share line that marks nothing do not; a
+            # removal that says so is not a store
             self.assertEqual([
                 "line 8: share line S::noMark neither marks nor publishes (it calls none of "
                 "SandboxManager::shareObject, SandboxManager::freezePublishedObjects or the other share lines)",
@@ -1721,6 +1728,8 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
             del listed[("s.qc", "S::constructor")]
             del listed[("s.qc", "S::noMark")]
             del listed[("s.qc", "S::setBare")]
+            del listed[("s.qc", "S::create")]
+            del listed[("s.qc", "S::setQualified")]
             self.assertEqual(["registry s: no share line marks its objects as shared objects where they are created "
                               "(a definition that calls SandboxManager::shareObject())"],
                              shared_trusted_problems(listed, comments, paths))

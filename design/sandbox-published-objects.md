@@ -545,6 +545,30 @@ for a deferred initialization of trusted code: the publication decides with the 
 
 `examples/test/qlib/DataProvider/PublishedRegistries.qtest` tests each of these.
 
+## The EDIFACT and HL7 v2 schema registries and the global async I/O controller (qore#8245)
+
+- **Schemas.** `EdifactSchemaRegistry::loadRelease()` and `Hl7v2SchemaRegistry::loadFile()` / `registerSchema()`
+  publish a schema with `SandboxManager::freezePublishedObjects()` (selected class: the schema class; its members are
+  hashes) before they store it, outside of the registry's lock (the private `publish()` helpers), in place of the
+  shared mark alone.  The registration adds the registered mark, so code that a trusted (governed) sandbox governs
+  cannot delete a stored schema (it changes plain data as the rules of registered objects allow), and the walk
+  checks the whole schema.  Only code that may change the process-wide cache stores a schema, and the
+  schema that it stores is one that it built itself; other code gets a schema of its own.  A refused or busy
+  publication fails the load or registration and stores nothing (the EDIFACT disk cache is written only after the
+  publication).  The storage of both registries is `private:internal`, so a subclass cannot reach it.
+  `Hl7v2SchemaRegistry::registerSchema()` also accepts code that a trusted (governed) sandbox governs; its publication
+  freezes only what that sandbox created detached, so a schema of the host that it registers is only registered,
+  which would let restricted readers change its plain data: the helper then marks it as shared as well
+  (`shareObject()`, as before, qore#7683; `Hl7v2SchemaProcessWideRegistrations.qtest`).
+- **The global controller.** `GlobalAsyncIoControllerHolder`'s wrappers are identity-bearing (one process-wide
+  controller) and trusted code keeps changing them (the logger), so they are neither frozen nor copied: the registry
+  is `shared-trusted-mutable`.  Trusted code marks each wrapper as shared when it creates it (`create()`, the `share`
+  line), and `getGlobalAsyncIoController()` refuses restricted callers the wrapper of restricted callers if it is not
+  shared (module initialized by restricted code).
+
+`examples/test/qlib/ProcessWideRegistries/PublishedSchemas.qtest` tests the schema registries; the controller's
+tests are in `examples/test/qlib/AsyncSocketIo/`.
+
 ## The LLM, RAG, media and speech provider factories (qore#8245)
 
 `LlmProviderRegistry`, `RagProviderRegistry` (embedder, reranker, vector store and chunker factories),

@@ -26,7 +26,8 @@
 public namespace EdifactUtil {
     #! Registry for EDIFACT schemas by release
     public class EdifactSchemaRegistry {
-        private {
+        private:internal {
+            # private:internal: the registry is process-wide, so that only this class changes it (qore#8245)
             static hash<string, EdifactSchema> registry = {};
         }
 
@@ -41,6 +42,17 @@ public namespace EdifactUtil {
                 - cache_warnings: list reference to receive warnings when cache_error is warn
                 - dir: directory containing flat files for the release
                 - loader_opts: options passed to EdifactDirectoryLoader
+
+            @return the schema; for code that no sandbox governs, the schema that the registry keeps for every caller,
+            which is published (registered process-wide and frozen; see
+            @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()") before it
+            is stored, so that restricted code cannot change, delete, copy or serialize it, and code that a trusted
+            (governed) sandbox governs cannot delete it; for other code, a schema of its own, which is not stored
+
+            @throw SANDBOX-REGISTRATION-ERROR the publication of a schema that was loaded for the registry was refused;
+            nothing is stored
+            @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of the schema, so that it cannot be published;
+            nothing is stored
         */
         public static EdifactSchema loadRelease(string release, *hash<auto> opts) {
             if (!registry) {
@@ -65,7 +77,7 @@ public namespace EdifactUtil {
                 schema = cache.loadSchema(release, cache_opts);
                 if (schema) {
                     if (shared) {
-                        EdifactSchemaRegistry::share(schema);
+                        EdifactSchemaRegistry::publish(schema);
                         registry{release} = schema;
                     }
                     return schema;
@@ -83,27 +95,32 @@ public namespace EdifactUtil {
             EdifactDirectoryLoader loader();
             schema = loader.loadFromFlatDir(opts.dir, release, opts.loader_opts ?? {});
             if (shared) {
+                EdifactSchemaRegistry::publish(schema);
                 cache.writeSchema(schema);
-                EdifactSchemaRegistry::share(schema);
                 registry{release} = schema;
             }
             return schema;
         }
 
-        #! Marks a schema that the registry keeps for every caller as shared (issue #7685)
-        /** getRelease() returns the schemas of the registry to every caller: code that is sandboxed or acts for
-            sandboxed code cannot change them (see
-            @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()")
+        #! Publishes a schema that the registry keeps for every caller before it is stored (issues #7685, #8245)
+        /** getRelease() and loadRelease() return the schemas of the registry to every caller, so a schema is published
+            to every %Program (see @ref Qore::SandboxManager::freezePublishedObjects()
+            "SandboxManager::freezePublishedObjects()"): it is registered process-wide and frozen, so that restricted
+            code cannot change, delete, copy or serialize it, and code that a trusted (governed) sandbox governs cannot
+            delete it.  Only code that no sandbox governs stores a schema in the registry, and the schema that it stores
+            is one that it built itself
+
+            @throw SANDBOX-REGISTRATION-ERROR the publication was refused
+            @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of the schema
         */
-        private:internal static share(EdifactSchema schema) {
-            if (SandboxManager::createsSharedObjects()) {
-                SandboxManager::shareObject(schema);
-            }
+        private:internal static publish(EdifactSchema schema) {
+            SandboxManager::freezePublishedObjects(schema, ("EdifactUtil::EdifactSchema",));
         }
 
         # process-wide registry getter (qore#8245)
         #! Returns the schema for a release if loaded
-        /** The schema is shared by every caller: code that is sandboxed or acts for sandboxed code cannot change it
+        /** The schema is published to every caller (see loadRelease()): restricted code cannot change, delete, copy or
+            serialize it, and code that a trusted (governed) sandbox governs cannot delete it
         */
         public static *EdifactSchema getRelease(string release) {
             if (!registry) {

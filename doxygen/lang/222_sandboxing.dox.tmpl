@@ -2481,6 +2481,10 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     remedy (install the module in a directory of library code, or load it first from code that is not restricted; see
     @ref sandboxpublicationintro "SandboxPublication").  The standard provider modules are library code: their
     factories are published also when a restricted or sandboxed reader loads them first.
+    The schema registries of \c EdifactUtil (\c EdifactSchemaRegistry) and \c Hl7v2Util (\c Hl7v2SchemaRegistry)
+    publish each schema that they keep for every caller before they store it: it is registered (see
+    @ref sandbox_registered_objects) and restricted code cannot change, delete, copy or serialize it; a refused publication
+    (\c SANDBOX-REGISTRATION-ERROR or \c SANDBOX-REGISTRATION-BUSY) stores nothing.
 
     @subsubsection sandbox_published_objects_3_0_limits 3.0 State and Limits (Publication Model)
 

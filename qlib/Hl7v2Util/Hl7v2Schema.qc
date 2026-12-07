@@ -418,7 +418,8 @@ public namespace Hl7v2Util {
 
     #! HL7 v2 schema registry
     public class Hl7v2SchemaRegistry {
-        private {
+        private:internal {
+            # private:internal: the registry is process-wide, so that only this class changes it (qore#8245)
             static hash<string, Hl7v2Schema> schema_cache = {};
         }
 
@@ -428,7 +429,17 @@ public namespace Hl7v2Util {
 
         #! Loads a schema from a Qore value file
         /** The file is read with Hl7v2SchemaValueSerializer::deserialize(), which reads the files that
-            Hl7v2SchemaValueSerializer::serializeSchema() writes
+            Hl7v2SchemaValueSerializer::serializeSchema() writes.
+
+            For code that may change the process-wide cache, the schema is cached for every caller: it is published
+            (registered process-wide and frozen; see @ref Qore::SandboxManager::freezePublishedObjects()
+            "SandboxManager::freezePublishedObjects()") before it is stored, so that restricted code cannot change,
+            delete, copy or serialize it, and code that a trusted (governed) sandbox governs cannot delete it; other
+            code reads the file itself and gets a schema of its own, which is not cached
+
+            @throw SANDBOX-REGISTRATION-ERROR the publication of the schema was refused; nothing is cached
+            @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of the schema, so that it cannot be published;
+            nothing is cached
         */
         public static Hl7v2Schema loadFile(string path, bool reload = False) {
             # the cache is process-wide: sandboxed code reads the file itself, with its own policy, and neither gets a
@@ -449,10 +460,10 @@ public namespace Hl7v2Util {
             string contents = FileLocationHandler::getTextFileFromLocation(path);
             hash data = cast<hash>(Hl7v2SchemaValueSerializer::deserialize(contents));
             Hl7v2Schema schema(data);
-            # a cached schema is used by every caller: sandboxed code cannot change it (issue #7683)
-            if (SandboxManager::createsSharedObjects()) {
-                SandboxManager::shareObject(schema);
-            }
+            # a cached schema is used by every caller: it is published (registered, and frozen) before it is stored,
+            # outside of the registry's lock, so that restricted code cannot change, delete, copy or serialize it; a
+            # refused publication stores nothing (issues #7683, #8245)
+            Hl7v2SchemaRegistry::publish(schema);
 
             AutoLock al(schema_mutex);
             schema_cache{key} = schema;
@@ -472,19 +483,22 @@ public namespace Hl7v2Util {
         }
 
         #! Registers a schema object in memory by version
-        /** The schema is marked as shared by every %Program (see
-            @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), as
-            getRegisteredSchema() returns it to every caller: code that is sandboxed or acts for sandboxed code cannot
-            change it
+        /** The schema is published to every %Program before it is stored (registered process-wide and frozen; see
+            @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()"), as
+            getRegisteredSchema() returns it to every caller: restricted code cannot change, delete, copy or serialize
+            it, and code that a trusted (governed) sandbox governs cannot delete it
+
+            @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of the schema, so that it cannot be published;
+            nothing is stored
         */
         public static registerSchema(Hl7v2Schema schema) {
             # a schema that sandboxed code registered would be used by other callers (qore#6747); code that a trusted
             # (governed) sandbox governs registers only a schema with no code or provenance of a sandbox (qore#7838)
             DataProvider::checkSharedRegistrationOf("HL7 v2 schema registry", "schema", schema.version, schema);
-            # a registered schema is returned to every caller: sandboxed code cannot change it (issue #7683)
-            if (SandboxManager::createsSharedObjects()) {
-                SandboxManager::shareObject(schema);
-            }
+            # a registered schema is returned to every caller: it is published (registered, and frozen) before it is
+            # stored, outside of the registry's lock, so that restricted code cannot change, delete, copy or serialize
+            # it; a refused publication stores nothing (issues #7683, #8245)
+            Hl7v2SchemaRegistry::publish(schema);
             AutoLock al(schema_mutex);
             schema_cache{"version:" + schema.version} = schema;
         }
@@ -494,6 +508,24 @@ public namespace Hl7v2Util {
         public static *Hl7v2Schema getRegisteredSchema(string version) {
             AutoLock al(schema_mutex);
             return schema_cache{"version:" + version};
+        }
+
+        #! Publishes a schema that the registry keeps for every caller before it is stored (qore#8245)
+        /** Registers the schema process-wide and freezes it with
+            @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()", with the
+            admission of the calling code.  A publication by code that a trusted (governed) sandbox governs freezes
+            only what its own sandbox created detached, so a schema of the host that such code registers is only
+            registered by it; it is then marked as shared as well, as before (issue #7683), so that restricted code
+            that gets it from the registry cannot change its data
+
+            @throw SANDBOX-REGISTRATION-ERROR the publication was refused
+            @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of the schema
+        */
+        private:internal static publish(Hl7v2Schema schema) {
+            SandboxManager::freezePublishedObjects(schema, ("Hl7v2Util::Hl7v2Schema",));
+            if (!SandboxManager::isSharedObject(schema) && SandboxManager::createsSharedObjects()) {
+                SandboxManager::shareObject(schema);
+            }
         }
 
         private static string joinPath(string base, string leaf) {

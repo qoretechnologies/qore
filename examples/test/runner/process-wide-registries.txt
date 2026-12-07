@@ -193,8 +193,9 @@ getter frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc Asyn
 entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::isLogger  # stores no object: compares the logger that it is given with its own
 entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::setLogger
 entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::trySetControllerLogger
-entry handed-out-live:f qlib/AsyncSocketIo/AsyncSocketIoController.qc GlobalAsyncIoControllerHolder::controller global-async-io-controller  # created once at module initialization
-getter handed-out-live:f qlib/AsyncSocketIo/AsyncSocketIoController.qc getGlobalAsyncIoController global-async-io-controller
+entry shared-trusted-mutable qlib/AsyncSocketIo/AsyncSocketIoController.qc GlobalAsyncIoControllerHolder::controller global-async-io-controller  # created once at module initialization
+share - qlib/AsyncSocketIo/AsyncSocketIoController.qc GlobalAsyncIoControllerHolder::create global-async-io-controller
+getter shared-trusted-mutable qlib/AsyncSocketIo/AsyncSocketIoController.qc getGlobalAsyncIoController global-async-io-controller
 entry never-handed-out+code qlib/AwsS3DataProvider/AwsS3DataProvider.qc AwsS3DataProvider::registerChild
 entry data-only qlib/AzureAuth.qm clearTokenCache
 entry data-only qlib/AzureAuth.qm invalidateClientCredentialsToken
@@ -551,8 +552,9 @@ entry never-handed-out+code qlib/DiscordDataProvider/DiscordDataProvider.qc Disc
 entry never-handed-out+code qlib/DiscordDataProvider/DiscordGuildDataProvider.qc DiscordGuildDataProvider::deregisterChild
 entry never-handed-out+code qlib/DiscordDataProvider/DiscordGuildDataProvider.qc DiscordGuildDataProvider::registerChild
 entry never-handed-out+code qlib/DropboxDataProvider/DropboxDataProvider.qc DropboxDataProvider::registerChild
-getter handed-out-live:f qlib/EdifactUtil/Edifact03SchemaRegistry.qc EdifactSchemaRegistry::getRelease
-entry handed-out-live:f qlib/EdifactUtil/Edifact03SchemaRegistry.qc EdifactSchemaRegistry::loadRelease
+getter frozen-on-publish qlib/EdifactUtil/Edifact03SchemaRegistry.qc EdifactSchemaRegistry::getRelease
+entry frozen-on-publish qlib/EdifactUtil/Edifact03SchemaRegistry.qc EdifactSchemaRegistry::loadRelease
+helper - qlib/EdifactUtil/Edifact03SchemaRegistry.qc EdifactSchemaRegistry::publish
 entry never-handed-out+code qlib/ElevenLabsDataProvider/ElevenLabsDataProvider.qc ElevenLabsDataProvider::registerChild
 gate - qlib/FileDataProvider/FileDataProviderBase.qc FileDataProviderBase::getCapabilityRoot
 gate - qlib/FileDataProvider/FileDataProviderBase.qc FileDataProviderBase::setCreatorBound
@@ -581,10 +583,11 @@ entry never-handed-out+code qlib/GoogleDriveDataProvider/GoogleDriveDataProvider
 gate - qlib/GraphQL/GraphQLExecutor.qc GraphQLExecutor::callerIsRestricted
 entry never-handed-out+code qlib/GrokDataProvider/GrokDataProvider.qc GrokDataProvider::registerChild
 entry never-handed-out+code qlib/GroqDataProvider/GroqDataProvider.qc GroqDataProvider::registerChild
-getter handed-out-live:f qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::getRegisteredSchema
-entry handed-out-live:f qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::loadFile
-getter handed-out-live:f qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::loadVersion
-entry handed-out-live:f qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::registerSchema
+getter frozen-on-publish qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::getRegisteredSchema
+entry frozen-on-publish qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::loadFile
+getter frozen-on-publish qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::loadVersion
+helper - qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::publish
+entry frozen-on-publish qlib/Hl7v2Util/Hl7v2Schema.qc Hl7v2SchemaRegistry::registerSchema
 gate - qlib/HttpClientIo/Http1ClientPollOperationImpl.qc Http1ClientPollOperation::getSocket
 gate - qlib/HttpClientIo/Http2ClientPollOperationImpl.qc Http2ClientPollOperation::getSocket
 entry never-handed-out+code qlib/HttpClientIo/Http3ClientPollOperationImpl.qc Http3ClientPollOperation::dbgSetBeforeQuicSubmitHook
