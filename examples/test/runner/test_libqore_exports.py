@@ -332,8 +332,9 @@ class AllowlistTest(unittest.TestCase):
         for bad in ("std::vector::resize<llvm::DbgVariableRecord>",
                     "std::vector::resize<std::dbgX>",
                     "std::vector::resize<__gnu_cxx::dbg_x>"):
-            with self.assertRaisesRegex(ValueError, ":1: expected"):
-                checker.read_allowlist(self.write(bad + "\n"))
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, ":1: expected"):
+                    checker.read_allowlist(self.write(bad + "\n"))
 
     def test_entry_with_parameters(self):
         with self.assertRaisesRegex(ValueError, ":2: expected"):

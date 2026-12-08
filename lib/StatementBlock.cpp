@@ -271,7 +271,7 @@ StatementBlock::StatementBlock(int sline, int eline, AbstractStatement* s) : Abs
 }
 
 //! the entry of a block, or of the start of a frame's blocks, in the chain of the blocks that the thread runs while a
-//! debugger is attached (ThreadLocalProgramData::dbg_blocks, qore#5566)
+//! debugger is attached (ThreadLocalProgramData::dbg_block_chain, qore#5566)
 /** Nothing is done when no debugger is attached; an entry that cannot be allocated is left out, and a jump to its
     block is then refused
 */
@@ -316,7 +316,7 @@ private:
     ThreadLocalProgramData* tlpd = nullptr;
     //! the block of the entry, or nullptr for the start of a frame (set by push())
     const StatementBlock* block;
-    //! the position of the entry in dbg_blocks (set by push())
+    //! the position of the entry in dbg_block_chain (set by push())
     size_t idx;
 };
 

@@ -231,7 +231,7 @@ public:
         if (dbg_attach_frames_registered) {
             dbgReleaseAttachFrames();
         }
-        if (dbg_blocks_registered) {
+        if (dbg_block_chain) {
             dbgReleaseBlocks();
         }
         assert(lvstack.empty());
@@ -579,12 +579,13 @@ private:
     // the members for the jumps that a debugger requests (qore#5566), at the end: the offsets of the members before
     // them, which the step checks of the AST interpreter read in every block, are unchanged
 public:
-    //! true if the table of the thread's AST block chain (in lib/QoreProgram.cpp) has an entry for this data
-    /** The entries of the blocks that the thread runs while a debugger is attached are kept in lib/QoreProgram.cpp, in
-        a table and in a type that have internal linkage, so that libqore does not export std::vector instances of a
-        debug-only type (qore#8563, qore#8604).
+    //! opaque pointer to the per-thread AST block chain (DbgBlockChain in lib/QoreProgram.cpp), allocated on first push
+    //! while a debugger is attached (qore#5566, qore#8563)
+    /** Kept as void* pointing to an anonymous-namespace struct in lib/QoreProgram.cpp so libqore exports no
+        std::vector instances of a debug-only type, emits no visibility or subobject-linkage warnings, and takes no lock
+        on block/statement updates.
     */
-    bool dbg_blocks_registered = false;
+    void* dbg_block_chain = nullptr;
     //! adds an entry for \a block (or nullptr for the start of a frame) to the thread's AST block chain
     /** @return true if the entry was pushed (with its index in \a idx), false on allocation failure
     */
@@ -593,23 +594,23 @@ public:
     DLLLOCAL void dbgPopBlock(const StatementBlock* block, size_t idx);
     //! records the statement currently executing in the block at \a idx
     DLLLOCAL void dbgSetCurrentStatement(size_t idx, const AbstractStatement* st);
-    //! removes the thread's AST block chain entry from the table when this data is destroyed
+    //! deletes the thread's AST block chain when this data is destroyed
     DLLLOCAL void dbgReleaseBlocks();
     //! guards the step stop and the jump target below, which the debugger reads and sets in another thread while the
     //! thread waits in DebugProgram::onStep()
     std::mutex dbg_jump_lock;
     //! the block of the step stop that the debugger handles now, or nullptr
     const StatementBlock* dbg_stop_block = nullptr;
-    //! the entry in dbg_blocks of the block of the step stop, if dbg_stop_ast
+    //! the entry in dbg_block_chain of the block of the step stop, if dbg_stop_ast
     size_t dbg_stop_depth = 0;
-    //! true if the step stop is in a block of the AST interpreter that dbg_blocks has
+    //! true if the step stop is in a block of the AST interpreter that dbg_block_chain has
     bool dbg_stop_ast = false;
     //! the statement that the thread continues at, which the debugger requested at the step stop (qore#5566)
     const AbstractStatement* dbg_jump_target = nullptr;
     //! true if the jump was requested at the step stop that the debugger handles now: the stop's step event then
     //! leaves its block (a stop in an exit handler that the jump runs does not)
     bool dbg_jump_new = false;
-    //! the entry in dbg_blocks of the start of the frame of the jump target, or SIZE_MAX for top-level code: the
+    //! the entry in dbg_block_chain of the start of the frame of the jump target, or SIZE_MAX for top-level code: the
     //! jump ends with its frame (an exception that leaves the frame before the target is reached)
     size_t dbg_jump_frame = SIZE_MAX;
 
