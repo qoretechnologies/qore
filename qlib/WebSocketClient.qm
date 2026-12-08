@@ -389,6 +389,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     - a host can close a client and know when its last callback has returned: each run of the client is registered
       with the host's \c "register_producer_close" capability (see @ref websocketclient_close;
       <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
+    - the \c raw_callback is called for a ping or a pong on HTTP/1.1 again, as on HTTP/2 and HTTP/3 and as in
+      version 2.2.1; its return value is ignored for them on every protocol, so @ref WSC_Continue no longer skips the
+      automatic pong
+      (<a href="https://github.com/qoretechnologies/qore/issues/8795">issue 8795</a>)
     - an exception of the \c raw_callback is logged and the data frame is skipped; the connection stays open
       (before, the connection was closed with code 1011), and the other frames received with the frame are delivered
       (<a href="https://github.com/qoretechnologies/qore/issues/8735">issue 8735</a>)
@@ -2408,8 +2412,9 @@ WebSocketClient ws(\event(), {
         - \c raw_callback: an optional @ref closure "closure" or @ref call_reference "call reference" for
           receiving raw WebSocket messages before processing; takes a single <tt>hash&lt;WsMsgInfo&gt;</tt>
           argument and must return one of the following values: @ref WSClientRawCallbackReturnCodes; it is called
-          for a ping or a pong only on HTTP/2 and HTTP/3, and its return value is ignored for them; an exception
-          that it raises is logged with the \c logger, and the data frame is skipped (as with @ref WSC_Continue)
+          for every frame on all protocols, and its return value is ignored for a ping or a pong (the automatic
+          pong is always sent); an exception that it raises is logged with the \c logger, and the data frame is
+          skipped (as with @ref WSC_Continue)
         - \c async_io: compatibility option; socket I/O always uses the global
           @ref AsyncSocketIo::AsyncSocketIoController, and @ref False is ignored (default @ref True)
         - \c reconnect: try to reconnect when the connection is closed or lost (default @ref False)
@@ -7267,8 +7272,9 @@ class MyObserver inherits Observer {
         - \c raw_callback: an optional @ref closure "closure" or @ref call_reference "call reference" for
           receiving raw WebSocket messages before processing; takes a single <tt>hash&lt;WsMsgInfo&gt;</tt>
           argument and must return one of the following values: @ref WSClientRawCallbackReturnCodes; it is called
-          for a ping or a pong only on HTTP/2 and HTTP/3, and its return value is ignored for them; an exception
-          that it raises is logged with the \c logger, and the data frame is skipped (as with @ref WSC_Continue)
+          for every frame on all protocols, and its return value is ignored for a ping or a pong (the automatic
+          pong is always sent); an exception that it raises is logged with the \c logger, and the data frame is
+          skipped (as with @ref WSC_Continue)
         - \c reconnect: try to reconnect when the connection is closed or lost (default @ref False)
         - \c yield: an options @ref closure "closure" or @ref call_reference "call reference" for yielding the
             current thread's execution to another thread (default value: @ref Qore::thread_yield())
@@ -9252,13 +9258,20 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
             return;
         }
 
-        # Ping/pong — just pass through (C++ auto-pongs already)
-        if (frame_type == "ping") {
-            recv_channel.send({"type": "ping", "msg": frame, "data": frame.data});
-            return;
-        }
-        if (frame_type == "pong") {
-            recv_channel.send({"type": "pong", "msg": frame, "data": frame.data});
+        # Ping/pong: the C++ frame state sends the automatic pong; the frame is delivered to the consumer as a
+        # hash<WsMsgInfo>, as on HTTP/2 and HTTP/3, and then passed to the raw callback, whose return value is ignored
+        if (frame_type == "ping" || frame_type == "pong") {
+            hash<WsMsgInfo> evt = <WsMsgInfo>{
+                "op": frame_type == "ping" ? WSOP_Ping : WSOP_Pong,
+                "fin": True,
+                "masked": False,
+                "close": 0,
+                "msg": frame.data,
+            };
+            recv_channel.send({"type": frame_type, "msg": evt, "data": frame.data});
+            if (raw_callback) {
+                callRawCallbackControl(evt);
+            }
             return;
         }
 
@@ -9390,6 +9403,23 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
                 ex.desc);
         }
         return WSC_Continue;
+    }
+
+    #! Calls the raw frame callback for a control frame (a ping or a pong), whose return value is ignored; an exception
+    #! that it raises is logged
+    /** The frame is delivered before the callback is called, and the C++ frame state has already sent the automatic
+        pong for a ping, so the return value cannot skip it (see callRawCallback(), qore#8735, qore#8795).
+
+        @param evt the frame
+
+        @since WebSocketClient 2.5
+    */
+    private:internal callRawCallbackControl(hash<WsMsgInfo> evt) {
+        try {
+            raw_callback(evt);
+        } catch (hash<ExceptionInfo> ex) {
+            logError("exception in the raw frame callback: %s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
+        }
     }
 
     private logError(string fmt, ...) {

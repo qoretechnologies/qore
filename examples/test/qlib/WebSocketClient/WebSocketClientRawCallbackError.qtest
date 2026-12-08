@@ -9,6 +9,10 @@
 # frames, and the frames left after the failing one waited for the next notification, which data that nothing follows
 # never gets.  The server writes the frames in one piece, so that the client's decoder queues them all for one
 # notification of the data's arrival.
+#
+# The raw callback is called for a ping and a pong on every protocol (qore#8795), after the frame is delivered; its
+# return value is ignored for them, so the automatic pong that the frame state sends for a ping is sent whatever the
+# callback returns or raises.
 
 %modern
 
@@ -37,24 +41,37 @@ const HeartbeatInterval = 3600;
 #! the message for which the raw frame callback raises an exception
 const FailingMessage = "fail";
 
+#! the error that the raw callback raises for a control frame (a ping or a pong), apart from FailingMessage's
+const ControlError = "TEST-RAW-CONTROL-ERROR";
+
+#! what the raw callback does for a control frame: returns no value, returns WSC_Continue, or raises an exception
+const ControlModes = ("none", "continue", "throw");
+
 #! Sends the messages that the client asks for in one piece
 class BatchConnection inherits WebSocketConnection {
     constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
     }
 
     gotMessage(string msg) {
-        if (msg =~ /^batch /) {
+        if (msg =~ /^ping /) {
+            # a ping of the server, whose automatic pong the client sends
+            sendFrames(ws_encode_message(msg.substr(5), WSOP_Ping));
+        } else if (msg =~ /^batch /) {
             # the frames are written in one piece, so that the client receives them with one read
             binary frames = binary();
             foreach string m in (msg.substr(6).split(",")) {
                 frames += ws_encode_message(m);
             }
-            *AsyncSocketIo::AbstractStreamContext ctx = getStreamContext();
-            if (ctx) {
-                ctx.sendData(frames);
-            } else {
-                sendEncoded(frames);
-            }
+            sendFrames(frames);
+        }
+    }
+
+    private sendFrames(binary frames) {
+        *AsyncSocketIo::AbstractStreamContext ctx = getStreamContext();
+        if (ctx) {
+            ctx.sendData(frames);
+        } else {
+            sendEncoded(frames);
         }
     }
 }
@@ -106,10 +123,13 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
                 ver), \testFramesAfterFailure(), ver);
             addTestCase(sprintf("HTTP/%s: a raw callback that fails for the last frame received", ver),
                 \testLastFrameFails(), ver);
-            addTestCase(sprintf("HTTP/%s: %s", ver, ver == "1.1"
-                ? "the raw callback is not called for a pong"
-                : "the return value of a raw callback for a pong is ignored"), \testControlFrameReturn(), ver);
+            addTestCase(sprintf("HTTP/%s: the raw callback is called for a pong, and its return value is ignored",
+                ver), \testControlFrameReturn(), ver);
+            addTestCase(sprintf("HTTP/%s: the raw callback is called for a ping, and its return value is ignored",
+                ver), \testPingRawCallback(), ver);
         }
+        addTestCase("HTTP/1.1: the automatic pong reaches the server whatever the raw callback does",
+            \testAutomaticPong());
         set_return_value(main());
     }
 
@@ -167,21 +187,81 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
         checkLogged(c, 1);
     }
 
-    #! A raw callback that returns no value for a control frame (a pong) is no error: its return value is ignored; on
-    #! HTTP/1.1 it is not called for control frames
+    #! The raw callback is called for a pong on every protocol; whatever it returns, or raises, no error is raised, and
+    #! the frames that follow the pong are delivered
     testControlFrameReturn(string ver) {
-        Client c = connect(ver);
-        on_exit c.disconnect();
+        foreach string mode in (ControlModes) {
+            Client c = connect(ver, mode);
+            on_exit c.disconnect();
 
-        c.wsc.ping("probe");
-        assertEq("probe", c.pongs.get(HangGuard), "the pong is received");
-        # a message after the pong shows that the frames that follow it are delivered
-        c.wsc.send("batch after");
-        c.waitFor(1);
-        assertEq(("after",), c.getReceived());
-        # the raw callback sees the control frames on HTTP/2 and HTTP/3 only
-        assertEq(ver == "1.1" ? () : ("pong",), c.getControl(), "the control frames that the raw callback saw");
-        assertEq((), c.log.getErrors(), "no error is logged");
+            c.wsc.ping("probe");
+            assertEq("probe", c.pongs.get(HangGuard), "the pong is received: " + mode);
+            hash<auto> evt = c.getControlEvent();
+            assertEq(WSOP_Pong, evt.op, "the raw callback got a pong: " + mode);
+            assertEq("probe", evt.msg.toString(), "the raw callback got the payload of the pong: " + mode);
+            assertTrue(evt.fin, "the pong is a final frame: " + mode);
+            # a message after the pong shows that the frames that follow it are delivered
+            c.wsc.send("batch after");
+            c.waitFor(1);
+            assertEq(("after",), c.getReceived(), "the frame after the pong: " + mode);
+            assertEq(("pong",), c.getControl(), "the control frames that the raw callback saw: " + mode);
+            checkControlLogged(c, mode);
+        }
+    }
+
+    #! The raw callback is called for a ping on every protocol after the frame is delivered; whatever it returns, or
+    #! raises, the connection stays open and works
+    testPingRawCallback(string ver) {
+        foreach string mode in (ControlModes) {
+            Client c = connect(ver, mode);
+            on_exit c.disconnect();
+
+            c.wsc.send("ping hello");
+            hash<auto> evt = c.getControlEvent();
+            assertEq(WSOP_Ping, evt.op, "the raw callback got a ping: " + mode);
+            assertEq("hello", evt.msg.toString(), "the raw callback got the payload of the ping: " + mode);
+            assertTrue(evt.fin, "the ping is a final frame: " + mode);
+            assertFalse(evt.masked, "the ping is not masked in the event: " + mode);
+            # a message after the ping shows that the frames that follow it are delivered
+            c.wsc.send("batch after");
+            c.waitFor(1);
+            assertEq(("after",), c.getReceived(), "the frame after the ping: " + mode);
+            assertEq(("ping",), c.getControl(), "the control frames that the raw callback saw: " + mode);
+            checkControlLogged(c, mode);
+            assertTrue(c.wsc.isOpen(), "the connection is open: " + mode);
+        }
+    }
+
+    #! The server sends a ping on HTTP/1.1 and reads the pong that the client answers with: the frame state sends it
+    #! whatever the raw callback returns or raises (before qore#8795 the raw callback was not called at all there)
+    testAutomaticPong() {
+        foreach string mode in (ControlModes) {
+            RawPeer peer();
+            on_exit peer.stop();
+            Client c(peer.port, "1.1", mode, "ws", "127.0.0.1");
+            on_exit c.disconnect();
+            c.wsc.connect();
+
+            hash<auto> got = peer.getResult();
+            assertEq(WSOP_Pong, got.op, "the server got a pong: " + mode);
+            assertEq(RawPeer::Payload, got.msg, "the server got the payload of its ping back: " + mode);
+            hash<auto> evt = c.getControlEvent();
+            assertEq(WSOP_Ping, evt.op, "the raw callback got the ping: " + mode);
+            assertEq(RawPeer::Payload, evt.msg.toString(), "the raw callback got the payload: " + mode);
+            checkControlLogged(c, mode);
+        }
+    }
+
+    #! "throw" logs the exception of the raw callback for a control frame once, the other modes log no error
+    private checkControlLogged(Client c, string mode) {
+        list<string> errs = c.log.getErrors();
+        if (mode == "throw") {
+            assertEq(1, errs.size(), sprintf("the exception of the raw callback is logged once: %y", errs));
+            assertRegex(ControlError, errs[0], "the log has the exception: " + mode);
+            assertRegex("raw frame callback", errs[0], "the log names the raw frame callback");
+        } else {
+            assertEq((), errs, "no error is logged: " + mode);
+        }
     }
 
     private checkLogged(Client c, int count) {
@@ -193,11 +273,11 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
         }
     }
 
-    private Client connect(string ver) {
+    private Client connect(string ver, string control_mode = "none") {
         if (ver == "3.0" && !Option::HAVE_HTTP3) {
             testSkip("HTTP/3 is not available in this build");
         }
-        Client c(port, ver);
+        Client c(port, ver, control_mode);
         c.wsc.connect();
         if (ver == "2.0" && !c.wsc.isHttp2()) {
             testSkip("HTTP/2 was not negotiated");
@@ -220,18 +300,23 @@ class Client {
         list<string> raw = ();
         Counter pending();
         list<string> control = ();
+        #! what the raw callback does for a control frame (see ControlModes)
+        string control_mode;
     }
 
     public {
         #! the payloads of the pongs received
         Queue pongs();
+        #! the control frames that the raw callback saw, with their payloads
+        Queue control_events();
     }
 
-    constructor(int port, string ver) {
+    constructor(int port, string ver, string control_mode = "none", string scheme = "wss", string host = "localhost") {
+        self.control_mode = control_mode;
         Logger logger("raw-callback-client", LoggerLevel::getLevelError());
         logger.addAppender(log);
         wsc = new WebSocketClient(\gotMessage(), {
-            "url": sprintf("wss://localhost:%d", port),
+            "url": sprintf("%s://%s:%d", scheme, host, port),
             "http_version": ver,
             "ssl_verify_cert": False,
             "timeout": HangGuard,
@@ -273,6 +358,11 @@ class Client {
         return received;
     }
 
+    #! Returns the next control frame that the raw callback saw
+    hash<auto> getControlEvent() {
+        return control_events.get(HangGuard);
+    }
+
     list<string> getControl() {
         AutoLock al(m);
         return control;
@@ -294,12 +384,19 @@ class Client {
         }
     }
 
-    #! the raw frame callback: returns no value for a control frame, whose return value is ignored
+    #! the raw frame callback: for a control frame it returns no value, WSC_Continue or raises an exception, as the
+    #! control mode says; its return value is ignored
     private auto rawFrame(hash<WsMsgInfo> event) {
         if (event.op == WSOP_Ping || event.op == WSOP_Pong) {
-            AutoLock al(m);
-            control += event.op == WSOP_Ping ? "ping" : "pong";
-            return;
+            {
+                AutoLock al(m);
+                control += event.op == WSOP_Ping ? "ping" : "pong";
+            }
+            control_events.push({"op": event.op, "fin": event.fin, "masked": event.masked, "msg": event.msg});
+            if (control_mode == "throw") {
+                throw ControlError, "the raw frame callback fails for a control frame";
+            }
+            return control_mode == "continue" ? WSC_Continue : NOTHING;
         }
         if (event.op != WSOP_Text) {
             return WSC_Process;
@@ -313,5 +410,59 @@ class Client {
             throw "TEST-RAW-ERROR", "the raw frame callback fails";
         }
         return WSC_Process;
+    }
+}
+
+#! A minimal HTTP/1.1 WebSocket server of one connection that sends a ping and reads the client's answer
+class RawPeer {
+    public {
+        int port;
+        #! the payload of the ping
+        const Payload = "raw-ping";
+    }
+
+    private {
+        Socket listener();
+        Queue result();
+        Counter done(1);
+    }
+
+    constructor() {
+        if (listener.bind("127.0.0.1:0", True)) {
+            throw "TEST-ERROR", "cannot bind the raw peer";
+        }
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    stop() {
+        done.waitForZero(HangGuard);
+        listener.close();
+    }
+
+    #! Returns the first frame that the client sent after the handshake, which is its pong
+    hash<auto> getResult() {
+        auto r = result.get(HangGuard);
+        if (r.typeCode() == NT_STRING) {
+            throw "TEST-ERROR", r;
+        }
+        return r;
+    }
+
+    private run() {
+        on_exit done.dec();
+        try {
+            Socket s = listener.accept(HangGuard);
+            on_exit s.close();
+            hash<auto> h = s.readHTTPHeader(HangGuard);
+            s.send(sprintf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                "Sec-WebSocket-Accept: %s\r\n\r\n", ws_get_response_key(h."sec-websocket-key")));
+            s.send(ws_encode_message(Payload, WSOP_Ping));
+            hash<WsMsgInfo> f = ws_read_message(s, HangGuard);
+            result.push({"op": f.op, "msg": f.msg.toString()});
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(sprintf("%s: %s", ex.err, ex.desc));
+        }
     }
 }
