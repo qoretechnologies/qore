@@ -216,6 +216,8 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
             \testAbandonByKeyDrain());
         addTestCase("the race is counted in the in-flight calls until the step that ended it returns",
             \testEndingStepCounted());
+        addTestCase("a watch that completes while closeAll() waits for another step still gets its step",
+            \testWatchCompletesWhileClosing());
         set_return_value(main());
     }
 
@@ -722,6 +724,119 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         assertEq(0, mgr.getInFlight(), "nothing is left in flight");
         setStepHook();
         # the manager is deleted with nothing in flight: no step can run against it
+        delete mgr;
+    }
+
+    #! A watch that completes while closeAll() waits for the step of another race still gets its step
+    /** closeAll() waits for its in-flight calls before its callback barrier, which discards the callbacks of the
+        manager's owner that complete while it waits (qore#8913).  Two races: the step of the second, which finds the
+        race ended, is held (its \c "ended" point), so closeAll() waits for it, after it cancelled the manager's
+        operations (the \c "closing" point); the caller that starts the first race is held before it submits its watch
+        (the \c "watch" point) and released then: its watch, whose notifier is signaled already, completes while
+        closeAll() waits, and its step runs and finds the race ended.  Before the fix, closeAll() waited in its
+        callback barrier then, which discarded the completion of the watch: its step never ran, and closeAll() waited
+        for the watch's count until its drain timed out
+    */
+    testWatchCompletesWhileClosing() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the async race step hook");
+        }
+        GatedHttp1Server server1(GuardMs);
+        on_exit server1.stop();
+        GatedHttp1Server server2(GuardMs);
+        on_exit server2.stop();
+        *RaceManager mgr = newManager();
+        on_exit if (mgr) {
+            mgr.closeAll();
+        }
+        checkRace(mgr);
+        string url1 = server1.getUrl();
+        string key1 = mgr.getKey(url1);
+        string url2 = server2.getUrl();
+        string key2 = mgr.getKey(url2);
+        assertTrue(key1 != key2, "the races have keys of their own");
+
+        Queue watch_events();
+        Queue ended1();
+        Queue ended2();
+        Queue closing();
+        Queue go_watch();
+        Queue go_step2();
+        Mutex hm();
+        bool held_watch;
+        setStepHook(sub (string hook_key, string point) {
+            if (hook_key == "" && point == "closing") {
+                closing.push(True);
+            } else if (hook_key == key1) {
+                if (point == "watch") {
+                    {
+                        AutoLock al(hm);
+                        if (held_watch) {
+                            return;
+                        }
+                        held_watch = True;
+                    }
+                    watch_events.push(True);
+                    go_watch.get(GuardMs);
+                } else if (point == "ended") {
+                    ended1.push(True);
+                }
+            } else if (hook_key == key2 && point == "ended") {
+                ended2.push(True);
+                go_step2.get(GuardMs);
+            }
+        });
+        on_exit setStepHook();
+        on_exit {
+            go_watch.push(True);
+            go_step2.push(True);
+        }
+
+        # the second race goes on in the background with its watch submitted
+        *HttpClientConnection conn2;
+        mgr.acquireConnectionAsync(url2, \conn2);
+        assertTrue(mgr.hasAsyncRace(key2), "the second race goes on");
+
+        # the caller that starts the first race is held before it submits its watch
+        Counter caller_done(1);
+        *hash<ExceptionInfo> caller_err;
+        background sub () {
+            on_exit caller_done.dec();
+            try {
+                *HttpClientConnection conn;
+                mgr.acquireConnectionAsync(url1, \conn);
+            } catch (hash<ExceptionInfo> ex) {
+                caller_err = ex;
+            }
+        }();
+        assertTrue(watch_events.get(GuardMs), "the caller is held before it submits its watch");
+
+        Counter close_done(1);
+        *hash<ExceptionInfo> close_err;
+        background sub () {
+            on_exit close_done.dec();
+            try {
+                mgr.closeAll();
+            } catch (hash<ExceptionInfo> ex) {
+                close_err = ex;
+            }
+        }();
+        # closeAll() ended both races and cancelled the manager's operations; the step of the second race is held
+        assertTrue(closing.get(GuardMs), "closeAll() cancelled the manager's operations");
+        assertTrue(ended2.get(GuardMs), "the step of the second race is held");
+
+        # the watch of the first race completes while closeAll() waits for the held step
+        go_watch.push(True);
+        assertEq(0, caller_done.waitForZero(GuardMs), "the caller returns");
+        assertEq(NOTHING, caller_err, "the caller's call succeeds");
+        assertTrue(ended1.get(GuardMs), "the step of the watch runs and finds the race ended");
+        assertEq(1, close_done.getCount(), "closeAll() has not returned while the step of the second race is held");
+
+        go_step2.push(True);
+        assertEq(0, close_done.waitForZero(GuardMs), "closeAll() returns once the steps have run");
+        assertEq(NOTHING, close_err, "closeAll() succeeds");
+        assertEq(0, mgr.getInFlight(), "nothing is left in flight");
+        setStepHook();
         delete mgr;
     }
 

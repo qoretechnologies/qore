@@ -2752,8 +2752,9 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # below has nothing left to leak, release their creation claims, drop their counts in in_flight and notify
         # their waiters, which see the shutdown (qore#8913).  The watch of a race completes when its notifier is
         # signaled (or when cancelByOwner() below cancels it), and its step finds the race ended; each watch is counted
-        # in in_flight until its step has run, so the drain below waits for it, also for a watch submitted after the
-        # callback barrier.
+        # in in_flight until its step has run, so the drain below waits for it, also for a watch submitted after
+        # cancelByOwner().  The drain comes before the callback barrier: the barrier discards the callbacks of the
+        # manager's owner that complete while it waits, so a watch that completed then would never get its step.
         {
             AutoLock al(async_race_lock);
             foreach string race_key in (keys async_races) {
@@ -2795,17 +2796,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
             log(LoggerLevel::DEBUG, "closeAll: cancelByOwner error: %s: %s", ex.err, ex.desc);
         }
 
-        # Barrier: wait for every dispatcher worker running a callback tagged
-        # with this manager's owner id to exit before returning.
-        # handleConnectionResult() — invoked from those callbacks — acquires
-        # pool_lock on a worker; without this barrier, a worker triggered by
-        # an in-flight stream error (e.g. H1 mid-stream cancel from a
-        # stream.cancel() above this destructor) can still be inside the
-        # write lock when the destructor destroys it, producing
-        # "LOCK-ERROR: TID N deleted RWLock while TID M was holding the lock".
-        # Per-owner (not global) so a manager destructor doesn't block on
-        # unrelated long-running callbacks on the shared controller.
-        controller.flushCallbacksByOwner(owner: owner_id);
+        # a test hook point: the manager's operations are cancelled, and closeAll() waits for its in-flight calls next
+        callAsyncRaceStepHook("", "closing");
 
         # Drain in-flight user-thread callers before this object's Mutex members
         # are destroyed.  The @ref pool_lock_pin idiom protects only the
@@ -2821,6 +2813,13 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # barrier waits for them all to leave before teardown continues.  See
         # @ref in_flight_drain.
         #
+        # It comes before the callback barrier below: the barrier discards every callback of the manager's owner that
+        # an operation completes while it waits (AsyncIoController::flushCallbacksByOwner()), and the watch of an
+        # async race that a waiting caller submits after cancelByOwner() above completes on a callback, whose step
+        # releases the watch's count in in_flight.  Before the barrier, the step runs; in the barrier, it would be
+        # discarded, and the count never released (qore#8913).  Every call counted in in_flight has ended when the
+        # barrier begins, so the callbacks that it waits for or discards are no counted call's.
+        #
         # The timeout is only a safety ceiling: the drain is guaranteed to
         # complete because every blocked caller was cancelled and every retry
         # fails fast under shutdown.  If it ever fires it means a caller did not
@@ -2831,6 +2830,18 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
                 "in-flight caller(s) to drain; proceeding with teardown",
                 drain_timeout_ms, in_flight.getCount());
         }
+
+        # Barrier: wait for every dispatcher worker running a callback tagged
+        # with this manager's owner id to exit before returning.
+        # handleConnectionResult() — invoked from those callbacks — acquires
+        # pool_lock on a worker; without this barrier, a worker triggered by
+        # an in-flight stream error (e.g. H1 mid-stream cancel from a
+        # stream.cancel() above this destructor) can still be inside the
+        # write lock when the destructor destroys it, producing
+        # "LOCK-ERROR: TID N deleted RWLock while TID M was holding the lock".
+        # Per-owner (not global) so a manager destructor doesn't block on
+        # unrelated long-running callbacks on the shared controller.
+        controller.flushCallbacksByOwner(owner: owner_id);
 
         # Copy the pool and release the lock before closing connections
         hash<string, list<HttpClientConnection>> pool_copy;
@@ -2939,13 +2950,14 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         is committed), \c "finish" (before the winner is pooled), \c "pooled" (the winner is pooled, with the lock of
         the pool held); the first step of a race runs in the thread of the caller that starts it, the others on a
         callback worker; a cancellation of the thread in the hook stays pending, while any other exception fails the
-        step there (at \c "ended" and \c "stepped" the step has already run: the exception only goes to the
-        callback worker of the I/O controller).  Three points are called without the lock of the async races:
-        \c "watch" (heWatchAsyncRaceIntern(): a watch of the race is counted in the in-flight calls and not yet
+        step there (at \c "ended" and \c "stepped" the step's work is done, or there was none: the exception only
+        goes to the callback worker of the I/O controller, and a cancellation stays pending into it).  Four points
+        are called without the lock of the async races: \c "watch" (heWatchAsyncRaceIntern(): a watch of the race is counted in the in-flight calls and not yet
         submitted to the I/O controller),
         \c "ended" (the step of a watch that finds the race ended, before it releases the watch's count in the
-        in-flight calls), and \c "stepped" (the step of a watch has run, and armed the next watch if the race goes
-        on, before it releases the watch's count in the in-flight calls)
+        in-flight calls), \c "stepped" (the step of a watch has run, and armed the next watch if the race goes
+        on, before it releases the watch's count in the in-flight calls), and \c "closing" (closeAll(), with an empty
+        key: the manager's operations are cancelled, before it waits for its in-flight calls and its callbacks)
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
     */
@@ -3042,7 +3054,9 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     #! Calls the async race step test hook, if any (a debug build of the library only; qore#8891)
     /** A cancellation of the thread in the hook stays pending and is raised by the next cancellation point of the
         step, as one delivered there would be; any other exception of the hook fails the step at the point (at
-        \c "ended" and \c "stepped" the step has already run: the exception only goes to the callback worker)
+        \c "ended" and \c "stepped" the step's work is done, or there was none: the exception only goes to the
+        callback worker, and a cancellation, which no later cancellation point of the step raises, stays pending
+        into it)
     */
     private callAsyncRaceStepHook(string key, string point) {
         if (!Option::HAVE_LIBRARY_DEBUGGING || !dbg_async_race_step_hook) {
@@ -5156,7 +5170,8 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Cancels and tears down any in-flight async happy-eyeballs race for a pool key
-    /** As @ref abandonAsyncHEForUrl(), for the pool key of the URL: idempotent, and safe to call when no race exists.
+    /** As @ref abandonAsyncHEForUrl(), for a pool key (see getPoolKey()): idempotent, and safe to call when no race
+        exists.
         Cancels the race's timers, closes every in-flight candidate (none is pooled until the race resolves), notifies
         the race's waiters and drops the race state.
 
