@@ -3,6 +3,8 @@ host, the imported function: trusted True string
 host, the function imported from a module: module True string
 host, its own function imported by its own code: own True string
 host, a child Program made by its own code: pub True string
+host, a debugging borrower's call of the second debug host: Programs listed
+host, the debugger of a module made by the debug host's own code: Recorder
 host, a child Program made by its own code with ProgramControl::createEvalProgram(): debug host private
 borrower, the host Program's own code: own False INVALID-FUNCTION-ACCESS
 borrower, the imported function, called directly: trusted True string
@@ -54,7 +56,10 @@ borrower, create_object() of Breakpoint in the debug host's call: INVALID-FUNCTI
 borrower, a Breakpoint made by the debug host's own code in its call: INVALID-FUNCTION-ACCESS (DEBUGGER)
 borrower, Breakpoint::resolveBreakpointId() of the root script's breakpoint in the debug host's call: INVALID-FUNCTION-ACCESS (DEBUGGER)
 borrower, a DebugProgram made by the debug host's own code in its call: INVALID-FUNCTION-ACCESS (DEBUGGER)
+borrower, create_object() of a module's DebugProgram subclass in the debug host's call: INVALID-FUNCTION-ACCESS (DEBUGGER)
+borrower, a module's DebugProgram subclass made by the debug host's own code in its call: INVALID-FUNCTION-ACCESS (DEBUGGER)
 borrower, ProgramControl::getAllPrograms() in a debug host's call nested in the debug host's call: INVALID-FUNCTION-ACCESS (DEBUGGER)
+borrower, ProgramControl::getAllPrograms() in a debugging borrower's call nested in the debug host's call: INVALID-FUNCTION-ACCESS (DEBUGGER)
 borrower, Program::setThreadInit() with a reference made by name in the call, run after the call: own False INVALID-FUNCTION-ACCESS
 borrower, a closure made by a static method of the imported class in the call, called after it: trusted closure True string
 borrower, a background thread started by a static method of the imported class in the call: trusted thread True string
@@ -62,6 +67,7 @@ borrower, the borrower's own ProgramControl: INVALID-FUNCTION-ACCESS (DEBUGGER)
 borrower, importFunction() by module code from its own Program in the call: module False string
 borrower, importFunction() by another host Program's code in a lent call of it in the call: FUNCTION-IMPORT-ERROR
 borrower, importFunction() of the borrower's own function: borrower own
+debugging borrower, create_object() of a module's DebugProgram subclass in the debug host's call: Recorder
 debugging borrower, ProgramControl::getAllPrograms() in a debug host's call nested in the debug host's call: Programs listed
 debugging borrower, createEvalProgram() of another host in the debug host's call: PROGRAM-ERROR
 debugging borrower, createEvalProgram() of the debug host in its call: PROGRAM-ERROR
@@ -72,6 +78,12 @@ debugging borrower, getTopLevelLocalVars() of another host in the debug host's c
 debugging borrower, cancelThread() in another host in the debug host's call: PROGRAM-ERROR
 debugging borrower, assignBreakpoint() in another host in the debug host's call: PROGRAM-ERROR
 debugging borrower, deleteAllBreakpoints() in another host in the debug host's call: PROGRAM-ERROR
+debugging borrower, get_thread_vars() in the debug host's call: PROGRAM-ERROR
+debugging borrower, get_local_vars() in the debug host's call: PROGRAM-ERROR
+debugging borrower, set_local_var_value() in the debug host's call: PROGRAM-ERROR
+debugging borrower, set_thread_var_value() in the debug host's call: PROGRAM-ERROR
+debugging borrower, Program::getThreadVars() of another host in the debug host's call: PROGRAM-ERROR
+debugging borrower, Program::setThreadVarValue() of another host in the debug host's call: PROGRAM-ERROR
 debugging borrower, Breakpoint::assignProgram() of another host in the debug host's call: PROGRAM-ERROR
 debugging borrower, getStatementIdInfo() with the breakpoints of another host's statement in the debug host's call: PROGRAM-ERROR
 debugging borrower, getStatementIdInfo() without breakpoints of another host's statement in the debug host's call: False
