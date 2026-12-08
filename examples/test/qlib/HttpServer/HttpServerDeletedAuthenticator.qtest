@@ -119,22 +119,32 @@ class FilteringHandler inherits AbstractHttpRequestHandler {
 #! the handler of an inline request: removes its authenticator in canHandleInline(), and reports what the request
 #! filter that its code calls withholds
 class InlineHandler inherits AbstractHttpRequestHandler {
-    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {
+    public {
+        int inlined = 0;
+    }
+
+    private {
+        *AbstractAuthenticator swap;
+    }
+
+    constructor(*AbstractAuthenticator a, *AbstractAuthenticator swap) : AbstractHttpRequestHandler(a) {
+        self.swap = swap;
         setRequestCredentialHeaders("authorization");
     }
 
     bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
-        auth = NOTHING;
+        auth = swap;
         return True;
     }
 
     hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++inlined;
         hash<HttpFilteredRequestInfo> f = withholdCredentialsForDispatch(cx, hdr);
         return <HttpResponseInfo>{"code": 200, "body": f.hdr.hasKey("authorization") ? "given" : "withheld"};
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        return <HttpResponseInfo>{"code": 404};
+        return <HttpResponseInfo>{"code": 200, "body": "normal"};
     }
 }
 
@@ -217,7 +227,24 @@ class ThreadClearingTenantHandler inherits AbstractHttpRequestHandler {
         return <HttpResponseInfo>{\"code\": 200, \"body\": \"served\"};
     }
 }
+# opts in to inline handling
+class InlineTenantHandler inherits AbstractHttpRequestHandler {
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+    hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++calls.inline;
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"inline\"};
+    }
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++calls.request;
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"served\"};
+    }
+}
 AbstractHttpRequestHandler sub make_handler(string name) {
+    if (name == \"inline\") {
+        return new InlineTenantHandler();
+    }
     return name == \"thread\" ? new ThreadClearingTenantHandler() : new ClearingTenantHandler();
 }
 AbstractHttpRequestHandler sub get_handler(string name) {
@@ -242,6 +269,9 @@ hash<string, int> sub get_calls() {
             \restrictedPreprocessTest());
         addTestCase("restricted code cannot create a request scope", \forgedScopeTest());
         addTestCase("an inline request uses the authenticator that it started with", \inlineTest());
+        addTestCase("a handler with an authenticator is not answered inline", \inlineAuthTest());
+        addTestCase("a handler of restricted code that opts in to inline handling is authenticated",
+            \restrictedInlineTest());
         addTestCase("the request filter uses the authenticator that the request started with",
             \preprocessFilterTest());
         addTestCase("the request authenticator E is kept when preprocessRequest() removes it",
@@ -430,13 +460,54 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
     }
 
     inlineTest() {
-        # the authenticator that the request starts with is read once for an inline request as well: canHandleInline()
-        # that removes it does not change what the request filter withholds
+        # a handler that requires no authentication keeps inline handling; the authenticator that the request starts
+        # with (none) is read once for the inline request: a canHandleInline() that sets one does not change what the
+        # request filter gives
         CountingAuthenticator a();
-        InlineHandler h(a);
+        InlineHandler h(NOTHING, a);
         list<auto> r = send(h, GoodCredentials);
         assertEq(200, r[0], "the inline request is served");
-        assertEq("withheld", r[1], "the credentials that the authenticator consumes are withheld");
+        assertEq("given", r[1], "the request started without an authenticator: the handler opted in to the field");
+        assertEq(1, h.inlined, "the request was answered inline");
+        assertEq(0, a.authed, "the authenticator that was set later plays no part");
+    }
+
+    inlineAuthTest() {
+        # a handler that has an authenticator is not answered inline, which does not authenticate: its request gets
+        # the authentication of the full path (qore#9041)
+        CountingAuthenticator a();
+        InlineHandler h(a);
+        assertEq(401, send(h)[0], "no credentials");
+        list<auto> r = send(h, GoodCredentials);
+        assertEq(200, r[0], "credentials");
+        assertEq("normal", r[1], "served by the full path");
+        assertEq(0, h.inlined, "not answered inline");
+        assertEq(1, a.authed, "the authenticator authenticated the request");
+        # also a handler whose authenticator was deleted
+        TestAuthenticator d();
+        InlineHandler g(d);
+        delete d;
+        assertEq(501, send(g, GoodCredentials)[0], "a deleted authenticator fails closed");
+        assertEq(0, g.inlined, "not answered inline");
+    }
+
+    restrictedInlineTest() {
+        # a handler of restricted code with a trusted authenticator that opts in to inline handling gets 401 without
+        # credentials and 200 with them (qore#9041)
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(TenantSource, "tenant");
+        CountingAuthenticator a();
+        AbstractHttpRequestHandler h = p.callFunction("make_handler", "inline");
+        h.auth = a;
+        assertEq(401, send(h)[0], "no credentials");
+        assertEq(200, send(h, GoodCredentials)[0], "credentials");
+        assertEq(1, a.authed, "the trusted authenticator authenticated the request");
+        assertEq(1, p.callFunction("get_calls").request, "the handler's code served only the authenticated request");
+        # without an authenticator the handler keeps inline handling
+        AbstractHttpRequestHandler n = p.callFunction("make_handler", "inline");
+        assertEq(200, send(n)[0], "no authenticator");
+        assertEq(1, p.callFunction("get_calls").inline, "answered inline");
     }
 
     deletedAuthTest() {

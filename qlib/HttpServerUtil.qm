@@ -6286,6 +6286,12 @@ class HttpRequestAuthScope {
         }
     }
 
+    #! Returns @ref True if the handler had an authenticator when the request started, also a deleted one (which fails
+    #! closed where it authenticates)
+    bool hasAuthenticator() {
+        return exists configured;
+    }
+
     #! Tells the authenticator that the request started with that the request ended
     /** A deleted authenticator is not told
     */
@@ -7417,6 +7423,10 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         See examples/fast-routes.qr for a complete program that serves a request as a fast route, inline and with an
         ordinary handler.
+
+        @note The inline path does not authenticate the request: a handler that has an authenticator (@ref auth) when
+        the request starts is never asked, and its request is served by the full path, which authenticates it; only a
+        handler that requires no authentication is answered inline
 
         @param cx connection context with peer info
         @param hdr parsed HTTP headers
