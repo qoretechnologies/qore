@@ -18467,64 +18467,63 @@ QoreHostDirBaseMessageScopeHelper::~QoreHostDirBaseMessageScopeHelper() {
     qore_msg_host_dir_base = old;
 }
 
+//! returns the byte length of the character at \a p (\a left bytes remain) if it is valid in QCS_DEFAULT, else 0
+static size_t msg_char_len(const char* p, size_t left) {
+    if (static_cast<unsigned char>(*p) < 0x80) {
+        return 1;
+    }
+    qore_offset_t clen = QCS_DEFAULT->getCharLen(p, left);
+    return clen > 0 && static_cast<size_t>(clen) <= left ? static_cast<size_t>(clen) : 0;
+}
+
+//! returns \a s unchanged if it is valid in QCS_DEFAULT, else an escaped and capped form of it
+/** A path that is valid in the default encoding (the encoding of the descriptions) is returned unchanged, whatever its
+    length and its characters.  A path with an invalid byte (a file name of the host in another encoding than the
+    default one) is escaped: each invalid byte is given as \c \\xNN and each \c '\\' as \c "\\\\", so that a
+    literal \c "\\xe9" in the path cannot be confused with an escaped byte, and the result is cut after at most 256
+    bytes, followed by \c "...", so that a huge invalid input cannot blow up a description
+*/
 static std::string sanitize_msg_utf8(std::string s) {
-    // Cap displayed path length so huge invalid inputs cannot blow up exception descriptions (N2);
-    // escape '\\' as '\\\\' so literal "\\xe9" cannot be confused with an escaped invalid byte (N1);
-    // validate against QCS_DEFAULT so non-UTF-8 default encodings are not needlessly escaped (N3).
     static constexpr size_t max_out_bytes = 256;
     const size_t len = s.size();
     const char* p = s.data();
-    std::string safe;
-    bool copying = false;
+    // the first pass finds the first invalid byte; a valid string is returned unchanged
     size_t i = 0;
     while (i < len) {
-        unsigned char c = static_cast<unsigned char>(p[i]);
-        size_t step = 0;
-        bool valid_char = false;
-        bool is_backslash = (c == '\\');
-        if (c < 0x80) {
-            step = 1;
-            valid_char = !is_backslash;
-        } else {
-            qore_offset_t clen = QCS_DEFAULT->getCharLen(p + i, len - i);
-            if (clen > 0 && static_cast<size_t>(clen) <= len - i) {
-                step = static_cast<size_t>(clen);
-                valid_char = true;
-            }
+        size_t step = msg_char_len(p + i, len - i);
+        if (!step) {
+            break;
         }
-        size_t cur_len = copying ? safe.size() : i;
-        size_t add_len = valid_char ? step : (is_backslash ? 2 : 4);
-        if (cur_len + add_len > max_out_bytes) {
-            if (!copying) {
-                safe.reserve(cur_len + 3);
-                safe.append(p, i);
-                copying = true;
-            }
-            safe.append("...", 3);
-            return safe;
-        }
-        if (valid_char) {
-            if (copying) {
-                safe.append(p + i, step);
-            }
-            i += step;
-            continue;
-        }
-        if (!copying) {
-            safe.reserve((len < max_out_bytes ? len : max_out_bytes) + 16);
-            safe.append(p, i);
-            copying = true;
-        }
-        if (is_backslash) {
-            safe.append("\\\\", 2);
-        } else {
-            char buf[5];
-            snprintf(buf, sizeof(buf), "\\x%02x", static_cast<unsigned int>(c));
-            safe.append(buf, 4);
-        }
-        ++i;
+        i += step;
     }
-    return copying ? safe : s;
+    if (i == len) {
+        return s;
+    }
+    std::string safe;
+    safe.reserve(max_out_bytes + 3);
+    i = 0;
+    while (i < len) {
+        size_t step = msg_char_len(p + i, len - i);
+        bool is_backslash = p[i] == '\\';
+        size_t add_len = !step ? 4 : (is_backslash ? 2 : step);
+        if (safe.size() + add_len > max_out_bytes) {
+            safe.append("...", 3);
+            break;
+        }
+        if (!step) {
+            char buf[5];
+            snprintf(buf, sizeof(buf), "\\x%02x", static_cast<unsigned int>(static_cast<unsigned char>(p[i])));
+            safe.append(buf, 4);
+            ++i;
+        } else if (is_backslash) {
+            safe.append("\\\\", 2);
+            ++i;
+        } else {
+            safe.append(p + i, step);
+            i += step;
+        }
+    }
+    return safe;
 }
 
 std::string qore_caller_msg_path(const char* path, const QoreProgram* pgm) {

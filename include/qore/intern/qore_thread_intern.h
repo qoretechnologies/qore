@@ -2598,20 +2598,25 @@ DLLLOCAL bool qore_caller_no_external_info(const QoreProgram* pgm = nullptr);
 
 //! Returns \a path for a message built for the code running on the thread, outside of a module load: its file name
 //! only if the messages are restricted (qore_msg_restricted()) or that code is restricted from external information
-//! (qore_caller_no_external_info())
+//! (qore_caller_no_external_info()), valid in QCS_DEFAULT as qore_msg_path() gives it
 DLLLOCAL std::string qore_caller_msg_path(const char* path, const QoreProgram* pgm = nullptr);
 
-//! Returns \a path for a message: its file name only for code restricted from external information,
-//! and guaranteed valid UTF-8 (invalid UTF-8 bytes escaped as \c \xNN)
-/** @see QoreRestrictedMessageScopeHelper
+//! Returns \a path for a message: its file name only for code restricted from external information, and valid in
+//! QCS_DEFAULT, the encoding of the message
+/** A path that is valid in QCS_DEFAULT is given unchanged (whatever its length and characters, also \c '\\').  A path
+    with a byte that is not valid in QCS_DEFAULT (ex: a file name of the host in another encoding) is escaped: each
+    invalid byte is given as \c \\xNN and each \c '\\' as \c "\\\\" (so that a \c "\\xNN" in the path cannot be
+    taken for an escaped byte), and the escaped form is cut after at most 256 bytes, followed by \c "..."
+
+    @see QoreRestrictedMessageScopeHelper
 */
 DLLLOCAL std::string qore_msg_path(const char* path);
 
-//! Returns \a path for a message, converting from its encoding to QCS_DEFAULT when possible and
-//! guaranteeing valid UTF-8
+//! Returns \a path for a message, converted from its encoding to QCS_DEFAULT when possible, then as
+//! qore_msg_path(const char*) gives it: valid in QCS_DEFAULT
 DLLLOCAL std::string qore_msg_path(const QoreString& path);
 
-//! Returns a new string with \a path for a message, as qore_msg_path() gives it
+//! Returns a new string with \a path for a message, as qore_msg_path() gives it (unchanged if valid in QCS_DEFAULT)
 DLLLOCAL QoreStringNode* qore_msg_path_node(const char* path);
 
 //! Returns \a text, a detail of a message that another subsystem gave as text, or a note that it was left out

@@ -7,6 +7,7 @@
 
 %requires QUnit
 %requires FsUtil
+%requires ../../../TestInterpreter.qm
 
 %exec-class NonUtf8PathErrorsTest
 
@@ -24,8 +25,16 @@ public class NonUtf8PathErrorsTest inherits QUnit::Test {
         addTestCase("FsUtil::remove_tree preserves raw-byte ISO-8859-1 traversal on UTF-8 filenames",
             \rawByteFsTraversalTest());
         addTestCase("sandbox denial with ISO-8859-1 path produces valid UTF-8 description", \sandboxDenialTest());
-        addTestCase("sanitizer edge cases: backslash, cap, UTF-8 forms, folded sites, and restricted NUL",
+        addTestCase("sanitizer edge cases: cap, UTF-8 forms, folded sites, and restricted NUL",
             \fu1CoverageTest());
+        addTestCase("a valid path with backslashes is unchanged in a description", \validBackslashDescTest());
+        addTestCase("a valid path with backslashes is unchanged in a LOAD-MODULE-ERROR arg",
+            \validBackslashModuleArgTest());
+        addTestCase("a valid path longer than 256 bytes is unchanged in a description", \validLongDescTest());
+        addTestCase("a valid path longer than 256 bytes is unchanged in a LOAD-MODULE-ERROR arg",
+            \validLongModuleArgTest());
+        addTestCase("an invalid path with backslashes is escaped unambiguously", \invalidBackslashTest());
+        addTestCase("validity is checked in the default encoding", \defaultEncodingTest());
 
         set_return_value(main());
     }
@@ -287,11 +296,6 @@ string sub try_stat(string path) {
     }
 
     fu1CoverageTest() {
-        # N1: Literal backslash is escaped as \\ so literal "\xe9" differs from raw byte 0xe9
-        string lit_bs = base_dir + "/lit\\xe9.txt";
-        assertValidUtf8Error("READLINK-ERROR", "lit\\\\xe9.txt",
-            sub () { readlink(lit_bs); }, "N1: literal backslash escaped as \\\\");
-
         # N2: Huge invalid path (9000 bytes) is capped in length with "..."
         string huge_bad = binary_to_string(binary(base_dir + "/") + binary(strmul(chr(0xe9), 9000)), "UTF-8");
         try {
@@ -366,5 +370,122 @@ string sub try_open(string p) {
             assertEq(-1, res.find(base_dir),
                 sprintf("restricted NUL path must not echo base_dir (got: %y)", res));
         }
+    }
+
+    #! returns the description of the exception that \a fn raises with the error code \a err
+    private string getErrorDesc(string err, code fn, string label) {
+        try {
+            fn();
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, label + ": error code");
+            return ex.desc;
+        }
+        fail(label + ": must throw " + err);
+    }
+
+    #! creates a file at \a path that starts like an ELF file but is cut short, a binary module that cannot be loaded
+    private static createTruncatedModule(string path) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(<7f454c46> + binary("truncated"));
+        f.close();
+    }
+
+    #! returns the exception that load_module() raises for \a path, a truncated binary module
+    private hash<ExceptionInfo> getModuleLoadError(string path, string label) {
+        createTruncatedModule(path);
+        on_exit unlink(path);
+        try {
+            load_module(path);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("LOAD-MODULE-ERROR", ex.err, label + ": error code");
+            return ex;
+        }
+        fail(label + ": load_module() must throw LOAD-MODULE-ERROR");
+    }
+
+    #! a valid path with a backslash (a separator on Windows) is given unchanged: the backslash is not doubled
+    validBackslashDescTest() {
+        string path = base_dir + "/back\\slash\\xe9.txt";
+        assertEq(-1, path.find("\\\\"), "premise: the path has no doubled backslash");
+        string desc = getErrorDesc("READLINK-ERROR", sub () { readlink(path); }, "readlink(valid backslash)");
+        assertTrue(desc.find("'" + path + "'") >= 0, sprintf("description %y must give %y unchanged", desc, path));
+        assertEq(-1, desc.find("\\\\"), sprintf("description %y must not double a backslash", desc));
+    }
+
+    #! the argument of a LOAD-MODULE-ERROR (qore_msg_path_node()) gives a valid path with a backslash unchanged
+    validBackslashModuleArgTest() {
+%ifdef Windows
+        testSkip("a backslash separates the directories of a path on Windows");
+%endif
+        string path = base_dir + "/mod\\file.qmod";
+        hash<ExceptionInfo> ex = getModuleLoadError(path, "load_module(valid backslash)");
+        assertEq(path, ex.arg, "LOAD-MODULE-ERROR arg");
+        assertTrue(ex.desc.find("'" + path + "'") >= 0, sprintf("description %y must give %y", ex.desc, path));
+    }
+
+    #! returns a valid path longer than 256 bytes in the test directory, whose last component has non-ASCII characters
+    private string getLongPath(string ext) {
+        string path = base_dir + "/" + strmul("long-é-", 30) + ext;
+        assertTrue(path.size() > 256, "premise: the path is longer than 256 bytes");
+        assertTrue(path.isEncodingValid(), "premise: the path is valid UTF-8");
+        return path;
+    }
+
+    #! a valid path longer than 256 bytes is given whole
+    validLongDescTest() {
+        string path = getLongPath(".txt");
+        string desc = getErrorDesc("READLINK-ERROR", sub () { readlink(path); }, "readlink(valid long path)");
+        assertTrue(desc.find("'" + path + "'") >= 0, sprintf("description %y must give %y whole", desc, path));
+        assertEq(-1, desc.find("..."), sprintf("description %y must not be cut", desc));
+    }
+
+    #! the argument of a LOAD-MODULE-ERROR gives a valid path longer than 256 bytes whole
+    validLongModuleArgTest() {
+        string path = getLongPath(".qmod");
+        hash<ExceptionInfo> ex = getModuleLoadError(path, "load_module(valid long path)");
+        assertEq(path, ex.arg, "LOAD-MODULE-ERROR arg");
+        assertTrue(ex.desc.find("'" + path + "'") >= 0, sprintf("description %y must give %y whole", ex.desc, path));
+    }
+
+    #! in a path with an invalid byte, a backslash is escaped, so that a literal "\xe9" differs from the byte 0xe9
+    invalidBackslashTest() {
+        string path = binary_to_string(binary(base_dir + "/lit\\xe9-raw-") + <e9> + binary(".txt"), "UTF-8");
+        string desc = getErrorDesc("READLINK-ERROR", sub () { readlink(path); }, "readlink(invalid backslash)");
+        assertTrue(desc.isEncodingValid(), "the description is valid UTF-8");
+        assertTrue(desc.find("lit\\\\xe9-raw-\\xe9.txt") >= 0,
+            sprintf("description %y must escape the backslash and the byte 0xe9", desc));
+        # the argument of a LOAD-MODULE-ERROR (qore_msg_path_node()) is escaped the same way
+        string mod_path = binary_to_string(binary(base_dir + "/lit\\xe9-") + <e9> + binary(".qmod"), "UTF-8");
+        hash<ExceptionInfo> ex = getModuleLoadError(mod_path, "load_module(invalid backslash)");
+        assertTrue(ex.arg.isEncodingValid(), "LOAD-MODULE-ERROR arg is valid UTF-8");
+        assertTrue(ex.arg.find("/lit\\\\xe9-\\xe9.qmod") >= 0,
+            sprintf("LOAD-MODULE-ERROR arg %y must escape the backslash and the byte 0xe9", ex.arg));
+        assertTrue(ex.desc.isEncodingValid(), "LOAD-MODULE-ERROR description is valid UTF-8");
+    }
+
+    #! a path is checked in the default encoding: its bytes are given unchanged when valid in it, also when not
+    #! valid in UTF-8
+    defaultEncodingTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        # the child's default encoding is ISO-8859-1, in which the byte 0xe9 is valid ("é"); it prints the encoding
+        # of the description of readlink()'s error and its bytes in hex
+        string script = sprintf("try { readlink(binary_to_string(binary(%y) + <e9> + binary(\".txt\"))); } "
+            "catch (hash<ExceptionInfo> ex) { printf(\"%%s %%s\", ex.desc.encoding(), binary(ex.desc).toHex()); }",
+            base_dir + "/latin1-caf");
+        assertEq(-1, script.find("'"), "premise: the script can be quoted with single quotes");
+        string cmd = sprintf("env -u QORE_CHARSET -u LC_ALL -u LC_CTYPE LANG=C LD_LIBRARY_PATH=%s "
+            "DYLD_LIBRARY_PATH=%s %s -b --charset=ISO-8859-1 -e %s 2>&1", libqore_dir, libqore_dir, qore_bin,
+            "'" + script + "'");
+        string out = backquote(cmd);
+        *list<*string> m = (out =~ x/^(\S+) ([0-9a-f]+)$/);
+        assertTrue(exists m, sprintf("child output: %y", out));
+        assertEq("ISO-8859-1", m[0], "the description has the default encoding");
+        # "latin1-caf" + 0xe9 + ".txt": the byte is given unchanged
+        string expected = binary("latin1-caf").toHex() + "e9" + binary(".txt").toHex();
+        assertTrue(m[1].find(expected) >= 0, sprintf("description bytes %y must contain %y", m[1], expected));
+        # not escaped as "\xe9"
+        assertEq(-1, m[1].find(binary("caf\\xe9").toHex()), "the byte is not escaped");
     }
 }
