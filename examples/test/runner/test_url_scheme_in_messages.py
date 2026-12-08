@@ -14,8 +14,13 @@ This test scans the user modules in qlib/ statement by statement and follows the
   parsed URL, as the hash can reach another method (such as a constructor that takes it as its options);
 - a tainted value is a protocol copied into a variable, or a string or hash built from one (by concatenation,
   sprintf(), a hash literal, or a "??" default, which gives the protocol whenever there is one);
-and reports a message statement (throw, rethrow, raiseError(), a log call) that gives a protocol of a parsed URL or a
-tainted value as a value (an argument, an operand of '+' or '??', a value of a hash) that get_masked_url_scheme() does
+- a parsed URL is also one assigned from a branch of a conditional expression (c ? parse_url(u) : NOTHING), and the
+  variable of a foreach over a list that a parse_url() call builds (foreach hash h in (map parse_url($1), urls));
+- the protocol is also the quoted key uh."protocol";
+- a tainted value is also a member of a hash or an object assigned a tainted value (e.desc = sprintf(.., uh.protocol)),
+  which a later message gives;
+and reports a message statement (throw, rethrow, raiseError(), a log call, print() or printf()) that gives a protocol
+of a parsed URL or a tainted value as a value (an argument, an operand of '+' or '??', a value of a hash) that get_masked_url_scheme() does
 not wrap.  A protocol that a module checked against a fixed list of schemes before it gives it can be listed in
 ALLOWED with the reason.
 
@@ -39,12 +44,21 @@ QLIB = ROOT / "qlib"
 # variable is followed as a tainted value)
 # (the logging helpers of the modules too, such as logArgs(), logIntern(), logErrorToListener(), logDiagnostic(); not
 # sprintf() alone, which builds URLs more often than messages)
-MESSAGE = re.compile(r"\b(?:throw|rethrow)\b|\b(?:\w*[Ll]og\w*|\w*[Ee]rror\w*|\w*[Ww]arn\w*|raise\w*|printf|info|"
+MESSAGE = re.compile(r"\b(?:throw|rethrow)\b|\b(?:\w*[Ll]og\w*|\w*[Ee]rror\w*|\w*[Ww]arn\w*|raise\w*|printf|print|info|"
                      r"debug|trace|fatal|detail\w*)\s*\(")
 # a call that returns a parsed URL
 PARSE_CALL = r"(?:\bQore\s*::\s*)?\bparse_url\s*\(|(?:\b\w+\s*(?:::|\.)\s*)?\bparseUrl\s*\("
 # a call that returns a parsed URL, then the field taken from it, if any
-PARSE_CALL_FIELD = re.compile(r"(?:%s)[^;]*?\)\s*(?:\.\s*(\w+)|\{\s*\"(\w+)\"\s*\})?\s*$" % PARSE_CALL)
+PARSE_CALL_FIELD = re.compile(r"(?:%s)[^;]*?\)\s*(?:\.\s*\"?(\w+)\"?|\{\s*\"(\w+)\"\s*\})?\s*$" % PARSE_CALL)
+# the protocol key of a hash: .protocol, ."protocol" or {"protocol"}
+PROTOCOL_KEY = r"(?:\.\s*protocol\b|\.\s*\"protocol\"|\{\s*\"protocol\"\s*\})"
+# a parse_url() call in a branch of a conditional expression: after '?' or after the ':' of the else branch (not
+# "::"), with arguments that can hold one level of parentheses, and followed by the ':' or the end of the value
+TERNARY_PARSE = re.compile(r"(?:\?|(?<!:):(?!:))\s*((?:%s)[^()]*(?:\([^()]*\)[^()]*)*\))\s*(?=:(?!:)|;|$)" % PARSE_CALL)
+# a foreach statement: the name of its variable and its list
+FOREACH = re.compile(r"\bforeach\s+(?:[\w:*]+(?:\s*<[^>]*>)?\s+)?(\w+)\s+in\s*\((.*)\)\s*\{$")
+# an assignment to a member of a hash or an object (e.desc = ...): the member is followed as a tainted value
+MEMBER_ASSIGN = re.compile(r"(?<![\w.$])(\w+\s*\.\s*\w+)\s*=(?!=)")
 # a hash<UrlInfo> declaration or parameter
 URLINFO_DECL = re.compile(r"\bhash\s*<\s*(?:Qore\s*::\s*)?UrlInfo\s*>\s+(\w+)")
 # a declaration of a variable (with or without a value): a type and a name followed by ';' or '='
@@ -158,14 +172,15 @@ class Scope:
 
 def value_exprs(scope, merged):
     """The regular expressions of the protocol of a parsed URL and of a tainted value"""
-    exprs = [r"(?:%s)[^;]*?\)\s*(?:\.\s*protocol\b|\{\s*\"protocol\"\s*\})" % PARSE_CALL]
+    exprs = [r"(?:%s)[^;]*?\)\s*%s" % (PARSE_CALL, PROTOCOL_KEY)]
     if merged:
-        exprs.append(r"\b\w+\s*(?:\.\s*protocol\b|\{\s*\"protocol\"\s*\})")
+        exprs.append(r"\b\w+\s*%s" % PROTOCOL_KEY)
     else:
         for name in sorted(scope.parsed):
-            exprs.append(r"\b%s\s*(?:\.\s*protocol\b|\{\s*\"protocol\"\s*\})" % re.escape(name))
+            exprs.append(r"\b%s\s*%s" % (re.escape(name), PROTOCOL_KEY))
     for name in sorted(scope.tainted):
-        exprs.append(r"(?<![\w.$])%s\b(?!\s*[.({\[])" % re.escape(name))
+        # a member (e.desc) is matched with any spaces around its '.'
+        exprs.append(r"(?<![\w.$])%s\b(?!\s*[.({\[])" % r"\s*\.\s*".join(re.escape(p) for p in name.split(".")))
     return exprs
 
 
@@ -210,6 +225,16 @@ def track(stmt, depth, scope):
     for m in DECL.finditer(stmt):
         if m.group(1) not in KEYWORDS:
             scope.declared.setdefault(m.group(2), depth)
+    m = FOREACH.search(stmt)
+    if m and re.search(PARSE_CALL, m.group(2)):
+        # the variable of a foreach over parsed URLs holds one in the loop's block
+        scope.parsed[m.group(1)] = inner
+    for m in MEMBER_ASSIGN.finditer(stmt):
+        rhs = stmt[m.end():]
+        if ";" in rhs:
+            rhs = rhs[:rhs.index(";") + 1]
+        if raw_values("=" + rhs, value_exprs(scope, False)):
+            scope.set(scope.tainted, re.sub(r"\s+", "", m.group(1)), depth)
     for m in URLINFO_DECL.finditer(stmt):
         scope.parsed[m.group(1)] = inner if re.search(r"\(\s*[^;]*$", stmt[:m.start()]) and stmt.endswith("{") \
             else depth
@@ -219,6 +244,16 @@ def track(stmt, depth, scope):
         rhs = stmt[m.end():]
         if ";" in rhs:
             rhs = rhs[:rhs.index(";") + 1]
+        tm = TERNARY_PARSE.search(rhs.rstrip(" ;"))
+        if tm and not re.match(r"\s*(?:%s)" % PARSE_CALL, rhs):
+            # a parsed URL from a branch of a conditional expression
+            pc = PARSE_CALL_FIELD.search(tm.group(1))
+            field = (pc.group(1) or pc.group(2)) if pc else None
+            if field == "protocol":
+                scope.set(scope.tainted, name, depth)
+            elif not field:
+                scope.set(scope.parsed, name, depth)
+            continue
         if re.match(r"\s*(?:%s)" % PARSE_CALL, rhs):
             pc = PARSE_CALL_FIELD.search(rhs.rstrip(" ;"))
             field = (pc.group(1) or pc.group(2)) if pc else None
@@ -452,6 +487,63 @@ class UrlSchemeInMessagesTest(unittest.TestCase):
             '    throw "X", sprintf("%y", url);\n'
             '}\n',
             [])
+
+    def test_ternary(self):
+        """A parsed URL assigned from a branch of a conditional expression"""
+        self.check(
+            '*hash<auto> a = url ? parse_url(url) : NOTHING;\n'
+            'throw "X", sprintf("%y", a.protocol);\n'
+            '*hash<auto> b = !url ? NOTHING : parse_url(trim(url));\n'
+            'throw "X", sprintf("%y", b.protocol);\n'
+            '*string c = url ? parse_url(url).protocol : "http";\n'
+            'throw "X", sprintf("%y", c);\n'
+            '*string d = url ? parse_url(url).host : NOTHING;\n'
+            'throw "X", sprintf("%y", d);\n',
+            ["t.qm:2: a.protocol", "t.qm:4: b.protocol", "t.qm:6: c"])
+
+    def test_quoted_key(self):
+        """The protocol given with the quoted key ."protocol\""""
+        self.check(
+            'hash<UrlInfo> uh = parse_url(url);\n'
+            'throw "X", sprintf("%y", uh."protocol");\n'
+            'throw "X", sprintf("%y", parse_url(url)."protocol");\n'
+            'string p = uh."protocol";\n'
+            'throw "X", sprintf("%y", p);\n'
+            'throw "X", sprintf("%y", get_masked_url_scheme(uh."protocol"));\n',
+            ['t.qm:2: uh."protocol"', 't.qm:3: parse_url(url)."protocol"', "t.qm:5: p"])
+
+    def test_member_field(self):
+        """A message built into a member of a hash or an object and given later"""
+        self.check(
+            'hash<UrlInfo> uh = parse_url(url);\n'
+            'hash<auto> e;\n'
+            'e.desc = sprintf("scheme %y unknown", uh.protocol);\n'
+            'throw "X", e.desc;\n'
+            'e.other = sprintf("scheme %y unknown", get_masked_url_scheme(uh.protocol));\n'
+            'throw "X", e.other;\n',
+            ["t.qm:4: e.desc"])
+
+    def test_print(self):
+        """print() gives a message too"""
+        self.check(
+            'hash<UrlInfo> uh = parse_url(url);\n'
+            'print(uh.protocol + "\\n");\n'
+            'printf("%s\\n", uh.protocol);\n'
+            'print(get_masked_url_scheme(uh.protocol));\n',
+            ["t.qm:2: uh.protocol", "t.qm:3: uh.protocol"])
+
+    def test_foreach_over_parsed_urls(self):
+        """The variable of a foreach over a list of parsed URLs"""
+        self.check(
+            'f(list<string> urls) {\n'
+            '    foreach hash<auto> h in (map parse_url($1), urls) {\n'
+            '        throw "X", sprintf("%y", h.protocol);\n'
+            '    }\n'
+            '    foreach string u in (urls) {\n'
+            '        throw "X", sprintf("%y", u);\n'
+            '    }\n'
+            '}\n',
+            ["t.qm:3: h.protocol"])
 
     def test_qlib_messages(self):
         files = sorted(p for p in QLIB.rglob("*") if p.suffix in (".qm", ".qc") and p.is_file())
