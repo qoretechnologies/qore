@@ -501,10 +501,20 @@ public:
         default allow policy could allow its addresses; true otherwise.  A numeric IPv4 or IPv6 address (as
         \c inet_pton() reads it) is also allowed when an active network fixture lease allows a connection to it with
         @a port and @a proto, as checkConnect() decides; a host name is never allowed by a lease here, as a lease names
-        an address: its resolved addresses are compared with the leases by checkConnect()
+        an address: its resolved addresses are compared with the leases by checkConnect().  The other numeric forms
+        that a resolver accepts (octal or shortened IPv4 forms such as \c "0177.0.0.1" or \c "127.1", a decimal
+        number, an IPv6 zone or brackets) are not numeric addresses here, so a lease never allows them here, which
+        fails closed: the address that they resolve to is still checked by checkConnect()
 
         @note This is a preliminary check. The final check using checkConnect(const char*, const struct sockaddr*,
         socklen_t, int, ExceptionSink*) MUST still be performed on every resolved address.
+
+        @note The host is read up to its first NUL character: a caller that gets the host name from a string that can
+        contain one (a Java or Qore string, for example) must refuse such a host name instead of checking it, as the
+        check would decide for its prefix
+
+        @note A manager that is the composition of other managers (an intersection) is not checked member by member
+        here, unlike by checkConnect(): call this method on each member manager
     */
     DLLEXPORT bool checkHostname(const char* hostname, int port, int proto) const;
 

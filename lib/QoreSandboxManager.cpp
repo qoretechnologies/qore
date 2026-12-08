@@ -2120,13 +2120,14 @@ bool QoreNetworkSecurityManager::checkConnect(const char* hostname, const struct
 
     // one set of rules for the whole check: a change made meanwhile applies to the next check (qore#8727); decided
     // in the read, raised after it (see QoreSandboxRulesRead)
-    // the address that the leases are compared with: not the one that the rules judge (see leaseAddr())
+    // the leases are compared with an address of their own (see leaseAddr()), which is made only when the rules hold
+    // a lease, so that a check without one costs nothing for them
     struct sockaddr_storage lease_storage;
-    const struct sockaddr* lease_addr = qore_net_security_private::leaseAddr(orig, lease_storage);
     QoreNetDecision decision;
     {
         auto rules = priv->read();
-        if (rules->leaseAllows(lease_addr, port, proto)) {
+        if (!rules->leases.empty()
+            && rules->leaseAllows(qore_net_security_private::leaseAddr(orig, lease_storage), port, proto)) {
             // an active network fixture lease allows its one address, port and protocol, and nothing else (qore#8854)
             decision = QoreNetDecision::Allowed;
         } else if (rules->isDeniedAny(orig, addr)) {
@@ -2205,17 +2206,18 @@ bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_
 bool QoreNetworkSecurityManager::checkHostname(const char* hostname, int port, int proto) const {
     // a numeric host is compared with the network fixture leases as checkConnect() compares the address (qore#8854);
     // a host name is not: a lease names an address, and a name is allowed or denied by the addresses it resolves to,
-    // which checkConnect() then compares with the leases
-    struct sockaddr_storage numeric;
-    struct sockaddr_storage lease_storage;
-    const struct sockaddr* lease_addr = nullptr;
-    if (hostname && port > 0 && qore_net_security_private::parseNumericAddr(hostname, numeric)) {
-        lease_addr = qore_net_security_private::leaseAddr(reinterpret_cast<const struct sockaddr*>(&numeric),
-            lease_storage);
-    }
+    // which checkConnect() then compares with the leases.  The host is parsed only when the rules hold a lease, in
+    // the read (inet_pton() does not allocate), so that a check without one costs nothing for them
     auto rules = priv->read();
-    if (lease_addr && rules->leaseAllows(lease_addr, port, proto)) {
-        return true;
+    if (!rules->leases.empty() && hostname && port > 0) {
+        struct sockaddr_storage numeric;
+        if (qore_net_security_private::parseNumericAddr(hostname, numeric)) {
+            struct sockaddr_storage lease_storage;
+            if (rules->leaseAllows(qore_net_security_private::leaseAddr(
+                    reinterpret_cast<const struct sockaddr*>(&numeric), lease_storage), port, proto)) {
+                return true;
+            }
+        }
     }
     if (port > 0 && !rules->isPortAllowed(port, proto)) {
         return false;
