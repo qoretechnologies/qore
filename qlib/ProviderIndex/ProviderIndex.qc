@@ -771,6 +771,11 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
     #! The maximum number of characters of the description of a failure named in the log message of an index build
     const MaxLoggedDescriptionLength = 200;
 
+    private:internal {
+        #! The maximum number of characters of an app name, action name, or error code named in the log message of an index build
+        const MaxLoggedNameLength = 100;
+    }
+
     #! The order of the failures recorded for the same app or action; the first is the cause of the others
     const FailurePhaseOrder = {
         "registration": 0,
@@ -869,25 +874,63 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         };
     }
 
-    #! Returns the description of a failure as named in the warning of an index build
-    /** @param desc the description of the failure
+    #! Sanitizes a value for the single-line warning of an index build and caps its character length
+    /** @param text the text to sanitize
+        @param max_length the maximum number of characters to keep before appending \c "..."
 
-        @return the description on one line, its line breaks replaced by spaces, and shortened to its first
-        @ref MaxLoggedDescriptionLength characters followed by \c "..." if it is longer
+        @return the text on one line in UTF-8, with runs of C0/C1 control characters (including DEL) and Unicode line
+        and paragraph separators (U+2028, U+2029) replaced by a space, trimmed, and shortened to its first
+        @a max_length characters followed by \c "..." if it is longer; invalid byte sequences are replaced with spaces
+        so logging never throws
     */
-    private:internal static string getLoggedDescription(*string desc) {
-        string rv = replace(replace(desc ?? "", "\r\n", " "), "\n", " ");
-        rv = replace(rv, "\r", " ");
-        if (rv.length() > MaxLoggedDescriptionLength) {
-            rv = rv.substr(0, MaxLoggedDescriptionLength) + "...";
+    private:internal static string formatLoggedText(*string text, int max_length) {
+        if (!exists text || !text.size()) {
+            return "";
+        }
+        string rv;
+        if (text.encoding() == "UTF-8" && text.isEncodingValid()) {
+            rv = text;
+        } else {
+            try {
+                rv = convert_encoding(text, "UTF-8");
+            } catch (hash<ExceptionInfo> ex) {
+                # Invalid encoding: replace control and non-ASCII bytes with spaces so logging never throws
+                binary raw = binary(text);
+                string out = "";
+                for (int i = 0; i < raw.size(); ++i) {
+                    int b = raw[i];
+                    out += (b < 0x20 || b >= 0x7f) ? " " : chr(b);
+                }
+                rv = trim(regex_subst(out, ' +', " ", RE_Global));
+                if (rv.length() > max_length) {
+                    rv = rv.substr(0, max_length) + "...";
+                }
+                return rv;
+            }
+        }
+        rv = trim(regex_subst(rv, '[\x00-\x1f\x7f-\x9f\x{2028}\x{2029}]+', " ", RE_Global));
+        if (rv.length() > max_length) {
+            rv = rv.substr(0, max_length) + "...";
         }
         return rv;
     }
 
+    #! Returns the description of a failure as named in the warning of an index build
+    /** @param desc the description of the failure
+
+        @return the description on one line, with runs of control characters and Unicode line/paragraph separators
+        replaced by a space, trimmed, and shortened to its first @ref MaxLoggedDescriptionLength characters followed by
+        \c "..." if it is longer, or \c "" if the description is empty or contains only whitespace/control characters
+    */
+    private:internal static string getLoggedDescription(*string desc) {
+        return formatLoggedText(desc, MaxLoggedDescriptionLength);
+    }
+
     #! Logs the apps and actions recorded as unavailable in a published index
     /** One warning names up to @ref MaxLoggedFailures failed apps and actions with their errors and descriptions,
-        each description shortened to @ref MaxLoggedDescriptionLength characters on one line, and each failure is
-        logged in full at debug level
+        with control and line-separator characters replaced by spaces, names capped to @ref MaxLoggedNameLength
+        characters and descriptions capped to @ref MaxLoggedDescriptionLength characters on one line, and each
+        failure is logged in full at debug level
 
         @param failuremap the failures recorded in the index
     */
@@ -902,8 +945,15 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             foreach hash<auto> failure in (failures) {
                 ++count;
                 if (names.size() < MaxLoggedFailures) {
-                    names += sprintf("%s%s (%s: %s)", failure.app, exists failure.action ? "/" + failure.action : "",
-                        failure.error, getLoggedDescription(failure.description));
+                    string app = formatLoggedText(failure.app, MaxLoggedNameLength);
+                    string action = exists failure.action
+                        ? "/" + formatLoggedText(failure.action, MaxLoggedNameLength)
+                        : "";
+                    string err = formatLoggedText(failure.error, MaxLoggedNameLength);
+                    string desc = getLoggedDescription(failure.description);
+                    names += desc.val()
+                        ? sprintf("%s%s (%s: %s)", app, action, err, desc)
+                        : sprintf("%s%s (%s)", app, action, err);
                 }
                 ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelDebug,
                     "unavailable in the data provider index: [app %y]%s: %s phase %s: %s: %s",
