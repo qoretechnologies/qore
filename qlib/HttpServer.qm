@@ -11034,12 +11034,16 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             handler = NOTHING;
         }
         # the same for a handler whose class authenticates in an overridden authenticateRequest() or
-        # preprocessRequest(), which the inline path does not call (qore#9066); decided once for the handler, after
-        # the handler's own answer so that a handler that does not ask for inline handling is not examined
+        # preprocessRequest(), which the inline path does not call (qore#9066); decided once for the handler and
+        # before canHandleInline() is called: that method is the handler's code, which must not run for a request
+        # that the inline path cannot answer
+        if (handler && handler.overridesRequestAuthentication()) {
+            handler = NOTHING;
+        }
         if (handler && (handler.handlerCodeIsRestricted()
                 ? handler.canHandleInline(handler.withholdCredentialsForDispatch(cx, hdr).cx,
                     handler.withholdCredentialsForDispatch(cx, hdr).hdr)
-                : handler.canHandleInline(cx, hdr)) && !handler.overridesRequestAuthentication()) {
+                : handler.canHandleInline(cx, hdr))) {
             rv = processInlineRequest(sock, cx, hdr, handler, header_info);
         }
         remove server_hold;
