@@ -3895,6 +3895,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
+      @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false
+      @ref return-value-ignored "RETURN-VALUE-IGNORED" parse warnings when their return value is discarded for
+      their side effects (<a href="https://github.com/qoretechnologies/qore/issues/9044">issue 9044</a>)
+
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
       @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a
       value, a quoted name or a cast in the column is given as in the select list (see
