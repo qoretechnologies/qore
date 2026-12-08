@@ -1,0 +1,212 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The OAuth2 and custom token requests of the REST clients do not follow redirects, which would repeat the request
+# with its credentials to the target of the redirect, while their other requests follow redirects as their options
+# set (qoretechnologies/qore#9035)
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires json
+%requires Logger
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires EmpathicBuildingDataProvider
+
+%modern
+%no-child-restrictions
+
+%exec-class TokenRequestRedirectTest
+
+#! A local HTTP endpoint that counts its requests and answers each with a token, or redirects it to another URL
+class CountingEndpoint inherits AbstractHttpRequestHandler {
+    public {
+        string url;
+    }
+
+    private {
+        HttpServer server;
+        Mutex m();
+        int hits = 0;
+        #! the base URL that every request is redirected to with a 307, if any
+        *string redirect_to;
+    }
+
+    constructor(*string redirect_to) {
+        self.redirect_to = redirect_to;
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("token-redirect", LoggerLevel::getLevelInfo()),
+        });
+        server.setDefaultHandler("all", self);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+    }
+
+    destructor() {
+        delete server;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            ++hits;
+        }
+        if (redirect_to) {
+            return makeResponse(307, "", {"Location": redirect_to + (hdr.path =~ /^\// ? "" : "/") + hdr.path});
+        }
+        return makeResponse(200, make_json({"access_token": "target-tok", "token": "target-tok",
+            "token_type": "Bearer", "expires_in": 3600}), {"Content-Type": MimeTypeJson});
+    }
+
+    int getHits() {
+        AutoLock al(m);
+        return hits;
+    }
+}
+
+class TokenRequestRedirectTest inherits QUnit::Test {
+    private {
+        #! the redirect target, which must never get a token request
+        *CountingEndpoint target;
+        #! the token endpoint, which redirects every request to the target
+        *CountingEndpoint redirect;
+    }
+
+    constructor() : Test("TokenRequestRedirectTest", "1.0", \ARGV) {
+        addTestCase("the token requests of RestClient", \restClientTest());
+        addTestCase("the non-blocking token requests of RestClient", \restClientPollTest());
+        addTestCase("the token requests of RestClientIo", \restClientIoTest());
+        addTestCase("the non-blocking token request of RestClientIo", \restClientIoPollTest());
+        addTestCase("the login requests of the Empathic Building clients", \empathicBuildingTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        target = new CountingEndpoint();
+        redirect = new CountingEndpoint(target.url);
+    }
+
+    globalTearDown() {
+        delete redirect;
+        delete target;
+    }
+
+    #! the options of an OAuth2 client of the redirecting token endpoint
+    hash<auto> oauth2Options() {
+        return {
+            "url": redirect.url,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "client-secret",
+            "oauth2_token_url": redirect.url + "/token",
+        };
+    }
+
+    #! the options of a client with a custom token request to the redirecting endpoint
+    hash<auto> customTokenOptions() {
+        return {
+            "url": redirect.url,
+            "username": "user",
+            "password": "user-password",
+            "oauth2_grant_type": "none",
+            "custom_token_auth": "body-user-pass",
+            "custom_token_location": "body-direct",
+            "custom_token_method": "POST",
+            "custom_token_path": "/auth/token",
+        };
+    }
+
+    #! Makes a token request and checks that the redirecting endpoint got it once and the target never
+    private checkTokenRequest(string label, code call) {
+        int before = redirect.getHits();
+        int target_before = target.getHits();
+        *hash<ExceptionInfo> err;
+        auto rv;
+        try {
+            rv = call();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(before + 1, redirect.getHits(), label + ": the token endpoint is reached once");
+        assertEq(target_before, target.getHits(), label + ": the redirect target never gets the request");
+        assertTrue(exists err, label + ": the redirect fails the token request: " + sprintf("%y", rv));
+    }
+
+    #! Checks that an ordinary request of the client follows a redirect
+    private checkRequestFollowsRedirect(string label, code call) {
+        int target_before = target.getHits();
+        call();
+        assertEq(target_before + 1, target.getHits(), label + ": an ordinary request follows the redirect");
+    }
+
+    #! Runs a non-blocking operation to its end and returns its output
+    private auto runPoll(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 30s);
+        }
+        return op.getOutput();
+    }
+
+    restClientTest() {
+        RestClient rc(oauth2Options() + {"max_redirects": 3}, True);
+        checkTokenRequest("RestClient OAuth2", \rc.getNewToken());
+        # the client's own limit is kept for its other requests
+        assertEq(3, rc.getMaxRedirects());
+        rc.setToken("Bearer", "tok");
+        checkRequestFollowsRedirect("RestClient", sub () { rc.get("/api"); });
+
+        RestClient custom(customTokenOptions(), True);
+        checkTokenRequest("RestClient custom token", \custom.getNewToken());
+        assertEq(5, custom.getMaxRedirects());
+    }
+
+    restClientPollTest() {
+        RestClient rc(oauth2Options() + {"max_redirects": 3}, True);
+        checkTokenRequest("RestClient OAuth2 (non-blocking)",
+            auto sub () { return runPoll(rc.startOAuth2PollSendRecv()); });
+        assertEq(3, rc.getMaxRedirects());
+        checkTokenRequest("RestClient OAuth2 refresh (non-blocking)",
+            auto sub () { return runPoll(rc.startOAuth2PollRefreshToken()); });
+        assertEq(3, rc.getMaxRedirects());
+
+        RestClient custom(customTokenOptions(), True);
+        checkTokenRequest("RestClient custom token (non-blocking)",
+            auto sub () { return runPoll(custom.startPollCustomGetToken()); });
+        assertEq(5, custom.getMaxRedirects());
+    }
+
+    restClientIoTest() {
+        RestClientIo rcio(oauth2Options() + {"skip_login": True});
+        checkTokenRequest("RestClientIo OAuth2", sub () { rcio.restGet("/api"); });
+        rcio.setToken("Bearer", "tok");
+        checkRequestFollowsRedirect("RestClientIo", sub () { rcio.restGet("/api"); });
+
+        RestClientIo custom(customTokenOptions() + {"skip_login": True});
+        checkTokenRequest("RestClientIo custom token", sub () { custom.restGet("/api"); });
+    }
+
+    restClientIoPollTest() {
+        RestClientIo rcio(oauth2Options() + {"skip_login": True});
+        checkTokenRequest("RestClientIo OAuth2 (non-blocking)", auto sub () {
+            hash<auto> h = rcio.startOAuth2PollRefreshToken();
+            hash<auto> r = h.rcio.doRequestRawAsyncWithNotifier("POST", h.path, h.headers, h.body,
+                new EventNotifier());
+            return r.future.get();
+        });
+    }
+
+    empathicBuildingTest() {
+        hash<auto> opts = {"url": redirect.url, "username": "user", "password": "user-password"};
+        EmpathicBuildingRestClient rc(opts, True);
+        checkTokenRequest("EmpathicBuildingRestClient login", sub () { rc.get("/api"); });
+        assertEq(5, rc.getMaxRedirects());
+        checkTokenRequest("EmpathicBuildingRestClientIo login", auto sub () {
+            return new EmpathicBuildingRestClientIo(opts);
+        });
+    }
+}
