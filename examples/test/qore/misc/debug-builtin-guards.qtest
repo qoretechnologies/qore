@@ -1477,8 +1477,32 @@ class DebugBuiltinFile {
         }
     }
 
+    #! True if the block at \a open can be a function or method body (not a hash lookup like name(){key} or a nested block) (qore#8877)
+    private bool isDefBlock(int open) {
+        *int i = block_index{open};
+        if (!exists i) {
+            return False;
+        }
+        # a non-empty Qore function/method body always contains ";" or "{" (a hash key lookup like "{tid}" has neither)
+        int close = blocks[i][1];
+        string body = code.substr(open + 1, close - open - 1);
+        if (body =~ /\S/ && body !~ /[;{]/) {
+            return False;
+        }
+        int p = parents[i];
+        if (p < 0) {
+            return True;
+        }
+        int po = blocks[p][0];
+        int hs = stmtStart(po);
+        return code.substr(hs, po - hs) =~ /(?<![\w%-])(?:class|namespace)\s+[^;{}]*$/;
+    }
+
     #! the name of the method or function whose block opens at the offset, if it is one
     private *string defName(int open) {
+        if (!isDefBlock(open)) {
+            return;
+        }
         int k = skipSpaceBack(open - 1);
         while (k >= 0 && code.substr(k, 1) == ")") {
             # the matching "("
@@ -1502,13 +1526,22 @@ class DebugBuiltinFile {
             }
             string name = m[1];
             # the character before the name: ":" or "," before a call of a constructor's initialization list
-            int before = skipSpaceBack(j - (code.substr(from, j - from) =~ x/((?:\w+::)*\w+\s*(?:<[^<>()]*>)?\s*)$/)[0].size() - 1);
+            int full_offset = j - (code.substr(from, j - from) =~ x/((?:\w+::)*\w+\s*(?:<[^<>()]*>)?\s*)$/)[0].size();
+            int before = skipSpaceBack(full_offset - 1);
             string bc = before >= 0 ? code.substr(before, 1) : "";
             if ((bc == ":" && (before == 0 || code.substr(before - 1, 1) != ":")) || bc == ",") {
                 k = skipSpaceBack(before - 1);
                 continue;
             }
             if (DebugBuiltinScanner::BlockKeywords{name}) {
+                return;
+            }
+            if (bc =~ /[.=(,\[\?!~+\-\/%&|^]/) {
+                return;
+            }
+            int hs = stmtStart(full_offset);
+            string prefix = code.substr(hs, full_offset - hs);
+            if (prefix =~ /\b(?:exists|return|delete|remove|throw|new|cast|elements|keys|background|case)\s*$/) {
                 return;
             }
             # the offset of the name, which is not a use of it
@@ -1824,6 +1857,60 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             assertEq(("modules/dataframe/test/bad.qtest:2 dbg_x call",),
                 map sprintf("%s:%d %s %s", $1.file, $1.line, $1.name, $1.kind), ms.scan());
         }
+
+        # call followed by hash key lookup (name(){key}, name(){k1}{k2}, name()[i]{key}) is a use, not a
+        # definition (qore#8877): guarded callers cover the helper, and an unguarded caller is still caught
+        assertEq((), scanSample({"hash_lookup_guarded.qtest":
+            "%modern\n"
+            "class T {\n"
+            "    checkDebug() {\n"
+            "        if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "            testSkip(\"debug only\");\n"
+            "        }\n"
+            "    }\n"
+            "    static hash<auto> blockers() {\n"
+            "        return {\"1\": call_function(\"dbg_x\")};\n"
+            "    }\n"
+            "    private list<auto> items() {\n"
+            "        return ({\"k\": call_function(\"dbg_y\")},);\n"
+            "    }\n"
+            "    untypedHelper() {\n"
+            "        return {\"a\": {\"b\": call_function(\"dbg_x\")}};\n"
+            "    }\n"
+            "    testOne() {\n"
+            "        checkDebug();\n"
+            "        if (exists blockers(){1}) {\n"
+            "            auto v = untypedHelper(){\"a\"}{\"b\"};\n"
+            "            auto w = items()[0]{\"k\"};\n"
+            "            auto z = items()[0];\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+            "namespace N {\n"
+            "    hash<auto> sub nsHelper() {\n"
+            "        return {\"k\": call_function(\"dbg_x\")};\n"
+            "    }\n"
+            "    sub nsCaller() {\n"
+            "        if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "            return;\n"
+            "        }\n"
+            "        auto v = nsHelper(){\"k\"};\n"
+            "    }\n"
+            "}\n"
+        }));
+        assertEq(("hash_lookup_unguarded.qtest:4 dbg_x name",), scanSample({"hash_lookup_unguarded.qtest":
+            "%modern\n"
+            "class T {\n"
+            "    static hash<auto> blockers() {\n"
+            "        return {\"1\": call_function(\"dbg_x\")};\n"
+            "    }\n"
+            "    testBad() {\n"
+            "        if (exists blockers(){1}) {\n"
+            "            return;\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        }));
 
         # every guard is accepted
         assertEq((), scanSample({"good.qtest":
