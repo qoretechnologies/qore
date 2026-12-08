@@ -650,10 +650,6 @@ entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc 
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetConnectHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetReopenHook
 entry never-handed-out+code qlib/SharePointDataProvider/SharePointDataProvider.qc SharePointDataProvider::registerChild
-gate - qlib/SqlUtil/AbstractTable.qc AbstractTable::getRecursiveQueryJoinTableIntern
-gate - qlib/SqlUtil/AbstractTable.qc AbstractTable::getSelectSqlStringIntern
-gate - qlib/SqlUtil/AbstractTable.qc AbstractTable::getSetOperandTableIntern
-gate - qlib/SqlUtil/AbstractTable.qc AbstractTable::getSubtableFromString
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::clear
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::get
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::getCached
