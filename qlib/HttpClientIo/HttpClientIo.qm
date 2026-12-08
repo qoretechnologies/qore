@@ -151,6 +151,10 @@ module HttpClientIo {
     as given, but \c Host is given once (RFC 9112 section 3.2): a \c Host field given more than once (in another case,
     or as a list of more than one value) or as an empty list is refused, as servers and proxies that take the first
     or the last one would send the request to different hosts.
+    Pseudo-header fields (<tt>:</tt>-prefixed) are protocol controls: over HTTP/2, a caller's \c :authority,
+    \c :method, \c :path or \c :scheme replaces the one that the client would send, while over HTTP/3 they are not
+    sent (only \c :protocol is, for an extended \c CONNECT request), and the authority is taken from \c Host or
+    the URL; give the target as \c Host to send it on every protocol.  Over HTTP/1.1 they are not sent.
     The trailer fields of a streamed request (\c setTrailers() of a stream handle) are checked when they are set:
     a name that is not an HTTP token, a field above that frames the message or is specific to the connection,
     \c Host or \c Trailer (RFC 9110 section 6.5.1), or a value with a control character other than horizontal tab
