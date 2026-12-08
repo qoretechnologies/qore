@@ -7934,9 +7934,39 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         connection
     */
     private:internal bool refusesLongLived(HttpListener listener, hash<auto> rv, hash<auto> cx, hash<auto> hdr) {
-        if ((rv."code" == 101 || hdr.method == "CONNECT"
-                || (rv.sse_source ? rv.sse_source.isUsed() : rv.hdr."Content-Type" == MimeTypeSse))
-                && (stopping || listener.isDraining())) {
+        if (!(stopping || listener.isDraining())) {
+            return False;
+        }
+        bool is_sse_stream = False;
+        if (rv.sse_source) {
+            # rv.sse_source is the handler's raw AbstractSseEventSource here (before takeSseSource() wraps it in a
+            # SseEventSourceRun); match takeSseSource()'s eligibility (qore#8881)
+            if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource
+                    && hdr.method != "HEAD" && rv."code" >= 200 && rv."code" < 300 && rv."code" != 204) {
+                auto ct = rv.hdr."Content-Type";
+                if (!exists ct && rv.hdr) {
+                    foreach hash<auto> i in (rv.hdr.pairIterator()) {
+                        if (i.key.lwr() == "content-type") {
+                            ct = i.value;
+                            break;
+                        }
+                    }
+                }
+                is_sse_stream = isEventStreamMediaType(ct);
+            }
+        } else {
+            is_sse_stream = rv.hdr."Content-Type" == MimeTypeSse;
+        }
+        if (rv."code" == 101 || hdr.method == "CONNECT" || is_sse_stream) {
+            # stop a refused event source before sendReply() discards rv for the 503 response (qore#8881)
+            if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource) {
+                try {
+                    rv.sse_source.stop();
+                } catch (hash<ExceptionInfo> ex) {
+                    logErrorToListener(listener, "cid %d: the refused SSE event source of handler %y could not be "
+                        "stopped: %s", cx.id, cx.handler_name, get_exception_string(ex));
+                }
+            }
             logToListener(listener, "cid %d: refusing %s from handler %y: the server is stopping", cx.id,
                 (rv."code" == 101 || hdr.method == "CONNECT") ? "a protocol upgrade or tunnel" : "an event stream",
                 cx.handler_name);
