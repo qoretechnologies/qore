@@ -4046,8 +4046,10 @@ static int qore_http_client_get_bool_option(QoreValue n, const char* key, bool& 
 
         case NT_STRING: {
             // a string that is not valid in its encoding is not a boolean value: it is not converted, so that the
-            // error is the option error and not that of the conversion (qore#8875)
-            if (qore_string_encoding_valid(*n.get<const QoreStringNode>())) {
+            // error is the option error and not that of the conversion (qore#8875); the value can be an inline short
+            // string, which has no node (qore#7038)
+            QoreStringValueHelper val(n);
+            if (qore_string_encoding_valid(**val)) {
                 // in UTF-8, which is ASCII-compatible, for the parser
                 QoreStringValueHelper str(n, QCS_UTF8, xsink);
                 if (*xsink) {
