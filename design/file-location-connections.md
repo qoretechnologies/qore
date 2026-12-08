@@ -163,7 +163,11 @@ authenticated and how much of a response is received into memory:
 |`HttpConnection`|`HttpFileLocationFixedOptions`: `max_response_body_size`, `proxy`, `ssl_cert_data`, `ssl_cert_path`, `ssl_key_data`, `ssl_key_password`, `ssl_key_path`, `ssl_pinned_cert`, `ssl_verify_cert`|`HttpFileLocationSecretOptions`: `proxy`, `ssl_key_data`, `ssl_key_password`|`connect_timeout`, `timeout`, `encoding`, `method`, `http_version` and the pass-through flags|
 
 `HttpConnection` gives the credentials of its URL, or else those of its `username` and `password`
-options, in the location's user information, as its own clients use them.
+options, in the location's user information, as its own clients use them. `HttpConnection` and
+`FtpConnection` refuse credentials that user information cannot carry unambiguously
+(`AbstractConnection::checkFileLocationUserInfo()`: `:`, `@`, `/`, `?` or `#` in the user name, `@`, `/`, `?`
+or `#` in the password), as the reference redirect would be parsed the same wrong way and the target check
+could not catch it.
 
 A read with a `method` option other than `GET` or `HEAD` can change data on the server, so `resolve()`
 allows it only if the connection filter allows the connection for writing (it is treated as a write for

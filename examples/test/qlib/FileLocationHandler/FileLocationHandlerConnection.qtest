@@ -765,11 +765,45 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             "opts": {"username": "u2", "password": "p2"},
         }, "f.txt", False);
         assertEq("u:p@www.example.com/api/f.txt", r.location);
-        assertThrows("LOCATION-ERROR", "username option", \p.callFunction(),
-            ("redirect", "ConnectionProvider::HttpConnection", {
-                "name": "http6", "desc": "d", "url": "https://www.example.com/api",
-                "opts": {"username": "u:2", "password": "p2"},
+        # credentials that the user information of a location cannot carry are refused, for both connection types,
+        # whether they are given in options or in the URL, without giving them (qore#8931)
+        foreach list<auto> c in (
+                ("username", {"username": "u:SECRETMARK", "password": "p2"}),
+                ("username", {"username": "u@SECRETMARK", "password": "p2"}),
+                ("username", {"username": "u/SECRETMARK", "password": "p2"}),
+                ("username", {"username": "u?SECRETMARK", "password": "p2"}),
+                ("username", {"username": "u#SECRETMARK", "password": "p2"}),
+                ("password", {"username": "u2", "password": "p@SECRETMARK"}),
+                ("password", {"username": "u2", "password": "p/SECRETMARK"}),
+                ("password", {"username": "u2", "password": "p?SECRETMARK"}),
+                ("password", {"username": "u2", "password": "p#SECRETMARK"})) {
+            foreach list<auto> t in (("ConnectionProvider::HttpConnection", "https://www.example.com/api"),
+                    ("ConnectionProvider::FtpConnection", "ftp://ftp.example.com/base")) {
+                string label = sprintf("%s %y", t[0], c[1]);
+                hash<ExceptionInfo> ex = getError(\p.callFunction(), ("redirect", t[0], {
+                    "name": "creds", "desc": "d", "url": t[1], "opts": c[1],
+                }, "f.txt", False));
+                assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
+                assertRegex("^connection \"creds\" cannot be used in file locations: its " + (c[0] == "username"
+                    ? "user name" : "password") + " contains a character", ex.desc, label);
+                assertEq(-1, get_exception_string(ex).find("SECRETMARK"), label);
+            }
+        }
+        foreach string cls in ("ConnectionProvider::HttpConnection", "ConnectionProvider::FtpConnection") {
+            string scheme = cls =~ /Http/ ? "https" : "ftp";
+            hash<ExceptionInfo> ex = getError(\p.callFunction(), ("redirect", cls, {
+                "name": "creds", "desc": "d", "url": scheme + "://u:p@x/SECRETMARK@www.example.com:2121/base",
             }, "f.txt", False));
+            assertEq("LOCATION-ERROR", ex.err, cls + " URL: " + ex.desc);
+            assertRegex("its password contains a character", ex.desc, cls + " URL");
+            assertEq(-1, get_exception_string(ex).find("SECRETMARK"), cls + " URL");
+        }
+        # a ":" in the password can be carried
+        r = p.callFunction("redirect", "ConnectionProvider::FtpConnection", {
+            "name": "ftp8", "desc": "d", "url": "ftp://ftp.example.com/base",
+            "opts": {"username": "u2", "password": "p:2"},
+        }, "f.txt", False);
+        assertEq("u2:p:2@ftp.example.com/base/f.txt", r.location);
 
         # a filesystem connection gives no options, so it fixes none: its read-only setting is checked before the
         # redirect is returned (qore#8931)

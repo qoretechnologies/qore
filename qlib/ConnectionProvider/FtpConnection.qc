@@ -466,7 +466,8 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
 
         @throw LOCATION-ERROR empty path; path resolves outside the connection's base path; the path contains a
         \c "\@", which could be taken for the end of user information and change the target of the location (an FTP
-        location has no percent-encoding to escape it)
+        location has no percent-encoding to escape it); the user name or the password has a character that the user
+        information of a location cannot carry (see @ref AbstractConnection::checkFileLocationUserInfo())
 
         @note The returned location carries credentials; it must never appear in error messages or log output
 
@@ -487,8 +488,10 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         string host = format_url_host(urlh.host);
         string authority;
         if (opts.username.val() && opts.password.val() && (!urlh.username.val() || !urlh.password.val())) {
+            AbstractConnection::checkFileLocationUserInfo(name, opts.username, opts.password);
             authority = sprintf("%s:%s@%s", opts.username, opts.password, host);
         } else if (urlh.username.val() && urlh.password.val()) {
+            AbstractConnection::checkFileLocationUserInfo(name, urlh.username, urlh.password);
             authority = sprintf("%s:%s@%s", urlh.username, urlh.password, host);
         } else {
             authority = host;

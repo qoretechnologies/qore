@@ -879,8 +879,9 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         are sent with them.  A \c "\@" in the path is percent-encoded (as \c "\%40"), so that the path cannot be taken
         for user information and change the target of the location.
 
-        @throw LOCATION-ERROR the path resolves outside the connection's base path; the \c username option contains
-        a \c ":", which user information cannot carry
+        @throw LOCATION-ERROR the path resolves outside the connection's base path; the user name or the password
+        has a character that the user information of a location cannot carry (see
+        @ref AbstractConnection::checkFileLocationUserInfo())
 
         @note
         - Kerberos/SPNEGO connections are not redirected; \c negotiate_auth cannot be expressed in a location string
@@ -907,13 +908,10 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         # own clients (qore#8931)
         string authority;
         if (urlh.username.val() && urlh.password.val()) {
+            AbstractConnection::checkFileLocationUserInfo(name, urlh.username, urlh.password);
             authority = sprintf("%s:%s@%s", urlh.username, urlh.password, host);
         } else if (opts.username.val() && opts.password.val()) {
-            if (opts.username =~ /:/) {
-                throw "LOCATION-ERROR", sprintf("connection %y cannot be used in file locations: the user name of its "
-                    "username option contains a \":\", which the user information of a location cannot carry",
-                    name);
-            }
+            AbstractConnection::checkFileLocationUserInfo(name, opts.username, opts.password);
             authority = sprintf("%s:%s@%s", opts.username, opts.password, host);
         } else {
             authority = host;
