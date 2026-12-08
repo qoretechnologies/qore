@@ -957,8 +957,9 @@ public class DpqlActionSession {
         *hash<string, hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActionHash(app_name);
         *hash<DataProviderActionInfo> action = actions{action_name};
         if (!action) {
-            # the resolution loads the known factory modules for the session's code when no provider index is
-            # configured, also if it is restricted from loading modules itself (qore#6337, qore#8930)
+            # when no provider index is configured and no sandbox governs the caller, load the known factory modules
+            # for the session's code (also if it is restricted by parse options without a sandbox; qore#6337,
+            # qore#8930); sandboxed callers never trigger bulk factory discovery on a miss (qore#9002)
             if (DataProviderModuleLoader::loadKnownFactoriesIfNoIndex()) {
                 actions = DataProviderActionCatalog::getActionHash(app_name);
                 action = actions{action_name};
