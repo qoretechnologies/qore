@@ -823,6 +823,35 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
         assertEq(-1, log.find(Pass), "the password of the URL is not logged: " + log);
         assertEq(2, (log =~ x/(fake-user:<masked>@)/g).size(),
             "both URLs are logged with the password masked: " + log);
+
+        # the log message of a ping that finds no deployment that accepts the key names the configured URL and the
+        # rejected ones, which have passwords of their own
+        {
+            const string ConfiguredPass = "fake-cfg-pass-9001";
+            const string CandidatePass = "fake-cand-pass-9001";
+            CaptureServer rejecting("{\"detail\": \"API key is invalid\"}", "401 Unauthorized", "127.0.0.1");
+            CaptureServer other("{\"detail\": \"API key is invalid\"}", "401 Unauthorized", "127.0.0.1");
+            string rejecting_url = replace(rejecting.getUrl(), "http://", "http://fake-user:" + ConfiguredPass + "@");
+            string other_url = replace(other.getUrl(), "http://", "http://fake-user:" + CandidatePass + "@");
+            TestUnstructuredConnection rconn(rejecting_url, {"apikey": "ping-key", "http_version": "1.1"},
+                (rejecting_url, other_url));
+            StringOutputStream rout();
+            Logger rlogger("cred-mask-rejected", LoggerLevel::getLevelInfo());
+            LoggerAppenderStream rappender("out", new LoggerLayoutPattern("%m%n"), new StreamWriter(rout));
+            rappender.open();
+            rlogger.addAppender(rappender);
+            rconn.setLogger(rlogger);
+            hash<auto> rping = rconn.ping();
+            rejecting.wait();
+            other.wait();
+            assertFalse(rping.ok, "premise: no deployment accepts the key");
+            string rlog = rout.getData();
+            assertRegex("or by any other known deployment", rlog, "premise: the rejections are logged");
+            assertEq(-1, rlog.find(ConfiguredPass), "the password of the configured URL is not logged: " + rlog);
+            assertEq(-1, rlog.find(CandidatePass), "the password of the rejected URL is not logged: " + rlog);
+            assertEq(2, (rlog =~ x/(fake-user:<masked>@)/g).size(),
+                "both URLs are logged with the password masked: " + rlog);
+        }
     }
 
     #! Returns the exception that a call throws

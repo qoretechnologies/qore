@@ -31,6 +31,10 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
         #! The location of an accepted job, query included
         const JobPath = "/api/v2/jobs/job-8146?output=elements&sig=a%2Fb";
 
+        #! An obviously fake password and signature of the malformed job locations
+        const LocPass = "fake-loc-pass-9001";
+        const LocSig = "fake-loc-sig-9001";
+
         #! A result envelope
         const Result = {
             "id": "job-8146",
@@ -153,6 +157,12 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
                 case "relative": return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING},
                     {"Location": "jobs/job-8146?output=elements&sig=a%2Fb"});
                 case "nolocation": return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING});
+                # malformed locations with credentials: a line break, and no scheme
+                case "crlf": return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING,
+                    "poll_url": "http://fake-user:" + LocPass + "@127.0.0.1:9/api/v2/jobs/j?sig=" + LocSig
+                        + "\r\nX-Injected: 1"});
+                case "scheme_relative": return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING,
+                    "poll_url": "//fake-user:" + LocPass + "@127.0.0.1:9/api/v2/jobs/j?sig=" + LocSig});
                 default: return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING},
                     {"Location": JobPath});
             }
@@ -180,6 +190,13 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
                 return reply(410, {"code": "result_expired", "message": "the result has expired"});
             case "forbidden_poll":
                 return reply(403, {"code": "forbidden", "message": "not your job"});
+            # a poll answered with a body that is not JSON: an error of the poll that is not an error response
+            case "bad_poll":
+                return AbstractHttpRequestHandler::makeResponse(200, "{not json", {"Content-Type": MimeTypeJson});
+            # a poll answered only when the test releases it
+            case "block_poll":
+                release.get();
+                break;
         }
         if (m == "pending" || n <= pending_polls) {
             # alternate the two answers of a running job
@@ -199,6 +216,14 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
     private static hash<HttpResponseInfo> reply(int code, hash<auto> body, *hash<auto> hdr) {
         return AbstractHttpRequestHandler::makeResponse(code, make_json(body),
             {"Content-Type": MimeTypeJson} + hdr);
+    }
+}
+
+#! Gives the origin of a Transform API URL as the client computes it (a URL that a client makes requests to always
+#! has one)
+class OriginClient inherits UnstructuredRestClient::UnstructuredRestClientIo {
+    static string origin(string url) {
+        return UnstructuredRestClientIo::getUrlOrigin(url);
     }
 }
 
@@ -285,6 +310,8 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         addTestCase("202 and polling of the full location", \asyncTest());
         addTestCase("202 with an absolute or relative location and with poll_url", \asyncLocationTest());
         addTestCase("202 with an unsafe or no location", \unsafeLocationTest());
+        addTestCase("the URLs in exceptions have their credentials masked", \maskedUrlTest());
+        addTestCase("a Transform API URL with user information polls an absolute location", \userInfoUrlTest());
         addTestCase("completed_with_warnings and several documents", \warningsTest());
         addTestCase("HTTP error mapping", \errorMappingTest());
         addTestCase("failed job", \failedJobTest());
@@ -588,6 +615,101 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         assertThrows("UNSTRUCTURED-EXTRACT-ERROR", "no location", \getProvider(getClient()).doRequest(),
             {"schema": Schema, "file_data": Pdf});
         assertEq(1, handler.getRequests().size());
+    }
+
+    #! The password and the query values of a job location or of the Transform API URL in an exception are masked
+    maskedUrlTest() {
+        # malformed locations
+        foreach string mode in ("crlf", "scheme_relative") {
+            handler.configure(mode);
+            hash<ExceptionInfo> ex = getException(sub () {
+                getProvider(getClient()).doRequest({"schema": Schema, "file_data": Pdf});
+            });
+            checkMasked(mode, "UNSTRUCTURED-EXTRACT-ERROR", "malformed job location", ex,
+                (MockTransformHandler::LocPass, MockTransformHandler::LocSig), ("fake-user:<masked>@", "sig=<masked>"));
+        }
+
+        # a Transform API URL without an origin
+        hash<ExceptionInfo> ex = getException(sub () {
+            OriginClient::origin("fake-user:" + MockTransformHandler::LocPass + "@no-scheme/x?sig="
+                + MockTransformHandler::LocSig);
+        });
+        checkMasked("no origin", "UNSTRUCTURED-EXTRACT-ERROR", "has no origin", ex,
+            (MockTransformHandler::LocPass, MockTransformHandler::LocSig), ("fake-user:<masked>@", "sig=<masked>"));
+
+        # the bound expires while the job runs: the message gives its location
+        handler.configure("pending");
+        TestClock clock();
+        ex = getException(sub () {
+            getProvider(getClient(clock)).doRequest({"schema": Schema, "file_data": Pdf, "max_wait": 3,
+                "poll_interval": 1});
+        });
+        checkMasked("timeout", "UNSTRUCTURED-EXTRACT-TIMEOUT", "may still be running", ex, ("a%2Fb",),
+            ("sig=<masked>",));
+        assertEq(MockTransformHandler::JobPath, ex.arg.poll_url, "the argument has the location to follow the job");
+
+        # a poll that the server does not answer within the bound: the message gives the location
+        handler.configure("block_poll");
+        {
+            on_exit handler.releaseBlocked();
+            ex = getException(sub () {
+                getProvider(getClient()).doRequest({"schema": Schema, "file_data": Pdf, "max_wait": 0.5});
+            });
+        }
+        checkMasked("poll timeout", "UNSTRUCTURED-EXTRACT-TIMEOUT", "may still be running", ex, ("a%2Fb",),
+            ("sig=<masked>",));
+
+        # a poll that fails without an error response: the message gives the location
+        handler.configure("bad_poll");
+        ex = getException(sub () {
+            getProvider(getClient()).doRequest({"schema": Schema, "file_data": Pdf});
+        });
+        checkMasked("poll error", "UNSTRUCTURED-EXTRACT-POLL-ERROR", "polling the extraction job", ex, ("a%2Fb",),
+            ("sig=<masked>",));
+        assertEq(MockTransformHandler::JobPath, ex.arg.poll_url, "the argument has the location to follow the job");
+    }
+
+    #! The user information of the Transform API URL is not part of its origin: an absolute location on its origin is
+    #! polled
+    userInfoUrlTest() {
+        # the origin of a URL with user information
+        assertEq("http://127.0.0.1:8000", OriginClient::origin("http://fake-user:fake-pass-9001@127.0.0.1:8000/x"));
+        assertEq("https://h.test:443", OriginClient::origin("unstructured://fake-user:fake-pass-9001@H.test/x"));
+        assertEq("https://h.test:443", OriginClient::origin("https://h.test"));
+        handler.configure("absolute", 1);
+        UnstructuredRestClient::UnstructuredRestClientIo client({
+            "url": replace(url, "http://", "http://fake-user:fake-pass-9001@"),
+            "apikey": MockTransformHandler::ApiKey,
+        });
+        client.setSleeper(nothing sub (timeout delay) {});
+        hash<auto> rv = getProvider(client).doRequest({"schema": Schema, "file_data": Pdf});
+        assertEq("DEMO-001", rv.data.invoice_number);
+        list<hash<auto>> reqs = handler.getRequests();
+        assertEq(3, reqs.size());
+        assertEq((MockTransformHandler::JobPath, MockTransformHandler::JobPath), map $1.path, reqs[1..]);
+    }
+
+    #! Returns the exception that a call throws
+    private hash<ExceptionInfo> getException(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception was thrown";
+    }
+
+    #! Checks the error and the message of an exception: no secret is in its message, and the masked forms are
+    private checkMasked(string label, string err, string text, hash<ExceptionInfo> ex, list<string> secrets,
+            list<string> masked) {
+        assertEq(err, ex.err, label + ": " + ex.desc);
+        assertNeq(-1, ex.desc.find(text), label + ": " + ex.desc);
+        foreach string secret in (secrets) {
+            assertEq(-1, ex.desc.find(secret), label + ": the message has no secret: " + ex.desc);
+        }
+        foreach string m in (masked) {
+            assertNeq(-1, ex.desc.find(m), label + ": the message has " + m + ": " + ex.desc);
+        }
     }
 
     warningsTest() {
