@@ -13,6 +13,7 @@
 const Opts = {
     "dox":        "d,dox",
     "define":     "D,define=s@",
+    "dot_batch":  "B,dot-batch-size=s",
     "extra_pfx":  "X,extra-prefix=s",
     "extra":      "E,extra-files=s@",
     "help":       "h,help",
@@ -40,6 +41,9 @@ class qdx {
         string qorever;
 
         const DefaultExtraPrefix = "../doxygen/";
+        # Doxygen 1.17+ DOT_BATCH_SIZE accepts 1..1000 (config.xml minval="1", maxval="1000", default 50)
+        const MinDotBatchSize = 1;
+        const MaxDotBatchSize = 1000;
     }
 
     public {
@@ -54,6 +58,22 @@ class qdx {
 
         if (o.help || ARGV.empty())
             usage();
+
+        if (exists o.dot_batch) {
+            string raw = string(o.dot_batch);
+            if (raw !~ /^[+-]?[0-9]+$/) {
+                stderr.printf("OPTION-ERROR: --dot-batch-size value must be an integer between %d and %d (got %y)\n",
+                    MinDotBatchSize, MaxDotBatchSize, raw);
+                exit(1);
+            }
+            int val = raw.toInt();
+            if (val < MinDotBatchSize || val > MaxDotBatchSize) {
+                stderr.printf("OPTION-ERROR: --dot-batch-size value must be between %d and %d (got %d)\n",
+                    MinDotBatchSize, MaxDotBatchSize, val);
+                exit(1);
+            }
+            o.dot_batch = val;
+        }
 
         if (o.post) {
             map postProcess($1), ARGV;
@@ -84,7 +104,14 @@ class qdx {
     static usage() {
       printf("usage: %s [options] <infile> <outfile>
   -d,--dox            process doxygen files
+  -B,--dot-batch-size=N
+                      with -M: replace the {dot_batch_size} template line with
+                      DOT_BATCH_SIZE = N (integer 1..1000; removed without this option)
   -D,--define=ARG     define symbol for conditional parsing (repeatable)
+  -E,--extra-files=ARG
+                      with -M: extra file for {extra_files} (repeatable)
+  -X,--extra-prefix=ARG
+                      with -M: prefix for -E extra files (default: ../doxygen/)
   -M,--module-dx=ARG  prepare doxyfile module template; ARG=<src>:<trg>
   -N,--no-mainpage    change @mainpage to @page
   -p,--post           post process files
@@ -184,7 +211,12 @@ class qdx {
             if (line =~ /{qore_src_dir}/) {
                 line = replace(line, "{qore_src_dir}", o.src_root);
             }
-            if (line =~ /{module}/)
+            if (line =~ /{dot_batch_size}/) {
+                # the setting is only known to doxygen 1.17+; the caller decides (qore#9010)
+                line = replace(line, "{dot_batch_size}", exists o.dot_batch
+                    ? sprintf("DOT_BATCH_SIZE         = %d", o.dot_batch)
+                    : "");
+            } else if (line =~ /{module}/)
                 line = replace(line, "{module}", name);
             else if (line =~ /{input}/)
                 line = replace(line, "{input}", trg);
