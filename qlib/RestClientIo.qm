@@ -775,7 +775,8 @@ hash<RestResponseInfo> resp = f.get(30s);
         credentials and the headers declared sensitive only to the origin of the original request.  The response hash gives the final URL in
         \c effective_url and the redirects followed in \c redirects; a redirect that cannot be followed raises
         \c HTTP-CLIENT-REDIRECT-ERROR, \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED, or
-        \c HTTP-CLIENT-UNKNOWN-PROTOCOL.
+        \c HTTP-CLIENT-UNKNOWN-PROTOCOL.  OAuth2 and custom token requests do not follow redirects (see
+        @ref restclient_token_redirects).
 
         @par Shared Connection Manager
         An optional @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" can
@@ -847,6 +848,12 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 It is absent when @ref mgr was supplied explicitly by the caller.
             */
             *RestClientIoConnectionManagerOwner mgr_owner;
+
+            #! The maximum number of redirects of the requests of this client, if not that of its connection manager
+            /** 0 for the client of a non-blocking OAuth2 token request (see @ref startOAuth2PollRefreshToken()), which
+                does not follow redirects, also on a shared connection manager (qore#9035)
+            */
+            *int request_max_redirects;
 
             #! Constructor options hash, kept for @ref copyWithUrl() and @ref getConstructorOptions()
             /** Captured verbatim in the constructor so that a sibling instance can be
@@ -2208,6 +2215,15 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         */
         private setConnectionManagerOwner(*RestClientIoConnectionManagerOwner mgr_owner) {
             self.mgr_owner = mgr_owner;
+        }
+
+        #! Returns the maximum number of redirects of the asynchronous requests of this client, if it is not the
+        #! \c max_redirects option of its connection manager
+        /** @return 0 for the client of a non-blocking OAuth2 token request (see @ref startOAuth2PollRefreshToken()),
+            which does not follow redirects (qore#9035), otherwise @ref nothing
+        */
+        *int getRequestMaxRedirects() {
+            return request_max_redirects;
         }
 
         #! Constructs a sibling instance of this client's own class from resolved options
@@ -4204,6 +4220,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             if (token_mgr) {
                 token_client.setConnectionManagerOwner(mgr_owner);
             }
+            # the token request does not follow redirects, also on a shared manager, as a redirect would send the
+            # credentials in the body again to its target (qore#9035)
+            token_client.request_max_redirects = 0;
             return {
                 "rcio": token_client,
                 "path": req_path,
@@ -5958,11 +5977,12 @@ rest.addSensitiveHeaders("Qorus-Token");
             log(LoggerLevel::DEBUG, "doOAuth2TokenRequest() POST %s%s",
                 maskDiagnosticUrl(base_url), maskDiagnosticPath(req_path));
 
-            # Make the token request — no locks held during network I/O
-            hash<auto> raw = mgr.request(base_url, "POST", req_path, hdr, body, NOTHING, True,
-                getCookieRequestOptions(has_alt_token_url && alt_token_signer && alt_token_signer_header
-                    ? alt_token_signer_header
-                    : NOTHING));
+            # Make the token request — no locks held during network I/O; a redirect is not followed, as it would send
+            # the credentials in the body again to its target (qore#9035)
+            hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions(has_alt_token_url
+                && alt_token_signer && alt_token_signer_header ? alt_token_signer_header : NOTHING);
+            req_opts.max_redirects = 0;
+            hash<auto> raw = mgr.request(base_url, "POST", req_path, hdr, body, NOTHING, True, req_opts);
 
             # Check for errors
             if (raw.status_code >= 300) {
@@ -6270,8 +6290,10 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             log(LoggerLevel::DEBUG, "customGetTokenIntern() %s %s%s", c_method,
                 maskDiagnosticUrl(url), maskDiagnosticPath(c_path));
-            hash<auto> raw = mgr.request(url, c_method, c_path, req_hdr, body_str, NOTHING, True,
-                getCookieRequestOptions());
+            # a redirect is not followed, as it would send the user name and password again to its target (qore#9035)
+            hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions();
+            req_opts.max_redirects = 0;
+            hash<auto> raw = mgr.request(url, c_method, c_path, req_hdr, body_str, NOTHING, True, req_opts);
             if (raw.status_code < 200 || raw.status_code >= 300) {
                 *string content_type = RestClient::getSingleHeaderValue(raw.headers."content-type");
                 *string raw_str;
@@ -7658,7 +7680,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                 if (!rf) {
                     # redirects are followed with the request as it was sent
                     rf = mgr.getRedirectFollower(rcio.getUrl(), path, method, hdr, request_body,
-                        signer_header ? rcio.getSensitiveHeaders() + signer_header : rcio.getSensitiveHeaders());
+                        signer_header ? rcio.getSensitiveHeaders() + signer_header : rcio.getSensitiveHeaders(),
+                        rcio.getRequestMaxRedirects());
                 }
                 if (rf.isFollowed(resp.status_code)) {
                     rf.follow(resp.status_code, resp.status_message, resp.headers ?? {});

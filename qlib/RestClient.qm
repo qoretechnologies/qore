@@ -209,6 +209,17 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     "ssl_ca_file": "/etc/pki/internal-ca.pem"});
     @endcode
 
+    @section restclient_token_redirects Token Requests and Redirects
+
+    The OAuth2 token requests of the clients (@ref RestClient::RestClient "RestClient", also their non-blocking
+    requests, and @ref restclientiointro "RestClientIo", also on a shared connection manager) and their custom token
+    requests (the \c custom_token_* options) do not follow HTTP redirects, whatever the \c max_redirects option of the
+    client is: a redirect would send the request again, with the client secret, refresh token, assertion, password or
+    other credentials in its body, to the target of the redirect, which can be another server or plain HTTP.  A
+    redirect response to a token request fails it (\c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED, or an error of the
+    token request when the client returns redirect responses with \c redirect_passthru); the token endpoint is
+    configured with its final URL.  The other requests of the client follow redirects as its options set.
+
     @section rest-info-output REST Info Output
 
     The \c info output hash to REST methods has the following format:
@@ -234,6 +245,7 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
 
     @section restclientv2_7 RestClient v2.7
+    - OAuth2 and custom token requests do not follow HTTP redirects (see @ref restclient_token_redirects)
     - the \c ssl_verify_cert option given a value that is not a boolean value (a string that is not one, such as an
       empty string, or a value that is neither a \c bool, an \c int nor a string, such as \c 0.0) raises an error:
       \c HTTP-CLIENT-OPTION-ERROR from the constructor (see @ref Qore::HTTPClient "HTTPClient"), and
@@ -4376,6 +4388,11 @@ hash<auto> ans = rest.del("/orders/1");
         *hash<auto> auth_hdr;
         auto body = setupCustomGetToken(\auth_hdr);
         prepareMsg(custom_token_method, custom_token_path, \body, \auth_hdr);
+        # the request does not follow redirects (see @ref restclient_token_redirects); the limit is taken when the
+        # operation starts
+        int max_redirects = getMaxRedirects();
+        setMaxRedirects(0);
+        on_exit setMaxRedirects(max_redirects);
         return startPollSendRecv(custom_token_method, custom_token_path, body, auth_hdr);
     }
 
@@ -4690,6 +4707,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since RestClient 2.3
     */
     private hash<auto> customGetTokenIntern(*reference<hash<auto>> info, *bool refresh) {
+        # the request does not follow redirects (see @ref restclient_token_redirects)
+        int max_redirects = getMaxRedirects();
+        setMaxRedirects(0);
+        on_exit setMaxRedirects(max_redirects);
         hash<auto> auth_hdr;
         *hash<auto> body = setupCustomGetToken(\auth_hdr);
         hash<auto> resp;
@@ -5484,6 +5505,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 "hdr": auth_hdr,
             });
         }
+        # the request does not follow redirects (see @ref restclient_token_redirects); the limit is taken when the
+        # operation starts
+        int max_redirects = getMaxRedirects();
+        setMaxRedirects(0);
+        on_exit setMaxRedirects(max_redirects);
         return startPollSendRecv("POST", path, request_body, auth_hdr);
     }
 
@@ -5509,6 +5535,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     /** @since %RestClient 2.0
     */
     private hash<auto> oauth2AuthIntern(hash<auto> login, *reference<hash<auto>> info, *bool refresh) {
+        # the token request does not follow redirects (see @ref restclient_token_redirects)
+        int max_redirects = getMaxRedirects();
+        setMaxRedirects(0);
+        on_exit setMaxRedirects(max_redirects);
+
         # clear connection path for login call
         *string path = getConnectionPath();
         on_exit setConnectionPath(path);
