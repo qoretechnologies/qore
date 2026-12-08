@@ -139,10 +139,55 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
         #! The ID of the Program whose restricted code took the connection out of the pool (qore#7544)
         *int taker_pgm_id;
+
+        #! The outcome of the happy-eyeballs race of which the connection was a candidate, once the race ended
+        #! (qore#8913): \c error, the error of a race that failed (@ref nothing for a candidate that lost the race)
+        *hash<auto> race_outcome;
     }
 
     #! Returns the protocol identifier: "h1", "h2", or "h3"
     abstract string getProtocol();
+
+    #! Records the outcome of the async happy-eyeballs race of which the connection was a candidate; reserved for the
+    #! code of this module (qore#8913)
+    /** The connection manager records it, with the lock of its races held, before the race leaves the races in
+        flight, so that a caller that sees that the connection is no longer an unresolved race leg (see
+        @ref HttpClientConnectionManager::isUnresolvedRaceLeg()) also sees its outcome
+
+        @param access the token of the module
+        @param error the error of the race if it failed, or @ref nothing if another candidate won it (or the winner was
+        not pooled, as the pool of its origin was full)
+
+        @throw PERMISSION-DENIED the object is not the token
+
+        @since HttpClientIo 1.0
+    */
+    final setRaceOutcomeFor(object access, *hash<ExceptionInfo> error) {
+        HttpClientIoSocketAccess::check(access);
+        race_outcome = {"error": error};
+    }
+
+    #! Returns @ref True if the connection was a candidate of an async happy-eyeballs race that ended without it
+    /** Another candidate won the race and was pooled (or the winner was closed, as the pool of its origin was full):
+        the connection was closed, which is not a failed connection attempt (qore#8922)
+
+        @since HttpClientIo 1.0
+    */
+    bool lostRace() {
+        return exists race_outcome && !race_outcome.error;
+    }
+
+    #! Returns the error of the async happy-eyeballs race of which the connection was a candidate, if the race failed
+    /** The race failed (no candidate connected, the race was abandoned, or the manager is shutting down), and its
+        error is the error of each of its candidates, for every caller that waited for the race (qore#8913)
+
+        @return the error of the race, or @ref nothing if the connection was not a candidate of a race that failed
+
+        @since HttpClientIo 1.0
+    */
+    *hash<ExceptionInfo> getRaceError() {
+        return race_outcome.error;
+    }
 
     #! Sets the owner of the connection, once (qore#7544)
     /** Called by the constructor of a protocol's connection with the result of its caller check
@@ -1165,6 +1210,24 @@ public class HttpClientConnectionStatus {
     */
     bool isUnresolvedRaceLeg(HttpClientConnectionManager mgr) {
         return mgr.isUnresolvedRaceLeg(conn);
+    }
+
+    #! Returns @ref True if the connection was a candidate of an async happy-eyeballs race that ended without it
+    /** See @ref HttpClientConnection::lostRace(): not a failed connection attempt (qore#8922)
+
+        @since HttpClientIo 1.0
+    */
+    bool lostRace() {
+        return conn.lostRace();
+    }
+
+    #! Returns the error of the async happy-eyeballs race of which the connection was a candidate, if the race failed
+    /** See @ref HttpClientConnection::getRaceError() (qore#8913)
+
+        @since HttpClientIo 1.0
+    */
+    *hash<ExceptionInfo> getRaceError() {
+        return conn.getRaceError();
     }
 }
 

@@ -939,18 +939,39 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         }
     }
 
-    #! Returns @ref True while the tracked connection is still connecting
+    #! Returns @ref True while the tracked connection is still connecting, or is a leg of an unresolved race
+    /** The connection manager drives a happy-eyeballs race to its end and signals the operation's notifier then, so
+        a leg of a race that is still in flight is pending whether or not it has settled itself (qore#8913)
+    */
     private bool connectionPending() {
-        return exists tracked && !HttpClientRequestPollOperation::failed(tracked) && !tracked.isReady()
-            && !mgr.isUnresolvedRaceLeg(tracked);
+        if (!exists tracked) {
+            return False;
+        }
+        if (!HttpClientRequestPollOperation::failed(tracked) && !tracked.isReady()) {
+            return True;
+        }
+        return mgr.isUnresolvedRaceLeg(tracked);
     }
 
     #! Counts the tracked connection as a failed attempt if it failed before it could be used
-    /** @throw HTTPCLIENT-CONNECT-ERROR the connection attempts failed more often than allowed
+    /** A candidate of a happy-eyeballs race that another candidate won is not a failed attempt (qore#8922), and the
+        error of a race that failed is raised as it is (qore#8913)
+
+        @throw HTTPCLIENT-CONNECT-ERROR the connection attempts failed more often than allowed, or the race of the
+        connection failed with it
+        @throw SOCKET-CONNECT-ERROR, SOCKET-SSL-ERROR, NETWORK-ACCESS-DENIED the race of the connection failed with it
     */
     private checkConnectionFailure() {
         *HttpClientConnection conn = remove tracked;
         if (!conn || !HttpClientRequestPollOperation::failed(conn) || mgr.isUnresolvedRaceLeg(conn)) {
+            return;
+        }
+        # the outcome of a race is recorded before the race leaves the races in flight (see
+        # HttpClientConnectionManager::isUnresolvedRaceLeg())
+        if (*hash<ExceptionInfo> race_err = conn.getRaceError()) {
+            throw race_err.err, race_err.desc, race_err.arg;
+        }
+        if (conn.lostRace()) {
             return;
         }
         *hash<auto> err = conn.getPollOperation().getError();

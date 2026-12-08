@@ -620,12 +620,18 @@ class HttpClientCreationClaimCancelTest inherits QUnit::Test {
     }
 
     #! A step of an async acquisition (acquireConnectionAsync()) fails at the given point
-    /** The thread that drives the acquisition is held in the step hook at the point.  With \a cancel, it is cancelled
-        there, in a cancellable wait; the cancellation stays requested and is raised by the next lock of the step: that
-        of the creation claims (\c "claim": the race and its HTTP/3 candidate are registered), or that of the pool
-        (\c "commit": before the losers are closed and the protocol is cached; \c "finish": before the winner is
-        pooled; \c "single": a single connection, for a protocol that is set, is created and not pooled).  Without it,
-        the hook fails the step with an exception (\c "pooled": the winner is pooled, with the pool's lock held).
+    /** The thread that takes the step is held in the step hook at the point: the caller's thread for the first step
+        (\c "claim", \c "single"), or a callback worker of the I/O controller for a step that the manager takes
+        (\c "commit", \c "finish", \c "pooled"; qore#8913).  With \a cancel, it is cancelled there, in a cancellable
+        wait; the cancellation stays requested and is raised by the next lock of the step: that of the creation claims
+        (\c "claim": the race and its HTTP/3 candidate are registered), or that of the pool (\c "commit": before the
+        losers are closed and the protocol is cached; \c "finish": before the winner is pooled; \c "single": a single
+        connection, for a protocol that is set, is created and not pooled).  Without it, the hook fails the step with
+        an exception (\c "pooled": the winner is pooled, with the pool's lock held).
+
+        The caller's thread waits for the race and reads the outcome of the connection it tracks: a failure of the
+        first step is raised to it; a race that a step of the manager failed gives it a connection error that names
+        the cancellation of the worker; and after a failure that follows the pooling of the winner, it gets the winner.
 
         Before the fix, the race was left registered, half-advanced and with its claim of the creation, with its
         candidates open outside the pool (or the HTTP/3 candidate of a race that was not yet registered, or the single
@@ -672,7 +678,7 @@ class HttpClientCreationClaimCancelTest inherits QUnit::Test {
         Queue go();
         setStepHook(sub (string hook_key, string hook_point) {
             if (hook_key == key && hook_point == point) {
-                reached.push(True);
+                reached.push(gettid());
                 if (!cancel) {
                     throw "TEST-STEP-FAILURE", sprintf("the step fails at %y", point);
                 }
@@ -694,6 +700,10 @@ class HttpClientCreationClaimCancelTest inherits QUnit::Test {
                 while (n) {
                     mgr.getController().waitForNotifier(n, GuardMs, GuardMs);
                     n.acknowledge();
+                    # the error of a race that failed is the race's own
+                    if (*hash<ExceptionInfo> race_err = conn.getRaceError()) {
+                        throw race_err.err, race_err.desc, race_err.arg;
+                    }
                     n = mgr.acquireConnectionAsync(url, \conn);
                 }
                 returned = True;
@@ -707,17 +717,33 @@ class HttpClientCreationClaimCancelTest inherits QUnit::Test {
             done.waitForZero();
         }
 
-        assertTrue(reached.get(GuardMs), sprintf("the step reaches the point; the thread ended with: %s: %s", err.err,
-            err.desc));
+        auto step_tid = reached.get(GuardMs);
+        assertEq(Type::Int, step_tid.type(), sprintf("the step reaches the point; the thread ended with: %s: %s",
+            err.err, err.desc));
         setStepHook();
+        # the first step is taken by the caller's thread, the others by a callback worker of the manager
+        bool manager_step = point != "claim" && point != "single";
+        if (manager_step) {
+            assertTrue(step_tid != tid, "a callback worker takes the step");
+        } else {
+            assertEq(tid, step_tid, "the caller's thread takes the step");
+        }
         if (cancel) {
-            assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "test cancel", GuardMs),
+            assertTrue(call_function("dbg_cancel_in_cancellable_wait", step_tid, "test cancel", GuardMs),
                 "the thread is cancelled in the wait of the hook");
         }
         assertEq(0, done.waitForZero(GuardMs), "the thread ends");
-        assertFalse(returned, "the failed step does not return");
-        assertEq(cancel ? "THREAD-CANCELLED" : "TEST-STEP-FAILURE", err.err,
-            sprintf("the step ends with its failure; got: %y", err));
+        if (point == "pooled") {
+            assertTrue(returned, sprintf("the caller gets the pooled winner; got: %y", err));
+        } else {
+            assertFalse(returned, "the failed step does not return");
+            if (manager_step) {
+                assertEq("HTTPCLIENT-CONNECT-ERROR", err.err, sprintf("the race ends with an error; got: %y", err));
+                assertEq("THREAD-CANCELLED", err.arg.err, "the error names the cancellation of the worker");
+            } else {
+                assertEq("THREAD-CANCELLED", err.err, sprintf("the step ends with its failure; got: %y", err));
+            }
+        }
 
         assertFalse(mgr.hasAsyncRace(key), "the race is torn down");
         assertEq(NOTHING, mgr.getClaim(key), "the race's claim is released");

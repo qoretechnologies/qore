@@ -189,8 +189,11 @@ re-entering it each time the returned readiness notifier fires.  The contract:
 - **Bound failed attempts** by `max_request_retries`, like synchronous requests, and raise the last failure as
   `HTTPCLIENT-CONNECT-ERROR` (`connection closed: <err>: <desc>`, with the poll operation error as the
   argument).  The ping operation uses its own single-attempt limit because the monitor schedules the next ping.
-- **A losing happy-eyeballs leg is not a failure** (`isUnresolvedRaceLeg()`): the race continues with the
-  other protocol.
+- **A happy-eyeballs leg is not a failure while its race runs** (`isUnresolvedRaceLeg()`): the manager drives
+  the race to its end and then signals the notifier.  Once the race has ended, a leg that lost it
+  (`lostRace()`) is not a failure either (qore#8922), and the error of a race that failed (`getRaceError()`) is
+  raised as it is, so a refused certificate stays terminal (qore#8913; see
+  [http-client-async-happy-eyeballs.md](http-client-async-happy-eyeballs.md)).
 - **One acquisition step per readiness notification** — not per wake.  A controller-driven operation is also
   entered when no notification arrived: the controller drives a first `continuePoll()` as soon as the
   operation is submitted, and again on every `poll_timeout_ms` tick.  A step taken then asks for a connection
@@ -199,8 +202,9 @@ re-entering it each time the returned readiness notifier fires.  The contract:
   counted.  Before advancing, check that the tracked connection has settled (`connectionPending()`): the
   notifier is signaled only after the connection is marked ready or closed, so a connection still in the
   connecting state means the entry was not a readiness notification.  Return the same poll info in that case
-  and leave the notifier unacknowledged, so a notification racing the check is not lost.  An unresolved
-  happy-eyeballs leg is never "pending" here: the race is advanced by the acquisition step itself.  The check
+  and leave the notifier unacknowledged, so a notification racing the check is not lost.  A leg of an unresolved
+  happy-eyeballs race is "pending" too, whether or not it has settled itself: the manager drives the race and
+  signals the notifier when the race ends, so poll ticks do not re-enter the acquisition.  The check
   is skipped for a notifier the operation signaled itself (the `HTTPCLIENT-NOT-READY` retry): the connection
   reported itself ready and refused the request anyway, so waiting on it would never end.
 - **Report failures asynchronously.**  A connection that fails synchronously (a refused or missing local
@@ -541,10 +545,11 @@ the closing of a race's candidates (`heCloseLegs()`) run with the cancellation o
 which raises a pending cancellation again, so a creation that a cancellation ended would otherwise keep its claim,
 and later requests would wait for a creation that nobody makes (qore#8891).  `getConnection()` sets up the release
 before it takes the claim, so no cancellation point lies between them.  An asynchronous race
-(`acquireConnectionAsync()`) holds its claim from one step to the next: a step that fails, also with a
-cancellation of its thread, tears the race down (an `on_error` of the step: its candidates are closed, except a
-winner that the step already pooled, which other callers can use), while a caller that stops driving the race
-between steps must abandon it (`abandonAsyncHEForUrl()`), or the race keeps its candidates and its claim.  The race
+(`acquireConnectionAsync()`) holds its claim until it ends: the manager drives it to its end on callback workers of
+its I/O controller, whether or not a caller still waits for it, and a step that fails, also with a cancellation of
+its thread, tears the race down (its candidates are closed, except a winner that the step already pooled, which
+other callers can use); a caller that stops waiting leaves nothing behind (qore#8913, see
+[http-client-async-happy-eyeballs.md](http-client-async-happy-eyeballs.md)).  The race
 is registered as soon as its HTTP/3 candidate is submitted, before it claims the creation, and a single connection
 (a protocol that is set) that a failure leaves outside the pool is closed, so no candidate is left without an owner.
 

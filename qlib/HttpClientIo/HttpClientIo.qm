@@ -74,9 +74,11 @@ module HttpClientIo {
       the pooled connection itself to code that no sandbox restricts or that owns the manager; code that only waits
       for a connection, as a sandboxed borrower of a lent manager does, uses
       @ref HttpClientIo::HttpClientConnectionManager::acquireConnectionStatusAsync() "acquireConnectionStatusAsync()",
-      which gives its state (@ref HttpClientIo::HttpClientConnectionStatus "HttpClientConnectionStatus").  They can
-      cancel a race with
-      @ref HttpClientIo::HttpClientConnectionManager::abandonAsyncHEForUrl() "abandonAsyncHEForUrl()"
+      which gives its state (@ref HttpClientIo::HttpClientConnectionStatus "HttpClientConnectionStatus").  The
+      manager drives such a race to its end, within its bound, whether or not a caller still waits for it, and pools
+      its winner; a caller that stops waiting leaves nothing behind, and
+      @ref HttpClientIo::HttpClientConnectionManager::abandonAsyncHEForUrl() "abandonAsyncHEForUrl()" only ends a
+      race early, for every caller that waits for it
     - <b>HTTP/1.1 support</b>: Serial request/response with keep-alive; connection manager creates
       multiple connections for concurrent requests
     - <b>True multiplexing</b>: Multiple concurrent streams on a single connection (HTTP/2, HTTP/3)
