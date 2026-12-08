@@ -148,6 +148,17 @@ bool LoggerAppenderQueue::push(LoggerAppender[QoreLoggerAppender] appender, int 
     then the call blocks until data is available on the queue. Default value is 0.
 */
 LoggerAppenderQueue::process(timeout ms = 0) {
+    // processing the queued events of its appenders is a change of the queue and of the appenders by the caller, as
+    // LoggerAppender::processEvent() is: refused to restricted code for the queue of a frozen appender (the
+    // publication of a logger freezes the queues that its appenders hold), and checked as a change of a queue that a
+    // process-wide registration accepted; both before an event is taken from the queue, so that none is lost
+    // (qore#8245)
+    if (qore_object_is_shared(self) && qore_check_shared_object_change(self, "process the events of", xsink)) {
+        return QoreValue();
+    }
+    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "process the events of", xsink)) {
+        return QoreValue();
+    }
     q->process(ms, xsink);
 }
 

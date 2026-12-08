@@ -48,12 +48,37 @@ class StatefulAppender inherits LoggerAppenderWithLayout {
         return event;
     }
 
+    #! clears the messages: a change of the appender
+    clear() {
+        AutoLock al(m);
+        messages = ();
+    }
+
     public processEventImpl(int type, auto params) {
         if (type == EVENT_LOG) {
             AutoLock al(m);
             messages += cast<LoggerEvent>(params).getMessage();
         } else if (type == EVENT_CLOSE) {
             ++closes;
+        }
+    }
+}
+
+#! an appender with a queue: a queue stores events of plain data, so the event is serialized to its message
+class QueuedStatefulAppender inherits StatefulAppender {
+    constructor(string name) : StatefulAppender(name) {
+    }
+
+    private auto serializeImpl(LoggerEvent event) {
+        return event.getMessage();
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            messages += cast<string>(params);
+        } else {
+            StatefulAppender::processEventImpl(type, params);
         }
     }
 }
@@ -142,6 +167,20 @@ string sub clear_messages(object l) {
 string sub process_event(object l, int type) {
     return attempt(sub () { l.getAppenders()[0].processEvent(type, NOTHING); });
 }
+string sub log_clear_reference(object l) {
+    object a = l.getAppenders()[0];
+    return attempt(sub () { l.info(\"%s\", new LoggerEventParameter(\\a.clear())); });
+}
+string sub log_close_reference(object l) {
+    object a = l.getAppenders()[0];
+    return attempt(sub () {
+        l.info(\"%s\", new LoggerEventParameter(\\a.processEventImpl(), LoggerAppender::EVENT_CLOSE, NOTHING));
+    });
+}
+string sub process_queue(object l) {
+    object a = l.getAppenders()[0];
+    return attempt(sub () { a.getQueue().process(); });
+}
 ";
 
         #! the source of a Program with a restricting parse option and no sandbox: each function returns \"OK\" or the
@@ -189,6 +228,9 @@ string sub set_socket_controller_logger(object l) {
         addTestCase("a stateful appender of a frozen logger keeps state when restricted code logs",
             \statefulAppenderTest());
         addTestCase("restricted code cannot process an event of a frozen appender directly", \directProcessEventTest());
+        addTestCase("a method of the appender that restricted code gives in an event does not run in its update scope",
+            \eventMethodReferenceTest());
+        addTestCase("restricted code cannot process the queued events of a frozen appender", \queuedEventsTest());
         addTestCase("a logger of code with restricting parse options is refused for that cause",
             \parseOptionLoggerTest());
         addTestCase("a server whose logger was not set leaves no entry for the restore", \serverSkippedEntryTest());
@@ -500,6 +542,64 @@ string sub set_socket_controller_logger(object l) {
         # the file is still open: the host's next message is written to it
         file_logger.info("after the tenant's close");
         assertEq("after the tenant's close\n", ReadOnlyFile::readTextFile(path));
+    }
+
+    eventMethodReferenceTest() {
+        Logger logger("method reference", LoggerLevel::getLevelInfo());
+        StatefulAppender app("method reference");
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        Program p = tenant();
+        assertEq("OK", p.callFunction("log_through", logger));
+        assertEq(("logged by the tenant",), app.messages);
+
+        # a reference to a method of the appender's class runs in the appender's Program: the event's message is
+        # rendered in the tenant's context, before the update scope, so the method acts for the tenant there and
+        # cannot change the appender (qore#8245)
+        assertEq("OK", p.callFunction("log_clear_reference", logger));
+        assertEq(2, app.messages.size());
+        assertEq("logged by the tenant", app.messages[0]);
+        assertEq("OK", p.callFunction("log_close_reference", logger));
+        assertEq(0, app.closes);
+        assertEq(3, app.messages.size());
+
+        # the host's code changes the appender with the same references
+        logger.info("%s", new LoggerEventParameter(\app.processEventImpl(), LoggerAppender::EVENT_CLOSE, NOTHING));
+        assertEq(1, app.closes);
+        logger.info("%s", new LoggerEventParameter(\app.clear()));
+        assertEq(1, app.messages.size());
+    }
+
+    queuedEventsTest() {
+        Logger logger("queued", LoggerLevel::getLevelInfo());
+        QueuedStatefulAppender app("queued");
+        LoggerAppenderQueue queue(-1);
+        # the queue is set while the appender is closed; its open event is then queued and processed here
+        app.close();
+        app.setQueue(queue);
+        app.open();
+        assertEq(1, queue.size());
+        queue.process();
+        assertEq(0, queue.size());
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        Program p = tenant();
+
+        # the publication freezes the queue that the appender holds with it
+        assertTrue(SandboxManager::isSharedObject(queue));
+        logger.info("queued by the host");
+        assertEq("OK", p.callFunction("log_through", logger));
+        assertEq(2, queue.size());
+        # processing the queued events is a change of the frozen appender and its queue (qore#8245)
+        assertEq(SharedError, p.callFunction("process_queue", logger));
+        assertEq(2, queue.size());
+        assertEq((), app.messages);
+        # the host's code processes them
+        queue.process();
+        assertEq(0, queue.size());
+        assertEq(("queued by the host", "logged by the tenant"), app.messages);
     }
 
     parseOptionLoggerTest() {

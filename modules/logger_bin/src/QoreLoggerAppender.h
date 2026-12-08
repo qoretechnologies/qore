@@ -103,8 +103,11 @@ public:
     DLLLOCAL void processEvent(int type, const QoreValue params, ExceptionSink* xsink);
 
     //! Processes an event that the appender accepted (post(), pushEvent()) synchronously: processEvent() in an update
-    //! scope for the appender if it is shared (qore#8245)
+    //! scope for the appender if it is shared and the caller cannot change it (qore#8245)
     DLLLOCAL void dispatchEvent(int type, const QoreValue params, ExceptionSink* xsink);
+
+    //! true if the calling code may change the appender itself (it needs no update scope to process an event)
+    DLLLOCAL bool callerMayChange() const;
 
     //! Called when the appender object is destroyed; takes over the references to the objects it uses
     /** While the appender object exists, the references to its filters, queue and layout are held by its internal

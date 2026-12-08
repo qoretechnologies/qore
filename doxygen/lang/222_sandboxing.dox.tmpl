@@ -1862,10 +1862,10 @@ authenticate();
     The setters of the process-wide async I/O loggers (@ref Qore::set_async_io_logger() "set_async_io_logger()" and
     @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()", which
     \c AsyncSocketIo::AsyncSocketIoController and \c HttpServer call) publish the logger that they are given, with the
-    classes \c LoggerInterfaceBase and the \c Logger module's \c LoggerAppender, \c LoggerLayout and
-    \c LoggerFilter, before they set it: the logger's own configuration is frozen, so that restricted code that is
-    given the logger (or reaches it) logs through it, but cannot change its level, appenders, layouts or filters, nor
-    copy, serialize or delete them.  The module's classes are found in the module's own namespace, which the
+    classes \c LoggerInterfaceBase and the \c Logger module's \c LoggerAppender, \c LoggerAppenderQueue,
+    \c LoggerLayout and \c LoggerFilter, before they set it: the logger's own configuration is frozen, so that
+    restricted code that is given the logger (or reaches it) logs through it, but cannot change its level, appenders,
+    the queues of its appenders, layouts or filters, nor copy, serialize or delete them.  The module's classes are found in the module's own namespace, which the
     declarations of a %Program cannot shadow.  An object of another class that the logger reaches (such as an object
     that a user appender holds in a member) is registered, not frozen.  Code that a sandbox governs publishes the
     logger as it publishes any value: it freezes only what its own sandbox created detached, and the objects of the
@@ -1883,11 +1883,16 @@ authenticate();
     frozen, and the code that attaches it answers for it.  Parse options alone do not make code restricted for a
     shared object: code of a %Program with restricting parse options and no sandbox still configures a frozen logger,
     and an appender that it attaches records its restrictions, which apply to that appender's own code.  An appender
-    of the \c Logger module processes each event in an update scope for itself (see
+    of the \c Logger module processes each event of restricted code in an update scope for itself (see
     @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), so that restricted code
     that logs through a frozen logger does not stop an appender, also one written in %Qore, from keeping state in its
-    own members (a buffer of events, for example); code that restricted code gave in the event still acts for
-    restricted code there.  A logger
+    own members (a buffer of events, for example).  The scope runs no code of the caller: the event's message, whose
+    parameters (\c LoggerEventParameter) run code that the caller gives, is rendered first, in the caller's context,
+    where a call that changes the appender is refused.  What the appender's code keeps in its members, also an event
+    of restricted code and the objects that it holds, is the appender's choice: an appender of a frozen logger that
+    keeps events gives every user of it the events of every other user.  Processing the queued events of a frozen
+    appender (\c LoggerAppenderQueue::process(), \c LoggerAppender::processEvent()) is a change of it that restricted
+    code cannot make; the events stay queued.  A logger
     that only code that a sandbox governs set is published in full by the next set of other code, also by a server
     that restores it.  A refused publication marks nothing as shared.  As for any publication, a lock of an
     object that the logger reaches that another thread holds refuses the setter with

@@ -60,6 +60,8 @@ static QoreNeverDestroyed<QoreForkThreadLock> async_io_logger_fork_handler(async
 //! by their names in the module's own namespace (Qore::Logger)
 static constexpr const char* qore_logger_module_classes[] = {
     "LoggerAppender",
+    // the queue of an appender, which its member holds: processing its events changes the appender (qore#8245)
+    "LoggerAppenderQueue",
     "LoggerLayout",
     "LoggerFilter",
 };

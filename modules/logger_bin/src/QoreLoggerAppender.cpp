@@ -452,6 +452,27 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
             }
         }
     }
+    // an appender that every Program shares processes the event of restricted code in an update scope (see
+    // dispatchEvent()); the event's message, whose parameters run code that the caller gave (LoggerEventParameter),
+    // is rendered first, here, in the caller's context, so that the scope runs no code of the caller (qore#8245)
+    if (qore_object_is_shared(self)) {
+        ReferenceHolder<QoreLoggerEvent> rev(xsink);
+        QoreLoggerEvent* re = e;
+        if (!re) {
+            rev = event->tryGetReferencedPrivateData<QoreLoggerEvent>(CID_LOGGEREVENT, xsink);
+            if (*xsink) {
+                return false;
+            }
+            re = *rev;
+        }
+        if (re) {
+            SimpleRefHolder<QoreStringNode> msg(re->getMessage(xsink));
+            if (*xsink) {
+                return false;
+            }
+        }
+    }
+
     ValueHolder v(xsink);
     if (al) {
         ReferenceHolder<QoreLoggerEvent> ev(xsink);
@@ -511,16 +532,18 @@ QoreValue process_event_in_scope(QoreObject* /* obj */, void* arg, ExceptionSink
 //! Processes an event that the appender accepted in post() or that its own code pushed, synchronously
 /** An appender of a logger that every Program of the process shares (ex: the async I/O logger, qore#8245) is shared:
     restricted code that logs through the logger then cannot change it.  The appender's own code processes the event,
-    and may keep state in its members (ex: a buffer of events), so it runs in an update scope for the appender: its
-    code, in the appender's Program, changes the appender's members as for any caller; code that restricted code gave
-    (a callback in the event) and code that it calls still acts for restricted code.  If no scope can be opened (the
-    appender's Program is restricted, or the calling code is code that restricted code called in another update
-    scope), the event is processed as before, as for any shared object.  Only the events that reach the appender
-    through post() (and its own pushEvent()) are processed so: a call of the public processEvent() method is a change
-    of the appender by its caller (see QC_LoggerAppender.qpp)
+    and may keep state in its members (ex: a buffer of events), so for a caller that cannot change the appender it
+    runs in an update scope for the appender: its code, in the appender's Program, changes the appender's members as
+    for any caller.  The scope runs no code of the caller: post() renders the event's message, whose parameters run
+    the caller's code, in the caller's context before the event gets here, and code in a restricted Program that the
+    appender's code calls still acts for restricted code.  If no scope can be opened (the appender's Program is
+    restricted, or the calling code is code that restricted code called in another update scope), the event is
+    processed as before, as for any shared object.  Only the events that reach the appender through post() (and its
+    own pushEvent()) are processed so: a call of the public processEvent() method is a change of the appender by its
+    caller (see QC_LoggerAppender.qpp)
 */
 void QoreLoggerAppender::dispatchEvent(int type, const QoreValue params, ExceptionSink* xsink) {
-    if (qore_object_is_shared(self)) {
+    if (qore_object_is_shared(self) && !callerMayChange()) {
         ProcessEventArgs args{this, type, params};
         ExceptionSink scope_xsink;
         qore_update_shared_object(self, process_event_in_scope, &args, &scope_xsink);
@@ -532,6 +555,16 @@ void QoreLoggerAppender::dispatchEvent(int type, const QoreValue params, Excepti
         scope_xsink.clear();
     }
     processEvent(type, params, xsink);
+}
+
+//! true if the calling code may change the appender itself (ex: the host's code): it needs no update scope
+bool QoreLoggerAppender::callerMayChange() const {
+    ExceptionSink check_xsink;
+    if (!qore_check_shared_object_change(self, "process an event of", &check_xsink)) {
+        return true;
+    }
+    check_xsink.clear();
+    return false;
 }
 
 //! Processes the event to the physical target
