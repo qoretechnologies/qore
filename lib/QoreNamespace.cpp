@@ -5174,6 +5174,9 @@ void qore_ns_private::parseCommit() {
     pending_enum_names.clear();
     pending_typedef_names.clear();
     pending_ns_names.clear();
+    pending_class_exports.clear();
+    pending_const_exports.clear();
+    pending_enum_exports.clear();
 }
 
 void qore_ns_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
@@ -5235,6 +5238,22 @@ void qore_ns_private::parseRollback(ExceptionSink* xsink, bool atomic_rollback) 
             enumList.parseRemove(name.c_str());
         }
         pending_enum_names.clear();
+
+        // the inherited declarations that the transaction declared too are no longer exported (qore#8948)
+        for (const auto& name : pending_class_exports) {
+            classList.setExported(name.c_str(), false);
+        }
+        pending_class_exports.clear();
+        for (const auto& name : pending_const_exports) {
+            constant.setInheritedExported(name.c_str(), false);
+        }
+        pending_const_exports.clear();
+        for (const auto& name : pending_enum_exports) {
+            if (QoreEnumDecl* ed = enumList.find(name.c_str())) {
+                qore_enum_decl_private::get(*ed)->setModuleImported(true);
+            }
+        }
+        pending_enum_exports.clear();
 
         // remove only typedefs added in this pending transaction
         for (const auto& name : pending_typedef_names) {
@@ -6401,10 +6420,10 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
     if (pns->may_have_user_exports) {
         markMayHaveUserExports();
     }
-    constant.assimilate(pns->constant, "namespace", name.c_str(), &pending_const_names);
+    constant.assimilate(pns->constant, "namespace", name.c_str(), &pending_const_names, &pending_const_exports);
 
     // assimilate classes
-    classList.assimilate(pns->classList, *this, &pending_class_names);
+    classList.assimilate(pns->classList, *this, &pending_class_names, &pending_class_exports);
 
     // assimilate hashdecls
     hashDeclList.assimilate(pns->hashDeclList, *this, &pending_hashdecl_names);
@@ -6420,14 +6439,21 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
         EnumListIterator eli(pns->enumList);
         while (eli.next()) {
             QoreEnumDecl* existing = enumList.find(eli.getName());
-            if (existing && qore_enum_decl_private::get(*existing)->isPublic() && eli.isPublic()) {
+            if (!existing || !qore_enum_decl_private::get(*existing)->isPublic() || !eli.isPublic()) {
+                continue;
+            }
+            // only an enum that EnumList::assimilate() keeps in place of the parsed one; a duplicate is an error
+            // there (q_inherited_redeclaration(), qore#8948)
+            if (q_inherited_redeclaration(qore_enum_decl_private::get(*existing)->getModuleName(),
+                    qore_enum_decl_private::get(*eli.get())->getModuleName())
+                    != QoreInheritedRedeclaration::DUPLICATE) {
                 pns->nsl.parseRemove(eli.getName(), nullptr);
             }
         }
     }
 
     // assimilate enums
-    enumList.assimilate(pns->enumList, *this, &pending_enum_names);
+    enumList.assimilate(pns->enumList, *this, &pending_enum_names, &pending_enum_exports);
 
     // assimilate typedefs with duplicate checking
     for (auto i = pns->typedefMap.begin(); i != pns->typedefMap.end();) {
