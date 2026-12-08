@@ -2273,7 +2273,7 @@ struct qore_httpclient_priv {
             event_sink->setId(active->getObjectIDForEvents());
             std::swap(active->assume_http_encoding, old->assume_http_encoding);
             std::swap(active->assume_http_encoding_resolved, old->assume_http_encoding_resolved);
-            active->enc.store(old->enc.load());
+            active->setEncoding(old->enc.load());
 
             proxy_connected = false;
             persistent = false;

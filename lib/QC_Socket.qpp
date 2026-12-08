@@ -1719,6 +1719,8 @@ static QoreHashNode* socket_exec_read_http_chunked_body(QoreObject* self, QoreSo
     // the total size of the chunk data read; the body is not accumulated in callback or output stream mode, so
     // the limit is applied to this total
     int64 body_size = 0;
+    bool chunk_text_started = false;
+    const QoreEncoding* chunk_text_enc = nullptr;
     unsigned cancel_check = 0;
     while (true) {
         if (!(cancel_check++ % 100) && qore_check_cancel(xsink, "socket chunked body read")) {
@@ -1813,8 +1815,10 @@ static QoreHashNode* socket_exec_read_http_chunked_body(QoreObject* self, QoreSo
                     return nullptr;
                 }
             } else {
+                const QoreEncoding* str_enc = qore_socket_resolve_text_encoding(s->getEncoding(),
+                    chunk_text_started, chunk_text_enc, static_cast<const char*>(chunk->getPtr()), chunk->size());
                 SimpleRefHolder<QoreStringNode> chunk_str(new QoreStringNode(
-                    static_cast<const char*>(chunk->getPtr()), chunk->size(), s->getEncoding()));
+                    static_cast<const char*>(chunk->getPtr()), chunk->size(), str_enc));
                 if (socket_exec_run_http_recv_data_callback(recv_callback, **chunk_str, xsink)) {
                     return nullptr;
                 }
@@ -4936,7 +4940,12 @@ string data = sock.recv(-1); # read all data available
     @param size the amount of data to read in bytes; to read until the remote closes the connection, use -1; a value of 0 means to read all data currently available or available up until the timeout period (if non-negative)
     @param timeout_ms the timeout in milliseconds (1/1000 second). If no timeout is passed, then the call will not time out and will not return until all the data has been read or the remote end closes the connection. Note that like all %Qore functions and methods taking timeout values, a @ref relative_dates "relative date/time value" can be used to make the units clear (i.e. \c 2m = two minutes, etc.)
 
-    @return the data read, returned as a string tagged with the Socket's character encoding
+    @return the data read, returned as a string tagged with the Socket's character encoding; for the generic
+    \c "UTF-16" or \c "UTF-32" encoding, a leading byte order mark is resolved only on the first non-empty read of
+    the connection (keeping the generic tag on that first string so conversion strips the BOM, or resolving to
+    big-endian if no complete BOM is present — including when the first read is shorter than the 2-byte UTF-16 or
+    4-byte UTF-32 BOM), and subsequent reads are tagged with the resolved explicit \c "UTF-16BE"/\c "UTF-16LE" or
+    \c "UTF-32BE"/\c "UTF-32LE" encoding instead of the generic name (see @ref utf16_byte_order)
 
     @throw SOCKET-NOT-OPEN the socket is not connected
     @throw SOCKET-CLOSED the remote end has closed the connection.
@@ -6654,7 +6663,10 @@ string Socket::getEncoding() [guard=none; flags=CONSTANT] {
 }
 
 //! Sets the @ref character_encoding "character encoding" for the socket
-/** @param encoding the @ref character_encoding "character encoding" for the socket
+/** Setting the encoding also resets the per-connection generic \c "UTF-16"/\c "UTF-32" byte-order-mark state so
+    the next non-empty string read is treated as the start of a new text stream (see @ref utf16_byte_order).
+
+    @param encoding the @ref character_encoding "character encoding" for the socket
 */
 nothing Socket::setEncoding(string encoding) [flags=NAMED_ARGS] {
     s->setEncoding(QEM.findCreate(encoding));
@@ -7445,7 +7457,7 @@ sock.upgradeClientToSSL();
     @throw SOCKET-NOT-OPEN the socket must be open before making this call
     @throw SSL-TIMEOUT-ERROR timeout error negotiating SSL connection
 
-    @note if an SSL connection has already been established, this method call returns immediately without taking any further action
+    @note if an SSL connection has already been established, this method call returns immediately without taking any further action; upgrading a connection to TLS does not reset the per-connection generic \c "UTF-16"/\c "UTF-32" byte-order-mark state (see @ref utf16_byte_order)
 
     @since %Qore 0.8.12 the timeout_ms parameter was added
 */
@@ -7464,7 +7476,7 @@ sock.upgradeServerToSSL();
     @throw SOCKET-NOT-OPEN the socket must be open before making this call
     @throw SSL-TIMEOUT-ERROR timeout error negotiating SSL connection
 
-    @note if an SSL connection has already been established, this method call returns immediately without taking any further action
+    @note if an SSL connection has already been established, this method call returns immediately without taking any further action; upgrading a connection to TLS does not reset the per-connection generic \c "UTF-16"/\c "UTF-32" byte-order-mark state (see @ref utf16_byte_order)
 
     @since %Qore 0.8.12 the timeout_ms parameter was added
 */
