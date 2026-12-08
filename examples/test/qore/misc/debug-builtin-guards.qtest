@@ -1940,6 +1940,13 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
                 "modules/dataframe/test/bad.qtest:2 dbg_x call",
             ), map sprintf("%s:%d %s %s", $1.file, $1.line, $1.name, $1.kind), ms.scan());
         }
+        # scanDirs() omits ScanDirs entries that do not exist under the root (pins the is_dir() filter) (qore#8877)
+        {
+            TmpDir tmp("debug-builtin-guards-no-qlib-");
+            mkdir(tmp.path + "/examples/test", 0755, True);
+            mkdir(tmp.path + "/modules/dataframe/test", 0755, True);
+            assertEq(("examples/test", "modules/dataframe/test"), scanDirs(tmp.path));
+        }
 
         # call followed by hash key lookup (name(){key}, name(){k1}{k2}, name()[i]{key}) is a use, not a
         # definition (qore#8877): guarded callers cover the helper, and an unguarded caller is still caught
