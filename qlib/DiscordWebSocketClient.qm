@@ -96,6 +96,8 @@ module DiscordWebSocketClient {
     @section discordwebsocketclientrelnotes Release Notes
 
     @subsection discordwebsocketclientv1_2 DiscordWebSocketClient v1.2
+    - the log of a reconnect gives the gateway URL with any password masked
+      (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - a host can close a client and know when its gateway connection is closed and its heartbeat has ended: the client
       keeps the close contract of @ref websocketclient_close "WebSocketClient", and \c closingConnection(), also a
       subclass's, runs before the run completes (see @ref discordwebsocketclientclose;
@@ -1332,7 +1334,7 @@ hash<auto> h = ws.getInfo();
             if (!resume_gateway_url) {
                 logWarn("Reconnect message received, but no resume_gateway_url is present");
             } else {
-                logInfo("Reconnect to %y", resume_gateway_url);
+                logInfo("Reconnect to %y", get_masked_url(resume_gateway_url));
                 url = setupUrl(resume_gateway_url);
                 string http_url = url;
                 http_url =~ s/^ws/http/;

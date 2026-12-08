@@ -216,14 +216,14 @@ public class GitLabProjectIdByUrlDataProvider inherits DataProvider::AbstractDat
         string path = GitLabProjectIdByUrlDataProvider::getProjectPath(url);
         string encoded = encode_url(path, True);
         on_error rethrow $1.err, sprintf("%s (while resolving GitLab project URL %y to the project %y)",
-            $1.desc, url, path);
+            $1.desc, get_masked_url(url), path);
         hash<RestClient::RestResponseInfo> resp = rest.restGet(sprintf(RequestPath, encoded));
         # GitLab answers 404 for a project that does not exist, which arrives as an exception; a 200 whose
         # body carries no ID would mean the response is not a project at all
         *softint id = resp.body.id;
         if (!id) {
             throw "GITLAB-PROJECT-URL-ERROR", sprintf("GitLab returned no project ID for URL %y "
-                "(project path %y); the response was: %y", url, path, resp.body);
+                "(project path %y); the response was: %y", get_masked_url(url), path, resp.body);
         }
         return {
             "id": id,
@@ -250,7 +250,7 @@ public class GitLabProjectIdByUrlDataProvider inherits DataProvider::AbstractDat
         *string path = info.path;
         if (!path.val()) {
             throw "GITLAB-PROJECT-URL-ERROR", sprintf("URL %y has no path, so it names no project; a "
-                "project URL looks like \"https://gitlab.com/group/project\"", url);
+                "project URL looks like \"https://gitlab.com/group/project\"", get_masked_url(url));
         }
         # everything from "/-/" on is the page being viewed inside the project, not part of its path
         int sep = index(path, PageSeparator);
@@ -268,7 +268,7 @@ public class GitLabProjectIdByUrlDataProvider inherits DataProvider::AbstractDat
         path =~ s/\/+$//;
         if (!path.val()) {
             throw "GITLAB-PROJECT-URL-ERROR", sprintf("URL %y names the GitLab instance but no project "
-                "within it; a project URL looks like \"https://gitlab.com/group/project\"", url);
+                "within it; a project URL looks like \"https://gitlab.com/group/project\"", get_masked_url(url));
         }
         return path;
     }

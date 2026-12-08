@@ -2480,7 +2480,11 @@ struct qore_httpclient_priv {
     DLLLOCAL int setRedirectOriginUnlocked(const char* str, con_info& connection, ExceptionSink* xsink) {
         QoreURL url(str);
         if (!url.isValid() || !url.getHost()) {
-            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "redirect location origin '%s' cannot be parsed", str);
+            // the origin is not given: it is built from the authority of a reference without its user information,
+            // so the text of a password that the parser does not read as one (ex: after a raw '#') can be in its
+            // host, where q_mask_url_password() cannot find it; the caller appends the reference with its password
+            // masked (qore#8912)
+            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "the origin of the URL cannot be parsed");
             return -1;
         }
 
@@ -2515,6 +2519,36 @@ struct qore_httpclient_priv {
         return 0;
     }
 
+    //! How a URI reference is named in an error message of resolveRequestTargetUnlocked()
+    /** The text is built only when an error is raised, as the password of the reference is masked in it, which needs
+        a parse of the reference that a reference that is resolved does not need (qore#8912)
+    */
+    struct HttpRefName {
+        //! the reference as given, in UTF-8
+        const char* ref_str;
+        //! the length of the reference in bytes
+        size_t ref_len;
+        //! the URL of the request that received a redirect response, or nullptr for the URL of a request
+        const std::string* request_url;
+        //! the status code of the redirect response
+        int code;
+
+        //! Returns the name of the reference with any password masked
+        DLLLOCAL std::string get() const {
+            std::string rv = request_url ? "redirect location '" : "request URL '";
+            rv += q_mask_url_password(std::string(ref_str, ref_len));
+            rv += '\'';
+            if (request_url) {
+                rv += " from '";
+                rv += *request_url;
+                rv += "' (code ";
+                rv += std::to_string(code);
+                rv += ')';
+            }
+            return rv;
+        }
+    };
+
     //! Resolves a URI reference against the URL of a request and returns the target it names
     /** RFC 3986 section 5.2 resolution, shared by redirects and by a request that selects its own target, so
         that both reach the same target for the same reference.  Everything works on octets: percent-encoded
@@ -2527,7 +2561,7 @@ struct qore_httpclient_priv {
         @param xsink exception sink
         @param err the error code raised for a reference that cannot be used
         @param what how to name the reference in an error message, e.g. \c "redirect location 'x' from 'y'
-        (code 302)" or \c "request URL 'x'"; the messages read \c "<what> has no host"
+        (code 302)" or \c "request URL 'x'", built only for an error; the messages read \c "<what> has no host"
         @param ref_str the reference, in UTF-8
         @param ref_len the length of the reference in bytes
         @param base_conn the connection the reference is resolved against
@@ -2538,7 +2572,7 @@ struct qore_httpclient_priv {
 
         @return 0 if the reference was resolved, -1 if an exception was raised
     */
-    DLLLOCAL int resolveRequestTargetUnlocked(ExceptionSink* xsink, const char* err, const std::string& what,
+    DLLLOCAL int resolveRequestTargetUnlocked(ExceptionSink* xsink, const char* err, const HttpRefName& what,
             const char* ref_str, size_t ref_len, const con_info& base_conn, const std::string& base_target,
             con_info& conn, std::string& target) {
         // the base URI is the URI of the request the reference is resolved against (RFC 9110 section 10.2.2)
@@ -2576,22 +2610,22 @@ struct qore_httpclient_priv {
                 authority.erase(0, at + 1);
             }
             if (authority.empty()) {
-                xsink->raiseException(err, "%s has no host", what.c_str());
+                xsink->raiseException(err, "%s has no host", what.get().c_str());
                 return -1;
             }
             // the host is sent in the Host header and, through a proxy, in the request line
             if (!QoreUriReference::isValidAuthority(authority)) {
-                xsink->raiseException(err, "%s has an invalid host", what.c_str());
+                xsink->raiseException(err, "%s has an invalid host", what.get().c_str());
                 return -1;
             }
             std::string origin = resolved.scheme + "://" + authority + "/";
             if (setRedirectOriginUnlocked(origin.c_str(), conn, xsink)) {
-                xsink->appendLastDescription(": while processing %s", what.c_str());
+                xsink->appendLastDescription(": while processing %s", what.get().c_str());
                 return -1;
             }
             for (unsigned char c : conn.host) {
                 if (c <= 0x20 || c == 0x7f) {
-                    xsink->raiseException(err, "%s has an invalid host", what.c_str());
+                    xsink->raiseException(err, "%s has an invalid host", what.get().c_str());
                     return -1;
                 }
             }
@@ -2600,7 +2634,7 @@ struct qore_httpclient_priv {
             // retrieved from one
             if (conn.is_unix && !base_conn.is_unix) {
                 xsink->raiseException(err, "%s names a UNIX domain socket; only a request on a UNIX domain "
-                    "socket can select one as its target", what.c_str());
+                    "socket can select one as its target", what.get().c_str());
                 return -1;
             }
         }
@@ -2633,8 +2667,10 @@ struct qore_httpclient_priv {
         std::string base_path = connection.path.empty()
             ? (default_path.empty() ? std::string("/") : default_path)
             : connection.path;
-        QoreStringMaker what("request URL '%s'", q_mask_url_password(str->c_str()).c_str());
-        return resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-URL-ERROR", what.c_str(), str->c_str(),
+        // the URL is given with any password masked in an error (qore#8912); the text ends at any NUL character, as
+        // the message always did, while the reference is resolved with its whole size
+        HttpRefName what{str->c_str(), strlen(str->c_str()), nullptr, 0};
+        return resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-URL-ERROR", what, str->c_str(),
             str->size(), connection, base_path, rv.conn, rv.target);
     }
 
@@ -2668,9 +2704,9 @@ struct qore_httpclient_priv {
 
         std::string request_url = get_request_url(conn, target);
 
-        QoreStringMaker what("redirect location '%s' from '%s' (code %d)", loc->c_str(), request_url.c_str(),
-            code);
-        if (resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-REDIRECT-ERROR", what.c_str(), loc->c_str(),
+        // the location is given with any password masked, as it is in every error of the redirect (qore#8912)
+        HttpRefName what{loc->c_str(), loc->size(), &request_url, code};
+        if (resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-REDIRECT-ERROR", what, loc->c_str(),
                 loc->size(), conn, target, next.conn, next.target)) {
             return -1;
         }
@@ -2751,8 +2787,16 @@ struct qore_httpclient_priv {
         if (tmp) {
             prot_map_t::const_iterator i = prot_map.find(tmp->c_str());
             if (i == prot_map.end()) {
-                xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "protocol '%s' is not supported",
-                    tmp->c_str());
+                // the protocol is the text before the first "://", which can be in the path or the query of a URL
+                // without a scheme, so that it holds the user information; it is given only if it is a scheme
+                // (qore#8912)
+                if (QoreUriReference::isValidScheme(tmp->c_str(), tmp->size())) {
+                    xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "protocol '%s' is not supported",
+                        tmp->c_str());
+                } else {
+                    xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "the protocol of the URL is not a "
+                        "valid scheme");
+                }
                 return -1;
             }
 
@@ -2807,8 +2851,14 @@ struct qore_httpclient_priv {
         const QoreString *tmp = url.getProtocol();
         if (tmp) {
             if (strcasecmp(tmp->c_str(), "http") && strcasecmp(tmp->c_str(), "https")) {
-                xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "protocol '%s' is not supported for "
-                    "proxies, only 'http' and 'https'", tmp->c_str());
+                // the protocol is given only if it is a scheme: it can hold the user information (qore#8912)
+                if (QoreUriReference::isValidScheme(tmp->c_str(), tmp->size())) {
+                    xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "protocol '%s' is not supported for "
+                        "proxies, only 'http' and 'https'", tmp->c_str());
+                } else {
+                    xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "the protocol of the proxy URL is not "
+                        "a valid scheme; only 'http' and 'https' are supported for proxies");
+                }
                 return -1;
             }
 
@@ -3940,7 +3990,8 @@ void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSL
             return;
         }
         QoreStringDataHelper value(it.getValue());
-        if (q_check_no_nul(value.c_str(), value.size(), "credential origin", "HTTP client credentials",
+        // the origin is a URL, which can have a password: it is not given (qore#8912)
+        if (q_check_secret_no_nul(value.c_str(), value.size(), "credential origin", "HTTP client credentials",
                 "HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", xsink)) {
             return;
         }
@@ -7785,9 +7836,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         if (!location) {
             location = "<no location>";
         }
+        // the location is given with any password masked (qore#8912)
         xsink->raiseException("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED",
             "maximum redirections (%d) exceeded; redirect code %d to '%s' ignored (message: '%s')",
-            max_redirects, code, location, msg);
+            max_redirects, code, q_mask_url_password(location).c_str(), msg);
         return nullptr;
     }
 
@@ -9574,9 +9626,11 @@ public:
             return -1;
         }
         if (request->chain.count >= request->max_redirects) {
+            // the location is given with any password masked (qore#8912)
             xsink->raiseException("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED",
                 "maximum redirections (%d) exceeded; redirect code %d to '%s' ignored (message: '%s')",
-                request->max_redirects, code, loc->c_str(), msg);
+                request->max_redirects, code, q_mask_url_password(std::string(loc->c_str(), loc->size())).c_str(),
+                msg);
             return -1;
         }
 

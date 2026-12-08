@@ -42,6 +42,7 @@
 #include "qore/intern/QC_Queue.h"
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QC_SocketPollOperation.h"
+#include "qore/intern/QoreUriReference.h"
 #include "qore/intern/FileInputStream.h"
 #include "qore/intern/FileOutputStream.h"
 #include "qore/intern/SocketSyncPoll.h"
@@ -821,8 +822,16 @@ struct qore_ftp_private {
             if (!url.getProtocol()->compare("ftps"))
                 secure = secure_data = true;
             else if (url.getProtocol()->compare("ftp")) {
-                xsink->raiseException("UNSUPPORTED-PROTOCOL", "'%s' not supported (expected 'ftp' or 'ftps')",
-                    url.getProtocol()->c_str());
+                // the protocol is the text before the first "://", which can be in the path of a URL without a
+                // scheme, so that it holds the user information; it is given only if it is a scheme (qore#8912)
+                const QoreString* protocol = url.getProtocol();
+                if (QoreUriReference::isValidScheme(protocol->c_str(), protocol->size())) {
+                    xsink->raiseException("UNSUPPORTED-PROTOCOL", "'%s' not supported (expected 'ftp' or 'ftps')",
+                        protocol->c_str());
+                } else {
+                    xsink->raiseException("UNSUPPORTED-PROTOCOL", "the protocol of the URL is not a valid scheme "
+                        "(expected 'ftp' or 'ftps')");
+                }
                 return;
             }
         }

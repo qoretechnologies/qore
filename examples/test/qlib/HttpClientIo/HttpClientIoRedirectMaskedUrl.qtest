@@ -1,0 +1,195 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The redirect errors and logs of HttpClientIo give the Location of a redirect with any password masked
+    (qore#8912)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+
+%exec-class HttpClientIoRedirectMaskedUrlTest
+
+#! Answers each request with the redirect that is configured for its target
+class MaskedRedirectPeer inherits AbstractHttpRequestHandler {
+    private {
+        #! target -> Location value
+        hash<string, string> routes;
+        Mutex m();
+    }
+
+    setRedirect(string target, string location) {
+        AutoLock al(m);
+        routes{target} = location;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string location;
+        {
+            AutoLock al(m);
+            location = routes{cx.raw_path};
+        }
+        if (location) {
+            return makeResponse({"Location": location}, 302, binary());
+        }
+        return makeResponse({"Content-Type": "text/plain"}, 200, "ok");
+    }
+}
+
+#! Captures the log messages of the client
+class CapturingLoggerAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            messages += params;
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(m);
+        return messages;
+    }
+
+    clear() {
+        AutoLock al(m);
+        messages = ();
+    }
+}
+
+public class HttpClientIoRedirectMaskedUrlTest inherits QUnit::Test {
+    public {
+        #! the placeholder password given in each Location
+        const Secret = "SECRET";
+    }
+
+    private {
+        HttpServer server;
+        MaskedRedirectPeer peer();
+        int port;
+        string url;
+        Logger logger;
+        CapturingLoggerAppender capture();
+    }
+
+    constructor() : Test("HttpClientIo redirect URL masking test", "1.0") {
+        addTestCase("redirect location errors", \locationErrorTest());
+        addTestCase("maximum redirects exceeded", \maxRedirectTest());
+        addTestCase("redirect log", \redirectLogTest());
+
+        logger = new Logger("test", LoggerLevel::getLevelDebug());
+        logger.addAppender(capture);
+
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        on_exit {
+            server.stop();
+        }
+        server.setDefaultHandler("peer", peer);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url = sprintf("http://127.0.0.1:%d", port);
+
+        set_return_value(main());
+    }
+
+    #! an error of the resolution of the Location gives it with its password masked
+    locationErrorTest() {
+        peer.setRedirect("/invalid-host", "http://user:" + Secret + "@a<b>/x");
+        peer.setRedirect("/bad-scheme", "ftp://user:" + Secret + "@127.0.0.1/x");
+        peer.setRedirect("/unix-socket", "http://user:" + Secret + "@socket=%2Ftmp%2Fqore-8912.sock/x");
+        # the '#' ends the authority, so the host is the bracketed text; a password that release 2.2.1 read
+        peer.setRedirect("/bad-origin", "http://[u:" + Secret + "]#x@127.0.0.1:1/");
+        list<list<string>> cases = (
+            ("/invalid-host", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid host"),
+            ("/bad-scheme", "HTTP-CLIENT-UNKNOWN-PROTOCOL", "unsupported scheme"),
+            ("/unix-socket", "HTTP-CLIENT-REDIRECT-ERROR", "names a UNIX domain socket"),
+            ("/bad-origin", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid host"),
+        );
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+        });
+        on_exit mgr.closeAll();
+        foreach list<string> c in (cases) {
+            checkError(mgr, c[0], c[1], c[2]);
+        }
+    }
+
+    #! the error for too many redirects gives the Location with its password masked
+    maxRedirectTest() {
+        peer.setRedirect("/too-many", sprintf("http://user:%s@127.0.0.1:%d/ok", Secret, port));
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_redirects": 0,
+        });
+        on_exit mgr.closeAll();
+        checkError(mgr, "/too-many", "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", "maximum redirects \\(0\\) exceeded");
+    }
+
+    #! a redirect that is followed is logged with the password of its Location masked
+    redirectLogTest() {
+        peer.setRedirect("/followed", sprintf("http://user:%s@127.0.0.1:%d/ok", Secret, port));
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "logger": logger,
+        });
+        on_exit mgr.closeAll();
+        capture.clear();
+        assertEq(200, mgr.request(url, "GET", "/followed").status_code);
+        list<string> redirect_msgs = select capture.getMessages(), $1 =~ /redirect [0-9]+\/[0-9]+: 302 -> /;
+        assertEq(1, redirect_msgs.size(), sprintf("%y", capture.getMessages()));
+        assertRegex("<masked>", redirect_msgs[0]);
+        foreach string msg in (capture.getMessages()) {
+            assertEq(-1, msg.find(Secret), "log: " + msg);
+        }
+    }
+
+    #! makes the request and checks its error
+    private checkError(HttpClientIo::HttpClientConnectionManager mgr, string path, string err, string desc_re) {
+        try {
+            mgr.request(url, "GET", path);
+            fail(path + ": expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, path + ": " + ex.desc);
+            assertRegex(desc_re, ex.desc, path);
+            # the Location is given, with its password masked
+            assertRegex("\"[^\"]*<masked>[^\"]*\"", ex.desc, path);
+            assertEq(-1, ex.desc.find(Secret), path + ": the password is not given");
+        }
+    }
+}

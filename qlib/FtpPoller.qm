@@ -261,6 +261,9 @@ poller.waitStop();
     @section ftppollerrelnotes FtpPoller Module Release Notes
 
     @section ftppollerv2_2 Version 2.2
+    - an error for a URL with an unsupported scheme gives the scheme only if it is a valid scheme, as the text that
+      @ref Qore::parse_url() "parse_url()" returns as the scheme can hold the password of a URL without one
+      (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - the new \c ssl_verify_cert option of @ref FtpPoller::FtpPoller::constructor(hash<auto>) "FtpPoller::constructor()"
       and of the data providers sets the verification of an \c ftps server; without it, the process-wide TLS
       verification mode applies; the constructor that takes an @ref Qore::FtpClient "FtpClient" object refuses
@@ -886,8 +889,10 @@ public class FtpPoller {
         }
 
         if (conf.protocol != "ftp" && conf.protocol != "ftps") {
+            # the scheme is given only if it is one: the protocol of a parsed URL can hold the password of a URL
+            # without a scheme (qore#8912)
             throw "FTPPOLLER-CONSTRUCTOR-ERROR", sprintf("invalid URL scheme %y; expecting \"ftp\" or \"ftps\"",
-                conf.protocol);
+                get_masked_url_scheme(conf.protocol));
         }
 
         # the TLS verification of the client; without it, the process-wide TLS verification mode applies

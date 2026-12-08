@@ -279,6 +279,8 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 
 
     @section connectionprovider_3_1 ConnectionProvider 3.1
+    - errors and logs give connection identifiers and URLs with any password masked, and the scheme of a URL only
+      if it is a valid scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - @ref ConnectionProvider::HttpConnection "HttpConnection" and the connections based on its options take the
       \c ssl_pinned_cert option, which pins the certificate of the server, also for the \c conn:// file locations of
       the connection (issue #8723)
@@ -1091,7 +1093,7 @@ public AbstractConnection sub get_connection(string conn) {
         }
         if (host) {
             throw "CONNECTION-ERROR", sprintf("connection identifier %y could not be matched to a known connection; "
-                "tried the following connection provider modules: %y; errors: %y", conn, pl, el);
+                "tried the following connection provider modules: %y; errors: %y", get_masked_url(conn), pl, el);
         }
         priv_throw_unknown_connection(conn, el);
     }
@@ -1100,7 +1102,8 @@ public AbstractConnection sub get_connection(string conn) {
         priv_throw_unknown_connection(conn);
     }
     throw "CONNECTION-ERROR", sprintf("connection identifier %y could not be matched to a known connection; no "
-        "connection provider modules are set in the QORE_CONNECTION_PROVIDERS environment variable", conn);
+        "connection provider modules are set in the QORE_CONNECTION_PROVIDERS environment variable",
+        get_masked_url(conn));
 }
 
 #! returns all known connections as a hash keyed by connection identifier; values are AbstractConnection objects; @ref nothing is returned if no connections are known
@@ -1195,8 +1198,8 @@ bool sub priv_is_caller_scoped(Program p) {
 # for an unknown name, without the host's modules; only the errors of the modules that resolve names for the calling
 # code are given (qore#6844)
 sub priv_throw_unknown_connection(string conn, *list<string> el) {
-    throw "CONNECTION-ERROR", sprintf("connection identifier %y could not be matched to a known connection%s", conn,
-        el ? sprintf("; errors: %y", el) : "");
+    throw "CONNECTION-ERROR", sprintf("connection identifier %y could not be matched to a known connection%s",
+        get_masked_url(conn), el ? sprintf("; errors: %y", el) : "");
 }
 
 # creates the Programs of the connection provider modules that the host configured with QORE_CONNECTION_PROVIDERS
@@ -1311,7 +1314,9 @@ class PrivProviderProgramLoader {
 # returns the connection from the module; for code that may not receive the host's secrets, only from a module that
 # resolves names for the calling code, otherwise NOTHING
 *ConnectionProvider::AbstractConnection sub priv_try_get_connection(string mod, string conn, bool host) {
-    *Program p = priv_load_provider(mod, sprintf("Qore::ConnectionProvider(%s,%s)", mod, conn), host);
+    # the script path is given in the positions of the errors of the module: the identifier, which can be a URL, is
+    # given with any password masked (qore#8912)
+    *Program p = priv_load_provider(mod, sprintf("Qore::ConnectionProvider(%s,%s)", mod, get_masked_url(conn)), host);
     return p ? p.callFunction("get_mod_connection", conn) : NOTHING;
 }
 } # Priv nsmrspace

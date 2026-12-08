@@ -382,6 +382,8 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
+    - errors and logs give the URL of the client with any password masked, and its scheme only if it is a valid
+      scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - a \c ssl_verify_cert or \c accept_all_certs option that is not a boolean value (see
       @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"), such as an empty string, \c 0.0 or
       an empty list, raises \c WEBSOCKET-ERROR when the client is created
@@ -4020,7 +4022,7 @@ ws.setEventQueue();
         # without a connection the message cannot be sent: it was dropped silently (issue #5894)
         if (!po) {
             throw "WEBSOCKET-NOT-CONNECTED-ERROR", sprintf("cannot send a message: the WebSocket client is not "
-                "connected to %y (the connection was closed or was never opened)", url);
+                "connected to %y (the connection was closed or was never opened)", get_masked_url(url));
         }
         po.sendText(str);
         wakeAsyncIo();
@@ -4067,7 +4069,7 @@ ws.setEventQueue();
         # without a connection the message cannot be sent: it was dropped silently (issue #5894)
         if (!po) {
             throw "WEBSOCKET-NOT-CONNECTED-ERROR", sprintf("cannot send a message: the WebSocket client is not "
-                "connected to %y (the connection was closed or was never opened)", url);
+                "connected to %y (the connection was closed or was never opened)", get_masked_url(url));
         }
         po.sendBinary(bin);
         wakeAsyncIo();
@@ -4098,7 +4100,7 @@ ws.setEventQueue();
         # without a connection the message cannot be sent: it was dropped silently (issue #5894)
         if (!po) {
             throw "WEBSOCKET-NOT-CONNECTED-ERROR", sprintf("cannot send a message: the WebSocket client is not "
-                "connected to %y (the connection was closed or was never opened)", url);
+                "connected to %y (the connection was closed or was never opened)", get_masked_url(url));
         }
         po.sendRaw(msg, op, fin);
         wakeAsyncIo();
@@ -4168,7 +4170,7 @@ ws.setEventQueue();
             } else {
                 # as send(): without a connection the message cannot be sent (issue #5894)
                 throw "WEBSOCKET-NOT-CONNECTED-ERROR", sprintf("cannot send a message: the WebSocket client is not "
-                    "connected to %y (the connection was closed or was never opened)", url);
+                    "connected to %y (the connection was closed or was never opened)", get_masked_url(url));
             }
         }
         int rsv_bits = 0;
@@ -4298,7 +4300,9 @@ ws.setEventQueue();
             hash<auto> sh = getSchemes();
             *hash<auto> ph = sh{uh.protocol};
             if (!ph) {
-                raiseError("schema %y is unknown in %y; known schemes: %y", uh.protocol, http_opts.url, sh.keys());
+                # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
+                raiseError("schema %y is unknown in %y; known schemes: %y", get_masked_url_scheme(uh.protocol),
+                    get_masked_url(http_opts.url), sh.keys());
             }
             # replace websocket scheme with an http scheme
             splice http_opts.url, 0, uh.protocol.size(), "http" + (ph.ssl ? "s" : "");
@@ -6979,25 +6983,25 @@ ws.setEventQueue();
         auto rh = readHandshakeResponse();
         if (!rh || rh.typeCode() != NT_HASH) {
             raiseError("HttpClientIo H1 WebSocket to %y failed: no response received",
-                http_opts.url);
+                get_masked_url(http_opts.url));
         }
 
         int status_code = rh.status_code ?? 0;
         if (status_code != 101) {
             raiseError("HTTP server at URL %y returned status code '%d' to our WebSocket "
-                "request; expecting '101 Switching Protocols'", http_opts.url, status_code);
+                "request; expecting '101 Switching Protocols'", get_masked_url(http_opts.url), status_code);
         }
 
         # Validate Sec-WebSocket-Accept
         hash<auto> rhdr = rh.headers ?? rh;
         if (!rhdr."sec-websocket-accept") {
             raiseError("HTTP server at URL %y did not return the Sec-WebSocket-Accept "
-                "response header", http_opts.url);
+                "response header", get_masked_url(http_opts.url));
         }
         string expected_key = ws_get_response_key(key);
         if (rhdr."sec-websocket-accept" != expected_key) {
             raiseError("HTTP server at URL %y returned invalid Sec-WebSocket-Accept: "
-                "%y; expecting %y", http_opts.url, rhdr."sec-websocket-accept", expected_key);
+                "%y; expecting %y", get_masked_url(http_opts.url), rhdr."sec-websocket-accept", expected_key);
         }
 
         processExtensions(rhdr);
@@ -7051,7 +7055,7 @@ ws.setEventQueue();
         }
         if (!rh || rh.typeCode() != NT_HASH) {
             raiseError("HttpClientIo CONNECT to %y failed: no response received",
-                http_opts.url);
+                get_masked_url(http_opts.url));
         }
 
         # Validate status code BEFORE setting protocol flags — if validation
@@ -7061,7 +7065,7 @@ ws.setEventQueue();
         if (status_code < 200 || status_code >= 300) {
             raiseError("%s server at URL %y returned status code '%d' to our WebSocket "
                 "CONNECT request; expecting a 2xx status",
-                is_h3 ? "HTTP/3" : "HTTP/2", http_opts.url, status_code);
+                is_h3 ? "HTTP/3" : "HTTP/2", get_masked_url(http_opts.url), status_code);
         }
 
         # Validate Sec-WebSocket-Accept only if the server sent it.  Per RFC 8441
@@ -7089,7 +7093,8 @@ ws.setEventQueue();
         checkHandshakeCanceled();
         if (stream.isDone()) {
             raiseError("%s server at URL %y accepted the WebSocket CONNECT request but ended the stream with its "
-                "response; the resource is not a WebSocket endpoint", is_h3 ? "HTTP/3" : "HTTP/2", http_opts.url);
+                "response; the resource is not a WebSocket endpoint", is_h3 ? "HTTP/3" : "HTTP/2",
+                get_masked_url(http_opts.url));
         }
         Queue frame_queue();
         # an HTTP/2 stream's queue is registered before the frame state is installed, as the poll operation did:
@@ -7101,8 +7106,8 @@ ws.setEventQueue();
             stream.installFrameState(frame_queue, NOTHING, max_message_size);
         } catch (hash<ExceptionInfo> ex) {
             raiseError("%s server at URL %y accepted the WebSocket CONNECT request but the stream is closed (%s: %s); "
-                "the resource is not a WebSocket endpoint", is_h3 ? "HTTP/3" : "HTTP/2", http_opts.url, ex.err,
-                ex.desc);
+                "the resource is not a WebSocket endpoint", is_h3 ? "HTTP/3" : "HTTP/2",
+                get_masked_url(http_opts.url), ex.err, ex.desc);
         }
         hcio_frame_queue = frame_queue;
         # the queue belongs to this handshake's stream: a failure after this point leaves no queue for a later
@@ -7184,28 +7189,28 @@ ws.setEventQueue();
         auto rh = readHandshakeResponse();
         if (!rh || rh.typeCode() != NT_HASH) {
             raiseError("HttpClientIo H1 WebSocket to %y failed: no response received",
-                http_opts.url);
+                get_masked_url(http_opts.url));
         }
 
         int status_code = rh.status_code ?? 0;
         if (status_code != 101) {
             raiseError("HTTP server at URL %y returned status code '%d' to our WebSocket "
                 "request; expecting '101 Switching Protocols'",
-                http_opts.url, status_code);
+                get_masked_url(http_opts.url), status_code);
         }
 
         # Validate Sec-WebSocket-Accept
         hash<auto> rhdr = rh.headers ?? rh;
         if (!rhdr."sec-websocket-accept") {
             raiseError("HTTP server at URL %y did not return the Sec-WebSocket-Accept "
-                "response header", http_opts.url);
+                "response header", get_masked_url(http_opts.url));
         }
 
         {
             string expected_key = ws_get_response_key(key);
             if (rhdr."sec-websocket-accept" != expected_key) {
                 raiseError("HTTP server at URL %y returned invalid Sec-WebSocket-Accept: "
-                    "%y; expecting %y", http_opts.url,
+                    "%y; expecting %y", get_masked_url(http_opts.url),
                     rhdr."sec-websocket-accept", expected_key);
             }
         }

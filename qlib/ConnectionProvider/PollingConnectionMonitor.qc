@@ -920,7 +920,7 @@ if (!info.complete) {
                 return;
             }
             log(LoggerLevel::DEBUG, "%y: starting connect ping to %y; poll state: %y", name,
-                conn.getUrl(), spop.getState());
+                conn.getSafeUrl(), spop.getState());
         } catch (hash<ExceptionInfo> ex) {
             # a start that ran past the ping timeout is a ping that timed out, whatever the exception that ended it
             if (scope && scope.isExpired()) {

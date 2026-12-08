@@ -486,7 +486,7 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
             "content-type": MimeTypeFormUrlEncoded,
             "accept": MimeTypeJson,
         };
-        log(LoggerLevel::DEBUG, "Haltian: POST %s%s", url, path);
+        log(LoggerLevel::DEBUG, "Haltian: POST %s%s", get_masked_url(url), path);
         hash<auto> raw = mgr.request(url, "POST", path, hdr, mime_get_form_urlencoded_string(args));
         auto body = raw.body;
         if (body.typeCode() == NT_BINARY) {

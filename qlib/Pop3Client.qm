@@ -98,6 +98,9 @@ if (!h) {
     @section pop3client_relnotes Pop3Client Module Release Notes
 
     @subsection pop3client_v2_1 Pop3Client 2.1
+    - an error for a URL with an unsupported scheme gives the scheme only if it is a valid scheme, as the text that
+      @ref Qore::parse_url() "parse_url()" returns as the scheme can hold the password of a URL without one
+      (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - the new \c ssl_verify_cert option sets the verification of the server in TLS connections; without it, the
       process-wide TLS verification mode applies (see set_global_tls_verify_mode()), which verifies the server by
       default (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>); it is also an option
@@ -372,8 +375,9 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
         } else {
             *hash<auto> conf = Protocols.(hurl.protocol.lwr());
             if (!exists conf) {
-                throw "POP3-URL-ERROR", sprintf("unknown scheme %y in %y; known schemes: %y", hurl.protocol,
-                    get_safe_url(url), keys Protocols);
+                # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
+                throw "POP3-URL-ERROR", sprintf("unknown scheme %y in %y; known schemes: %y",
+                    get_masked_url_scheme(hurl.protocol), get_safe_url(url), keys Protocols);
             }
             tls = conf.tls;
             if (!hurl.port && hurl.host[0] != "/") {

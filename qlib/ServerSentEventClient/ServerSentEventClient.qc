@@ -1117,7 +1117,9 @@ sse.setEventQueue();
             hash<auto> sh = getSchemes();
             *hash<auto> ph = sh{uh.protocol};
             if (!ph) {
-                raiseError("schema %y is unknown in %y; known schemes: %y", uh.protocol, http_opts.url, keys sh);
+                # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
+                raiseError("schema %y is unknown in %y; known schemes: %y", get_masked_url_scheme(uh.protocol),
+                    get_masked_url(http_opts.url), keys sh);
             }
             # replace sse scheme with an http scheme
             splice http_opts.url, 0, uh.protocol.size(), "http" + (ph.ssl ? "s" : "");
@@ -1702,7 +1704,7 @@ sse.setEventQueue();
             disconnectInternUnlocked();
         }
         # log connect with URL
-        string sseurl = hc.getURL();
+        string sseurl = hc.getSafeURL();
         sseurl =~ s/^http/sse/;
         logInfo("Reconnect to %y", sseurl);
     }
@@ -1771,8 +1773,9 @@ sse.setEventQueue();
         hash<auto> rh;
         {
             on_error {
+                # the request headers can hold credentials, such as an Authorization header made from the URL
                 logArgs(reconnect ? LoggerLevel::DEBUG : LoggerLevel::ERROR, "error connecting to %s: %Y",
-                    (url, info));
+                    (get_masked_url(url), RestClient::RestDiagnostics::redact(info, info.headers)));
                 rethrow $1.err, sprintf("%s: info: %y", $1.desc, info{"request-uri", "response-uri"});
             }
             # Use sendAndStream so the response body stays on the connection
@@ -1784,15 +1787,15 @@ sse.setEventQueue();
 
         if (rh.status_code != 200) {
             raiseError("HTTP server at URL %y returned status code '%d %s' to our request; expecting '200 OK'",
-                hc.getURL(), rh.status_code, rh.status_message);
+                hc.getSafeURL(), rh.status_code, rh.status_message);
         }
 
         if (rh."content-type" != MimeTypeSse) {
-            raiseError("HTTP server at URL %y did not return Content-Type: %s; got %y instead", hc.getURL(),
+            raiseError("HTTP server at URL %y did not return Content-Type: %s; got %y instead", hc.getSafeURL(),
                 MimeTypeSse, rh."content-type");
         }
         if (rh.hasKey("content-length")) {
-            raiseError("HTTP server at URL %y return Content-Length: %d; invalid server response", hc.getURL(),
+            raiseError("HTTP server at URL %y return Content-Length: %d; invalid server response", hc.getSafeURL(),
                 rh."content-length");
         }
         # the encoding of each connection is set from its response
@@ -1820,7 +1823,7 @@ sse.setEventQueue();
             if (rh."transfer-encoding" == "chunked") {
                 chunked = True;
             } else {
-                raiseError("HTTP server at URL %y returned unsupported Transfer-Encoding: %y", hc.getURL(),
+                raiseError("HTTP server at URL %y returned unsupported Transfer-Encoding: %y", hc.getSafeURL(),
                     rh."transfer-encoding");
             }
         }

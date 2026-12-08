@@ -222,7 +222,7 @@ public class GitLabRestClientBase {
             string scheme = m[0].lwr();
             if (scheme != "http" && scheme != "https" && scheme != "gitlab" && scheme != "gitlabs") {
                 throw "GITLAB-HOSTNAME-ERROR", sprintf("GitLab hostname %y names scheme %y; expecting "
-                    "\"https\" or \"http\"", hostname, scheme);
+                    "\"https\" or \"http\"", get_masked_url(hostname), scheme);
             }
             # the connection scheme is not a transport scheme
             url = regex_subst(url, "^gitlabs?://", "https://");

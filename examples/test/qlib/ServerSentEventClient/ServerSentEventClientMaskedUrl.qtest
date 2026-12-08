@@ -1,0 +1,150 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The errors and logs of ServerSentEventClient give its URL with any password masked (qore#8912)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires ServerSentEventClient
+
+%exec-class ServerSentEventClientMaskedUrlTest
+
+#! Answers /status with 204, /error with 404, and any other request with a plain text body, which is not an event
+#! stream
+class PlainHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path == "/status") {
+            return makeResponse(204, "");
+        }
+        if (cx.raw_path == "/error") {
+            return makeResponse({"Content-Type": "text/plain"}, 404, "not found");
+        }
+        return makeResponse({"Content-Type": "text/plain"}, 200, "not an event stream");
+    }
+}
+
+#! Captures the log messages of the client
+class CapturingLoggerAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            messages += params;
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(m);
+        return messages;
+    }
+}
+
+public class ServerSentEventClientMaskedUrlTest inherits QUnit::Test {
+    public {
+        #! the placeholder password given in each URL
+        const Secret = "SECRET";
+    }
+
+    private {
+        HttpServer server;
+        int port;
+    }
+
+    constructor() : Test("ServerSentEventClient URL masking test", "1.0") {
+        addTestCase("error status", \statusTest());
+        addTestCase("wrong content type", \contentTypeTest());
+        addTestCase("connection error log", \errorLogTest());
+
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        on_exit {
+            server.stop();
+        }
+        server.setDefaultHandler("plain", new PlainHandler());
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        set_return_value(main());
+    }
+
+    #! a status other than 200: the error gives the URL with its password masked
+    statusTest() {
+        checkConnect("/status", "SSE-ERROR", "returned status code '204");
+    }
+
+    #! a response that is not an event stream: the error gives the URL with its password masked
+    contentTypeTest() {
+        checkConnect("/plain", "SSE-ERROR", "did not return Content-Type");
+    }
+
+    #! an error status raised by the HTTP client: the error log gives the URL with its password masked
+    errorLogTest() {
+        list<string> msgs = checkConnect("/error", "HTTP-CLIENT-RECEIVE-ERROR", "404", False);
+        assertEq(1, (select msgs, $1 =~ /error connecting to .*<masked>/).size(), sprintf("%y", msgs));
+    }
+
+    #! connects and checks the error; returns the log messages
+    private list<string> checkConnect(string path, string err, string desc_re, bool url_in_desc = True) {
+        CapturingLoggerAppender capture();
+        Logger logger("test", LoggerLevel::getLevelDebug());
+        logger.addAppender(capture);
+        ServerSentEventClient sse({
+            "url": sprintf("sse://user:%s@127.0.0.1:%d%s", Secret, port, path),
+            "logger": logger,
+        });
+        try {
+            sse.connect();
+            fail(path + ": expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, ex.desc);
+            assertRegex(desc_re, ex.desc);
+            if (url_in_desc) {
+                # the URL is given, with its password masked
+                assertRegex("<masked>", ex.desc);
+            }
+            assertEq(-1, ex.desc.find(Secret), path + ": the password is not given: " + ex.desc);
+        }
+        list<string> msgs = capture.getMessages();
+        # the credentials are not logged as given nor in the Basic Authorization header made from them
+        string basic = make_base64_string("user:" + Secret);
+        foreach string msg in (msgs) {
+            assertEq(-1, msg.find(Secret), path + ": log: " + msg);
+            assertEq(-1, msg.find(basic), path + ": log: " + msg);
+        }
+        return msgs;
+    }
+}

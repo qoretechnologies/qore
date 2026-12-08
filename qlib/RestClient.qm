@@ -1944,7 +1944,8 @@ public final class SealedOAuth2Credentials {
         try {
             auto body = rc.doRequest("POST", "", form, \info, True, hdr).body;
             if (body.typeCode() != NT_HASH || !body.access_token.val()) {
-                throw "OAUTH2-SEALED-ERROR", sprintf("the token endpoint %y returned no access token", token_url);
+                throw "OAUTH2-SEALED-ERROR", sprintf("the token endpoint %y returned no access token",
+                    get_masked_url(token_url));
             }
             return SealedOAuth2Credentials::getTokenFields(body);
         } catch (hash<ExceptionInfo> ex) {
@@ -2014,7 +2015,7 @@ public final class SealedOAuth2Credentials {
 
     #! Returns the text of the error of a token request: the HTTP status and the OAuth2 error code, never the secret
     private:internal string errorText(*hash<auto> info, hash<ExceptionInfo> ex) {
-        string rv = sprintf("the OAuth2 token request to %y failed", token_url);
+        string rv = sprintf("the OAuth2 token request to %y failed", get_masked_url(token_url));
         if (info."response-code") {
             rv += sprintf(" with HTTP status %d", info."response-code");
         }
@@ -4548,7 +4549,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
         on_error {
             hash<UrlInfo> url_info = parse_url(getSafeURL());
-            string url = sprintf("%s://", url_info.protocol);
+            # the scheme is given only if it is one (qore#8912)
+            string url = sprintf("%s://", get_masked_url_scheme(url_info.protocol));
             if (url_info.username.val()) {
                 url += sprintf("%s@", url_info.username);
             }

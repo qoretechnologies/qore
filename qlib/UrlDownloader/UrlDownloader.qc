@@ -155,10 +155,10 @@ public class UrlDownloader {
         @return the result of the download
 
         @throw DOWNLOAD-* one of the error codes in @ref UrlDownloadErrors, with a @ref UrlDownloadResult hash as
-        the exception argument, whose \c cause key has the original exception: \c PERMISSION-DENIED for an output
-        file of a downloader whose creator is restricted from the file system, and for a local file (a \c file://
-        URL) that the calling code may not read, also when a connection name gives it (the URL of a connection that
-        the caller names is the caller's input)
+        the exception argument, whose URLs have any password masked and whose \c cause key has the original
+        exception: \c PERMISSION-DENIED for an output file of a downloader whose creator is restricted from the file
+        system, and for a local file (a \c file:// URL) that the calling code may not read, also when a connection
+        name gives it (the URL of a connection that the caller names is the caller's input)
 
         @throw DOWNLOAD-ERROR also for an \c ftp or \c ftps URL of code restricted from the network (see
             @ref sandbox_caller_domains, <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
@@ -175,15 +175,16 @@ public class UrlDownloader {
         } catch (hash<ExceptionInfo> ex) {
             res.cause = ex;
             throw "DOWNLOAD-ERROR", sprintf("%s: the download cannot start: %s: %s", get_masked_url(url), ex.err,
-                ex.desc), res;
+                ex.desc), getExceptionArg(res);
         }
         {
             AutoLock al(m);
             if (cancelled) {
-                throw "DOWNLOAD-CANCELLED", sprintf("%s: the download was cancelled", get_masked_url(url)), res;
+                throw "DOWNLOAD-CANCELLED", sprintf("%s: the download was cancelled", get_masked_url(url)),
+                    getExceptionArg(res);
             }
             if (tid) {
-                throw "DOWNLOAD-ERROR", "a download is already in progress", res;
+                throw "DOWNLOAD-ERROR", "a download is already in progress", getExceptionArg(res);
             }
             tid = gettid();
             scope = dl_scope;
@@ -224,7 +225,7 @@ public class UrlDownloader {
                 err.desc = "the download was cancelled";
             }
             res.cause = err;
-            throw code, sprintf("%s: %s", get_masked_url(url), err.desc), res;
+            throw code, sprintf("%s: %s", get_masked_url(url), err.desc), getExceptionArg(res);
         }
         return res;
     }
@@ -704,14 +705,14 @@ public class UrlDownloader {
     private:internal static string getConnectionUrl(string name) {
         (*string conn_name, *string path) = (name =~ x/^([^\/]+)(\/.*)?$/);
         if (!conn_name) {
-            throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL or a connection name", name);
+            throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL or a connection name", get_masked_url(name));
         }
         AbstractConnection conn;
         try {
             conn = get_connection(conn_name);
         } catch (hash<ExceptionInfo> ex) {
             throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL, and no connection with this name can be found: "
-                "%s", name, ex.desc);
+                "%s", get_masked_url(name), ex.desc);
         }
         string url = conn.getRealUrl(conn.url, conn.getConnectionSchemeInfo(), "");
         if (path) {
@@ -719,6 +720,17 @@ public class UrlDownloader {
             url += path;
         }
         return url;
+    }
+
+    #! Returns the result of a download for the argument of its exception: its URLs have any password masked
+    /** The URLs are the caller's, and the argument of an exception is given in logs as its message is (qore#8912)
+    */
+    private:internal static hash<UrlDownloadResult> getExceptionArg(hash<UrlDownloadResult> res) {
+        res.url = get_masked_url(res.url);
+        if (exists res.effective_url) {
+            res.effective_url = get_masked_url(res.effective_url);
+        }
+        return res;
     }
 
     #! Returns a URL without its user information
