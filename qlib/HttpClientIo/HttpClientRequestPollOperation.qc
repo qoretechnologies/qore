@@ -531,7 +531,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             rejectIntern(translateError(<ExceptionInfo>{
                 "err": "HTTPCLIENT-TIMEOUT",
                 "desc": sprintf("no response received for %s %s within the timeout", getFollower().getMethod(),
-                    getFollower().getRequestUrl()),
+                    http_client_diagnostic_target(getFollower().getRequestUrl())),
             }));
         }
     }
@@ -744,7 +744,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         int max_size = opts.max_response_body_size ?? mgr.getMaxResponseBodySize();
         if (max_size > 0 && !opts.keep_stream && !opts.headers_only && body_size > max_size) {
             throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the response body from %y exceeds the maximum "
-                "response body size of %d bytes", rf.getRequestUrl(), max_size);
+                "response body size of %d bytes", http_client_diagnostic_target(rf.getRequestUrl()), max_size);
         }
         body_chunks += bin;
     }
@@ -926,7 +926,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         *int d = getDeadlineUs();
         if (d && clock_get_monotonic_us() >= d) {
             string desc = sprintf("timed out waiting for the %s from %s", state == ST_CONNECTING
-                ? "connection" : "response", opts.connect_only ? rf.getOrigin() : rf.getRequestUrl());
+                ? "connection" : "response",
+                opts.connect_only ? rf.getOrigin() : http_client_diagnostic_target(rf.getRequestUrl()));
             # a connection that was not established after a retried attempt gives the error of that attempt
             if (state == ST_CONNECTING && retried_error) {
                 throw "HTTPCLIENT-TIMEOUT", sprintf("%s; the attempt before failed with %s: %s", desc,
@@ -945,7 +946,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         if (io_timeout > 0 && state == ST_RECEIVING && stream
                 && stream.getInactiveTimeSince(sent_us) >= io_timeout * 1000) {
             throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for %d ms from %s (io_timeout)", io_timeout,
-                rf.getRequestUrl());
+                http_client_diagnostic_target(rf.getRequestUrl()));
         }
     }
 

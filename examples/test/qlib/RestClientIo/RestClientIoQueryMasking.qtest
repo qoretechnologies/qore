@@ -97,6 +97,8 @@ class RestClientIoQueryMaskingTest inherits QUnit::Test {
         addTestCase("HttpClientIo messages mask query values", \httpClientIoMasked());
         addTestCase("a failed ping masks query values", \pingMasked());
         addTestCase("the redirects of an exception mask query values", \redirectsMasked());
+        addTestCase("the SSE response timeout masks query values", \sseTimeoutMasked());
+        addTestCase("a failed custom token request masks query values", \customTokenMasked());
         set_return_value(main());
     }
 
@@ -240,6 +242,38 @@ class RestClientIoQueryMaskingTest inherits QUnit::Test {
         assertEq(("/missing?sig=<masked>&page=3",),
             (map $1.value, rd.headers.pairIterator(), $1.key.lwr() == "location"));
         checkNoSecret((ex.desc, make_json(ex.arg - "response_body_raw")));
+    }
+
+    #! The timeout of the response of an event stream gives no sensitive query value, nor its request log
+    sseTimeoutMasked() {
+        LogCapture log();
+        RestClientIo rest = getClient(log);
+        on_exit rest.close();
+        hash<ExceptionInfo> ex = getException(sub () {
+            rest.restSseReaderWithTimeout("GET", "stall?token=" + Token + "&page=2", NOTHING, NOTHING, 300);
+        });
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err);
+        assertRegex("/stall\\?token=<masked>&page=2", ex.desc);
+        list<string> messages = log.snapshot();
+        checkNoSecret(messages + ex.desc);
+        assertTrue((select messages, $1 =~ /streaming request: GET \/stall\?token=<masked>&page=2/).size() > 0,
+            sprintf("the event stream request is logged with its query masked: %N", messages));
+    }
+
+    #! The error of a custom token request that fails gives no sensitive query value
+    customTokenMasked() {
+        hash<ExceptionInfo> ex = getException(sub () {
+            getClient(NOTHING, {
+                "username": "fake-user",
+                "password": "fake-pass-9001",
+                "custom_token_auth": "body-user-pass",
+                "custom_token_method": "POST",
+                "custom_token_path": "/missing?token=" + Token + "&page=2",
+                "custom_token_location": "body-direct",
+            });
+        });
+        assertRegex("custom token refresh POST /missing\\?token=<masked>&page=2", ex.desc, ex.err);
+        checkNoSecret((ex.desc,));
     }
 
     #! The error of a ping that the server refuses gives its path with its sensitive query values masked

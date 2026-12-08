@@ -2045,7 +2045,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                     if (slice <= 0) {
                         HttpClientIoSocketAccess::retireTimedOutStream(sh);
                         throw "HTTPCLIENT-TIMEOUT", sprintf("no response received from %y within %d ms",
-                            rf.getRequestUrl(), wait);
+                            http_client_diagnostic_target(rf.getRequestUrl()), wait);
                     }
                 }
                 if (opts.io_timeout > 0) {
@@ -2053,7 +2053,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                     if (io_ms <= 0) {
                         HttpClientIoSocketAccess::retireTimedOutStream(sh);
                         throw "HTTPCLIENT-TIMEOUT", sprintf("no data received from %y for %d ms (io_timeout)",
-                            rf.getRequestUrl(), opts.io_timeout);
+                            http_client_diagnostic_target(rf.getRequestUrl()), opts.io_timeout);
                     }
                     if (!exists slice || io_ms < slice) {
                         slice = io_ms;
@@ -2067,14 +2067,15 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                 if (d.typeCode() == NT_HASH) {
                     if (d.error) {
                         throw "HTTPCLIENT-RECEIVE-ERROR", sprintf("error receiving the response from %y: %s: %s",
-                            rf.getRequestUrl(), d.error.err ?? "ERROR", d.error.desc ?? "unknown error"), d.error;
+                            http_client_diagnostic_target(rf.getRequestUrl()), d.error.err ?? "ERROR",
+                            d.error.desc ?? "unknown error"), d.error;
                     }
                     if (d.end_stream) {
                         ended = True;
                         resp = sh.getResponse();
                         if (!resp.status_code) {
                             throw "HTTPCLIENT-RECEIVE-ERROR", sprintf("the response from %y ended without a status "
-                                "code", rf.getRequestUrl());
+                                "code", http_client_diagnostic_target(rf.getRequestUrl()));
                         }
                         break;
                     }
