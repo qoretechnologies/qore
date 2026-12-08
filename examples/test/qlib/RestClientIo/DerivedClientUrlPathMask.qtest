@@ -106,6 +106,11 @@ class TestBedrockRouter inherits BedrockDataProvider::BedrockEndpointRestClientI
     *AwsRestClient::AwsRestClientIo controlClient() {
         return control;
     }
+
+    #! a copy is of this class, as the copy of the router is of its class
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return new TestBedrockRouter(opts, getConnectionManager(), source_client);
+    }
 }
 
 #! captures the messages logged
@@ -203,7 +208,8 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
         addTestCase("the logs of a derived client are masked", \logTest());
         addTestCase("a subclass logs with the mask but cannot get it", \subclassLoggerTest());
         addTestCase("the log masks of a new connection manager", \managerInitialMasksTest());
-        addTestCase("Bedrock: the control-plane client has the mask from its construction", \bedrockControlTest());
+        addTestCase("Bedrock: the control-plane client has the mask from its construction and of a copy",
+            \bedrockControlTest());
 
         set_return_value(main());
     }
@@ -413,6 +419,41 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
                 "control plane of a pinned runtime has a manager of its own");
             assertEq("/links/<masked>/x", control.maskDiagnosticPath(path), kind + ": the control-plane client's mask "
                 "on a manager of its own");
+        }
+
+        # a copy of a router whose mask differs from that of the client that it was derived from: the control-plane
+        # client of the copy has the mask of the copy, which is the router's
+        string s = sec;
+        code<string(string)> router_mask = string sub (string t) {
+            return replace(t, s, "<router>");
+        };
+        foreach bool pinned in ((False, True)) {
+            string label = pinned ? "pinned" : "shared manager";
+            AwsRestClient::AwsRestClientIo src = pinned
+                ? setMask(new AwsRestClient::AwsRestClientIo({
+                    "url": sprintf("https://127.0.0.1:%d/links/%s/api", port, sec),
+                    "bedrock_control_url": sprintf("https://localhost:%d/links/%s/control", port, sec),
+                    "ssl_pinned_cert": pin,
+                    "aws_keyid": "key",
+                    "aws_secret": "secret",
+                    "aws_region": "us-east-1",
+                    "aws_service": "bedrock",
+                }), "text")
+                : getAwsClient("text");
+            TestBedrockRouter rc(src.getConstructorOptions(), src.getConnectionManager(), src);
+            rc.setUrlPathMask(router_mask);
+            assertEq("/links/<router>/x", rc.controlClient().maskDiagnosticPath(path),
+                label + ": premise: the router's control-plane client has the router's mask");
+            object copy = rc.copyWithUrl(src.getUrl().toString());
+            assertEq("TestBedrockRouter", copy.className(), label + ": premise: the class of the copy");
+            assertEq("/links/<router>/x", copy.maskDiagnosticPath(path), label + ": premise: the copy has the "
+                "router's mask");
+            *AwsRestClient::AwsRestClientIo copy_control = cast<TestBedrockRouter>(copy).controlClient();
+            assertTrue(exists copy_control, label + ": premise: the copy has a control-plane client");
+            assertTrue(copy_control != rc.controlClient(), label + ": premise: the copy has a control-plane client "
+                "of its own");
+            assertEq("/links/<router>/x", copy_control.maskDiagnosticPath(path),
+                label + ": the copy's control-plane client has the copy's mask");
         }
     }
 
