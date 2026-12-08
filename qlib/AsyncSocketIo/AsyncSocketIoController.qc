@@ -57,7 +57,11 @@ public enum IoCommand : string {
     wrappers at module initialization: trusted code receives the wrapper that holds
     the process-wide controller logger (with \c autostop=True enabled on first trusted
     access), while restricted or sandboxed code receives a second wrapper created
-    without a logger so it can neither read a host logger nor set one (see
+    without a logger that refuses \c setLogger(), so it can neither read a host logger
+    nor set one (trusted code is not prevented from writing the inherited
+    @ref Logger::LoggerWrapper "LoggerWrapper" member directly through Reflection or a
+    subclass; if trusted code sets a logger without \c setLogger(), restricted callers
+    can then read it under @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY"; see
     @ref getGlobalAsyncIoController()).
 
     All higher-level components (\c HttpServerAsyncIo::HttpAsyncSocketIoController,
@@ -468,7 +472,8 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         @ref getGlobalAsyncIoController() gives restricted callers, which is created without a logger and refuses
         \c setLogger() (restricted callers can neither read a host logger from it nor set a logger on it; trusted
         code is not prevented from writing the inherited @ref Logger::LoggerWrapper "LoggerWrapper" member directly
-        through Reflection or a subclass)
+        through Reflection or a subclass, and if trusted code sets a logger without \c setLogger(), restricted
+        callers can then read it under @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY")
     */
     setLogger(*LoggerInterface logger) [dom=PROCESS_CONTROL] {
         # checked before the logger is changed: the logger of the global controller is process-wide (qore#7745)
@@ -699,7 +704,8 @@ int timer_id = controller.addTimerDelay(1s, sub () { checkConnection(); });
       the private members of the wrapper through a subclass, which the shared-object rules do not refuse under
       @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY") nor set a logger on it (trusted code is not prevented from
       writing the inherited @ref Logger::LoggerWrapper "LoggerWrapper" member directly through Reflection or a
-      subclass)
+      subclass; if trusted code sets a logger without \c setLogger(), restricted callers can then read it under
+      @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY")
 
     Such code calls the methods that pass operations to the controller (see @ref sandbox_process_wide_registries);
     as the wrapper is shared, it can neither write its members (also through a subclass or with Reflection), nor
@@ -757,7 +763,8 @@ class GlobalAsyncIoControllerHolder {
         #! the process-wide controller wrapper of trusted callers
         static AsyncSocketIoController controller = GlobalAsyncIoControllerHolder::create();
 
-        #! the process-wide controller wrapper of restricted callers, created without a logger and refusing setLogger() (issue #8816)
+        #! the process-wide controller wrapper of restricted callers, created without a logger and refusing
+        #! setLogger() (issue #8816)
         static AsyncSocketIoController restricted_controller = GlobalAsyncIoControllerHolder::create();
     }
 
