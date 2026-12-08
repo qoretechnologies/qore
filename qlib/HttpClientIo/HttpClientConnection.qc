@@ -637,6 +637,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
         @throw HTTPCLIENT-STATE-ERROR if the connection is not ready
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
 
         @note No stream reservation is released: the code that reserved the stream of the request (see
         @ref tryReserveStream()) releases it after this call returns, on success or failure (qore#7309)
@@ -699,6 +700,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
         @return a hash with "stream_id" (int), "future" (Future), and "promise" (Promise)
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
 
         @note No stream reservation is released, as by @ref submitRequest() (qore#7309)
     */
