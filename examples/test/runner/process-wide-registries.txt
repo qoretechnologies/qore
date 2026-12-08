@@ -267,11 +267,16 @@ getter handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::getType
 getter handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::getTypeCache data-provider-types
 getter handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::getTypeEx data-provider-types
 getter handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::getTypeRoot data-provider-types
+entry handed-out-live:a+code qlib/DataProvider/DataProvider.qc DataProvider::loadProvidersFromEnvironment data-provider-factories
 reader - qlib/DataProvider/DataProvider.qc DataProvider::loadProvidersFromEnvironmentWithReport
+entry handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::loadTypesFromEnvironment data-provider-types
 entry handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::lockAllTypes data-provider-types
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterShared
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterSharedValue
 entry handed-out-live:a+code qlib/DataProvider/DataProvider.qc DataProvider::registerFactory data-provider-factories
+entry handed-out-live:a+code qlib/DataProvider/DataProvider.qc DataProvider::registerKnownFactories data-provider-factories
+entry handed-out-live:a+code qlib/DataProvider/DataProvider.qc DataProvider::registerKnownFactoriesWithReport data-provider-factories
+entry handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::registerKnownTypes data-provider-types
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::registerShutdownHandler data-provider-shutdown-handlers
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::registerStaticInitializer data-provider-static-init
 entry handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::registerType data-provider-types
@@ -541,7 +546,7 @@ reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkAct
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkAppModule
 helper - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkChange
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkDataIndex
-reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkFactoryModule
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkFactoryModule
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkLogAccess
 helper - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkPublishedIndexChange
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkRawMetadataIndex

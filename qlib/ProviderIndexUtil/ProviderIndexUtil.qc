@@ -2507,9 +2507,13 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     #! Try to ensure that any required module is loaded for the given factory
     /** @param factory the data provider factory name
 
-        @return @ref True if the module was loaded, @ref False if it was not
+        @return @ref True if the module was loaded, @ref False if it was not (always @ref False for sandbox-governed
+        callers, which cannot load factory modules on demand; see qore#9062)
     */
     static bool checkFactoryModule(string factory) {
+        if (SandboxManager::isSandboxed()) {
+            return False;
+        }
         checkDataIndex();
 
         if (exists (*string mod = index.factorymap{factory})) {

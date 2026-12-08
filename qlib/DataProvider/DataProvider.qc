@@ -744,6 +744,18 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
 
     # process-wide registry getter (qore#8245)
     #! Returns the given data provider factory or @ref nothing if not present
+    /** @param name the name of the data provider factory to retrieve
+
+        @return the given data provider factory, or @ref nothing if the factory is unknown
+
+        @throw PROVIDER-ERROR the caller is governed by a sandbox and the factory is known (in @ref FactoryMap or the
+        data provider index) but its module is not loaded in the current process
+
+        @note A sandboxed caller can retrieve factories that are already registered in the process, but cannot load
+        factory modules on demand; for factory metadata without loading modules, use
+        @ref tryGetFactoryInfoAsData() or
+        @ref ProviderIndexUtil::ProviderIndexUtil::tryGetIndexedFactoryInfo() "ProviderIndexUtil::tryGetIndexedFactoryInfo()"
+    */
     static *AbstractDataProviderFactory getFactory(string name) {
         DataProvider::checkRequest();
         *AbstractDataProviderFactory factory;
@@ -752,7 +764,17 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
             on_exit factory_cache_lock.exit();
             factory = factory_cache{name};
         }
-        if (!factory && !ProviderIndexUtil::checkFactoryModule(name)) {
+        if (factory) {
+            return factory;
+        }
+        if (SandboxManager::isSandboxed()) {
+            if (FactoryMap.hasKey(name) || inlist(name, ProviderIndexUtil::getIndexedFactories() ?? ())) {
+                throw "PROVIDER-ERROR", sprintf("data provider factory %y is not loaded and cannot be loaded from "
+                    "a sandbox", name);
+            }
+            return;
+        }
+        if (!ProviderIndexUtil::checkFactoryModule(name)) {
             *string module_name = FactoryMap{name} ?? DataProvider::tryGetFactoryModuleName(name);
             if (!module_name) {
                 return;
@@ -897,15 +919,17 @@ DbDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasourc
         AbstractDataProviderFactory factory;
         if (*AbstractDataProviderFactory cached = DataProvider::getFactory(info.name)) {
             factory = cached;
-        } else if ((*string factory_name = FactoryMap{info.name}) && DataProvider::tryLoad(factory_name)) {
-            factory = DataProvider::getFactoryEx(info.name);
-        } else {
-            *object v = DataProvider::loadFromEnvironment("get_data_provider_map", "data provider", <SymbolInfo>{
-                "type": "factory",
-                "name": info.name,
-            });
-            if (v) {
-                factory = cast<AbstractDataProviderFactory>(v);
+        } else if (!SandboxManager::isSandboxed()) {
+            if ((*string factory_name = FactoryMap{info.name}) && DataProvider::tryLoad(factory_name)) {
+                factory = DataProvider::getFactoryEx(info.name);
+            } else {
+                *object v = DataProvider::loadFromEnvironment("get_data_provider_map", "data provider", <SymbolInfo>{
+                    "type": "factory",
+                    "name": info.name,
+                });
+                if (v) {
+                    factory = cast<AbstractDataProviderFactory>(v);
+                }
             }
         }
         if (factory) {
@@ -1009,8 +1033,11 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
     /** The info is taken from the registered factory, if the factory is registered in the current process;
         otherwise from the data provider index, if the index records it (see
         @ref ProviderIndexUtil::ProviderIndexUtil::tryGetIndexedFactoryInfo() "ProviderIndexUtil::tryGetIndexedFactoryInfo()"),
-        in which case no module is loaded; otherwise the factory's module is loaded on demand, as with
-        @ref getFactory().
+        in which case no module is loaded.  When the index records factory info
+        (@ref ProviderIndexUtil::ProviderIndexUtil::hasIndexedFactoryInfo() "ProviderIndexUtil::hasIndexedFactoryInfo()")
+        or a sandbox governs the caller, no factory module is loaded on demand and @ref nothing is returned on a miss;
+        otherwise (trusted caller without indexed factory info, such as when no index is configured or its factory info
+        is unreadable) the factory's module is loaded on demand, as with @ref getFactory().
 
         @param name the factory name
         @param with_type_info if @ref True then more type information is returned, as with
@@ -1045,6 +1072,11 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         if (*hash<auto> info = ProviderIndexUtil::tryGetIndexedFactoryInfo(name)) {
             # the index holds the info with type information
             return with_type_info ? info : DataProvider::getFactoryInfoWithoutTypeInfo(info);
+        }
+        # when a provider index with factory info is configured, or a sandbox governs the caller,
+        # do not load factory modules on demand for a metadata lookup (qore#9062)
+        if (ProviderIndexUtil::hasIndexedFactoryInfo() || SandboxManager::isSandboxed()) {
+            return;
         }
         factory = DataProvider::getFactory(name);
         if (factory) {
@@ -1257,7 +1289,14 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
     }
 
     #! Registers all known data provider factories
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is governed by a sandbox
+    */
     static registerKnownFactories() [dom=PROCESS_CONTROL] {
+        if (SandboxManager::isSandboxed()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED",
+                "sandboxed code cannot register known data provider factories; bulk factory module loading is "
+                "restricted to trusted host code";
+        }
         # load known modules
         map DataProvider::tryLoad($1, True), FactoryModuleList;
     }
@@ -1270,10 +1309,17 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         @return every failed built-in factory module in stable module-name order; an empty list means that all known
             factory modules loaded successfully
 
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is governed by a sandbox
+
         @since DataProvider 3.8
     */
     static list<hash<DataProviderFactoryModuleLoadFailureInfo>>
             registerKnownFactoriesWithReport() [dom=PROCESS_CONTROL] {
+        if (SandboxManager::isSandboxed()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED",
+                "sandboxed code cannot register known data provider factories; bulk factory module loading is "
+                "restricted to trusted host code";
+        }
         list<hash<DataProviderFactoryModuleLoadFailureInfo>> failures
             = new list<hash<DataProviderFactoryModuleLoadFailureInfo>>();
         foreach string module_name in (sort(FactoryModuleList)) {
@@ -1854,7 +1900,14 @@ if (errors) {
     }
 
     #! Loads data providers from the environment
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is governed by a sandbox
+    */
     static loadProvidersFromEnvironment(*LoggerInterface logger) {
+        if (SandboxManager::isSandboxed()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED",
+                "sandboxed code cannot load data providers from the environment; bulk environment module loading "
+                "is restricted to trusted host code";
+        }
         DataProvider::loadFromEnvironment("get_data_provider_map", "data provider", NOTHING, logger);
     }
 
@@ -1960,7 +2013,14 @@ if (errors) {
     }
 
     #! Registers all known data provider types
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is governed by a sandbox
+    */
     static registerKnownTypes() [dom=PROCESS_CONTROL] {
+        if (SandboxManager::isSandboxed()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED",
+                "sandboxed code cannot register known data provider types; bulk type module loading is "
+                "restricted to trusted host code";
+        }
         # register basic qore types
         DataProvider::registerType("qore/hash", new HashDataType());
         DataProvider::registerType("qore/string", new QoreStringDataType());
@@ -1975,7 +2035,14 @@ if (errors) {
     }
 
     #! Loads data types from the environment
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is governed by a sandbox
+    */
     static loadTypesFromEnvironment(*LoggerInterface logger) {
+        if (SandboxManager::isSandboxed()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED",
+                "sandboxed code cannot load data provider types from the environment; bulk environment module "
+                "loading is restricted to trusted host code";
+        }
         DataProvider::loadFromEnvironment("get_type_provider_map", "type", NOTHING, logger);
     }
 

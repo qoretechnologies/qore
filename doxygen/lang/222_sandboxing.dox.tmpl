@@ -1271,6 +1271,24 @@ authenticate();
       such as the \c Type object of \c Mapper::recordType; the members that the class declares, which its own code
       writes, and the objects that the %Program created itself are not affected (an object that a %Program that it
       created, or a module that it loaded by its path, created is another %Program's)
+    - data provider factory and type bulk-registration APIs
+      (@ref DataProvider::DataProvider::registerKnownFactories() "DataProvider::registerKnownFactories()",
+      @ref DataProvider::DataProvider::registerKnownFactoriesWithReport() "DataProvider::registerKnownFactoriesWithReport()",
+      @ref DataProvider::DataProvider::registerKnownTypes() "DataProvider::registerKnownTypes()",
+      @ref DataProvider::DataProvider::loadProvidersFromEnvironment() "DataProvider::loadProvidersFromEnvironment()",
+      and @ref DataProvider::DataProvider::loadTypesFromEnvironment() "DataProvider::loadTypesFromEnvironment()") are
+      refused to all sandbox-governed callers (\c DATA-PROVIDER-REGISTRATION-DENIED, including uncontrolled-API and
+      code-safety sandboxes and policy barriers);
+      @ref DataProvider::DataProvider::getFactory() "DataProvider::getFactory()" and
+      @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction() "DataProviderActionCatalog::getDataProviderForAction()"
+      refuse to load unloaded factory or action modules on demand for a sandbox-governed caller (\c PROVIDER-ERROR),
+      and @ref ProviderIndexUtil::ProviderIndexUtil::checkFactoryModule() "ProviderIndexUtil::checkFactoryModule()"
+      returns @ref False; where a provider index is configured, metadata lookups
+      (@ref DataProvider::DataProvider::tryGetFactoryInfoAsData() "tryGetFactoryInfoAsData()",
+      @ref DataProvider::DataProviderActionCatalog::getApp() "DataProviderActionCatalog::getApp()",
+      @ref DataProvider::DataProviderActionCatalog::getActionProcessing() "getActionProcessing()", and
+      @ref DataProvider::DataProviderActionCatalog::getActionBilling() "getActionBilling()") answer from the index
+      without loading factory modules
     - type descriptors, constants and settings that hold no data of any caller can still be read, such as the types
       of the process-wide type cache of \c DataProvider and the global options of that module
     - a public static member of a standard module that the host sets cannot be hidden from sandboxed code: such a

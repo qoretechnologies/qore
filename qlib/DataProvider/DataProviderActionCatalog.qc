@@ -4629,6 +4629,14 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
     */
     static *hash<DataProviderProcessingInfo> getActionProcessing(string app, string action) {
         hash<DataProviderAppInfo> app_info = DataProviderActionCatalog::getAppEx(app);
+        if (!DataProviderActionCatalog::isAppKnownLocally(app) && exists ProviderIndexUtil::tryGetAppInfo(app)) {
+            if (*hash<auto> indexed = ProviderIndexUtil::tryGetActionSummary(app, action)
+                    ?? ProviderIndexUtil::tryGetActionMetadata(app, action)) {
+                return DataProviderActionCatalog::mergeProcessing(app_info.processing, indexed.processing);
+            }
+            throw "ACTION-ERROR", sprintf("application %y has no action %y (known actions: %y)", app, action,
+                (map $1.action, ProviderIndexUtil::tryGetActionSummariesForApp(app) ?? ()));
+        }
         hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionEx(app, action);
         return DataProviderActionCatalog::mergeProcessing(app_info.processing, action_info.processing);
     }
@@ -4646,6 +4654,14 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
     */
     static *hash<DataProviderBillingInfo> getActionBilling(string app, string action) {
         hash<DataProviderAppInfo> app_info = DataProviderActionCatalog::getAppEx(app);
+        if (!DataProviderActionCatalog::isAppKnownLocally(app) && exists ProviderIndexUtil::tryGetAppInfo(app)) {
+            if (*hash<auto> indexed = ProviderIndexUtil::tryGetActionSummary(app, action)
+                    ?? ProviderIndexUtil::tryGetActionMetadata(app, action)) {
+                return DataProviderActionCatalog::mergeBilling(app_info.billing, indexed.billing);
+            }
+            throw "ACTION-ERROR", sprintf("application %y has no action %y (known actions: %y)", app, action,
+                (map $1.action, ProviderIndexUtil::tryGetActionSummariesForApp(app) ?? ()));
+        }
         hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionEx(app, action);
         return DataProviderActionCatalog::mergeBilling(app_info.billing, action_info.billing);
     }
@@ -4736,12 +4752,21 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
         @return the application definition for the given application name or @ref nothing if not present
 
         @see getAppEx()
-        @note application getters do not resolve the deferred output types of actions; see
+        @note When the application is not already registered or pending in the current process and the provider index
+        records its metadata, the indexed @ref DataProviderAppInfo is returned without loading any module (qore#9062).
+        Application getters do not resolve the deferred output types of actions; see
         @ref dataprovider_deferred_output_types
     */
     static *hash<DataProviderAppInfo> getApp(string app) {
-        # load app on demand
-        ProviderIndexUtil::checkAppModule(app);
+        if (!DataProviderActionCatalog::isAppKnownLocally(app)) {
+            if (*hash<auto> indexed = ProviderIndexUtil::tryGetAppInfo(app)) {
+                return cast<hash<DataProviderAppInfo>>(indexed);
+            }
+            # load app on demand for non-sandboxed callers when index metadata does not answer
+            if (!SandboxManager::isSandboxed()) {
+                ProviderIndexUtil::checkAppModule(app);
+            }
+        }
 
         # complete the app's deferred initialization: a pending app, its pending actions and its lazy actions
         DataProviderActionCatalog::initApp(app);
@@ -4758,19 +4783,28 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
         @throw APP-ERROR the given application is not registered
 
         @see getApp()
-        @note application getters do not resolve the deferred output types of actions; see
+        @note When the application is not already registered or pending in the current process and the provider index
+        records its metadata, the indexed @ref DataProviderAppInfo is returned without loading any module (qore#9062).
+        Application getters do not resolve the deferred output types of actions; see
         @ref dataprovider_deferred_output_types
     */
     static hash<DataProviderAppInfo> getAppEx(string app) {
-        # load app on demand
-        ProviderIndexUtil::checkAppModule(app);
-
-        # complete the app's deferred initialization: a pending app, its pending actions and its lazy actions
-        DataProviderActionCatalog::initApp(app);
-        if (*hash<DataProviderAppInfo> rv = appcache{app}) {
+        if (*hash<DataProviderAppInfo> rv = DataProviderActionCatalog::getApp(app)) {
             return rv;
         }
         throw "APP-ERROR", sprintf("application %y is not registered", app);
+    }
+
+    #! Returns @ref True if the application is already registered or has pending/running deferred initialization
+    private:internal static bool isAppKnownLocally(string app) {
+        bool needs_lock = !lck.lockOwner();
+        if (needs_lock) {
+            lck.lock();
+        }
+        on_exit if (needs_lock) {
+            DataProviderActionCatalog::unlockCatalog();
+        }
+        return exists appcache{app} || DataProviderActionCatalog::isInitPending(app, InitAll);
     }
 
     #! Returns @ref True if sandboxed callers may use the given app
@@ -5467,6 +5501,20 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return keys app_fileapimap;
     }
 
+    #! Returns @ref True if the given module name or filename is already loaded in the current process
+    private:internal static bool isModuleLoaded(string mod) {
+        hash<string, hash<auto>> mhash = get_module_hash();
+        if (mhash.hasKey(mod)) {
+            return True;
+        }
+        foreach hash<auto> info in (mhash.iterator()) {
+            if (info.filename == mod) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     #! Returns a data provider option for the given action and options
     /** @param action the action to use to return the data provider
         @param options a reference to options where constructor options will be taken from
@@ -5479,6 +5527,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # load_module() in ProviderIndexUtil loads into ProviderIndexUtil's program context,
         # but Class::forName() resolves in the calling program's context
         if (action.cls_mod) {
+            if (SandboxManager::isSandboxed() && !DataProviderActionCatalog::isModuleLoaded(action.cls_mod)) {
+                throw "PROVIDER-ERROR", sprintf("data provider action module %y is not loaded and cannot be loaded "
+                    "from a sandbox", action.cls_mod);
+            }
             load_module(action.cls_mod);
         }
         # the provider reaches the app's I/O: a sandboxed caller is refused an app whose external I/O its sandbox does

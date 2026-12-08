@@ -1,0 +1,1021 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires ProviderIndexUtil
+%requires json
+%requires ../../TestInterpreter.qm
+
+%exec-class DataProviderSandboxFactoryLoadTest
+
+#! Tests for qore#9062: sandboxed factory/bulk-load refusal and index-first zero-module-load lookups
+class DataProviderSandboxFactoryLoadTest inherits QUnit::Test {
+    private {
+        string qlib_dir;
+        string qdp_path;
+        string exec_mode_flag;
+    }
+
+    constructor() : Test("DataProviderSandboxFactoryLoadTest", "1.0", \ARGV) {
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        qdp_path = realpath(get_script_dir() + "/../../../../bin/qdp");
+        exec_mode_flag = detectExecModeFlag();
+
+        addTestCase("bulk registration APIs refused for all sandbox kinds",
+            \registerKnownFactoriesRefusedTest());
+        addTestCase("unloaded getFactory and wrappers refused for all sandbox kinds",
+            \getFactoryUnloadedRefusedTest());
+        addTestCase("index-first lookups load zero modules for trusted and sandboxed callers",
+            \indexFirstLookupsLoadZeroModulesTest());
+        addTestCase("tryGetFactoryInfoAsData without index",
+            \tryGetFactoryInfoNoIndexTest());
+        addTestCase("trusted callers without index remain unchanged",
+            \trustedCallersUnchangedTest());
+        addTestCase("qdp listing commands use provider index without loading modules",
+            \qdpIndexedListingLoadsZeroModulesTest());
+
+        set_return_value(main());
+    }
+
+    private static string detectExecModeFlag() {
+        for (int i = 1; i < QORE_ARGV.size(); ++i) {
+            if (QORE_ARGV[i] =~ /^--exec-mode=/) {
+                return QORE_ARGV[i];
+            }
+            if (QORE_ARGV[i] == "--exec-mode" && i + 1 < QORE_ARGV.size()) {
+                return "--exec-mode=" + QORE_ARGV[i + 1];
+            }
+        }
+        return "";
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    private static string fixtureModSource(string mod_name, *string sentinel_path) {
+        string marker = sentinel_path.val()
+            ? sprintf("File f(); f.open2(%y, O_CREAT | O_WRONLY | O_TRUNC); f.write(\"loaded\\n\"); f.close();",
+                sentinel_path)
+            : "";
+        return sprintf("%%modern
+%%requires DataProvider
+module %s {
+    version = \"1.0\";
+    desc = \"qore#9062 test fixture\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        %s
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            \"name\": \"SbxIdxApp\",
+            \"display_name\": \"Sandbox Index App\",
+            \"short_desc\": \"Sandbox Index App\",
+            \"desc\": \"Sandbox Index App\",
+            \"groups\": (AppGroup::DataTransformation,),
+            \"logo\": \"<svg/>\",
+            \"logo_mime_type\": \"image/svg+xml\",
+            \"logo_file_name\": \"f.svg\",
+        });
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            \"app\": \"SbxIdxApp\",
+            \"action\": \"run\",
+            \"path\": \"/\",
+            \"display_name\": \"Run\",
+            \"short_desc\": \"Run\",
+            \"desc\": \"Run\",
+            \"action_code\": DPAT_API,
+            \"cls\": \"DataProvider::NullDataProvider\",
+        });
+    };
+}
+", mod_name, marker);
+    }
+
+    private string buildModuleDir(string root, *hash<string, string> extra_mods, *list<string> qlib_entries) {
+        string mod_dir = root + "/mods";
+        mkdir(mod_dir);
+        # link needed binary modules currently loaded (plus optional ones used by qdp/tests)
+        foreach string bin_mod in (("json", "yaml", "msgpack", "reflection", "linenoise")) {
+            try {
+                load_module(bin_mod);
+            } catch (hash<ExceptionInfo> ex) {
+                continue;
+            }
+        }
+        foreach hash<auto> m in (get_module_hash().iterator()) {
+            if (!m.user && m.filename.val() && m.filename =~ /-api-[0-9]+\.[0-9]+\.qmod$/) {
+                string dst = mod_dir + "/" + basename(m.filename);
+                if (!is_file(dst)) {
+                    symlink(realpath(m.filename), dst);
+                }
+            }
+        }
+        if (qlib_entries) {
+            foreach string entry in (qlib_entries) {
+                string src = qlib_dir + "/" + entry;
+                if (is_file(src) || is_dir(src)) {
+                    symlink(src, mod_dir + "/" + entry);
+                }
+                string qmod = qlib_dir + "/" + entry + ".qmod";
+                if (is_file(qmod)) {
+                    symlink(qmod, mod_dir + "/" + entry + ".qmod");
+                }
+            }
+        }
+        foreach hash<auto> pair in (extra_mods.pairIterator()) {
+            File f();
+            f.open2(mod_dir + "/" + pair.key, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(pair.value);
+            f.close();
+        }
+        return qlib_entries ? mod_dir : (mod_dir + ":" + qlib_dir);
+    }
+
+    private hash<auto> runChild(string script, *string index_dir, *hash<string, string> extra_mods,
+            *hash<string, string> extra_env, *list<string> qlib_entries) {
+        TmpDir dir("qore-9062-child-");
+        string mod_path = buildModuleDir(dir.path, extra_mods, qlib_entries);
+        string script_path = dir.path + "/child.qr";
+        string out_path = dir.path + "/out.txt";
+        string err_path = dir.path + "/err.txt";
+        {
+            File f();
+            f.open2(script_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(script);
+            f.close();
+        }
+        string env_str = "-u QORE_PROVIDER_INDEX_DIR -u QORE_DATA_PROVIDERS";
+        if (exists index_dir) {
+            env_str += sprintf(" QORE_PROVIDER_INDEX_DIR=%s", shellQuote(index_dir));
+        }
+        foreach hash<auto> pair in (extra_env.pairIterator()) {
+            env_str += sprintf(" %s=%s", pair.key, shellQuote(pair.value));
+        }
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string cmd = sprintf("env %s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
+            "QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s %s -b --enable-debug %s %s > %s 2> %s < /dev/null",
+            env_str, shellQuote(libdir), shellQuote(libdir), shellQuote(libdir),
+            shellQuote(mod_path), shellQuote(qore_bin), exec_mode_flag,
+            shellQuote(script_path), shellQuote(out_path), shellQuote(err_path));
+        int rc = system(cmd);
+        return {
+            "rc": rc,
+            "out": trim(ReadOnlyFile::readTextFile(out_path) ?? ""),
+            "err": trim(ReadOnlyFile::readTextFile(err_path) ?? ""),
+        };
+    }
+
+    private string writeTestIndex(string idx_dir, string fixture_mod) {
+        *string prev = ENV{ProviderIndexEnvVar};
+        ProviderIndexUtil::setEnvironmentVariable(idx_dir);
+        on_exit {
+            ProviderIndexUtil::setEnvironmentVariable(prev ?? "");
+            if (!exists prev) {
+                unsetenv(ProviderIndexEnvVar);
+                remove ENV{ProviderIndexEnvVar};
+            }
+            ProviderIndexUtil::setBuildMode(True);
+            ProviderIndexUtil::setBuildMode(False);
+        }
+        hash<DataProviderProcessingInfo> app_proc = <DataProviderProcessingInfo>{
+            "locality": "external",
+            "external_recipient": "vendor.example",
+        };
+        hash<DataProviderBillingInfo> app_bill = <DataProviderBillingInfo>{
+            "model": "subscription",
+            "source": "https://vendor.example/pricing",
+        };
+        hash<DataProviderProcessingInfo> act_proc = <DataProviderProcessingInfo>{
+            "locality": "local",
+        };
+        hash<DataProviderBillingInfo> act_bill = <DataProviderBillingInfo>{
+            "model": "metered",
+            "unit": "request",
+        };
+        ProviderIndexUtil::writeDataProviderIndex(<DataProviderIndexInfo>{
+            "factorymap": {
+                "qoretest-idx": fixture_mod,
+                "qoretest-noinfo": fixture_mod,
+            },
+            "factoryinfomap": {
+                "qoretest-idx": {
+                    "name": "qoretest-idx",
+                    "desc": "indexed test factory",
+                    "provider_info": {
+                        "name": "qoretest-idx",
+                        "type": "NullDataProvider",
+                        "constructor_options": {
+                            "url": {
+                                "type": ("string",),
+                                "type_info": {"name": "string", "base_type": "string"},
+                                "desc": "endpoint URL",
+                            },
+                        },
+                    },
+                },
+            },
+            "appmap": {
+                "SbxIdxApp": {fixture_mod: True},
+            },
+            "schememap": {},
+            "appinfomap": {
+                "SbxIdxApp": {
+                    "name": "SbxIdxApp",
+                    "display_name": "Sandbox Index App",
+                    "short_desc": "Indexed app",
+                    "desc": "Indexed app description",
+                    "groups": (AppGroup::DataTransformation,),
+                    "logo": "<svg/>",
+                    "logo_mime_type": "image/svg+xml",
+                    "logo_file_name": "f.svg",
+                    "processing": app_proc,
+                    "billing": app_bill,
+                },
+            },
+            "actioninfomap": {
+                "SbxIdxApp": {
+                    "run": {
+                        "app": "SbxIdxApp",
+                        "action": "run",
+                        "path": "/",
+                        "display_name": "Run",
+                        "short_desc": "Run action",
+                        "desc": "Run action description",
+                        "action_code": DPAT_API,
+                        "cls": "DataProvider::NullDataProvider",
+                        "processing": act_proc,
+                        "billing": act_bill,
+                    },
+                },
+            },
+            "top_actioninfomap": {},
+        }, 0ms, {}, True);
+        return idx_dir;
+    }
+
+    private static string sandboxHarnessHelper() {
+        return "
+SandboxManager sub makeSandbox(string kind) {
+    SandboxManager sm();
+    switch (kind) {
+        case \"default\":
+        case \"sandbox+po-no-proc\":
+        case \"system-policy-cap\":
+        case \"sandbox-provenance\":
+        case \"background-thread\":
+            break;
+        case \"uncontrolled\":
+        case \"call-with-system-policy\":
+            sm.setUncontrolledApiPolicy(True);
+            break;
+        case \"code-safety\":
+            sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+            sm.setUncontrolledApiPolicy(True);
+            break;
+        default:
+            throw \"TEST-ERROR\", sprintf(\"unknown sandbox kind %y\", kind);
+    }
+    return sm;
+}
+
+hash<auto> sub invokeInSandbox(string kind, string body_code, *code host_cap) {
+    int po = PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES;
+    if (kind == \"sandbox+po-no-proc\") {
+        po |= PO_NO_PROCESS_CONTROL;
+    }
+    SandboxManager sm = makeSandbox(kind);
+    Program sp(po);
+    sp.setSandboxManager(sm);
+    if (kind == \"system-policy-cap\") {
+        sp.parse(\"%modern\n%requires DataProvider\n%requires ProviderIndexUtil\nauto sub run(code c) { return c(); }\",
+            \"sbx-cap\");
+        code cap = SandboxManager::createSystemPolicyCall(host_cap);
+        try {
+            auto v = sp.callFunction(\"run\", cap);
+            return {\"ok\": True, \"val\": v.typeCode() == NT_OBJECT ? v.className() : v};
+        } catch (hash<ExceptionInfo> ex) {
+            return {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};
+        }
+    }
+    if (kind == \"call-with-system-policy\") {
+        sp.parse(sprintf(\"%%modern\n%%requires DataProvider\n%%requires ProviderIndexUtil\nauto sub run() { \"
+            \"return SandboxManager::callWithSystemPolicy(auto sub () { %s }); }\", body_code), \"sbx-cwsp\");
+        try {
+            auto v = sp.callFunction(\"run\");
+            return {\"ok\": True, \"val\": v.typeCode() == NT_OBJECT ? v.className() : v};
+        } catch (hash<ExceptionInfo> ex) {
+            return {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};
+        }
+    }
+    if (kind == \"sandbox-provenance\") {
+        sp.parse(sprintf(\"%%modern\n%%requires DataProvider\n%%requires ProviderIndexUtil\ncode sub make_cb() { \"
+            \"return auto sub () { %s }; }\", body_code), \"sbx-prov\");
+        code cb = sp.callFunction(\"make_cb\");
+        try {
+            auto v = cb();
+            return {\"ok\": True, \"val\": v.typeCode() == NT_OBJECT ? v.className() : v};
+        } catch (hash<ExceptionInfo> ex) {
+            return {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};
+        }
+    }
+    if (kind == \"background-thread\") {
+        sp.parse(sprintf(\"%%modern\n%%requires DataProvider\n%%requires ProviderIndexUtil\nhash<auto> sub run() { \"
+            \"Queue q(); background sub () { try { auto v = (auto sub () { %s })(); \"
+            \"q.push({\\\"ok\\\": True, \\\"val\\\": v.typeCode() == NT_OBJECT ? v.className() : v}); } \"
+            \"catch (hash<ExceptionInfo> ex) { \"
+            \"q.push({\\\"ok\\\": False, \\\"err\\\": ex.err, \\\"desc\\\": ex.desc}); } }(); \"
+            \"return q.get(); }\", body_code), \"sbx-bg\");
+        return sp.callFunction(\"run\");
+    }
+    sp.parse(sprintf(\"%%modern\n%%requires DataProvider\n%%requires ProviderIndexUtil\nauto sub run() { %s }\",
+        body_code), \"sbx-\" + kind);
+    try {
+        auto v = sp.callFunction(\"run\");
+        return {\"ok\": True, \"val\": v.typeCode() == NT_OBJECT ? v.className() : v};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};
+    }
+}
+";
+    }
+
+    private static string qoreStringList(list<string> items) {
+        return "(" + (map sprintf("%y", $1), items).join(", ") + ",)";
+    }
+
+    registerKnownFactoriesRefusedTest() {
+        TmpDir idx("qore-9062-idx-rkf-");
+        writeTestIndex(idx.path, "SbxIdxFixtureMod");
+
+        list<string> kinds = (
+            "default",
+            "uncontrolled",
+            "code-safety",
+            "system-policy-cap",
+            "call-with-system-policy",
+            "sandbox-provenance",
+            "background-thread",
+            "sandbox+po-no-proc",
+        );
+
+        foreach *string idx_dir in ((NOTHING, idx.path)) {
+            string mode_label = exists idx_dir ? "with-index" : "no-index";
+            string script = sprintf("%%modern
+%%requires DataProvider
+%%requires json
+%s
+list<string> kinds = %s;
+list<hash<auto>> results = ();
+foreach string kind in (kinds) {
+    foreach hash<auto> api in ((
+        {\"name\": \"registerKnownFactories\",
+         \"direct\": \"DataProvider::registerKnownFactories(); return True;\",
+         \"dyn\": \"call_static_method(\\\"DataProvider::DataProvider\\\", \"
+             \"\\\"registerKnownFactories\\\"); return True;\",
+         \"cap\": auto sub () { DataProvider::registerKnownFactories(); return True; }},
+        {\"name\": \"registerKnownFactoriesWithReport\",
+         \"direct\": \"return DataProvider::registerKnownFactoriesWithReport().size();\",
+         \"dyn\": \"return call_static_method(\\\"DataProvider::DataProvider\\\", \"
+             \"\\\"registerKnownFactoriesWithReport\\\").size();\",
+         \"cap\": auto sub () { return DataProvider::registerKnownFactoriesWithReport().size(); }},
+        {\"name\": \"registerKnownTypes\",
+         \"direct\": \"DataProvider::registerKnownTypes(); return True;\",
+         \"dyn\": \"call_static_method(\\\"DataProvider::DataProvider\\\", \\\"registerKnownTypes\\\"); return True;\",
+         \"cap\": auto sub () { DataProvider::registerKnownTypes(); return True; }},
+        {\"name\": \"loadProvidersFromEnvironment\",
+         \"direct\": \"DataProvider::loadProvidersFromEnvironment(); return True;\",
+         \"dyn\": \"DataProvider::loadProvidersFromEnvironment(); return True;\",
+         \"cap\": auto sub () { DataProvider::loadProvidersFromEnvironment(); return True; }},
+        {\"name\": \"loadTypesFromEnvironment\",
+         \"direct\": \"DataProvider::loadTypesFromEnvironment(); return True;\",
+         \"dyn\": \"DataProvider::loadTypesFromEnvironment(); return True;\",
+         \"cap\": auto sub () { DataProvider::loadTypesFromEnvironment(); return True; }},
+    )) {
+        list<string> before = sort(keys get_module_hash());
+        string code_str = (kind == \"sandbox+po-no-proc\") ? api.dyn : api.direct;
+        hash<auto> res = invokeInSandbox(kind, code_str, api.cap);
+        list<string> after = sort(keys get_module_hash());
+        results += {
+            \"kind\": kind,
+            \"api\": api.name,
+            \"before_count\": before.size(),
+            \"after_count\": after.size(),
+            \"same_mods\": before == after,
+            \"had_fdp\": before.contains(\"FileDataProvider\"),
+            \"now_fdp\": after.contains(\"FileDataProvider\"),
+            \"res\": res,
+        };
+    }
+}
+# also verify direct parse refusal under PO_NO_PROCESS_CONTROL + SandboxManager
+hash<string, string> parse_errs = {};
+foreach string fn in ((\"registerKnownFactories\", \"registerKnownFactoriesWithReport\", \"registerKnownTypes\")) {
+    SandboxManager sm();
+    Program sp(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+    sp.setSandboxManager(sm);
+    try {
+        sp.parse(sprintf(\"%%modern\n%%requires DataProvider\nsub f() { DataProvider::%%s(); }\", fn), \"p-\" + fn);
+        parse_errs{fn} = \"UNEXPECTED-PASS\";
+    } catch (hash<ExceptionInfo> ex) {
+        parse_errs{fn} = ex.err + \": \" + ex.desc;
+    }
+}
+printf(\"%%s\\n\", make_json({\"results\": results, \"parse_errs\": parse_errs}));
+", sandboxHarnessHelper(), qoreStringList(kinds));
+
+            hash<auto> r = runChild(script, idx_dir, {"SbxIdxFixtureMod.qm": fixtureModSource("SbxIdxFixtureMod")});
+            assertEq(0, r.rc, mode_label + " child stderr: " + r.err);
+            hash<auto> data = parse_json(r.out);
+            foreach hash<auto> row in (data.results) {
+                string lbl = sprintf("%s %s %s", mode_label, row.kind, row.api);
+                assertFalse(row.had_fdp, lbl + " premise: FileDataProvider not loaded before");
+                assertFalse(row.res.ok, lbl + " must be refused");
+                if (row.kind == "sandbox+po-no-proc"
+                        && row.api != "loadProvidersFromEnvironment"
+                        && row.api != "loadTypesFromEnvironment") {
+                    assertEq("INVALID-FUNCTION-ACCESS", row.res.err, lbl + " exact error code");
+                } else {
+                    assertEq("DATA-PROVIDER-REGISTRATION-DENIED", row.res.err, lbl + " exact error code");
+                    assertRegex("sandboxed code cannot (register|load)", row.res.desc, lbl + " desc");
+                }
+                assertTrue(row.same_mods, sprintf("%s: modules changed %d -> %d", lbl, row.before_count,
+                    row.after_count));
+                assertFalse(row.now_fdp, lbl + " FileDataProvider still not loaded");
+            }
+            foreach string fn in (("registerKnownFactories", "registerKnownFactoriesWithReport",
+                    "registerKnownTypes")) {
+                assertRegex("^PARSE-EXCEPTION:.*PROCESS_CONTROL", data.parse_errs{fn},
+                    mode_label + " parse refusal " + fn);
+            }
+        }
+    }
+
+    getFactoryUnloadedRefusedTest() {
+        TmpDir idx("qore-9062-idx-gf-");
+        writeTestIndex(idx.path, "SbxIdxFixtureMod");
+
+        list<string> kinds = (
+            "default",
+            "uncontrolled",
+            "code-safety",
+            "sandbox+po-no-proc",
+            "system-policy-cap",
+            "call-with-system-policy",
+            "sandbox-provenance",
+            "background-thread",
+        );
+
+        string env_reg_mod = "%modern
+module SbxEnvRegMod {
+    version = \"1.0\";
+    desc = \"env reg fixture\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+public hash<string, string> sub get_data_provider_map() {
+    return {\"env-only-9062\": \"FileDataProvider\"};
+}
+";
+
+        foreach *string idx_dir in ((NOTHING, idx.path)) {
+            string mode_label = exists idx_dir ? "with-index" : "no-index";
+            bool has_idx = exists idx_dir;
+            string script = sprintf("%%modern
+%%requires DataProvider
+%%requires ProviderIndexUtil
+%%requires json
+%s
+list<string> kinds = %s;
+bool has_idx = %y;
+list<hash<auto>> results = ();
+
+foreach string kind in (kinds) {
+    # 1) Iterating every key of FactoryMap must refuse unloaded factories and load 0 modules
+    list<string> before = sort(keys get_module_hash());
+    string loop_code = \"
+        int refused = 0;
+        int loaded = 0;
+        list<string> bad_errs = ();
+        foreach string k in (keys DataProvider::FactoryMap) {
+            try {
+                *AbstractDataProviderFactory f = DataProvider::getFactory(k);
+                if (f) {
+                    ++loaded;
+                } else {
+                    bad_errs += k + ':NOTHING';
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == 'PROVIDER-ERROR' && ex.desc =~ /not loaded and cannot be loaded from a sandbox/) {
+                    ++refused;
+                } else {
+                    bad_errs += k + ':' + ex.err + ':' + ex.desc;
+                }
+            }
+        }
+        return {'refused': refused, 'loaded': loaded, 'bad_errs': bad_errs, 'total': DataProvider::FactoryMap.size()};
+    \";
+    code loop_cap = auto sub () {
+        int refused = 0;
+        int loaded = 0;
+        list<string> bad_errs = ();
+        foreach string k in (keys DataProvider::FactoryMap) {
+            try {
+                *AbstractDataProviderFactory f = DataProvider::getFactory(k);
+                if (f) {
+                    ++loaded;
+                } else {
+                    bad_errs += k + \":NOTHING\";
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == \"PROVIDER-ERROR\" && ex.desc =~ /not loaded and cannot be loaded from a sandbox/) {
+                    ++refused;
+                } else {
+                    bad_errs += k + \":\" + ex.err + \":\" + ex.desc;
+                }
+            }
+        }
+        return {\"refused\": refused, \"loaded\": loaded, \"bad_errs\": bad_errs,
+            \"total\": DataProvider::FactoryMap.size()};
+    };
+    hash<auto> loop_res = invokeInSandbox(kind, loop_code, loop_cap);
+    list<string> after = sort(keys get_module_hash());
+    results += {
+        \"case\": \"factorymap-loop\",
+        \"kind\": kind,
+        \"before_count\": before.size(),
+        \"after_count\": after.size(),
+        \"same_mods\": before == after,
+        \"had_fdp\": before.contains(\"FileDataProvider\"),
+        \"now_fdp\": after.contains(\"FileDataProvider\"),
+        \"res\": loop_res,
+    };
+
+    # 2) Single probes: already-loaded 'null', unknown, unknown getFactoryEx, indexed unloaded, wrappers
+    foreach hash<auto> p in ((
+        {\"name\": \"loaded-null\", \"code\": \"return DataProvider::getFactory('null').className();\",
+         \"cap\": auto sub () { return DataProvider::getFactory(\"null\").className(); }},
+        {\"name\": \"unknown-getFactory\", \"code\": \"return DataProvider::getFactory('no-such-factory-9062');\",
+         \"cap\": auto sub () { return DataProvider::getFactory(\"no-such-factory-9062\"); }},
+        {\"name\": \"unknown-getFactoryEx\", \"code\": \"return DataProvider::getFactoryEx('no-such-factory-9062');\",
+         \"cap\": auto sub () { return DataProvider::getFactoryEx(\"no-such-factory-9062\"); }},
+        {\"name\": \"unloaded-file-getFactoryEx\", \"code\": \"return DataProvider::getFactoryEx('file');\",
+         \"cap\": auto sub () { return DataProvider::getFactoryEx(\"file\"); }},
+        {\"name\": \"unloaded-file-getFactoryObject\", \"code\": \"return DataProvider::getFactoryObject('file');\",
+         \"cap\": auto sub () { return DataProvider::getFactoryObject(\"file\"); }},
+        {\"name\": \"unloaded-file-fromString\",
+         \"code\": \"return DataProvider::getFactoryObjectFromString('file{}');\",
+         \"cap\": auto sub () { return DataProvider::getFactoryObjectFromString(\"file{}\"); }},
+        {\"name\": \"unloaded-file-fromStringUseEnv\",
+         \"code\": \"return DataProvider::getFactoryObjectFromStringUseEnv('file{}');\",
+         \"cap\": auto sub () { return DataProvider::getFactoryObjectFromStringUseEnv(\"file{}\"); }},
+        {\"name\": \"unloaded-file-withTemplate\",
+         \"code\": \"return DataProvider::getFactoryObjectWithTemplate('file');\",
+         \"cap\": auto sub () { return DataProvider::getFactoryObjectWithTemplate(\"file\"); }},
+        {\"name\": \"unloaded-file-fromExample\",
+         \"code\": \"return DataProvider::getFactoryObjectFromExample('file', 'x');\",
+         \"cap\": auto sub () { return DataProvider::getFactoryObjectFromExample(\"file\", \"x\"); }},
+        {\"name\": \"env-only-fromStringUseEnv\",
+         \"code\": \"return DataProvider::getFactoryObjectFromStringUseEnv('env-only-9062{}');\",
+         \"cap\": auto sub () { return DataProvider::getFactoryObjectFromStringUseEnv(\"env-only-9062{}\"); }},
+        {\"name\": \"crafted-action-cls-mod\",
+         \"code\": \"return DataProviderActionCatalog::getDataProviderForAction(<DataProviderActionInfo>{\"
+             \"'app': 'Crafted', 'action': 'x', 'path': '/', 'display_name': 'x', 'short_desc': 'x', \"
+             \"'desc': 'x', 'action_code': DPAT_API, 'cls': 'DataProvider::NullDataProvider', \"
+             \"'cls_mod': 'FileDataProvider'});\",
+         \"cap\": auto sub () {
+             return DataProviderActionCatalog::getDataProviderForAction(<DataProviderActionInfo>{
+                 \"app\": \"Crafted\", \"action\": \"x\", \"path\": \"/\", \"display_name\": \"x\",
+                 \"short_desc\": \"x\", \"desc\": \"x\", \"action_code\": DPAT_API,
+                 \"cls\": \"DataProvider::NullDataProvider\", \"cls_mod\": \"FileDataProvider\",
+             });
+         }},
+    )) {
+        list<string> b = sort(keys get_module_hash());
+        hash<auto> r0 = invokeInSandbox(kind, p.code, p.cap);
+        list<string> a = sort(keys get_module_hash());
+        results += {
+            \"case\": p.name,
+            \"kind\": kind,
+            \"before_count\": b.size(),
+            \"after_count\": a.size(),
+            \"same_mods\": b == a,
+            \"res\": r0,
+        };
+    }
+    if (has_idx) {
+        list<string> b = sort(keys get_module_hash());
+        hash<auto> r0 = invokeInSandbox(kind,
+            \"return DataProvider::getFactory('qoretest-idx');\",
+            auto sub () { return DataProvider::getFactory(\"qoretest-idx\"); });
+        list<string> a = sort(keys get_module_hash());
+        results += {
+            \"case\": \"indexed-unloaded\",
+            \"kind\": kind,
+            \"before_count\": b.size(),
+            \"after_count\": a.size(),
+            \"same_mods\": b == a,
+            \"has_fix\": a.contains(\"SbxIdxFixtureMod\"),
+            \"res\": r0,
+        };
+        list<string> b2 = sort(keys get_module_hash());
+        hash<auto> r1 = invokeInSandbox(kind,
+            \"return ProviderIndexUtil::checkFactoryModule('qoretest-idx');\",
+            auto sub () { return ProviderIndexUtil::checkFactoryModule(\"qoretest-idx\"); });
+        list<string> a2 = sort(keys get_module_hash());
+        results += {
+            \"case\": \"checkFactoryModule-direct\",
+            \"kind\": kind,
+            \"before_count\": b2.size(),
+            \"after_count\": a2.size(),
+            \"same_mods\": b2 == a2,
+            \"has_fix\": a2.contains(\"SbxIdxFixtureMod\"),
+            \"res\": r1,
+        };
+    }
+}
+printf(\"%%s\\n\", make_json({\"results\": results, \"env_loaded\": get_module_hash().hasKey(\"SbxEnvRegMod\")}));
+", sandboxHarnessHelper(), qoreStringList(kinds), has_idx);
+
+            hash<auto> r = runChild(script, idx_dir, {
+                "SbxIdxFixtureMod.qm": fixtureModSource("SbxIdxFixtureMod"),
+                "SbxEnvRegMod.qm": env_reg_mod,
+            }, {"QORE_DATA_PROVIDERS": "SbxEnvRegMod"});
+            assertEq(0, r.rc, mode_label + " child stderr: " + r.err);
+            hash<auto> data = parse_json(r.out);
+            assertFalse(data.env_loaded, mode_label + " QORE_DATA_PROVIDERS module must not load for sandbox");
+            foreach hash<auto> row in (data.results) {
+                string lbl = sprintf("%s %s %s", mode_label, row.kind, row."case");
+                assertTrue(row.same_mods, sprintf("%s: modules changed %d -> %d", lbl, row.before_count,
+                    row.after_count));
+                switch (row."case") {
+                    case "factorymap-loop":
+                        assertFalse(row.had_fdp, lbl + " premise");
+                        assertFalse(row.now_fdp, lbl + " FileDataProvider not loaded");
+                        assertTrue(row.res.ok, lbl + " loop completed");
+                        assertEq((), row.res.val.bad_errs, lbl + " unexpected errors");
+                        assertGt(200, row.res.val.refused, lbl + " unloaded FactoryMap keys refused");
+                        assertEq(row.res.val.total, row.res.val.refused + row.res.val.loaded, lbl + " all accounted");
+                        break;
+                    case "loaded-null":
+                        assertTrue(row.res.ok, lbl);
+                        assertEq("NullDataProviderFactory", row.res.val, lbl);
+                        break;
+                    case "unknown-getFactory":
+                        assertTrue(row.res.ok, lbl);
+                        assertNothing(row.res.val, lbl + " unknown returns NOTHING");
+                        break;
+                    case "unknown-getFactoryEx":
+                        assertFalse(row.res.ok, lbl);
+                        assertEq("PROVIDER-ERROR", row.res.err, lbl + " exact error code");
+                        assertRegex("is unknown", row.res.desc, lbl + " distinct unknown message");
+                        assertFalse(regex(row.res.desc, "cannot be loaded from a sandbox"), lbl + " not sandbox msg");
+                        break;
+                    case "env-only-fromStringUseEnv":
+                        assertFalse(row.res.ok, lbl);
+                        assertEq("FACTORY-ERROR", row.res.err, lbl + " exact error code");
+                        break;
+                    case "checkFactoryModule-direct":
+                        assertFalse(row.has_fix, lbl + " fixture module not loaded");
+                        assertTrue(row.res.ok, lbl);
+                        assertFalse(row.res.val, lbl + " checkFactoryModule returns False for sandbox");
+                        break;
+                    case "indexed-unloaded":
+                        assertFalse(row.has_fix, lbl + " fixture module not loaded");
+                        assertFalse(row.res.ok, lbl);
+                        assertEq("PROVIDER-ERROR", row.res.err, lbl + " exact error code");
+                        assertRegex("not loaded and cannot be loaded from a sandbox", row.res.desc, lbl);
+                        break;
+                    default:
+                        assertFalse(row.res.ok, lbl + " must be refused");
+                        assertEq("PROVIDER-ERROR", row.res.err, lbl + " exact error code");
+                        assertRegex("not loaded and cannot be loaded from a sandbox", row.res.desc, lbl);
+                        break;
+                }
+            }
+        }
+    }
+
+    indexFirstLookupsLoadZeroModulesTest() {
+        TmpDir idx("qore-9062-idx-lookup-");
+        writeTestIndex(idx.path, "SbxIdxFixtureMod");
+
+        # Run cold sandbox FIRST so ProviderIndexUtil reads the index cold under a sandbox
+        list<string> callers = ("default", "uncontrolled", "code-safety", "trusted");
+        string script = sprintf("%%modern
+%%requires DataProvider
+%%requires ProviderIndexUtil
+%%requires json
+%s
+list<string> callers = %s;
+
+hash<auto> sub runProbeBody() {
+    bool has_fi = ProviderIndexUtil::hasIndexedFactoryInfo();
+    list<string> known = DataProvider::listKnownFactories();
+    *hash<auto> fi_plain = DataProvider::tryGetFactoryInfoAsData(\"qoretest-idx\");
+    *hash<auto> fi_typed = DataProvider::tryGetFactoryInfoAsData(\"qoretest-idx\", True);
+    *hash<auto> fi_noinfo = DataProvider::tryGetFactoryInfoAsData(\"qoretest-noinfo\");
+    *hash<auto> fi_file = DataProvider::tryGetFactoryInfoAsData(\"file\");
+    *hash<DataProviderAppInfo> app = DataProviderActionCatalog::getApp(\"SbxIdxApp\");
+    hash<DataProviderAppInfo> app_ex = DataProviderActionCatalog::getAppEx(\"SbxIdxApp\");
+    *hash<DataProviderAppInfo> app_miss = DataProviderActionCatalog::getApp(\"NoSuchIdxApp\");
+    string app_ex_err = \"\";
+    try {
+        DataProviderActionCatalog::getAppEx(\"NoSuchIdxApp\");
+    } catch (hash<ExceptionInfo> ex) {
+        app_ex_err = ex.err;
+    }
+    *hash<DataProviderProcessingInfo> proc = DataProviderActionCatalog::getActionProcessing(\"SbxIdxApp\", \"run\");
+    *hash<DataProviderBillingInfo> bill = DataProviderActionCatalog::getActionBilling(\"SbxIdxApp\", \"run\");
+    string proc_miss_err = \"\";
+    try {
+        DataProviderActionCatalog::getActionProcessing(\"SbxIdxApp\", \"missing\");
+    } catch (hash<ExceptionInfo> ex) {
+        proc_miss_err = ex.err;
+    }
+    string bill_miss_err = \"\";
+    try {
+        DataProviderActionCatalog::getActionBilling(\"SbxIdxApp\", \"missing\");
+    } catch (hash<ExceptionInfo> ex) {
+        bill_miss_err = ex.err;
+    }
+    string proc_unk_app_err = \"\";
+    try {
+        DataProviderActionCatalog::getActionProcessing(\"NoSuchIdxApp\", \"run\");
+    } catch (hash<ExceptionInfo> ex) {
+        proc_unk_app_err = ex.err;
+    }
+    string bill_unk_app_err = \"\";
+    try {
+        DataProviderActionCatalog::getActionBilling(\"NoSuchIdxApp\", \"run\");
+    } catch (hash<ExceptionInfo> ex) {
+        bill_unk_app_err = ex.err;
+    }
+    *list<string> idx_facs = ProviderIndexUtil::getIndexedFactories();
+    *hash<auto> idx_fi = ProviderIndexUtil::tryGetIndexedFactoryInfo(\"qoretest-idx\");
+    *hash<auto> idx_app = ProviderIndexUtil::tryGetAppInfo(\"SbxIdxApp\");
+    *hash<auto> idx_act = ProviderIndexUtil::tryGetActionMetadata(\"SbxIdxApp\", \"run\");
+    *hash<auto> idx_sum = ProviderIndexUtil::tryGetActionSummary(\"SbxIdxApp\", \"run\");
+    return {
+        \"has_fi\": has_fi,
+        \"has_idx_in_known\": inlist(\"qoretest-idx\", known),
+        \"has_noinfo_in_known\": inlist(\"qoretest-noinfo\", known),
+        \"fi_plain_desc\": fi_plain.desc,
+        \"fi_plain_has_type_info\": fi_plain.provider_info.constructor_options.url.hasKey(\"type_info\"),
+        \"fi_typed_has_type_info\": fi_typed.provider_info.constructor_options.url.hasKey(\"type_info\"),
+        \"fi_noinfo\": fi_noinfo,
+        \"fi_file\": fi_file,
+        \"app_name\": app.name,
+        \"app_ex_name\": app_ex.name,
+        \"app_miss\": app_miss,
+        \"app_ex_err\": app_ex_err,
+        \"proc\": proc,
+        \"bill\": bill,
+        \"proc_miss_err\": proc_miss_err,
+        \"bill_miss_err\": bill_miss_err,
+        \"proc_unk_app_err\": proc_unk_app_err,
+        \"bill_unk_app_err\": bill_unk_app_err,
+        \"idx_facs\": idx_facs,
+        \"idx_fi_desc\": idx_fi.desc,
+        \"idx_app_name\": idx_app.name,
+        \"idx_act_name\": idx_act.action,
+        \"idx_sum_name\": idx_sum.action,
+    };
+}
+
+list<hash<auto>> rows = ();
+foreach string c in (callers) {
+    list<string> before = sort(keys get_module_hash());
+    hash<auto> res;
+    if (c == \"trusted\") {
+        res = {\"ok\": True, \"val\": runProbeBody()};
+    } else {
+        SandboxManager sm = makeSandbox(c);
+        Program sp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        sp.setSandboxManager(sm);
+        sp.parse(\"%%modern\n%%requires DataProvider\n%%requires ProviderIndexUtil\n\"
+            \"hash<auto> sub run(code cb) { return cb(); }\", \"idx-\" + c);
+        try {
+            res = {\"ok\": True, \"val\": sp.callFunction(\"run\", \\runProbeBody())};
+        } catch (hash<ExceptionInfo> ex) {
+            res = {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};
+        }
+    }
+    list<string> after = sort(keys get_module_hash());
+    rows += {
+        \"caller\": c,
+        \"before_count\": before.size(),
+        \"after_count\": after.size(),
+        \"same_mods\": before == after,
+        \"had_fix\": before.contains(\"SbxIdxFixtureMod\"),
+        \"now_fix\": after.contains(\"SbxIdxFixtureMod\"),
+        \"had_fdp\": before.contains(\"FileDataProvider\"),
+        \"now_fdp\": after.contains(\"FileDataProvider\"),
+        \"res\": res,
+    };
+}
+printf(\"%%s\\n\", make_json({\"rows\": rows}));
+", sandboxHarnessHelper(), qoreStringList(callers));
+
+        hash<auto> r = runChild(script, idx.path, {"SbxIdxFixtureMod.qm": fixtureModSource("SbxIdxFixtureMod")});
+        assertEq(0, r.rc, "index-first child stderr: " + r.err);
+        hash<auto> data = parse_json(r.out);
+        foreach hash<auto> row in (data.rows) {
+            string lbl = "index-first " + row.caller;
+            assertFalse(row.had_fix, lbl + " premise: fixture module not loaded");
+            assertFalse(row.had_fdp, lbl + " premise: FileDataProvider not loaded");
+            assertTrue(row.res.ok, lbl + " succeeded: " + sprintf("%y", row.res));
+            assertTrue(row.same_mods, sprintf("%s: modules loaded (%d -> %d)", lbl, row.before_count,
+                row.after_count));
+            assertFalse(row.now_fix, lbl + " SbxIdxFixtureMod not loaded");
+            assertFalse(row.now_fdp, lbl + " FileDataProvider not loaded");
+            hash<auto> v = row.res.val;
+            assertTrue(v.has_fi, lbl + " premise: index has factory info");
+            assertTrue(v.has_idx_in_known, lbl + " indexed factory listed");
+            assertFalse(v.has_noinfo_in_known, lbl + " noinfo factory omitted");
+            assertEq("indexed test factory", v.fi_plain_desc, lbl);
+            assertFalse(v.fi_plain_has_type_info, lbl);
+            assertTrue(v.fi_typed_has_type_info, lbl);
+            assertNothing(v.fi_noinfo, lbl);
+            assertNothing(v.fi_file, lbl + " unindexed FactoryMap key does not load module when index has info");
+            assertEq("SbxIdxApp", v.app_name, lbl);
+            assertEq("SbxIdxApp", v.app_ex_name, lbl);
+            assertNothing(v.app_miss, lbl);
+            assertEq("APP-ERROR", v.app_ex_err, lbl);
+            assertEq({"locality": "local"}, v.proc, lbl + " merged processing");
+            assertEq({"model": "metered", "unit": "request", "source": "https://vendor.example/pricing"},
+                v.bill, lbl + " merged billing");
+            assertEq("ACTION-ERROR", v.proc_miss_err, lbl + " processing missing action");
+            assertEq("ACTION-ERROR", v.bill_miss_err, lbl + " billing missing action");
+            assertEq("APP-ERROR", v.proc_unk_app_err, lbl + " processing unknown app");
+            assertEq("APP-ERROR", v.bill_unk_app_err, lbl + " billing unknown app");
+            assertEq(("qoretest-idx", "qoretest-noinfo"), v.idx_facs, lbl);
+            assertEq("indexed test factory", v.idx_fi_desc, lbl);
+            assertEq("SbxIdxApp", v.idx_app_name, lbl);
+            assertEq("run", v.idx_act_name, lbl);
+            assertEq("run", v.idx_sum_name, lbl);
+        }
+    }
+
+    tryGetFactoryInfoNoIndexTest() {
+        string script = sprintf("%%modern
+%%requires DataProvider
+%%requires json
+%s
+list<hash<auto>> rows = ();
+foreach string kind in ((\"default\", \"uncontrolled\", \"code-safety\")) {
+    list<string> b = sort(keys get_module_hash());
+    hash<auto> res = invokeInSandbox(kind, \"return DataProvider::tryGetFactoryInfoAsData('file');\");
+    list<string> a = sort(keys get_module_hash());
+    rows += {\"kind\": kind, \"same_mods\": b == a, \"now_fdp\": a.contains(\"FileDataProvider\"), \"res\": res};
+}
+bool trusted_before = get_module_hash().hasKey(\"FileDataProvider\");
+*hash<auto> trusted_info = DataProvider::tryGetFactoryInfoAsData(\"file\");
+bool trusted_after = get_module_hash().hasKey(\"FileDataProvider\");
+printf(\"%%s\\n\", make_json({
+    \"rows\": rows,
+    \"trusted_before\": trusted_before,
+    \"trusted_after\": trusted_after,
+    \"trusted_name\": trusted_info.name,
+}));
+", sandboxHarnessHelper());
+
+        hash<auto> r = runChild(script, NOTHING);
+        assertEq(0, r.rc, "tryGetFactoryInfo no-index stderr: " + r.err);
+        hash<auto> data = parse_json(r.out);
+        foreach hash<auto> row in (data.rows) {
+            assertTrue(row.res.ok, row.kind + " returned normally");
+            assertNothing(row.res.val, row.kind + " returns NOTHING without loading");
+            assertTrue(row.same_mods, row.kind + " loads 0 modules");
+            assertFalse(row.now_fdp, row.kind + " FileDataProvider not loaded");
+        }
+        assertFalse(data.trusted_before, "premise: FileDataProvider not loaded before trusted call");
+        assertTrue(data.trusted_after, "trusted caller loads FileDataProvider without index");
+        assertEq("file", data.trusted_name, "trusted caller gets factory info");
+    }
+
+    trustedCallersUnchangedTest() {
+        # 1) Trusted + parse-option-only getFactory("file") without index
+        string script1 = "%modern
+%requires DataProvider
+%requires json
+
+bool b1 = get_module_hash().hasKey(\"FileDataProvider\");
+Program po_only(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+po_only.parse(\"%modern
+%requires DataProvider
+*string sub f() { return DataProvider::getFactory('file').className(); }
+\", \"po-only\");
+*string po_cls = po_only.callFunction(\"f\");
+bool a1 = get_module_hash().hasKey(\"FileDataProvider\");
+*string trusted_cls = DataProvider::getFactory(\"file\").className();
+printf(\"%s\\n\", make_json({\"b1\": b1, \"a1\": a1, \"po_cls\": po_cls, \"trusted_cls\": trusted_cls}));
+";
+        hash<auto> r1 = runChild(script1, NOTHING);
+        assertEq(0, r1.rc, "trusted getFactory stderr: " + r1.err);
+        hash<auto> d1 = parse_json(r1.out);
+        assertFalse(d1.b1, "premise: FileDataProvider not loaded initially");
+        assertTrue(d1.a1, "parse-option-only caller loads FileDataProvider (#6337)");
+        assertEq("FileDataProviderFactory", d1.po_cls);
+        assertEq("FileDataProviderFactory", d1.trusted_cls);
+
+        # 2) Trusted registerKnownFactories / registerKnownFactoriesWithReport / registerKnownTypes
+        # Use a restricted module dir with only core qlib modules + FileDataProvider so bulk load is fast
+        list<string> minimal_qlib = (
+            "DataProvider", "ProviderIndexUtil", "Logger.qm", "Util.qm", "Mime.qm", "FsUtil.qm",
+            "MapperUtil.qm", "HttpUtil.qm", "ConnectionProvider", "FileLocationHandler", "FileDataProvider",
+            "FtpPollerUtil.qm", "SftpPollerUtil.qm", "FsEventPollerUtil.qm",
+        );
+        string script2 = "%modern
+%requires DataProvider
+%requires json
+
+bool fdp_before = get_module_hash().hasKey(\"FileDataProvider\");
+DataProvider::registerKnownFactories();
+bool fdp_after = get_module_hash().hasKey(\"FileDataProvider\");
+list<hash<DataProviderFactoryModuleLoadFailureInfo>> failures = DataProvider::registerKnownFactoriesWithReport();
+DataProvider::registerKnownTypes();
+bool has_qore_hash = exists DataProvider::getType(\"qore/hash\");
+printf(\"%s\\n\", make_json({
+    \"fdp_before\": fdp_before,
+    \"fdp_after\": fdp_after,
+    \"file_fac\": DataProvider::getFactory(\"file\").className(),
+    \"failures_is_list\": failures.typeCode() == NT_LIST,
+    \"has_qore_hash\": has_qore_hash,
+}));
+";
+        hash<auto> r2 = runChild(script2, NOTHING, NOTHING, NOTHING, minimal_qlib);
+        assertEq(0, r2.rc, "trusted bulk register stderr: " + r2.err);
+        hash<auto> d2 = parse_json(r2.out);
+        assertFalse(d2.fdp_before, "premise: FileDataProvider not loaded before registerKnownFactories");
+        assertTrue(d2.fdp_after, "trusted registerKnownFactories loads FileDataProvider");
+        assertEq("FileDataProviderFactory", d2.file_fac);
+        assertTrue(d2.failures_is_list);
+        assertTrue(d2.has_qore_hash);
+    }
+
+    qdpIndexedListingLoadsZeroModulesTest() {
+        TmpDir dir("qore-9062-qdp-");
+        string sentinel = dir.path + "/poison-loaded.txt";
+        string idx_dir = dir.path + "/index";
+        mkdir(idx_dir);
+        writeTestIndex(idx_dir, "SbxIdxPoisonMod");
+        string mod_path = buildModuleDir(dir.path, {
+            "SbxIdxPoisonMod.qm": fixtureModSource("SbxIdxPoisonMod", sentinel),
+        });
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        foreach hash<auto> c in ((
+            {"name": "list-factories", "args": "--list-factories", "expect": "qoretest-idx", "rc": 0},
+            {"name": "list-factories-verbose", "args": "--list-factories -v",
+             "expect": "indexed test factory", "rc": 0},
+            {"name": "list-factories-verbose-json", "args": "--list-factories -v --json",
+             "expect": "\"qoretest-idx\"", "check_no_null_factories": True, "rc": 0},
+            {"name": "list-apps", "args": "--list-apps", "expect": "SbxIdxApp", "rc": 0},
+            {"name": "list-apps-verbose", "args": "--list-apps -v", "expect": "Run action", "rc": 0},
+            {"name": "list-apps-json", "args": "--list-apps --json", "expect": "\"SbxIdxApp\"", "rc": 0},
+            {"name": "show-app-actions", "args": "@SbxIdxApp", "expect": "run", "rc": 0},
+            {"name": "show-app-actions-verbose", "args": "@SbxIdxApp -v", "expect": "run", "rc": 0},
+            {"name": "show-unknown-app", "args": "@NoSuchIdxApp", "expect_err": "SbxIdxApp", "rc": 1},
+        )) {
+            string out_path = dir.path + "/" + c.name + ".out";
+            string err_path = dir.path + "/" + c.name + ".err";
+            string cmd = sprintf("env -u QORE_DATA_PROVIDERS QORE_PROVIDER_INDEX_DIR=%s "
+                "LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
+                "QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s %s -b --enable-debug %s %s %s > %s 2> %s < /dev/null",
+                shellQuote(idx_dir), shellQuote(libdir), shellQuote(libdir), shellQuote(libdir),
+                shellQuote(mod_path), shellQuote(qore_bin), exec_mode_flag, shellQuote(qdp_path), c.args,
+                shellQuote(out_path), shellQuote(err_path));
+            int rc = system(cmd);
+            string out = ReadOnlyFile::readTextFile(out_path) ?? "";
+            string err = ReadOnlyFile::readTextFile(err_path) ?? "";
+            assertEq(c.rc, rc, sprintf("qdp %s exit code (rc=%d): %s", c.name, rc, err));
+            if (c.expect.val()) {
+                assertRegex(c.expect, out, sprintf("qdp %s output", c.name));
+            }
+            if (c.check_no_null_factories) {
+                hash<auto> parsed = parse_json(out);
+                assertTrue(exists parsed."qoretest-idx", "qdp verbose json includes indexed factory");
+                assertFalse(parsed.hasKey("file"), "qdp verbose json omits unindexed FactoryMap key");
+                foreach hash<auto> pair in (parsed.pairIterator()) {
+                    assertTrue(exists pair.value, sprintf("qdp verbose json factory %y is non-null", pair.key));
+                }
+            }
+            if (c.expect_err.val()) {
+                assertRegex(c.expect_err, err, sprintf("qdp %s stderr", c.name));
+            }
+            assertFalse(is_file(sentinel), sprintf("qdp %s must not load SbxIdxPoisonMod", c.name));
+        }
+    }
+}
