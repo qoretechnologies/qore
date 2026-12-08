@@ -1706,6 +1706,28 @@ string sql = pk.getTableConstraintSql();
                 "`") ?? (alias =~ /\A\[[^\]]+\]\z/ ? alias.substr(1, -1) : NOTHING);
         }
 
+        #! returns a column alias for SQL, as an identifier that names the result key exactly as given
+        /** An alias given as one complete delimited identifier (see getDelimitedAliasName()) names the key that its
+            name gives, and is given in double quotes, with each double quote doubled, whatever delimiters it was
+            given in, as the sqlite3 driver reads no placeholder in double quotes; any other alias is given as
+            getColumnSqlName() gives a name
+
+            @param alias the alias, as for @ref SqlUtil::cop_as() "cop_as()"
+
+            @return the alias as an SQL identifier
+
+            @throw IDENTIFIER-ERROR the alias cannot be an identifier
+
+            @since Sqlite3SqlUtil 1.2
+        */
+        string getAliasSqlName(string alias) {
+            *string name = getDelimitedAliasName(alias);
+            if (exists name) {
+                return AbstractSqlUtilBase::getDelimitedIdentifier(name, "\"", "\"", "SQLite");
+            }
+            return sqlite3_get_sql_identifier(alias);
+        }
+
         #! returns the column operator map for this object
         private hash getColumnOperatorMapImpl() {
             return Sqlite3CopMap;

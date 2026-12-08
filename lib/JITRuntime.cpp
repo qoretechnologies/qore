@@ -1132,10 +1132,16 @@ extern "C" DLLEXPORT uint64_t qore_rt_add_assign_local_any(uint64_t left, uint64
     }
     // a list or a hash that the local holds alone is changed in place, as the AST interpreter changes it: the load
     // borrows the local's value, and the extra reference of qore_compound_assign_value() would make the operation
-    // change a copy, which a weak reference to the container shows (qore#7421)
+    // change a copy, which a weak reference to the container shows (qore#7421); a container added to itself (x += x)
+    // is shared by the operand, so it takes the copying path, as in the AST interpreter, where the operand's reference
+    // makes the lvalue copy it before the change (qore#8937); the left operand is a plain pointer, so the same
+    // container has the same bits (an opaque or enum value that holds the container owns a reference, so the container
+    // is not unique)
     if (value.isPlainPointer() && (value.getType() == NT_LIST || value.getType() == NT_HASH)
             && value.get<const AbstractQoreNode>()->is_unique()) {
-        return qore_rt_result_or_nothing(qore_add_assign_unique_container(value, rhs, xsink), xsink);
+        if (right != left) [[likely]] {
+            return qore_rt_result_or_nothing(qore_add_assign_unique_container(value, rhs, xsink), xsink);
+        }
     }
     return qore_rt_result_or_nothing(qore_compound_assign_value(LVCompoundOp::AddAssign, value, rhs, xsink), xsink);
 }
@@ -22866,6 +22872,8 @@ QoreValue qore_add_assign_unique_container(QoreValue container, const QoreValue&
     assert(container.isPlainPointer());
     assert(container.getType() == NT_LIST || container.getType() == NT_HASH);
     assert(container.get<const AbstractQoreNode>()->is_unique());
+    // a container added to itself takes the copying path (qore_rt_add_assign_local_any(), qore#8937)
+    assert(right.getInternalNode() != container.getInternalNode());
     // += takes the operand's reference when it stores the value; the holder must be declared before the
     // LValueHelper (see qore_rt_apply_lvalue_compound())
     ValueHolder rhs_holder(right.refSelf(), xsink);
