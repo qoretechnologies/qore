@@ -13,6 +13,9 @@
 %requires ConnectionProvider
 %requires HttpServer
 %requires HttpServerUtil
+# removes the ambient credentials of the cloud clients from the environment unless live calls are enabled; the
+# test talks only to its own local servers, with fake AWS keys
+%requires ../../LiveProviderTest.qm
 %requires AwsRestClient
 %requires BedrockDataProvider
 
@@ -348,7 +351,7 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         int target_port = 9;
         # the host's client: pinned, through its proxy
         AwsRestClient::AwsRestClientIo c({
-            "url": "https://localhost:1",
+            "url": "https://127.0.0.1:1",
             "aws_region": "us-east-1",
             "aws_service": "bedrock",
             "aws_keyid": "k",
@@ -374,7 +377,7 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         # the manager is bound to the target of the host's client for the borrower
         assertEq("PERMISSION-DENIED", p.callFunction("direct", m, target), "a client of the borrower");
         # and a routing client of the borrower does not get a copy of it for another target
-        string result = p.callFunction("control", m, "https://localhost:1", target);
+        string result = p.callFunction("control", m, "https://127.0.0.1:1", target);
         assertEq((), (map $1.line, proxy.getRequests()), "the proxy of the host was not used");
         assertEq("PERMISSION-DENIED", result, "a control-plane client of the borrower");
         # the host, which owns the manager, may copy it (the borrower's own call is refused, see refusedTest())
@@ -386,7 +389,7 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
     boundCopyTest() {
         # the host's proof for its target, with the CA locations that it gives
         string ca_file = "/nonexistent-test-ca/ca.pem";
-        HttpClientCreatorProof proof = HttpClientCreatorProof::get("https://localhost:1", {"ssl_ca_file": ca_file});
+        HttpClientCreatorProof proof = HttpClientCreatorProof::get("https://127.0.0.1:1", {"ssl_ca_file": ca_file});
         # a borrower that is restricted from FILESYSTEM only: no sandbox governs it, and it may create a manager without
         # CA locations itself; with the host's CA locations, its manager is bound to the host's target, and it may not
         # copy that manager, which would not be bound
