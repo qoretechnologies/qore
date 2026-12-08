@@ -732,8 +732,10 @@ public class AbstractTable inherits AbstractSqlUtilBase {
     private:internal {
         # True if the object was created while code without access of its own to the application's data was served
         # (qore#8947): such code may not use it in a query of another table of its connection as a table that it was
-        # given (see getSubtableFromObject())
-        bool created_for_confined;
+        # given (see getSubtableFromObject()).  An object that the library creates for such code is owned by no
+        # sandbox, so its creation is recorded here: when it is constructed and when it is deserialized (a transient
+        # member is never taken from the data), and copy() keeps it
+        transient bool created_for_confined = sqlutil_caller_lacks_host_data_access();
     }
 
     #! creates the object; private constructor
@@ -751,12 +753,13 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         # "template" is internal: set by the constructors of template tables (see getTable()); it is neither
         # validated nor kept, as its value is the template cache, which holds the table
         doTableOptions(nopts ? nopts - "template" : NOTHING);
-        # an object that the library creates for such code is owned by no sandbox, so its creation is recorded here
-        created_for_confined = sqlutil_caller_lacks_host_data_access();
     }
 
     #! copies the object
     copy(AbstractTable old) {
+        # a copy of an object that was created for code without access of its own to the application's data, or a copy
+        # made for such code, is such an object as well (qore#8947)
+        created_for_confined = old.created_for_confined || sqlutil_caller_lacks_host_data_access();
         # copy container objects
         if (columns)
             columns @= columns.copy();
@@ -7412,7 +7415,7 @@ string sql = table.getSelectSql(sh, \args);
     const RecursiveDepthWherePrefix = "35440:";
 
     #! Marks the object as the common table expression of a recursive query
-    private setRecursiveCte() {
+    private:internal setRecursiveCte() {
         recursive_cte = True;
         # the module's own object for the query, which names the common table expression only: the code that the
         # query is made for may use it in the query (qore#8947)
@@ -7883,7 +7886,8 @@ string sql = table.getSelectSql(sh, \args);
             # its sandbox tells the connections that it created from those that it was given
             if (SandboxManager::isCallerRestricted(DOM_DATABASE) || !SandboxManager::isObjectOwnedByCaller(ds)) {
                 throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is restricted or may not access a "
-                    "database, so it cannot resolve the table name %y on this connection; give a table object instead",
+                    "database, so it cannot resolve the table name %y on this connection; give a table object that "
+                    "it was given on this connection instead (see AbstractTable::getSubtableFromObject())",
                     getDesc(), table);
             }
             # its own connection: the name is resolved as the code could resolve it itself, not by the application's
@@ -7904,9 +7908,11 @@ string sql = table.getSelectSql(sh, \args);
         no other name for; see @ref sqlutil_sandbox_table_names) may therefore use only:
         - this table
         - a table object that it was given, of this table's connection: an object that was not created for such code
-          (neither by its sandbox nor by other code, such as this module, while such code was served), of a class
-          that restricted code did not declare
-          (@ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()")
+          (neither by its sandbox nor by other code, such as this module, while such code was served; also as a copy
+          or by deserialization), of a class that restricted code did not declare
+          (@ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()"); an
+          object that was created for such code is never one that such code was given, also when the host gives it
+          to other such code later, so a host creates the table objects that it gives beforehand
         - for restricted code that is not restricted from database access, any table object of this table's
           connection when its sandbox created the connection (see
           @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"), where the
@@ -7953,7 +7959,8 @@ string sql = table.getSelectSql(sh, \args);
         }
         throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is restricted or may not access a database, so it "
             "cannot use a table object in a query of this table unless the object was given to it on this table's "
-            "connection or it created both the object and this table's connection", getDesc());
+            "connection, or the object is of this table's connection and its sandbox created that connection (see "
+            "AbstractTable::getSubtableFromObject())", getDesc());
     }
 
     #! Returns @ref True if the given name is this table's own name

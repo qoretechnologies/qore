@@ -11479,6 +11479,10 @@ bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found) {
         }
         return sm->getRawDatasourcePolicy();
     };
+    // unlike the restriction of the code (past_trusting there), the walk ends at a Program's own manager that governs
+    // alone, also one that trusts uncontrolled APIs: the choice of connection targets is an I/O policy of the code's
+    // own sandbox, which governs its code alone for it, as for the file system and the network, also while the code
+    // runs for restricted code (see sandbox_manager_classes; qore#8947)
     return visit_thread_sandbox_stack(td, nullptr, policy, false, allows)
         && visit_thread_provenance(td, policy, false, allows);
 }
