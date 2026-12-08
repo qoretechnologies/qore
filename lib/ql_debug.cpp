@@ -42,6 +42,7 @@
 #include "qore/intern/RuntimeConfig.h"
 #include "qore/intern/QC_CallContext.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/QoreUriReference.h"
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QoreObjectIntern.h"
@@ -28989,6 +28990,14 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         UT_ASSERT(c, !q_url_has_invalid_scheme("h/p#u=x://y"), "a \"://\" in the fragment is not refused");
         UT_ASSERT(c, !q_url_has_invalid_scheme("http://h/p?u=x_y://z"), "a valid scheme before a later \"://\"");
         UT_ASSERT(c, !q_url_has_invalid_scheme("user:pw@host:80/p"), "no \"://\" is not refused");
+        // RFC 3986 ALPHA and DIGIT are ASCII: a byte of another letter or digit is not in a scheme in any locale
+        UT_ASSERT(c, !QoreUriReference::isValidScheme("h\xe9llo", 5), "a high byte is not in a scheme");
+        UT_ASSERT(c, !QoreUriReference::isValidScheme("\xc0x", 2), "a scheme does not start with a high byte");
+        UT_ASSERT(c, !QoreUriReference::isValidScheme("x\xb2", 2), "a superscript digit byte is not in a scheme");
+        UT_ASSERT(c, !QoreUriReference::isValidScheme("h\xc3\xa9llo", 6), "a UTF-8 letter is not in a scheme");
+        UT_ASSERT(c, QoreUriReference::isValidScheme("zZ09+-.", 7), "every ASCII character of a scheme");
+        UT_ASSERT(c, !q_url_scheme_end("h\xe9llo://h"), "a high byte before \"://\" is no scheme");
+        UT_ASSERT(c, q_url_has_invalid_scheme("h\xe9llo://h"), "a high byte before \"://\" is refused");
     }
 
     // an invalid scheme is quoted only up to 16 characters; a longer one is not given (qore#8674)

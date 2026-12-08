@@ -1880,11 +1880,11 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
             info = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body ?? "");
         } catch (hash<ExceptionInfo> ex) {
             throw "DISCORD-ERROR", sprintf("invalid gateway discovery response from %y: %s: %s",
-                get_safe_url(discovery_url), ex.err, ex.desc);
+                get_masked_url(discovery_url), ex.err, ex.desc);
         }
         if (info.typeCode() != NT_HASH || info.url.typeCode() != NT_STRING || !info.url.val()) {
             throw "DISCORD-ERROR", sprintf("gateway discovery response from %y has no gateway URL: %y",
-                get_safe_url(discovery_url), info);
+                get_masked_url(discovery_url), info);
         }
         return info.url;
     }

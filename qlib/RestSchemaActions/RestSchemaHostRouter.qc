@@ -239,8 +239,10 @@ public class RestSchemaHostRouter {
         try {
             info = parse_url(url);
         } catch (hash<ExceptionInfo> ex) {
-            throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to %y, which is not a usable "
-                "host or URL: %s: %s", src.name, get_masked_url(host), ex.err, ex.desc);
+            # the host that parse_url() refuses is not given in any form, as the credentials in it cannot be found
+            # reliably (qore#8959)
+            throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to a value that is not a usable host or "
+                "URL: %s: %s", src.name, ex.err, ex.desc);
         }
         if (info.protocol.lwr() != src.scheme.lwr()) {
             throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to %y, which uses scheme %y "

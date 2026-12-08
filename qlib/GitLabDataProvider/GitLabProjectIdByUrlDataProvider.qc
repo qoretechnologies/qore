@@ -244,8 +244,9 @@ public class GitLabProjectIdByUrlDataProvider inherits DataProvider::AbstractDat
         try {
             info = parse_url(url);
         } catch (hash<ExceptionInfo> ex) {
-            throw "GITLAB-PROJECT-URL-ERROR", sprintf("cannot parse %y as a URL: %s: %s", get_masked_url(url), ex.err,
-                ex.desc);
+            # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found
+            # reliably (qore#8959)
+            throw "GITLAB-PROJECT-URL-ERROR", sprintf("cannot parse the project URL: %s: %s", ex.err, ex.desc);
         }
         *string path = info.path;
         if (!path.val()) {

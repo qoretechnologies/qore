@@ -2899,7 +2899,7 @@ public hashdecl UrlRetrievalOptions {
 public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOptions> options) [dom=NETWORK] {
     string file = basename(path);
     if (!file) {
-        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_safe_url(url));
+        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_masked_url(url));
     }
     # the key files are read from the local file system for the caller, when the private key is given, as below
     # (qore#6954)
@@ -2940,7 +2940,7 @@ public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOp
 public data sub get_file_from_ftp(string url, string path, *hash<UrlRetrievalOptions> options) [dom=NETWORK] {
     string file = basename(path);
     if (!file) {
-        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_safe_url(url));
+        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_masked_url(url));
     }
     FtpClient f(url);
     f.connect();
@@ -2969,7 +2969,7 @@ public data sub get_file_from_ftp(string url, string path, *hash<UrlRetrievalOpt
     @throw HTTP-ENDPOINT-URL-ERROR the URL is not an absolute HTTP(S) URL with a host, or default_path
     is not a path, or either input contains a NUL character. Invalid URL errors do not include credentials.
 
-    @note The returned URL may contain credentials; use get_safe_url() when displaying it.
+    @note The returned URL may contain credentials; use get_masked_url() when displaying it.
     Both constructors of an RPC client apply these rules before creating its connection manager.
 
     @par Example
@@ -3245,14 +3245,14 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
 
         case /^ftp(s)?$/: {
             if (!url_info.path.val()) {
-                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", get_safe_url(url));
+                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", get_masked_url(url));
             }
             return get_file_from_ftp(url, url_info.path, options);
         }
 
         case "sftp": {
             if (!url_info.path.val()) {
-                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", get_safe_url(url));
+                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", get_masked_url(url));
             }
             return get_file_from_sftp(url, url_info.path, options);
         }
@@ -3260,7 +3260,7 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
         default:
             # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
             throw "GET-FILE-FROM-URL-ERROR", sprintf("do not know how to retrieve data with scheme %y given in "
-                "URL %y", get_masked_url_scheme(url_info.protocol), get_safe_url(url));
+                "URL %y", get_masked_url_scheme(url_info.protocol), get_masked_url(url));
     }
 }
 

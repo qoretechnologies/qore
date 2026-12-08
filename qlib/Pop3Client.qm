@@ -377,7 +377,7 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
             if (!exists conf) {
                 # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
                 throw "POP3-URL-ERROR", sprintf("unknown scheme %y in %y; known schemes: %y",
-                    get_masked_url_scheme(hurl.protocol), get_safe_url(url), keys Protocols);
+                    get_masked_url_scheme(hurl.protocol), get_masked_url(url), keys Protocols);
             }
             tls = conf.tls;
             if (!hurl.port && hurl.host[0] != "/") {
@@ -386,7 +386,7 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
         }
 
         if (!hurl.host.val()) {
-            throw "POP3-URL-ERROR", sprintf("no hostname was given in URL %y", get_safe_url(url));
+            throw "POP3-URL-ERROR", sprintf("no hostname was given in URL %y", get_masked_url(url));
         }
 
         # if the hostname is an integer, then assume the given port on localhost
@@ -417,17 +417,17 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
             }
             if (username.val()) {
                 throw "POP3-URL-ERROR", sprintf("Have username in URL: %y and also as an option: %y",
-                    get_safe_url(url), username);
+                    get_masked_url(url), username);
             }
             if (password.val()) {
                 throw "POP3-URL-ERROR", sprintf("Have password in URL: %y and also as an option",
-                    get_safe_url(url));
+                    get_masked_url(url));
             }
             if (token) {
                 throw "POP3-CONFIG-ERROR", sprintf("Have a username in the URL but a token was also provided as a "
                     "option; to use a token for SASL XOAUTH2 logins, you must provide the username as an option and "
                     "not in the URL: "
-                    "%y", get_safe_url(url));
+                    "%y", get_masked_url(url));
             }
             user = hurl.username;
             pass = hurl.password;
@@ -439,7 +439,7 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
             if (password.val()) {
                 if (token.val()) {
                     throw "POP3-CONFIG-ERROR", sprintf("Cannot provide both a password and a token for login for "
-                        "connection: %y", get_safe_url(url));
+                        "connection: %y", get_masked_url(url));
                 }
                 pass = password;
             } else if (token.val()) {

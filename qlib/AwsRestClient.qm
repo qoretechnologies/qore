@@ -1161,7 +1161,7 @@ AwsRestClient rest({
         hash<UrlInfo> url_info = parse_url(opts.url);
         if (url_info{"username", "password"}) {
             throw "AWSRESTCLIENT-ERROR", sprintf("AWS URL must not contain a username or password; URL: %y",
-                get_safe_url(opts.url));
+                get_masked_url(opts.url));
         }
 
         # set the region automatically from the URL if not provided in an option
@@ -1649,7 +1649,7 @@ public class AwsRestClientIo inherits RestClientIo::RestClientIo, AwsRestClientB
         hash<UrlInfo> url_info = parse_url(opts.url);
         if (url_info{"username", "password"}) {
             throw "AWSRESTCLIENT-ERROR", sprintf("AWS URL must not contain a username or password; URL: %y",
-                get_safe_url(opts.url));
+                get_masked_url(opts.url));
         }
 
         # the Host header that is sent and signed: an IPv6 address literal in brackets (qore#8645)

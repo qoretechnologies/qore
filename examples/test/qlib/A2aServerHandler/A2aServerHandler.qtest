@@ -115,6 +115,7 @@ class A2aServerHandlerTest inherits QUnit::Test {
         addTestCase("push notification delivery test", \pushNotificationDeliveryTest());
         addTestCase("push notification webhook body v0.3", \pushNotificationWebhookV03Test());
         addTestCase("push notification webhook body v1.0", \pushNotificationWebhookV10Test());
+        addTestCase("push notification refused URL test", \pushNotificationRefusedUrlTest());
         addTestCase("json-rpc error codes test", \jsonRpcErrorCodesTest());
         addTestCase("session management test", \sessionManagementTest());
         addTestCase("concurrent tasks test", \concurrentTasksTest());
@@ -883,6 +884,35 @@ class A2aServerHandlerTest inherits QUnit::Test {
         assertFalse(listed.pushNotificationConfigs[0].hasKey("_a2a_version"));
         hash<auto> got = client.getPushNotificationConfig(task.id);
         assertFalse(got.pushNotificationConfig.hasKey("_a2a_version"));
+    }
+
+    #! a webhook URL that parse_url() refuses does not stop the delivery to the other webhooks, and its error is
+    #! logged without its user information (qore#8959)
+    pushNotificationRefusedUrlTest() {
+        webhook.reset();
+        log_capture.takeMessages();
+        A2aClient::A2aClient client(base_url);
+        hash<A2aTaskInfo> task = handler.createTask();
+
+        string user = "us" + get_random_string(12);
+        string pw = "pw" + get_random_string(12);
+        string host = (webhook_url =~ x/^http:\/\/([^\/]+)/)[0];
+        # a URL whose text before the "://" is not a valid scheme, registered before a valid one
+        client.setPushNotificationConfig(task.id, {
+            "url": "my" + "_x" + ":" + "//" + user + ":" + pw + "@" + host + "/webhook/refused",
+        });
+        client.setPushNotificationConfig(task.id, {"url": webhook_url});
+
+        # the delivery is made synchronously from updateTaskState(), which does not raise the error
+        handler.updateTaskState(task.id, A2aTaskState::Working);
+        assertEq(1, webhook.requests.size(), "the valid webhook is notified");
+        assertEq("/webhook", webhook.requests[0].path);
+        list<string> errors = select log_capture.takeMessages(), $1 =~ /Push notification delivery failed/;
+        assertEq(1, errors.size(), "the refused webhook URL is logged");
+        assertRegex("PARSE-URL-ERROR", errors[0]);
+        foreach string s in ((user, pw, user.lwr(), pw.lwr())) {
+            assertEq(-1, errors[0].find(s), "the log gives no user information");
+        }
     }
 
     pushNotificationWebhookV10Test() {

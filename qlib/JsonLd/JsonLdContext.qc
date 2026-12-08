@@ -344,7 +344,8 @@ public class JsonLdContext {
                 rethrow;
             }
             throwJsonLdError(JSONLD_ERR_LOADING_REMOTE_CONTEXT_FAILED,
-                sprintf("failed to load remote context %y: %s: %s", get_masked_url(ctx_url), ex.err, ex.desc));
+                sprintf("failed to load remote context %y: %s: %s", JsonLdContext::getMessageUrl(ctx_url), ex.err,
+                    ex.desc));
         }
 
         auto remote_context = remote_doc.document;
@@ -400,7 +401,8 @@ public class JsonLdContext {
                 rethrow;
             }
             throwJsonLdError(JSONLD_ERR_LOADING_REMOTE_CONTEXT_FAILED,
-                sprintf("failed to load @import context %y: %s: %s", get_masked_url(import_url), ex.err, ex.desc));
+                sprintf("failed to load @import context %y: %s: %s", JsonLdContext::getMessageUrl(import_url), ex.err,
+                    ex.desc));
         }
 
         auto import_context = import_doc.document;
@@ -1166,6 +1168,12 @@ public class JsonLdContext {
         }
 
         return value;
+    }
+
+    #! Returns the URL for an error message: masked as get_masked_url() masks it; a URL that parse_url() refuses is
+    #! not given in any form, as the credentials in it cannot be found reliably (qore#8959)
+    private static string getMessageUrl(string url) {
+        return parseURL(url) ? get_masked_url(url) : "<masked>";
     }
 
     #! Creates a new active context with base IRI set

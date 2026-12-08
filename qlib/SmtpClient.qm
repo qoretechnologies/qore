@@ -679,36 +679,36 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
             # credentials came from the URL; options must not also supply them
             if (username.val()) {
                 throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("username is set in URL %y and also as an "
-                    "option: %y", get_safe_url(url), username);
+                    "option: %y", get_masked_url(url), username);
             }
             if (password.val()) {
                 throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("password is set in URL %y and also as an "
-                    "option", get_safe_url(url));
+                    "option", get_masked_url(url));
             }
             if (tok.val()) {
                 throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("a token was given for URL %y that already "
                     "carries a username and password; to use a token, give the username as an option and leave "
-                    "the credentials out of the URL", get_safe_url(url));
+                    "the credentials out of the URL", get_masked_url(url));
             }
         } else if (tok.val()) {
             if (password.val()) {
                 throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("cannot provide both a password and a token "
-                    "for connection %y", get_safe_url(url));
+                    "for connection %y", get_masked_url(url));
             }
             if (!username.val()) {
                 throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("a token was given for connection %y without "
-                    "a username; bearer-token logins require the account name", get_safe_url(url));
+                    "a username; bearer-token logins require the account name", get_masked_url(url));
             }
             user = username;
             token = tok;
         } else if (username.val() || password.val()) {
             if (!username.val()) {
                 throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("password option is set but username is "
-                    "missing for connection %y", get_safe_url(url));
+                    "missing for connection %y", get_masked_url(url));
             }
             if (!password.val()) {
                 throw "SMTPCLIENT-INVALID-AUTHENTICATION", sprintf("username option is set but password is "
-                    "missing for connection %y", get_safe_url(url));
+                    "missing for connection %y", get_masked_url(url));
             }
             user = username;
             pass = password;

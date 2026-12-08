@@ -702,7 +702,9 @@ public class OpenApi3Loader {
             }
         }
         on_error {
-            rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, get_safe_url(url));
+            # a location that parse_url() refuses is not given in any form, as the credentials in it cannot be found
+            # reliably (qore#8959)
+            rethrow $1.err, parseURL(url) ? sprintf("%s (from URL %y)", $1.desc, get_masked_url(url)) : $1.desc;
         }
         return OpenApi3Loader::fromString(FileLocationHandler::getTextFileFromLocation(url), json, opts);
     }

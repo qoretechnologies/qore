@@ -682,12 +682,12 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             }
             if (!purl.host) {
                 throw "HTTPCLIENT-OPTION-ERROR",
-                    sprintf("proxy URL %y has no host", get_safe_url(self.opts.proxy_url));
+                    sprintf("proxy URL %y has no host", get_masked_url(self.opts.proxy_url));
             }
             # an HTTP proxy is reached with plain HTTP or with TLS (an HTTPS proxy)
             if (purl.protocol && purl.protocol != "http" && purl.protocol != "https") {
                 throw "HTTPCLIENT-OPTION-ERROR", sprintf("proxy URL %y has unsupported scheme %y; expecting "
-                    "\"http\" or \"https\"", get_safe_url(self.opts.proxy_url),
+                    "\"http\" or \"https\"", get_masked_url(self.opts.proxy_url),
                     get_masked_url_scheme(purl.protocol));
             }
             bool proxy_ssl = (purl.protocol == "https");
@@ -3248,7 +3248,9 @@ printf("%d connection(s) migrated\n", migrated);
         try {
             url_info = parse_url(url);
         } catch (hash<ExceptionInfo> ex) {
-            throw "HTTPCLIENT-URL-ERROR", sprintf("invalid URL %y: %s", get_masked_url(url), ex.desc);
+            # the message of parse_url() only: a URL that it refuses is not given in any form, as the credentials in it
+            # cannot be found reliably (qore#8959)
+            throw "HTTPCLIENT-URL-ERROR", sprintf("invalid URL: %s", ex.desc);
         }
         if (!url_info.host) {
             throw "HTTPCLIENT-URL-ERROR", sprintf("invalid URL: %y (missing host)", get_masked_url(url));

@@ -276,14 +276,21 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
             text = FileLocationHandler::getTextFileFromLocation(location);
         } catch (hash<ExceptionInfo> ex) {
             throw "GCS-SIGNED-URL-ERROR", sprintf("cannot read the service-account key at %y to "
-                "determine the signing service account: %s: %s", get_masked_url(location), ex.err, ex.desc), ex;
+                "determine the signing service account: %s: %s",
+                GoogleCloudStorageCreateSignedUrlDataProvider::getMessageLocation(location), ex.err, ex.desc), ex;
         }
         try {
             return parse_json(text).client_email;
         } catch (hash<ExceptionInfo> ex) {
             throw "GCS-SIGNED-URL-ERROR", sprintf("the service-account key at %y is not valid JSON: "
-                "%s", get_masked_url(location), ex.desc), ex;
+                "%s", GoogleCloudStorageCreateSignedUrlDataProvider::getMessageLocation(location), ex.desc), ex;
         }
+    }
+
+    #! Returns the location for an error message: masked as get_masked_url() masks it; a location that parse_url()
+    #! refuses is not given in any form, as the credentials in it cannot be found reliably (qore#8959)
+    private static string getMessageLocation(string location) {
+        return parseURL(location) ? get_masked_url(location) : "<masked>";
     }
 
     #! Signs a payload with the service account's key via the IAM Credentials API and returns hex

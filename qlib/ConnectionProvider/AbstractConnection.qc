@@ -3363,8 +3363,10 @@ scheme://user:pass@hostname:port/path
         url =~ s/[\n\r]+$//;
         # check for control characters
         if (url =~ /[\x00-\x1f]/) {
+            # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found
+            # reliably (qore#8959)
             throw "CONNECTION-URL-ERROR", sprintf("Connection url %y is invalid, because it contains control "
-                "characters", get_masked_url(url));
+                "characters", parseURL(url) ? get_masked_url(url) : "<masked>");
         }
         urlh = parseUrl(self.url);
         safe_url = getSafeUrl(self.urlh);

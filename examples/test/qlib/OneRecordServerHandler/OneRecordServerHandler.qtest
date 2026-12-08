@@ -113,6 +113,7 @@ class OneRecordTest inherits QUnit::Test {
         addTestCase("negative validation test", \negativeValidationTest());
         addTestCase("method not allowed test", \methodNotAllowedTest());
         addTestCase("notification delivery test", \notificationDeliveryTest());
+        addTestCase("notification refused callback URL test", \notificationRefusedUrlTest());
         addTestCase("notification delivery sandbox test", \notificationDeliverySandboxTest());
         addTestCase("notification delivery pooled connection sandbox test",
             \notificationDeliveryPooledConnectionSandboxTest());
@@ -592,6 +593,25 @@ class OneRecordTest inherits QUnit::Test {
             "api:sendLogisticsObjectBody": False,
         });
         assertEq(201, result.headers.status_code);
+    }
+
+    #! a callback URL that parse_url() refuses does not stop the delivery to the other subscribers, and its error is
+    #! logged without its user information (qore#8959)
+    notificationRefusedUrlTest() {
+        string user = "us" + get_random_string(12);
+        string pw = "pw" + get_random_string(12);
+        string host = (callback_url =~ x/^http:\/\/(.*)$/)[0];
+        string type = CARGO_NS + "NotifyDeliveryRefusedUrl";
+        # a URL whose text before the "://" is not a valid scheme, subscribed before a valid one
+        subscribeToType(type, "my" + "_x" + ":" + "//" + user + ":" + pw + "@" + host + "/cb/refused");
+        subscribeToType(type, callback_url + "/cb/after-refused");
+        client.createLogisticsObject({"@type": type});
+        hash<auto> req = callback.requests.get(10000);
+        assertEq("/cb/after-refused", req.path, "the valid callback is notified");
+        string msg = log_capture.waitForMessage("Notification delivery failed: PARSE-URL-ERROR");
+        foreach string s in ((user, pw, user.lwr(), pw.lwr())) {
+            assertEq(-1, msg.find(s), "the log gives no user information");
+        }
     }
 
     #! notifications are delivered to the callback URLs of matching subscriptions; failures are logged

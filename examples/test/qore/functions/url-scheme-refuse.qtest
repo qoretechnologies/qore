@@ -69,7 +69,7 @@ public class UrlSchemeRefuseTest inherits QUnit::Test {
     }
 
     #! returns the URLs to refuse: each has a text before its first "://" that is not a valid scheme
-    /** @param host the host and port given after the "://", if any
+    /** @param host the host and port given in the URLs: after the "://" in some of them, before it in others
     */
     list<string> getBadUrls(string host = "host") {
         return (

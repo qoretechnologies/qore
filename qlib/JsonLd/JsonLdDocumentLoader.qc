@@ -105,8 +105,10 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
     */
     hash<JsonLdRemoteDocument> loadDocument(string url, *hash<JsonLdLoadDocumentOptions> opts) {
         if (url !~ /^https?:\/\//i) {
-            throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED,
-                sprintf("unsupported URL scheme: %y", get_masked_url(url)));
+            # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found
+            # reliably (qore#8959)
+            throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED, sprintf("unsupported URL scheme: %y; only \"http\" "
+                "and \"https\" URLs are loaded", parseURL(url) ? get_masked_url(url) : "<masked>"));
         }
 
         # Build Accept header for content negotiation
@@ -125,7 +127,7 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
             resp = mgr.request(url, "GET", get_http_request_target(url), hdr, NOTHING, readTimeout);
         } catch (hash<ExceptionInfo> ex) {
             throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED,
-                sprintf("HTTP request failed for %y: %s: %s", get_safe_url(url), ex.err, ex.desc));
+                sprintf("HTTP request failed for %y: %s: %s", get_masked_url(url), ex.err, ex.desc));
         }
 
         # the URL of the retrieved resource; a 303 "See Other" redirect does not change the document URL
@@ -140,7 +142,7 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
         int status_code = resp.status_code;
         if (status_code < 200 || status_code >= 300) {
             throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED,
-                sprintf("HTTP %d loading %y", status_code, get_safe_url(retrieved_url)));
+                sprintf("HTTP %d loading %y", status_code, get_masked_url(retrieved_url)));
         }
 
         string content_type = resp.headers."content-type" ?? MimeTypeJson;
@@ -154,7 +156,7 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
             document = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body ?? "");
         } catch (hash<ExceptionInfo> ex) {
             throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED,
-                sprintf("failed to parse JSON from %y: %s: %s", get_safe_url(retrieved_url), ex.err, ex.desc));
+                sprintf("failed to parse JSON from %y: %s: %s", get_masked_url(retrieved_url), ex.err, ex.desc));
         }
 
         # Check for Link header with context; a relative reference is resolved against the retrieved resource

@@ -1130,13 +1130,18 @@ bool QoreUriReference::isValidAuthority(const std::string& authority) {
 }
 
 bool QoreUriReference::isValidScheme(const char* str, size_t len) {
-    // RFC 3986 section 3.1: scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )
-    if (!len || !qore_isalpha(str[0])) {
+    // RFC 3986 section 3.1: scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ), where ALPHA and DIGIT are ASCII
+    // (RFC 5234 appendix B.1); the check is explicit, as the ctype functions also accept other letters in some locales
+    // (qore#8959)
+    auto is_alpha = [] (unsigned char c) -> bool {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    };
+    if (!len || !is_alpha(static_cast<unsigned char>(str[0]))) {
         return false;
     }
     for (size_t i = 1; i < len; ++i) {
         const unsigned char c = static_cast<unsigned char>(str[i]);
-        if (!qore_isalnum(c) && c != '+' && c != '-' && c != '.') {
+        if (!is_alpha(c) && !(c >= '0' && c <= '9') && c != '+' && c != '-' && c != '.') {
             return false;
         }
     }

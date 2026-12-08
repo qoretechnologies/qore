@@ -1755,10 +1755,10 @@
     @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>).
 
     @par URLs Whose Scheme Is Not Valid Are Refused
-    @ref Qore::parse_url() "parse_url()", @ref Qore::get_safe_url() "get_safe_url()" and the builtin clients refuse a URL
-    whose text before the first \c "://" is not a valid RFC 3986 scheme, which was returned as its \c protocol;
-    @ref Qore::parseURL() "parseURL()" returns @ref nothing for it
-    (<a href="https://github.com/qoretechnologies/qore/issues/8959">issue 8959</a>).
+    A URL whose text before the first \c "://" is not a valid scheme (also a path with \c "://" in its query) is refused
+    by @ref Qore::parse_url() "parse_url()" and the clients; user modules raise \c PARSE-URL-ERROR for it in place of
+    their own errors, and no error gives the refused URL in any form, not even masked (see @ref url_scheme_refusal;
+    <a href="https://github.com/qoretechnologies/qore/issues/8959">issue 8959</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings

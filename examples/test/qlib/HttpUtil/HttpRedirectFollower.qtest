@@ -244,7 +244,8 @@ public class HttpRedirectFollowerTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
                 assertFalse(ex.desc =~ /secret/, ex.desc);
-                assertRegex("invalid URL \"http://", ex.desc, url);
+                # the message of parse_url() only, which masks the password; the URL is not given again (qore#8959)
+                assertRegex("^invalid URL: URL ", ex.desc, url);
             }
         }
     }

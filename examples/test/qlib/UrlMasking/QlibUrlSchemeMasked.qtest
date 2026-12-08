@@ -97,8 +97,8 @@ public class QlibUrlSchemeMaskedTest inherits QUnit::Test {
     connectionManagerRequestUrlTest() {
         HttpClientConnectionManager mgr();
         on_exit mgr.closeAll();
-        # the URL is given with its password masked
-        checkError("HTTPCLIENT-URL-ERROR", "the text before \"://\" is not a valid URL scheme", get_masked_url(Url),
+        # the URL is not given in any form (qore#8959)
+        checkError("HTTPCLIENT-URL-ERROR", "^invalid URL: URL cannot be parsed: the text before \"://\"", NOTHING,
             \mgr.request(), Url, "GET", "/");
     }
 
@@ -152,12 +152,11 @@ public class QlibUrlSchemeMaskedTest inherits QUnit::Test {
     }
 
     invalidConnectionTest() {
-        # the connection takes a URL that parse_url() refuses as one without parts, so it has no scheme, and its URL is
-        # given with the password masked
+        # the connection takes a URL that parse_url() refuses as one without parts, and gives no text of it
+        # (qore#8959)
         InvalidConnection conn("test", "test", Url);
-        assertEq(-1, conn.safe_url.find(Secret), conn.safe_url);
-        assertEq(get_masked_url(Url), conn.safe_url);
-        checkError("INVALID-CONNECTION", "is invalid", get_masked_url(Url), \conn.get());
+        assertEq("<masked>", conn.safe_url);
+        checkError("INVALID-CONNECTION", "url \"<masked>\"", NOTHING, \conn.get());
     }
 
     #! the data provider parses the URL before it merges it into the options of its poller

@@ -1640,7 +1640,7 @@ getHandlerNames
         # check for unknown options
         if (validate_unknown && opts && (*hash<auto> erropts = opts - (keys handler_opts))) {
             throw "LOCATION-ERROR", sprintf("file location %y has unsupported %s option(s): %y; supported "
-                "options: %y", get_masked_url(location), read ? "read" : "write", keys erropts, keys handler_opts);
+                "options: %y", getMessageLocation(location), read ? "read" : "write", keys erropts, keys handler_opts);
         }
 
         # check for required and default option values; fix types
@@ -1666,7 +1666,7 @@ getHandlerNames
                                     # the value is not given, as for a value of another type below
                                     throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a "
                                         "string that is not a boolean value; expecting for example \"true\", "
-                                        "\"false\", \"yes\", \"no\", \"1\" or \"0\"", get_masked_url(location),
+                                        "\"false\", \"yes\", \"no\", \"1\" or \"0\"", getMessageLocation(location),
                                         i.key);
                                 }
                                 opts{i.key} = b;
@@ -1679,7 +1679,7 @@ getHandlerNames
                                 throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a value "
                                     "of type %y, which is not a boolean value; expecting a bool, an int or a string "
                                     "such as \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"",
-                                    get_masked_url(location), i.key, opts{i.key}.type());
+                                    getMessageLocation(location), i.key, opts{i.key}.type());
                         }
                         break;
                 }
@@ -1688,7 +1688,7 @@ getHandlerNames
                     opts{i.key} = i.value.default_value;
                 } else if (i.value.required) {
                     throw "LOCATION-ERROR", sprintf("file location %y is missing required option %y",
-                        get_masked_url(location), i.key);
+                        getMessageLocation(location), i.key);
                 }
             }
         }
@@ -1822,7 +1822,7 @@ getHandlerNames
         *AbstractFileLocationHandler handler = cache{info.scheme};
         if (!handler) {
             throw "LOCATION-ERROR", sprintf("unknown location scheme %y in location %y; known location schemes: %y",
-                info.scheme, get_masked_url(location), keys cache);
+                info.scheme, getMessageLocation(location), keys cache);
         }
         info.handler = handler;
 
@@ -1850,6 +1850,17 @@ getHandlerNames
         return info;
     }
 
+    #! Returns the location for an error message
+    /** @param location the location string
+
+        @return the location as @ref Qore::get_masked_url() "get_masked_url()" masks it, or \c "<masked>" if
+        @ref Qore::parse_url() "parse_url()" refuses it: the user information in a location that cannot be parsed
+        cannot be found reliably, so no part of it is given (qore#8959)
+    */
+    private static string getMessageLocation(string location) {
+        return parseURL(location) ? get_masked_url(location) : "<masked>";
+    }
+
     #! Returns a hash of options from the location string
     private static *hash<auto> getOptions(reference<string> location) {
         *string opt_str = (location =~ x/((?:{).*(?:}))$/)[0];
@@ -1863,7 +1874,7 @@ getHandlerNames
         auto v = parse_to_qore_value(opt_str);
         if (v.typeCode() != NT_HASH) {
             if (!v.strp()) {
-                throw "LOCATION-ERROR", sprintf("option value in %y cannot be parsed", get_masked_url(location));
+                throw "LOCATION-ERROR", sprintf("option value in %y cannot be parsed", getMessageLocation(location));
             }
             v = {v: True};
         }
