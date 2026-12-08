@@ -90,6 +90,15 @@ class DownloadTestHandler inherits AbstractHttpRequestHandler {
                     "Content-Type": MimeTypeText,
                     "WWW-Authenticate": "Basic realm=\"test\"",
                 });
+            case "/auth-at?q=a@c":
+                # user information whose user name and password have "@" (no ":" before query "@")
+                if (hdr.authorization == "Basic " + make_base64_string("u@x:p@ss")) {
+                    return makeResponse(200, "secret-at", {"Content-Type": MimeTypeText});
+                }
+                return makeResponse(401, "unauthorized", {
+                    "Content-Type": MimeTypeText,
+                    "WWW-Authenticate": "Basic realm=\"test\"",
+                });
             case "/slow": {
                 # the first chunk is sent with the headers; the second one when the test releases it
                 int calls = 0;
@@ -442,6 +451,12 @@ public class UrlDownloaderTest inherits QUnit::Test {
         dl = getDownloader("1.1", {"output": out});
         dl.download(regex_subst(url, "://", "://u:p@") + "/auth");
         assertEq("secret", ReadOnlyFile::readTextFile(out));
+        # the user information is the part of the authority before its last "@", with no ":" before query "@"
+        dl = getDownloader("1.1", {"output": out});
+        res = dl.download(regex_subst(url, "://", "://u@x:p@ss@") + "/auth-at?q=a@c");
+        assertEq("secret-at", ReadOnlyFile::readTextFile(out));
+        assertEq(-1, res.effective_url.find("@ss"), res.effective_url);
+        assertEq(url + "/auth-at?q=a@c", res.effective_url);
     }
 
     requestTest() {
