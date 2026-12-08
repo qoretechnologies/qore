@@ -1732,6 +1732,14 @@ public class DataProviderActionCatalog {
 %ifdef QoreDebug
         #! Test hook overriding @ref trusted_deferred_host_start (DEBUG builds only; qore#6947)
         static *code dbg_trusted_deferred_host_start_override;
+
+        #! Test hook run by a thread that waits for the reservation of an app, with the app, after it released the
+        #! catalog lock (DEBUG builds only; qore#6947); see dbgSetPublicationHooks()
+        static *code dbg_publication_wait_hook;
+
+        #! Test hook run by a publishing thread after its walk, before it takes the catalog lock again (DEBUG builds
+        #! only; qore#6947); see dbgSetPublicationHooks()
+        static *code dbg_publication_end_hook;
 %endif
 
         #! Lazy values: ID -> \c value (the @ref Qore::Thread::LazySharedValue "LazySharedValue") and \c owner; see
@@ -4373,7 +4381,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         The list is registered all or nothing, also when its actions belong to several applications: the checks of
         every application (a missing application, a conflict with a registered action) are made before anything of
         the list is published, and its actions are stored only after all of it has been published, so that an
-        exception raised by any of these steps leaves nothing of the list registered.
+        exception raised by any of these steps leaves nothing of the list registered.  The values that the list
+        replaces (the actions that a stopped run of the same deferred initialization registered) are released after
+        the list has been registered: an exception that a destructor of one of them raises is raised then, with the
+        list registered.
 
         @param actions the list of action definitions to register
 
@@ -4501,11 +4512,15 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
 
         # (3) the stores: hash and list assignments under lck, with no callback or other code of a caller, so that
-        # they cannot fail; a cancellation or interrupt of the thread is deferred until all of them are made
+        # they cannot fail; a cancellation or interrupt of the thread is deferred until all of them are made.  A value
+        # that a store replaces or removes (a replaced action, the pending registration of an action, a retained
+        # failure) is kept in released, so that no destructor of a value that it holds runs during the stores
+        list<auto> released = ();
         defer_thread_cancel(sub () {
             foreach string app_name in (app_order) {
                 foreach hash<auto> entry in (duplicates{app_name}) {
                     hash<DataProviderActionInfo> action = entry.action;
+                    DataProviderActionCatalog::keepReleased(\released, action.app, action.action);
                     DataProviderActionCatalog::recordActionRegistration(action);
                     if (module_path) {
                         bool new_owner = !actionmodmap{action.app}{action.action}{module_path};
@@ -4519,8 +4534,15 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
 
                 foreach hash<auto> entry in (to_publish{app_name}) {
                     hash<DataProviderActionInfo> action = entry.action;
+                    DataProviderActionCatalog::keepReleased(\released, action.app, action.action);
                     DataProviderActionCatalog::recordActionRegistration(action);
                     if (entry.replace) {
+                        push released, top_actionmap{entry.key};
+                        push released, app_actionmap{action.app}{action.action};
+                        push released, resolved_output_type_callbacks{action.app}{action.action};
+                        if (apps{app_name}.scheme) {
+                            push released, smap{apps{app_name}.scheme};
+                        }
                         DataProviderActionCatalog::replaceAction(apps{app_name}, entry.key, action,
                         entry.has_get_output_type);
                         continue;
@@ -4547,6 +4569,24 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 }
             }
         });
+        # the values that the stores replaced or removed are released after the list has been registered and lck
+        # released (and its changes delivered): an exception that a destructor of one of them raises is raised to the
+        # caller then, with the list registered, and a destructor that uses the catalog can take lck
+        delete al;
+        remove released;
+    }
+
+    #! Keeps the values that the stores of an action remove from the catalog in a list; lck is held
+    /** The pending registration of the action and its retained initialization failure: the catalog may hold their
+        last references (the registration's closure, an exception argument)
+    */
+    private:internal static keepReleased(reference<list<auto>> released, string app, string action) {
+        if (exists initactionmap{app}{action}) {
+            push released, initactionmap{app}{action};
+        }
+        if (exists initialization_failure_map{app}{action}) {
+            push released, initialization_failure_map{app}{action};
+        }
     }
 
     #! Validates and normalizes one action definition before destination checks and publication
@@ -4713,6 +4753,11 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             {
                 lck.unlock();
                 on_exit defer_thread_cancel(sub () { lck.lock(); });
+%ifdef QoreDebug
+                if (dbg_publication_wait_hook) {
+                    call_function(dbg_publication_wait_hook, app);
+                }
+%endif
                 pending.done.waitForZero();
             }
         }
@@ -4739,8 +4784,19 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         bool unlocked = False;
         on_exit defer_thread_cancel(sub () {
             if (unlocked) {
+%ifdef QoreDebug
+                if (dbg_publication_end_hook) {
+                    # a test hook's exception cannot leave the catalog unlocked or the apps reserved
+                    try {
+                        call_function(dbg_publication_end_hook, apps, select apps, exists publishing{$1});
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                }
+%endif
                 lck.lock();
             }
+            # the reservations end only with lck held: a writer that waited for them finds what this registration
+            # stores after the walk, which it stores before it releases lck
             Priv::_publishing_catalog_entry = prior;
             map remove publishing{$1}, apps;
             done.dec();
@@ -7649,6 +7705,20 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     static dbgSetTrustedDeferredHostStart(*code c) [dom=PROCESS_CONTROL] {
         AutoLock al(trusted_deferred_host_lck);
         dbg_trusted_deferred_host_start_override = c;
+    }
+
+    #! Test hooks of the reservations of a publication; pass @ref nothing to remove them (DEBUG builds only; qore#6947)
+    /** @param wait_hook called with the app by a thread that waits for the reservation of the app, after it released
+        the catalog lock and before it waits; it runs in that thread
+        @param end_hook called by a thread that published for a registration, after its walk and before it takes the
+        catalog lock again and ends its reservations, with the apps that it reserved and those of them that are still
+        reserved; it runs in that thread, and an exception that it raises is ignored
+
+        For tests that order a writer in another thread against a publication without waiting for a time
+    */
+    static dbgSetPublicationHooks(*code wait_hook, *code end_hook) [dom=PROCESS_CONTROL] {
+        dbg_publication_wait_hook = wait_hook;
+        dbg_publication_end_hook = end_hook;
     }
 %endif
 

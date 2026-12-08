@@ -223,11 +223,17 @@ hand-written and event actions of its module) with one publication walk for the 
   everything that the list adds, which reserves every app of the list (`publishing{app}`) and releases the lock for
   the walk: the walk checks all of it before it marks anything, so a refusal that its check finds (a value, a busy
   lock, a stop, a limit) marks nothing; other writers of the apps wait for the reservation, so the checks of (1) still
-  hold after the walk; (3) the stores, which are hash and list assignments under the lock that run no code of a
-  caller, so that they cannot fail, and run with the cancellation of the thread deferred (`defer_thread_cancel()`), so
-  that an interrupt cannot stop them halfway. A refusal in (1) or (2) leaves nothing of the list registered for any
-  app. A walk refused after it marked (its last check finds a change made meanwhile) leaves marked values that nothing
-  stores, as a refused output-type batch does.
+  hold after the walk, and the reservations end only when the publishing thread holds the lock again; (3) the stores,
+  which are hash and list assignments under the lock that run no code of a caller, so that they cannot fail, and run
+  with the cancellation of the thread deferred (`defer_thread_cancel()`), so that an interrupt cannot stop them
+  halfway. A store can drop the catalog's last reference to a value (an action that a stopped run of the same deferred
+  initialization registered and that the list replaces, the pending registration of an action, a retained failure),
+  whose destructors would then run code in the middle of the stores: the stores keep these values in a local list,
+  which is released after the list has been registered and the lock released; an exception that such a destructor
+  raises is raised to the caller then, with the list registered. A refusal in (1) or (2) leaves nothing of the list
+  registered for any app. A walk refused after it started to mark leaves marked values that nothing stores, as a
+  refused output-type batch does: a busy lock, a stop (cancellation, interrupt or limit) or the node limit met by the
+  marking walk, or a change made meanwhile that the last check walk finds.
 - `waitForPublications()` waits until no publication reserves any app of the list before (1), and checks the list
   again from its start after each wait (each wait releases the lock); a list is reserved only as a whole, under the
   lock, so that two registrations of lists that share apps cannot wait for each other.
@@ -253,7 +259,9 @@ results of each app in one walk:
   stay pending for the next reader.
 
 Tests: `examples/test/qlib/DataProvider/ActionPublicationBatch.qtest` (with the multi-app cases: a conflicting
-action, a refused publication, direct and deferred),
+action, a refused publication, direct and deferred; writers in other threads during the walk of a list, and a list
+that waits for two reservations, ordered with the debug hooks `DataProviderActionCatalog::dbgSetPublicationHooks()`
+and `dbg_registration_check_hook()`; a replaced value whose destructor uses the catalog and raises),
 `examples/test/qlib/RestSchemaActions/PublishedObjectsFu3.qtest` (walk counts).
 
 ### REST schema type builds
