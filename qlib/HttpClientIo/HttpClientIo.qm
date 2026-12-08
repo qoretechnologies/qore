@@ -123,7 +123,8 @@ module HttpClientIo {
     The client frames every request (\c Content-Length, or chunks or frames for a streamed body) and owns its
     connection, so a request header field that frames the message or is specific to the connection is refused with
     \c HTTPCLIENT-REQUEST-HEADER-ERROR before anything is sent, unless it says what the client does itself; the error
-    names the field but not its value (qore#9020):
+    names a field that is an HTTP token but never gives its value (for a name that is not a token, see below)
+    (qore#9020):
     |!Field|!Allowed
     |\c Content-Length|the length of the body that is sent (\c 0 without a body), if the body is not streamed
     |\c Transfer-Encoding|\c chunked for a streamed body
@@ -1306,7 +1307,9 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         @param body the request body
         @param body_streaming @ref True if the request body is streamed
 
-        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a field is refused; the error names the field, not its value
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a field is refused; the error names a field that is an HTTP token, never
+        its value; for a name that is not a token, it gives only the name's length and the offset of its first
+        character that is not allowed
     */
     sub check_http_request_headers(*hash<auto> headers, bool http1, *data body, bool body_streaming = False) {
         # the fields named as options by Connection, and the lower-case names already seen
