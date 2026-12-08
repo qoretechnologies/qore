@@ -1355,7 +1355,10 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 shared_object = True;
             })) {
                 # the shared_object flag guards the type against changes (checkChange()): a type that already has
-                # it (one that host code created) is left as it is; one that does not cannot be frozen here
+                # it (one that host code created) is left as it is; one that does not cannot be frozen here.  The
+                # types and fields that a type left as it is holds are not frozen here either (freezeImpl() is not
+                # called): one that does not have the flag keeps it unset, and code under an isolation domain still
+                # cannot change it, as the core refuses it any change of a registered object
                 if (!shared_object) {
                     throw "SANDBOX-REGISTRATION-ERROR", sprintf("a data provider type of class '%s' that a "
                         "process-wide registration accepted and that is not shared cannot be frozen by code that a "
@@ -2352,8 +2355,12 @@ namespace Priv {
     domain cannot change the object at all.  A cache only saves work, so a write that these checks refuse is skipped:
     the caller uses what it computed, which is not kept, and its read does not fail
 
+    Every \c SANDBOX-REGISTRATION-ERROR that \a write raises is taken as such a refusal: \a write must therefore only
+    assign members of \a obj (as every caller's closure does), and never call other code, whose own
+    \c SANDBOX-REGISTRATION-ERROR would be taken as a refused write and skipped
+
     @param obj the object whose cache is written
-    @param write the write
+    @param write the write: assignments of members of \a obj only
 
     @return @ref True if the write was made, @ref False if the checks of a registered object refused it
 */
