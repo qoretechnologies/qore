@@ -1,0 +1,993 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires Logger
+%requires DataProvider
+%requires ProviderIndex
+
+%try-module process >= 2.2
+%define NoProcess
+%endtry
+
+%exec-class ProviderIndexDiagnosticsTest
+
+#! Reports diagnostics as the code of the index modules does, with the reporters that trusted code gets
+class DiagEmitter {
+    private {
+        static hash<string, code> reporters = ProviderIndexUtil::getIndexDiagnosticReporters();
+    }
+
+    static emit(ProviderIndexDiagnosticReason reason, *string module, *string app, *string action) {
+        reporters.add(reason, module, app, action);
+    }
+
+    #! Adds the diagnostics of a worker as the code of the index modules does
+    static merge(auto diagnostics) {
+        reporters.merge(diagnostics);
+    }
+}
+
+#! Keeps the log messages of the index modules
+class CaptureLogger inherits Qore::Logger::Logger {
+    public {
+        list<string> messages();
+    }
+
+    constructor() : Logger("index-diagnostics", LoggerLevel::LevelAll) {
+    }
+
+    logArgs(LoggerLevel level, string fmt, *softlist<auto> args) {
+        push messages, vsprintf(fmt, args);
+    }
+}
+
+#! Tests the structured diagnostic records of ProviderIndexUtil and ProviderIndex inspections
+class ProviderIndexDiagnosticsTest inherits QUnit::Test {
+    public {
+        #! The apps and the secret of ProviderIndexDiagnosticsFixture.qm
+        const FailingApp = "QoreTestDiagFailingApp";
+        const PartialApp = "QoreTestDiagPartialApp";
+        const HealthyApp = "QoreTestDiagHealthyApp";
+        const WiderApp = "QoreTestDiagWiderApp";
+        const ManyCount = 12;
+        const Secret = "DIAGSECRET-5f2c9e71b3a84d06";
+    }
+
+    private {
+        #! the provider modules of the fixture
+        const FixtureDir = "index-diagnostics";
+
+        # registers the fixture provider module in QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE
+        string registration_module = normalize_dir(get_script_dir()) + "/" + FixtureDir
+            + "/ProviderIndexDiagnosticsMapFixture.qm";
+        # registers the fixture apps, of which some fail with the secret in their errors
+        string fixture_module = normalize_dir(get_script_dir()) + "/" + FixtureDir
+            + "/ProviderIndexDiagnosticsFixture.qm";
+
+        # environment variables changed by the tests and their original values
+        hash<string, auto> saved_env;
+
+        # receives the log messages of the index modules, so that they do not go to the standard error
+        CaptureLogger logger();
+    }
+
+    constructor() : Test("ProviderIndex diagnostics", "1.0", \ARGV) {
+        addTestCase("the scope of an inspection is bounded and counts what it leaves out", \limitTest());
+        addTestCase("an inspection returns the exception that its code raises with the diagnostics", \exceptionTest());
+        addTestCase("inspections nest and a scope that ended receives no records", \nestingTest());
+        addTestCase("overlapping inspections in two threads do not mix their records", \threadsTest());
+        addTestCase("records of a worker are checked and their texts are the module's own", \mergeTest());
+        addTestCase("a record about the host is only given to a creator that may read external information",
+            \hostRecordTest());
+        addTestCase("no code outside the module has a scope, and an inspection receives only its own records",
+            \confinementTest());
+        addTestCase("forged worker diagnostics are bounded and the total does not wrap", \forgedMergeTest());
+        addTestCase("a scope tracks a bounded number of different records", \trackedBoundTest());
+        addTestCase("a global warning has no app and the run completes (index directory)", \globalWarningTest());
+        addTestCase("a lookup of an index with an unreadable option type returns only a warning",
+            \optionTypeTest());
+        addTestCase("an index that cannot be read is an error record without the path or the description",
+            \indexReadFailedTest());
+        addTestCase("a build returns the failed apps and actions without the errors of the providers",
+            \buildDiagnosticsTest());
+        addTestCase("a build whose discovery is blocked returns its diagnostics with the exception",
+            \blockedBuildTest());
+        addTestCase("the records of a build are bounded", \buildLimitTest());
+        addTestCase("a build with workers returns the records that its workers reported", \workerBuildTest());
+        addTestCase("the fallback to a build in the calling process is a global warning", \fallbackTest());
+        ProviderIndexUtil::setGlobalLogger(logger);
+        on_exit ProviderIndexUtil::setGlobalLogger();
+        set_return_value(main());
+    }
+
+    #! Sets a process environment variable until restoreEnv() is called
+    private setEnv(string var, *string value) {
+        if (!saved_env.hasKey(var)) {
+            saved_env{var} = getenv(var);
+        }
+        if (exists value) {
+            setenv(var, value);
+            ENV{var} = value;
+        } else {
+            unsetenv(var);
+            remove ENV{var};
+        }
+    }
+
+    #! Sets the index directory of the module (or unsets it, with no directory) until restoreEnv() is called
+    /** The module reads the environment of its own, which only its own setter changes */
+    private setIndexDir(*string dir) {
+        if (!saved_env.hasKey(ProviderIndexEnvVar)) {
+            saved_env{ProviderIndexEnvVar} = getenv(ProviderIndexEnvVar);
+        }
+        ProviderIndexUtil::setEnvironmentVariable(dir ?? "");
+    }
+
+    #! Restores the environment variables changed by setEnv()
+    private restoreEnv() {
+        if (saved_env.hasKey(ProviderIndexEnvVar)) {
+            ProviderIndexUtil::setEnvironmentVariable(saved_env{ProviderIndexEnvVar} ?? "");
+        }
+        foreach hash<auto> i in (saved_env.pairIterator()) {
+            if (exists i.value) {
+                setenv(i.key, i.value);
+                ENV{i.key} = i.value;
+            } else {
+                unsetenv(i.key);
+                remove ENV{i.key};
+            }
+        }
+        saved_env = {};
+    }
+
+    #! Makes QORE_DATA_PROVIDERS load the fixture module; the caller calls restoreEnv()
+    private setFixtureEnv(*string extra_module) {
+        setEnv("QORE_DATA_PROVIDERS", registration_module + (extra_module ? PathSep + extra_module : ""));
+        setEnv("QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE", fixture_module);
+    }
+
+    #! Returns the options of a build that loads only the providers registered by QORE_DATA_PROVIDERS
+    private hash<ProviderIndexCreateOptions> getOptions(*list<string> apps, int workers = 0, *int limit) {
+        hash<ProviderIndexCreateOptions> rv = <ProviderIndexCreateOptions>{
+            "load_known_factories": False,
+            "load_typescript_actions": False,
+            "workers": workers,
+        };
+        if (apps) {
+            rv.apps = apps;
+        }
+        if (exists limit) {
+            rv.diagnostics_limit = limit;
+        }
+        return rv;
+    }
+
+    #! Returns the name of the numbered failing app of the fixture
+    private static string getManyApp(int i) {
+        return sprintf("QoreTestDiagManyApp%02d", i);
+    }
+
+    #! Returns every string in the value, also the keys of hashes
+    private static list<string> allStrings(auto value) {
+        list<string> rv = ();
+        switch (value.typeCode()) {
+            case NT_STRING:
+                rv += value;
+                break;
+            case NT_HASH:
+                foreach hash<auto> i in (value.pairIterator()) {
+                    rv += i.key;
+                    rv += ProviderIndexDiagnosticsTest::allStrings(i.value);
+                }
+                break;
+            case NT_LIST:
+                foreach auto element in (value) {
+                    rv += ProviderIndexDiagnosticsTest::allStrings(element);
+                }
+                break;
+        }
+        return rv;
+    }
+
+    #! Checks that no string of the diagnostics contains any of the given values
+    private checkNoLeak(hash<ProviderIndexDiagnosticsInfo> diagnostics, list<string> values) {
+        list<string> strings = ProviderIndexDiagnosticsTest::allStrings(diagnostics);
+        assertTrue(strings.size() > 0);
+        foreach string value in (values) {
+            foreach string str in (strings) {
+                assertEq(-1, str.find(value), sprintf("%y is in %y", value, str));
+            }
+        }
+    }
+
+    #! Returns the records of the diagnostics as strings of the form <reason>|<app>|<action>|<module>, sorted
+    private static list<string> keysOf(hash<ProviderIndexDiagnosticsInfo> diagnostics) {
+        return sort(map sprintf("%s|%s|%s|%s", $1.reason.toString(), $1.app ?? "", $1.action ?? "",
+            $1.module ?? ""), diagnostics.records);
+    }
+
+    #! Returns the first record with the given reason
+    private *hash<ProviderIndexDiagnosticInfo> getRecord(hash<ProviderIndexDiagnosticsInfo> diagnostics,
+            ProviderIndexDiagnosticReason reason, *string app, *string action) {
+        foreach hash<ProviderIndexDiagnosticInfo> record in (diagnostics.records) {
+            if (record.reason == reason && record.app === app && record.action === action) {
+                return record;
+            }
+        }
+    }
+
+    limitTest() {
+        # the limit is checked
+        foreach int limit in (0, -1, MaxDiagnosticsLimit + 1) {
+            assertThrows("INVALID-ARGUMENT", sub () { ProviderIndexUtil::inspect(sub () {}, limit); }, NOTHING,
+                sprintf("inspect() limit %d", limit));
+        }
+        # a scope that was refused is not active
+        hash<ProviderIndexInspectionInfo> inspection = ProviderIndexUtil::inspect(sub () {
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "app");
+        });
+        assertEq(1, inspection.diagnostics.total);
+
+        # more records than the limit: the first ones are kept and the others are counted
+        inspection = ProviderIndexUtil::inspect(sub () {
+            for (int i = 0; i < 5; ++i) {
+                DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "app" + i);
+            }
+        }, 2);
+        assertEq(2, inspection.diagnostics.records.size());
+        assertEq(5, inspection.diagnostics.total);
+        assertTrue(inspection.diagnostics.truncated);
+        assertEq(2, inspection.diagnostics.limit);
+        assertEq(("app0", "app1"), map $1.app, inspection.diagnostics.records);
+
+        # at the limit nothing is left out
+        inspection = ProviderIndexUtil::inspect(sub () {
+            map DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "app" + $1), xrange(3);
+        }, 3);
+        assertEq(3, inspection.diagnostics.records.size());
+        assertEq(3, inspection.diagnostics.total);
+        assertFalse(inspection.diagnostics.truncated);
+
+        # a record is not counted again
+        inspection = ProviderIndexUtil::inspect(sub () {
+            for (int i = 0; i < 4; ++i) {
+                DiagEmitter::emit(ProviderIndexDiagnosticReason::ActionUnavailable, "Mod", "app", "action");
+            }
+        });
+        assertEq(1, inspection.diagnostics.total);
+        assertEq(1, inspection.diagnostics.records.size());
+
+        # nothing is reported: no records
+        inspection = ProviderIndexUtil::inspect(sub () {});
+        assertEq(<ProviderIndexDiagnosticsInfo>{"limit": DefaultMaxDiagnostics}, inspection.diagnostics);
+        assertNothing(inspection.exception);
+
+        # every record has the severity and the text of its reason, and the identifiers are cleaned
+        inspection = ProviderIndexUtil::inspect(sub () {
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::OptionTypeUnreadable, "Mod", "app\nline",
+                "a" + strmul("b", 400));
+            # a module that is a path does not name the module
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, "/srv/tenant/Mod.qm", "path-module");
+            # nor does a text that is not the syntax of a module name
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, "Mod with <text>", "text-module");
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, "Mod.qmod", "file-module");
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, "Name::Space_Mod-2.x", "name-module");
+        });
+        hash<ProviderIndexDiagnosticInfo> record = inspection.diagnostics.records[0];
+        assertEq(ProviderIndexDiagnosticReason::OptionTypeUnreadable, record.reason);
+        assertEq(ProviderIndexDiagnosticSeverity::Warning, record.severity);
+        assertEq("Mod", record.module);
+        assertEq("app line", record.app);
+        assertEq(256, record.action.length());
+        record = inspection.diagnostics.records[1];
+        assertEq(ProviderIndexDiagnosticSeverity::Error, record.severity);
+        assertNothing(record.module);
+        assertEq("path-module", record.app);
+        assertEq(("text-module", "file-module"), map $1.app, inspection.diagnostics.records[2..3]);
+        assertEq((NOTHING, NOTHING), map $1.module, inspection.diagnostics.records[2..3]);
+        assertEq("Name::Space_Mod-2.x", inspection.diagnostics.records[4].module);
+    }
+
+    exceptionTest() {
+        hash<ProviderIndexInspectionInfo> inspection = ProviderIndexUtil::inspect(auto sub () {
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::ModuleLoadFailed);
+            throw "INSPECTED-ERROR", "the code failed";
+        });
+        assertNothing(inspection.result);
+        assertEq("INSPECTED-ERROR", inspection.exception.err);
+        assertEq("the code failed", inspection.exception.desc);
+        assertEq(1, inspection.diagnostics.total);
+        assertEq(ProviderIndexDiagnosticReason::ModuleLoadFailed, inspection.diagnostics.records[0].reason);
+
+        # a result is returned as it is
+        inspection = ProviderIndexUtil::inspect(auto sub () { return {"a": 1}; });
+        assertEq({"a": 1}, inspection.result);
+        assertNothing(inspection.exception);
+
+        # the scope of an inspection that raised an exception ended
+        inspection = ProviderIndexUtil::inspect(sub () {});
+        assertEq(0, inspection.diagnostics.total);
+    }
+
+    nestingTest() {
+        # a record reported with no inspection is not kept by a later one
+        DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "before");
+        hash<ProviderIndexInspectionInfo> inner;
+        hash<ProviderIndexInspectionInfo> outer = ProviderIndexUtil::inspect(sub () {
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "outer-1");
+            inner = ProviderIndexUtil::inspect(sub () {
+                DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "inner");
+            });
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "outer-2");
+        });
+        assertEq(("outer-1", "inner", "outer-2"), map $1.app, outer.diagnostics.records);
+        assertEq(("inner",), map $1.app, inner.diagnostics.records);
+
+        # an inner inspection that ended, here with an exception, does not receive records, and the one that encloses
+        # it does
+        outer = ProviderIndexUtil::inspect(sub () {
+            inner = ProviderIndexUtil::inspect(sub () {
+                DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "both");
+                throw "INNER-ERROR";
+            });
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "first-only");
+        });
+        DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "none");
+        assertEq("INNER-ERROR", inner.exception.err);
+        assertEq(("both",), map $1.app, inner.diagnostics.records);
+        assertEq(("both", "first-only"), map $1.app, outer.diagnostics.records);
+        # nothing that was reported after the inspections ended is given to a later one
+        assertEq(0, ProviderIndexUtil::inspect(sub () {}).diagnostics.total);
+
+        # a smaller limit of an inner inspection does not limit the outer one
+        outer = ProviderIndexUtil::inspect(sub () {
+            inner = ProviderIndexUtil::inspect(sub () {
+                map DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "app" + $1), xrange(4);
+            }, 1);
+        }, 10);
+        assertEq(4, inner.diagnostics.total);
+        assertEq(1, inner.diagnostics.records.size());
+        assertEq(4, outer.diagnostics.total);
+        assertEq(4, outer.diagnostics.records.size());
+        assertFalse(outer.diagnostics.truncated);
+    }
+
+    threadsTest() {
+        # the threads take turns, each waiting for the other's record: the inspections overlap and neither thread
+        # runs ahead
+        Queue to_a();
+        Queue to_b();
+        Queue results();
+        int count = 4;
+        code body = sub (string tag, Queue wait_for, Queue signal, bool first) {
+            hash<ProviderIndexInspectionInfo> inspection = ProviderIndexUtil::inspect(sub () {
+                for (int i = 0; i < count; ++i) {
+                    if (!first || i > 0) {
+                        wait_for.get();
+                    }
+                    DiagEmitter::emit(ProviderIndexDiagnosticReason::ActionUnavailable, "Mod" + tag, tag,
+                        "action" + i);
+                    signal.push(True);
+                }
+            });
+            results.push({"tag": tag, "inspection": inspection});
+        };
+        background body("a", to_a, to_b, True);
+        background body("b", to_b, to_a, False);
+        hash<string, hash<ProviderIndexInspectionInfo>> inspections;
+        for (int i = 0; i < 2; ++i) {
+            hash<auto> r = results.get();
+            inspections{r.tag} = r.inspection;
+        }
+        assertEq(("a", "b"), sort(keys inspections));
+        foreach string tag in ("a", "b") {
+            hash<ProviderIndexDiagnosticsInfo> d = inspections{tag}.diagnostics;
+            assertEq(count, d.total, tag);
+            assertFalse(d.truncated);
+            list<string> expected = map "action" + $1, xrange(count);
+            assertEq(expected, map $1.action, d.records);
+            assertEq(count, (select d.records, $1.app == tag && $1.module == "Mod" + tag).size(),
+                "every record is the thread's own");
+        }
+    }
+
+    mergeTest() {
+        # a worker returns its diagnostics as plain data
+        hash<auto> sent = {
+            "records": (
+                {"reason": "action-unavailable", "severity": "error", "text": "text that the sender chose",
+                    "module": "ProviderIndexDiagnosticsFixture", "app": "app", "action": "action"},
+                {"reason": "option-type-mismatch", "severity": "warning", "text": "SENDER", "app": "other"},
+                # a reason that is not known, a record that is not a hash and a value that is not a string
+                {"reason": "not-a-reason", "text": "SENDER", "app": "bogus"},
+                "text",
+                {"reason": "app-unavailable", "app": ("not", "a", "string"), "module": 1},
+            ),
+            "total": 9,
+            "truncated": True,
+        };
+        hash<ProviderIndexDiagnosticsInfo> d = ProviderIndexUtil::inspect(sub () {
+            DiagEmitter::merge(sent);
+            DiagEmitter::merge(NOTHING);
+            DiagEmitter::merge("not a hash");
+            DiagEmitter::merge({"records": "not a list", "total": "x"});
+            # a total that is less than the records sent leaves nothing out
+            DiagEmitter::merge({"total": -5});
+        }).diagnostics;
+        assertEq(("action-unavailable|app|action|ProviderIndexDiagnosticsFixture", "app-unavailable|||",
+            "option-type-mismatch|other||"), sort(ProviderIndexDiagnosticsTest::keysOf(d)));
+        # the texts and the severities are the module's, not the sender's
+        foreach hash<ProviderIndexDiagnosticInfo> record in (d.records) {
+            assertNeq("SENDER", record.text);
+            assertNeq("text that the sender chose", record.text);
+        }
+        assertEq(DiagnosticReasons."action-unavailable".text,
+            getRecord(d, ProviderIndexDiagnosticReason::ActionUnavailable, "app", "action").text);
+        assertEq(ProviderIndexDiagnosticSeverity::Warning,
+            getRecord(d, ProviderIndexDiagnosticReason::OptionTypeMismatch, "other").severity);
+        # the sender counted 9 records and sent 5: 3 are valid, 2 are not, and 4 were left out by the sender
+        assertEq(9, d.total);
+        assertTrue(d.truncated);
+
+        # the plain data that a worker sends is restored as it was
+        hash<ProviderIndexDiagnosticsInfo> worker = ProviderIndexUtil::inspect(sub () {
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::OptionTypeMismatch, NOTHING, "app", "action");
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::IndexPublishedWithFailures);
+        }, MaxDiagnosticsLimit).diagnostics;
+        hash<auto> plain = map {$1.key: $1.value}, worker.pairIterator();
+        hash<ProviderIndexDiagnosticsInfo> build = ProviderIndexUtil::inspect(sub () {
+            DiagEmitter::merge(plain);
+        }).diagnostics;
+        assertEq(worker.records, build.records);
+        assertEq(2, build.total);
+    }
+
+    hostRecordTest() {
+        # a creator restricted from external information does not get the records about the host
+        # the restricted code runs the inspection; the records are reported in it by the code of the host
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p.parse("%requires ProviderIndexUtil\n"
+            "hash<auto> sub run(code emit) {\n"
+            "    return ProviderIndexUtil::inspect(sub () {\n"
+            "        emit(ProviderIndexDiagnosticReason::IndexDirNotConfigured);\n"
+            "        emit(ProviderIndexDiagnosticReason::IndexReadFailed);\n"
+            "        emit(ProviderIndexDiagnosticReason::StagingDirRemoveFailed);\n"
+            "        emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, \"app\");\n"
+            "    }).diagnostics;\n"
+            "}", "host-records");
+        hash<auto> restricted = p.callFunction("run", \DiagEmitter::emit());
+        assertEq(1, restricted.total);
+        assertEq(("app-unavailable",), map $1.reason.toString(), restricted.records);
+
+        hash<ProviderIndexDiagnosticsInfo> host = ProviderIndexUtil::inspect(sub () {
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::IndexDirNotConfigured);
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::IndexReadFailed);
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::StagingDirRemoveFailed);
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "app");
+        }).diagnostics;
+        assertEq(4, host.total);
+
+        # the reasons that are about the host
+        assertEq(sort(("metadata-cache-write-failed", "routing-index-write-failed", "stale-index-scan-failed",
+            "stale-index-file-remove-failed", "staging-dir-remove-failed", "index-dir-not-configured",
+            "index-dir-create-failed", "index-dir-not-directory", "index-dir-not-accessible", "index-read-failed")),
+            sort(map $1.key, DiagnosticReasons.pairIterator(), $1.value.host));
+        foreach hash<auto> i in (DiagnosticReasons.pairIterator()) {
+            assertEq(i.key, i.value.reason.toString());
+            assertTrue(i.value.text.val(), i.key);
+        }
+    }
+
+    confinementTest() {
+        # the restrictions of the tenant code
+        int restrictions = PO_NO_PROCESS_CONTROL | PO_NO_FILESYSTEM | PO_NO_THREAD_CONTROL | PO_NO_EXTERNAL_INFO;
+
+        # no code outside the module can make a scope that would stay in the thread after its call: neither the code
+        # of the host nor restricted code can name the class of the scopes
+        foreach int options in (PO_NEW_STYLE, PO_NEW_STYLE | restrictions) {
+            Program p(options);
+            *hash<ExceptionInfo> ex;
+            try {
+                p.parse("%requires ProviderIndexUtil\n"
+                    "auto sub leak() { return new ProviderIndexDiagnosticScope(1000); }", "leak");
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            assertEq(True, exists ex, sprintf("parse options %d", options));
+            assertRegex("ProviderIndexDiagnosticScope", ex.desc ?? "");
+        }
+
+        # restricted code cannot report records: it gets no reporters, and a subclass cannot call the module's own
+        foreach int options in (restrictions, PO_NO_NETWORK, PO_NO_EXTERNAL_INFO) {
+            Program r(PO_NEW_STYLE | options);
+            r.parse("%requires ProviderIndexUtil\n"
+                "auto sub get() { return ProviderIndexUtil::getIndexDiagnosticReporters(); }", "reporters");
+            assertNothing(r.callFunction("get"), sprintf("parse options %d", options));
+        }
+        # nor does sandboxed code, also without restrictions in its parse options
+        {
+            Program sandboxed(PO_NEW_STYLE);
+            sandboxed.parse("%requires ProviderIndexUtil\n"
+                "auto sub get() { return ProviderIndexUtil::getIndexDiagnosticReporters(); }", "sandboxed-reporters");
+            sandboxed.setSandboxManager(new SandboxManager());
+            assertNothing(sandboxed.callFunction("get"), "sandboxed code");
+        }
+        # the host gets them, also in a thread that it starts
+        assertEq(("add", "merge", "run"), sort(keys ProviderIndexUtil::getIndexDiagnosticReporters()));
+        Queue q();
+        background q.push(ProviderIndexUtil::getIndexDiagnosticReporters());
+        assertEq(("add", "merge", "run"), sort(keys q.get()));
+        foreach string call in ("addDiagnostic(ProviderIndexDiagnosticReason::AppUnavailable)",
+                "mergeDiagnostics({\"total\": 1})", "runWithDiagnostics(hash<auto> sub () { return {}; }, 1)") {
+            Program sub_pgm(PO_NEW_STYLE | restrictions);
+            *hash<ExceptionInfo> ex;
+            try {
+                sub_pgm.parse("%requires ProviderIndexUtil\n"
+                    "class Emitter inherits ProviderIndexUtil {\n"
+                    "    static run() { ProviderIndexUtil::" + call + "; }\n"
+                    "}\n", "subclass");
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            assertEq("PARSE-EXCEPTION", ex.err, call);
+            assertRegex("cannot resolve call 'ProviderIndexUtil::" + (call =~ x/^([a-zA-Z]+)/)[0] + "\\(\\)'",
+                ex.desc ?? "", call);
+        }
+        # a subclass in a Program with the same restrictions can call the public inspection API
+        {
+            Program sub_pgm(PO_NEW_STYLE | restrictions);
+            sub_pgm.parse("%requires ProviderIndexUtil\n"
+                "class Emitter inherits ProviderIndexUtil {\n"
+                "    static hash<auto> run() { return ProviderIndexUtil::inspect(sub () {}).diagnostics; }\n"
+                "}\n"
+                "hash<auto> sub run() { return Emitter::run(); }\n", "subclass-control");
+            assertEq(0, sub_pgm.callFunction("run").total);
+        }
+
+        # two tenants, each with an inspection of its own; the records are reported in them by the code of the host
+        string src = "%requires ProviderIndexUtil\n"
+            "hash<auto> sub run(code emit, string app) {\n"
+            "    return ProviderIndexUtil::inspect(sub () {\n"
+            "        emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, app);\n"
+            "    }).diagnostics;\n"
+            "}\n";
+        Program a(PO_NEW_STYLE | restrictions);
+        a.parse(src, "tenant-a");
+        Program b(PO_NEW_STYLE | restrictions);
+        b.parse(src, "tenant-b");
+        code emit = \DiagEmitter::emit();
+
+        # the inspection of the tenant inside the host's gets only its own records, and the host's gets them too
+        hash<auto> tenant_a;
+        hash<ProviderIndexDiagnosticsInfo> host = ProviderIndexUtil::inspect(sub () {
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "host-before");
+            tenant_a = a.callFunction("run", emit, "tenant-a");
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "host-after");
+        }).diagnostics;
+        assertEq(("tenant-a",), map $1.app, tenant_a.records);
+        assertEq(("host-before", "tenant-a", "host-after"), map $1.app, host.records);
+
+        # later inspections of the other tenant and of the host in the same thread get only their own records
+        hash<auto> tenant_b = b.callFunction("run", emit, "tenant-b");
+        assertEq(("tenant-b",), map $1.app, tenant_b.records);
+        hash<ProviderIndexDiagnosticsInfo> later = ProviderIndexUtil::inspect(sub () {
+            DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "host-later");
+        }).diagnostics;
+        assertEq(("host-later",), map $1.app, later.records);
+
+        # a record reported with no inspection goes nowhere
+        DiagEmitter::emit(ProviderIndexDiagnosticReason::AppUnavailable, NOTHING, "alone");
+        assertEq(0, ProviderIndexUtil::inspect(sub () {}).diagnostics.total);
+    }
+
+    forgedMergeTest() {
+        # the most different records that a scope tracks (MaxTrackedDiagnostics, not public): the most that a worker
+        # can count, and so the most that a merge takes from its total
+        int bound = MaxDiagnosticsLimit * 4;
+        hash<ProviderIndexDiagnosticsInfo> inner;
+        hash<ProviderIndexDiagnosticsInfo> outer = ProviderIndexUtil::inspect(sub () {
+            inner = ProviderIndexUtil::inspect(sub () {
+                DiagEmitter::merge({"total": 9223372036854775000});
+                DiagEmitter::merge({"total": 9223372036854775000});
+                DiagEmitter::merge({"total": MAXINT});
+            }, MaxDiagnosticsLimit).diagnostics;
+        }, MaxDiagnosticsLimit).diagnostics;
+        foreach hash<ProviderIndexDiagnosticsInfo> d in (inner, outer) {
+            assertEq(3 * bound, d.total);
+            assertTrue(d.truncated);
+            assertEq(0, d.records.size());
+        }
+
+        # a sender holds at most MaxDiagnosticsLimit records: the records after them are neither taken nor counted
+        list<hash<auto>> sent = map ("reason": "app-unavailable", "app": "app" + $1), xrange(MaxDiagnosticsLimit + 500);
+        hash<ProviderIndexDiagnosticsInfo> d = ProviderIndexUtil::inspect(sub () {
+            DiagEmitter::merge({"records": sent, "total": 0});
+        }, MaxDiagnosticsLimit).diagnostics;
+        assertEq(MaxDiagnosticsLimit, d.records.size());
+        assertEq("app" + (MaxDiagnosticsLimit - 1), d.records.last().app);
+        assertEq(MaxDiagnosticsLimit, d.total);
+    }
+
+    trackedBoundTest() {
+        # a scope tracks at most 4 times MaxDiagnosticsLimit different records (MaxTrackedDiagnostics, not public),
+        # whatever its limit; the different records reported after that are not counted, however long their
+        # identifiers are
+        int bound = MaxDiagnosticsLimit * 4;
+        int count = bound + 100;
+        hash<ProviderIndexDiagnosticsInfo> inner;
+        hash<ProviderIndexDiagnosticsInfo> outer = ProviderIndexUtil::inspect(sub () {
+            inner = ProviderIndexUtil::inspect(sub () {
+                for (int i = 0; i < count; ++i) {
+                    DiagEmitter::emit(ProviderIndexDiagnosticReason::ActionUnavailable, "Mod" + i,
+                        "app" + i + strmul("a", 256), "action" + i + strmul("b", 256));
+                }
+                # a record that is tracked is not counted again, nor is one that is not tracked
+                DiagEmitter::emit(ProviderIndexDiagnosticReason::ActionUnavailable, "Mod0", "app0" + strmul("a", 256),
+                    "action0" + strmul("b", 256));
+                DiagEmitter::emit(ProviderIndexDiagnosticReason::ActionUnavailable, "Mod" + (count - 1),
+                    "app" + (count - 1) + strmul("a", 256), "action" + (count - 1) + strmul("b", 256));
+            }, 2).diagnostics;
+        }, 10).diagnostics;
+        assertEq(bound, inner.total);
+        assertEq(2, inner.records.size());
+        assertTrue(inner.truncated);
+        assertEq(bound, outer.total);
+        assertEq(10, outer.records.size());
+        assertEq("Mod0", inner.records[0].module);
+    }
+
+    globalWarningTest() {
+        on_exit restoreEnv();
+        # the index directory is not configured: a warning without an app, which a lookup logs too
+        setIndexDir();
+        logger.messages = ();
+
+        hash<ProviderIndexInspectionInfo> inspection = ProviderIndexUtil::inspect(auto sub () {
+            return ProviderIndexUtil::tryGetIndexDir(False, True);
+        });
+        # the run completed
+        assertNothing(inspection.exception);
+        assertNothing(inspection.result);
+        assertEq(1, inspection.diagnostics.total);
+        hash<ProviderIndexDiagnosticInfo> record = inspection.diagnostics.records[0];
+        assertEq(ProviderIndexDiagnosticReason::IndexDirNotConfigured, record.reason);
+        assertEq(ProviderIndexDiagnosticSeverity::Warning, record.severity);
+        assertEq(DiagnosticReasons."index-dir-not-configured".text, record.text);
+        assertNothing(record.app);
+        assertNothing(record.action);
+        assertNothing(record.module);
+        # the log is as it was
+        assertEq(1, (select logger.messages, $1 =~ /is not set/).size());
+
+        # a directory that cannot be created: the record names neither the directory nor the error
+        TmpDir tmp("provider-index-diagnostics-");
+        string file = tmp.path + "/a-file-with-" + get_random_string(8);
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY, 0600);
+        f.close();
+        setIndexDir(file);
+        inspection = ProviderIndexUtil::inspect(auto sub () {
+            return ProviderIndexUtil::tryGetIndexDir(False, True);
+        });
+        assertNothing(inspection.result);
+        assertEq(1, inspection.diagnostics.total);
+        assertEq(ProviderIndexDiagnosticReason::IndexDirNotDirectory, inspection.diagnostics.records[0].reason);
+        checkNoLeak(inspection.diagnostics, (tmp.path, basename(file), "a-file-with"));
+        assertEq(1, (select logger.messages, $1 =~ /a-file-with/).size(), "the log names the file");
+
+        # an index directory that is fine reports nothing
+        setIndexDir(tmp.path);
+        inspection = ProviderIndexUtil::inspect(auto sub () {
+            return ProviderIndexUtil::tryGetIndexDir(False, True);
+        });
+        assertEq(tmp.path, inspection.result);
+        assertEq(0, inspection.diagnostics.total);
+    }
+
+    optionTypeTest() {
+        on_exit restoreEnv();
+        setFixtureEnv();
+        TmpDir tmp("provider-index-diagnostics-");
+        TmpDir tmp2("provider-index-diagnostics-");
+        setIndexDir(tmp.path);
+        string app = ProviderIndexDiagnosticsTest::HealthyApp;
+        hash<auto> published = ProviderIndex::createDataProviderIndex(NOTHING, tmp.path, getOptions((app,)));
+        # a build without failures has no records
+        assertEq(0, published.diagnostics.total);
+        assertEq(<ProviderIndexDiagnosticsInfo>{"limit": DefaultMaxDiagnostics}, published.diagnostics);
+
+        # an index whose option has a type that is not a type description
+        hash<DataProviderIndexInfo> index = ProviderIndexUtil::readDataProviderIndex();
+        hash<auto> maps = index - ("actioninfomap", "top_actioninfomap");
+        hash<auto> action = {} + index.actioninfomap{app}.first;
+        action.options = {"name": ({} + action.options.name) - "type_info" + {"type": 12345}};
+        ProviderIndexUtil::setEnvironmentVariable(tmp2.path);
+        ProviderIndexUtil::writeDataProviderIndexByApp(maps, (app,), *hash<auto> sub (string app) {
+            return {"first": action};
+        }, 0s, {});
+        ProviderIndexUtil::reloadIndex();
+
+        logger.messages = ();
+        hash<ProviderIndexInspectionInfo> inspection = ProviderIndexUtil::inspect(auto sub () {
+            return ProviderIndexUtil::tryGetActionMetadata(app, "first");
+        });
+        # the lookup completed and returned the action: a warning-only run
+        assertNothing(inspection.exception);
+        assertEq("first", inspection.result.action);
+        assertEq(1, inspection.diagnostics.total);
+        assertFalse(inspection.diagnostics.truncated);
+        hash<ProviderIndexDiagnosticInfo> record = inspection.diagnostics.records[0];
+        assertEq(ProviderIndexDiagnosticReason::OptionTypeUnreadable, record.reason);
+        assertEq(ProviderIndexDiagnosticSeverity::Warning, record.severity);
+        assertEq(app, record.app);
+        assertEq("first", record.action);
+        assertEq(DiagnosticReasons."option-type-unreadable".text, record.text);
+        assertEq(1, (select logger.messages, $1 =~ /cannot be read; the index must be recreated/).size());
+
+        # the same lookup without an inspection, and the other lookups, report nothing to later inspections
+        inspection = ProviderIndexUtil::inspect(auto sub () { return ProviderIndexUtil::tryGetAppInfo(app); });
+        assertEq(app, inspection.result.name);
+        assertEq(0, inspection.diagnostics.total);
+    }
+
+    indexReadFailedTest() {
+        on_exit restoreEnv();
+        TmpDir tmp("provider-index-diagnostics-");
+        setIndexDir(tmp.path);
+        logger.messages = ();
+
+        # a routing index that is corrupt: its text, which names a secret and a URL, is in the log only
+        string secret = ProviderIndexDiagnosticsTest::Secret;
+        File f();
+        f.open2(tmp.path + "/qore-routing-index.yaml", O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(sprintf("%s: [unclosed https://user:%s@host.example.invalid/\n", secret, secret));
+        f.close();
+
+        hash<ProviderIndexInspectionInfo> inspection = ProviderIndexUtil::inspect(auto sub () {
+            return ProviderIndexUtil::reloadIndex();
+        });
+        assertFalse(inspection.result.reloaded);
+        assertEq(1, inspection.diagnostics.total);
+        hash<ProviderIndexDiagnosticInfo> record = inspection.diagnostics.records[0];
+        assertEq(ProviderIndexDiagnosticReason::IndexReadFailed, record.reason);
+        assertEq(ProviderIndexDiagnosticSeverity::Error, record.severity);
+        assertNothing(record.app);
+        checkNoLeak(inspection.diagnostics, (secret, "example.invalid", tmp.path, "qore-routing-index", "corrupt"));
+        assertTrue(logger.messages.size() > 0);
+        assertEq(1, (select logger.messages, $1 =~ /qore-routing-index/).size(), "the log names the file");
+    }
+
+    buildDiagnosticsTest() {
+        on_exit restoreEnv();
+        setFixtureEnv();
+        TmpDir tmp("provider-index-diagnostics-");
+        setIndexDir(tmp.path);
+        logger.messages = ();
+
+        list<string> apps = (ProviderIndexDiagnosticsTest::FailingApp, ProviderIndexDiagnosticsTest::PartialApp,
+            ProviderIndexDiagnosticsTest::HealthyApp, ProviderIndexDiagnosticsTest::WiderApp);
+        hash<ProviderIndexInspectionInfo> inspection = ProviderIndex::inspect(auto sub () {
+            return ProviderIndex::createDataProviderIndex(NOTHING, tmp.path, getOptions(apps));
+        });
+        # the build completed: the failures of the apps and actions are recorded in the index
+        assertNothing(inspection.exception);
+        assertEq(1, inspection.result.summary.failed_apps);
+        assertEq(1, inspection.result.summary.failed_actions);
+        # the build returns what the enclosing inspection received
+        assertEq(inspection.diagnostics, inspection.result.diagnostics);
+        hash<ProviderIndexDiagnosticsInfo> d = inspection.result.diagnostics;
+
+        assertEq(sort((
+            "action-unavailable|QoreTestDiagPartialApp|broken|ProviderIndexDiagnosticsFixture",
+            "app-unavailable|QoreTestDiagFailingApp||ProviderIndexDiagnosticsFixture",
+            "index-published-with-failures|||",
+            "option-type-mismatch|QoreTestDiagWiderApp|wide|",
+        )), ProviderIndexDiagnosticsTest::keysOf(d));
+        assertEq(4, d.total);
+        assertFalse(d.truncated);
+
+        # the severities and texts are the module's
+        hash<ProviderIndexDiagnosticInfo> record = getRecord(d, ProviderIndexDiagnosticReason::AppUnavailable,
+            ProviderIndexDiagnosticsTest::FailingApp);
+        assertEq(ProviderIndexDiagnosticSeverity::Error, record.severity);
+        assertEq(DiagnosticReasons."app-unavailable".text, record.text);
+        record = getRecord(d, ProviderIndexDiagnosticReason::IndexPublishedWithFailures);
+        assertEq(ProviderIndexDiagnosticSeverity::Warning, record.severity);
+        # a global warning has no app
+        assertNothing(record.app);
+        assertNothing(record.action);
+        # the healthy app has no record
+        assertEq(0, (select d.records, $1.app == ProviderIndexDiagnosticsTest::HealthyApp).size());
+
+        # the errors of the providers carry the secret, a URL and a file name: they are in the log and in the index,
+        # but not in any string of any record
+        string secret = ProviderIndexDiagnosticsTest::Secret;
+        assertTrue((select logger.messages, $1.find(secret) >= 0).size() > 0, "the secret is in the log");
+        checkNoLeak(d, (secret, "example.invalid", "https://", "/srv/", "credentials", ".key", "tenant-", "token=",
+            "QORE-TEST-DIAG", "cannot connect", tmp.path, "ProviderIndexDiagnosticsFixture.qm"));
+
+        # the same build with the result of the call itself, and no enclosing inspection
+        hash<auto> again = ProviderIndex::createDataProviderIndex(NOTHING, tmp.path, getOptions(apps));
+        assertEq(ProviderIndexDiagnosticsTest::keysOf(d), ProviderIndexDiagnosticsTest::keysOf(again.diagnostics));
+        assertEq(inspection.result.diagnostics.records, again.diagnostics.records);
+        # a limit that is not valid is refused before the index is changed
+        assertThrows("INVALID-ARGUMENT", \ProviderIndex::createDataProviderIndex(), (NOTHING, tmp.path,
+            getOptions(apps, 0, 0)));
+        assertThrows("INVALID-ARGUMENT", \ProviderIndex::createDataProviderIndex(), (NOTHING, tmp.path,
+            getOptions(apps, 0, MaxDiagnosticsLimit + 1)));
+    }
+
+    blockedBuildTest() {
+        on_exit restoreEnv();
+        string missing = "ProviderIndexDiagMissingSource_" + get_random_string(8);
+        setFixtureEnv(missing);
+        TmpDir tmp("provider-index-diagnostics-");
+        setIndexDir(tmp.path);
+        list<string> apps = (ProviderIndexDiagnosticsTest::PartialApp, ProviderIndexDiagnosticsTest::HealthyApp);
+
+        hash<ProviderIndexInspectionInfo> inspection = ProviderIndex::inspect(auto sub () {
+            return ProviderIndex::createDataProviderIndex(NOTHING, tmp.path, getOptions(apps));
+        });
+        # a failed discovery source fails the build: the exception is returned with the diagnostics
+        assertNothing(inspection.result);
+        assertEq("DATA-PROVIDER-DISCOVERY-ERROR", inspection.exception.err);
+        hash<ProviderIndexDiagnosticsInfo> d = inspection.diagnostics;
+        hash<ProviderIndexDiagnosticInfo> record = getRecord(d, ProviderIndexDiagnosticReason::DiscoveryFailed);
+        assertEq(ProviderIndexDiagnosticSeverity::Error, record.severity);
+        assertEq(DiagnosticReasons."discovery-failed".text, record.text);
+        assertEq(missing, record.module);
+        # the app and action that failed are in the diagnostics too
+        assertEq(ProviderIndexDiagnosticSeverity::Error, getRecord(d, ProviderIndexDiagnosticReason::ActionUnavailable,
+            ProviderIndexDiagnosticsTest::PartialApp, "broken").severity);
+        # the description of the exception that names the source is not in a record
+        assertTrue(inspection.exception.arg.failures[0].description.find(missing) >= 0);
+        checkNoLeak(d, (inspection.exception.arg.failures[0].description, ProviderIndexDiagnosticsTest::Secret,
+            "example.invalid", tmp.path, "cannot load"));
+
+        # without an enclosing inspection the exception is raised as before
+        try {
+            ProviderIndex::createDataProviderIndex(NOTHING, tmp.path, getOptions(apps));
+            fail("the build must fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DATA-PROVIDER-DISCOVERY-ERROR", ex.err);
+        }
+    }
+
+    buildLimitTest() {
+        on_exit restoreEnv();
+        setFixtureEnv();
+        TmpDir tmp("provider-index-diagnostics-");
+        setIndexDir(tmp.path);
+        list<string> apps = map ProviderIndexDiagnosticsTest::getManyApp($1),
+            xrange(ProviderIndexDiagnosticsTest::ManyCount);
+        apps += ProviderIndexDiagnosticsTest::FailingApp;
+        # one record for each failed app and the warning that the index was published with failures
+        int expected = apps.size() + 1;
+
+        hash<auto> published = ProviderIndex::createDataProviderIndex(NOTHING, tmp.path, getOptions(apps, 0, 5));
+        hash<ProviderIndexDiagnosticsInfo> d = published.diagnostics;
+        assertEq(5, d.records.size());
+        assertEq(expected, d.total);
+        assertTrue(d.truncated);
+        assertEq(5, d.limit);
+        assertEq(ProviderIndexDiagnosticsTest::ManyCount + 1, published.summary.failed_apps);
+
+        # the default limit holds them all
+        published = ProviderIndex::createDataProviderIndex(NOTHING, tmp.path, getOptions(apps));
+        assertEq(expected, published.diagnostics.records.size());
+        assertEq(expected, published.diagnostics.total);
+        assertFalse(published.diagnostics.truncated);
+        assertEq(DefaultMaxDiagnostics, published.diagnostics.limit);
+
+        # the limit of an enclosing inspection is its own
+        hash<ProviderIndexInspectionInfo> inspection = ProviderIndex::inspect(auto sub () {
+            return ProviderIndex::createDataProviderIndex(NOTHING, tmp.path, getOptions(apps));
+        }, 3);
+        assertEq(3, inspection.diagnostics.records.size());
+        assertEq(expected, inspection.diagnostics.total);
+        assertTrue(inspection.diagnostics.truncated);
+        assertEq(expected, inspection.result.diagnostics.records.size());
+    }
+
+    workerBuildTest() {
+        if (!ProviderIndexUtil::hasMessagePack()) {
+            testSkip("no MessagePack support");
+        }
+%ifdef NoProcess
+        testSkip("no process module 2.2 or later");
+%endif
+        on_exit restoreEnv();
+        setFixtureEnv();
+        TmpDir single_dir("provider-index-diagnostics-");
+        TmpDir worker_dir("provider-index-diagnostics-");
+        setIndexDir(worker_dir.path);
+        list<string> apps = (ProviderIndexDiagnosticsTest::FailingApp, ProviderIndexDiagnosticsTest::PartialApp,
+            ProviderIndexDiagnosticsTest::HealthyApp, ProviderIndexDiagnosticsTest::WiderApp);
+
+        hash<auto> worker = ProviderIndex::createDataProviderIndex(NOTHING, worker_dir.path, getOptions(apps, 1));
+        assertEq(0, worker.summary.workers[0].exit_code);
+        # the warning of the option type was reported in the worker process and came back with its result
+        hash<ProviderIndexDiagnosticInfo> record = getRecord(worker.diagnostics,
+            ProviderIndexDiagnosticReason::OptionTypeMismatch, ProviderIndexDiagnosticsTest::WiderApp, "wide");
+        assertEq(ProviderIndexDiagnosticSeverity::Warning, record.severity);
+        assertEq(DiagnosticReasons."option-type-mismatch".text, record.text);
+
+        hash<auto> single = ProviderIndex::createDataProviderIndex(NOTHING, single_dir.path, getOptions(apps));
+        assertEq(ProviderIndexDiagnosticsTest::keysOf(single.diagnostics),
+            ProviderIndexDiagnosticsTest::keysOf(worker.diagnostics));
+        assertEq(4, worker.diagnostics.total);
+        assertFalse(worker.diagnostics.truncated);
+        checkNoLeak(worker.diagnostics, (ProviderIndexDiagnosticsTest::Secret, "example.invalid", worker_dir.path,
+            "/srv/", "QORE-TEST-DIAG"));
+
+        # the limit of the build applies to what the workers return
+        worker = ProviderIndex::createDataProviderIndex(NOTHING, worker_dir.path, getOptions(apps, 1, 2));
+        assertEq(2, worker.diagnostics.records.size());
+        assertEq(4, worker.diagnostics.total);
+        assertTrue(worker.diagnostics.truncated);
+    }
+
+    fallbackTest() {
+        # MessagePack support is a parse-time property of the module: the build runs in a child process with a
+        # copy of the modules that cannot load the msgpack module
+        *string interpreter = TestInterpreter::qore_interpreter();
+        TmpDir tmp("provider-index-diagnostics-");
+        string modules = tmp.path + "/modules";
+        mkdir(modules);
+        mkdir(modules + "/decoy");
+        string qlib = realpath(get_script_dir() + "/../../../../qlib");
+        foreach string name in ("ProviderIndexUtil", "ProviderIndex") {
+            mkdir(modules + "/" + name);
+            foreach string ext in ("qm", "qc") {
+                string src = sprintf("%s/%s/%s.%s", qlib, name, name, ext);
+                ProviderIndexDiagnosticsTest::copyFile(src, sprintf("%s/%s/%s.%s", modules, name, name, ext));
+            }
+        }
+        ProviderIndexDiagnosticsTest::copyFile(normalize_dir(get_script_dir()) + "/" + FixtureDir
+            + "/nomsgpack/msgpack.qm", modules + "/decoy/msgpack.qm");
+        string module_dir = modules + PathSep + modules + "/decoy" + PathSep + qlib;
+        if (ENV.QORE_MODULE_DIR) {
+            module_dir += PathSep + ENV.QORE_MODULE_DIR;
+        }
+        string index_dir = tmp.path + "/index";
+        mkdir(index_dir);
+        string script = normalize_dir(get_script_dir()) + "/" + FixtureDir + "/fallback-child.qr";
+        string env = sprintf("QORE_MODULE_DIR=%s QORE_DATA_PROVIDERS=%s QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE=%s "
+            "QORE_PROVIDER_INDEX_DIR=%s ", shellQuote(module_dir), shellQuote(registration_module),
+            shellQuote(fixture_module), shellQuote(index_dir));
+        int rc;
+        string out = backquote(env + shellQuote(interpreter) + " -b " + shellQuote(script) + " " + shellQuote(index_dir)
+            + " 2>" + shellQuote(tmp.path + "/stderr"), \rc);
+        assertEq(0, rc, out);
+        list<string> lines = out.split("\n");
+        # the module has no MessagePack support, workers were requested, and the index was built anyway
+        assertEq("MSGPACK:False", lines[0], out);
+        assertEq("EXCEPTION:False", lines[1], out);
+        assertEq("PUBLISHED:True", lines[2], out);
+        # a warning-only run: one global warning and no error
+        list<string> records = select lines, $1 =~ /^RECORD:/;
+        assertEq(("RECORD:worker-fallback-single-process|warning||"
+            + DiagnosticReasons."worker-fallback-single-process".text,), records, out);
+        assertEq("TOTAL:1", (select lines, $1 =~ /^TOTAL:/)[0], out);
+        assertEq("RESULT-TOTAL:1", (select lines, $1 =~ /^RESULT-TOTAL:/)[0], out);
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    #! Copies a file
+    private static copyFile(string src, string dest) {
+        File f();
+        f.open2(dest, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        f.write(ReadOnlyFile::readBinaryFile(src));
+    }
+}

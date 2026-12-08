@@ -1,0 +1,118 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# ProviderIndexDiagnosticsFixture.qm registers apps and actions of which some fail with a secret in their errors
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires DataProvider
+
+module ProviderIndexDiagnosticsFixture {
+    version = "1.0";
+    desc = "ProviderIndex diagnostics fixture: apps and actions with failing initialization";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        # the unique secret that the errors of the failing providers carry
+        string secret = ProviderIndexDiagnosticsFixture::Secret;
+        string desc = sprintf("cannot connect to https://user:%s@tenant-%s.example.invalid/api?token=%s "
+            "using the file /srv/tenant-%s/credentials/%s.key", secret, secret, secret, secret, secret);
+
+        # an app whose initialization fails with an error whose description and argument carry the secret
+        DataProviderActionCatalog::registerPendingApp(ProviderIndexDiagnosticsFixture::FailingApp, sub () {
+            throw "QORE-TEST-DIAG-APP-ERROR", desc, {"secret": secret, "url": "https://" + secret + ".example.invalid"};
+        });
+
+        # an app with one action that initializes and one whose initialization fails with the secret
+        ProviderIndexDiagnosticsFixture::registerTestApp(ProviderIndexDiagnosticsFixture::PartialApp);
+        ProviderIndexDiagnosticsFixture::registerTestAction(ProviderIndexDiagnosticsFixture::PartialApp, "good");
+        DataProviderActionCatalog::registerPendingAppAction(ProviderIndexDiagnosticsFixture::PartialApp, "broken",
+                sub () {
+            throw "QORE-TEST-DIAG-ACTION-ERROR", desc;
+        });
+
+        # an app whose actions all initialize
+        ProviderIndexDiagnosticsFixture::registerTestApp(ProviderIndexDiagnosticsFixture::HealthyApp);
+        ProviderIndexDiagnosticsFixture::registerTestAction(ProviderIndexDiagnosticsFixture::HealthyApp, "first");
+
+        # an app with an action whose option type does not restore an equivalent type from its description
+        ProviderIndexDiagnosticsFixture::registerTestApp(ProviderIndexDiagnosticsFixture::WiderApp);
+        QoreDataField wider({"name": "wider", "type": new ProviderIndexDiagnosticsWiderType()});
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": ProviderIndexDiagnosticsFixture::WiderApp,
+            "action": "wide",
+            "path": "/wide",
+            "display_name": "wide",
+            "short_desc": "diagnostics fixture action",
+            "desc": "diagnostics fixture action",
+            "action_code": DPAT_API,
+            "options": DataProviderActionCatalog::getActionOptionFromFields({"wider": wider}),
+            "output_type": AbstractDataProviderType::get(AutoHashType),
+        });
+
+        # many apps that fail, to exceed the limit of the records of a build
+        for (int i = 0; i < ProviderIndexDiagnosticsFixture::ManyCount; ++i) {
+            DataProviderActionCatalog::registerPendingApp(ProviderIndexDiagnosticsFixture::getManyApp(i), sub () {
+                throw "QORE-TEST-DIAG-APP-ERROR", desc;
+            });
+        }
+    };
+}
+
+#! A type that accepts more than its Qore type, which its description does not say how
+class ProviderIndexDiagnosticsWiderType inherits QoreStringDataTypeBase {
+    constructor() : QoreStringDataTypeBase(StringType) {
+        accept_type_hash."binary" = True;
+    }
+}
+
+#! The fixture's apps and helpers
+public namespace ProviderIndexDiagnosticsFixture {
+#! An app whose initialization fails
+public const FailingApp = "QoreTestDiagFailingApp";
+#! An app with one action that fails
+public const PartialApp = "QoreTestDiagPartialApp";
+#! An app whose action has an option type that does not restore an equivalent type
+public const WiderApp = "QoreTestDiagWiderApp";
+#! An app without failures
+public const HealthyApp = "QoreTestDiagHealthyApp";
+#! The number of failing apps whose names are given by getManyApp()
+public const ManyCount = 12;
+#! The synthetic secret that the errors of the failing providers carry; it must never be in a diagnostic record
+public const Secret = "DIAGSECRET-5f2c9e71b3a84d06";
+
+#! Returns the name of the numbered failing app
+public string sub getManyApp(int i) {
+    return sprintf("QoreTestDiagManyApp%02d", i);
+}
+
+#! Registers a test app
+sub registerTestApp(string app) {
+    DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+        "name": app,
+        "display_name": app,
+        "short_desc": "diagnostics fixture",
+        "desc": "diagnostics fixture",
+        "groups": (AppGroup::DataTransformation,),
+        "logo": "fixture",
+        "logo_mime_type": "image/svg+xml",
+        "logo_file_name": "fixture.svg",
+    });
+}
+
+#! Registers a test action
+sub registerTestAction(string app, string action) {
+    QoreDataField name({"name": "name", "type": StringType});
+    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        "app": app,
+        "action": action,
+        "path": "/" + action,
+        "display_name": action,
+        "short_desc": "diagnostics fixture action",
+        "desc": "diagnostics fixture action",
+        "action_code": DPAT_API,
+        "options": DataProviderActionCatalog::getActionOptionFromFields({"name": name}),
+        "output_type": AbstractDataProviderType::get(AutoHashType),
+    });
+}
+}
