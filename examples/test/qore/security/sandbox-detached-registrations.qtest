@@ -1431,7 +1431,9 @@ string sub check_no_value() {
         check("pseudo_ref_closure", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
         assertNothing(get_app_registry("q7838-method-ref"));
         assertNothing(get_app_registry("q7838-pseudo-ref"));
-        check("method_ref_member_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
+        # a method reference bound to an object is refused to governed code whatever its object holds (qore#8245)
+        check("method_ref_member_data", "error: SANDBOX-REGISTRATION-ERROR", "error: SANDBOX-CAPABILITY-ERROR");
+        assertNothing(get_app_registry("q7838-method-ref-data"));
         check("pseudo_ref_data", "\"registered\"", "error: SANDBOX-CAPABILITY-ERROR");
         assertEq(1, get_app_registry("q7838-pseudo-ref-data")());
         # a cycle of objects without code passes

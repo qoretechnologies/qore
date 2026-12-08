@@ -4542,6 +4542,20 @@ public:
         return busy_found;
     }
 
+    //! Makes the check the check of a registration or publication of code that a sandbox governs (qore#8245)
+    /** A callback is then accepted only if it is bound to no object (a function or a static method) or is a closure
+        built by code that no sandbox governs: a method reference bound to an object (also to a pseudo-method of an
+        object) is refused (see boundCallback()), also as the callback of a bound callback or capability
+    */
+    void setGovernedRegistration() {
+        governed_registration = true;
+    }
+
+    //! true if the check failed for a callback bound to an object (see setGovernedRegistration())
+    bool boundCallback() const {
+        return bound_callback_found;
+    }
+
     //! returns true if the value passes; may throw std::bad_alloc
     bool check(const QoreValue v, size_t depth) {
         size_t& n = shared_count ? *shared_count : count;
@@ -4711,6 +4725,11 @@ private:
     //! a lock that another thread holds: the check fails as busy (a publication, qore#6945)
     bool failBusy(const char* what) {
         busy_found = true;
+        return fail(what);
+    }
+
+    bool failBoundCallback(const char* what) {
+        bound_callback_found = true;
         return fail(what);
     }
 
@@ -4939,11 +4958,31 @@ public:
 private:
     //! set when the value is refused for the private data of a builtin class that declares no rule
     bool private_data_not_walked = false;
+    //! true for the check of a registration of code that a sandbox governs (qore#8245)
+    bool governed_registration = false;
+    //! set when the value is refused for a callback bound to an object (qore#8245)
+    bool bound_callback_found = false;
 
     bool checkCallReference(const QoreValue v, size_t depth) {
         const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
         if (seen(ref)) {
             return true;
+        }
+        // code that a sandbox governs registers no callback bound to an object, whoever created it: the
+        // callback would let every later caller reach the object that governed code chose; only a function, a static
+        // method or a closure built by code that no sandbox governs (checked below) is registered (qore#8245)
+        if (governed_registration) {
+            if (dynamic_cast<const RunTimeObjectMethodReferenceNode*>(ref)
+                    || dynamic_cast<const RunTimeResolvedMethodReferenceNode*>(ref)
+                    || dynamic_cast<const MethodCallReferenceNode*>(ref)
+                    || dynamic_cast<const RunTimePinnedMemberReferenceNode*>(ref)
+                    || dynamic_cast<const QorePinnedDirectMemberNode*>(ref)) {
+                return failBoundCallback("a call reference to a method bound to an object");
+            }
+            // a reference to a pseudo-method of an object (\o.className()) is made as a method reference, refused
+            // above; a pseudo-method reference holds plain data, whose value is checked below
+            assert(!dynamic_cast<const RunTimePseudoMethodReferenceNode*>(ref)
+                || static_cast<const RunTimePseudoMethodReferenceNode*>(ref)->getValue().getType() != NT_OBJECT);
         }
         QoreSandboxContext* creation = qore_get_call_reference_provenance(ref);
         if (creation) {
@@ -4955,8 +4994,12 @@ private:
                 creation->deref();
             }
         }
-        // the code that the reference runs: a closure's, function's or method's Program
-        const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
+        // the callback that a capability or bound callback calls
+        const ResolvedCallReferenceNode* bound = qore_get_sandbox_bound_callback(ref);
+        // the code that the reference runs: a closure's, function's or method's Program; the code of a bound callback
+        // is its callback's, which a deep check judges below on its own (qore#8245: the Program of the wrapper is the
+        // one that created its callback, not the one whose code it runs)
+        const QoreProgram* code_pgm = bound && deep ? nullptr : qore_call_reference_code_program(ref);
         if (creation || !qore_callable_origin_restrictions_po(v).empty()
                 || (code_pgm && qore_program_is_sandboxed(code_pgm))) {
             return fail(v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference");
@@ -4991,7 +5034,7 @@ private:
             }
         }
         // the callback that a capability or bound callback calls
-        if (const ResolvedCallReferenceNode* bound = qore_get_sandbox_bound_callback(ref)) {
+        if (bound) {
             if (!check(QoreValue(const_cast<ResolvedCallReferenceNode*>(bound)), depth + 1)) {
                 return false;
             }
@@ -6152,7 +6195,8 @@ bool qore_caller_under_isolation_domain() {
 //! refused under an isolation domain, 3 a value refused (\a desc set), 4 the sandboxes cannot be resolved, 5 a value
 //! refused for the private data of a builtin class that declares no rule, which cannot be walked (\a desc set;
 //! qore#7882); with \a publication (qore_freeze_published_objects(), qore#6945) the check of the values waits for no
-//! lock: 7 a lock held by another thread (\a desc set), 8 the check was stopped (\a desc set)
+//! lock: 7 a lock held by another thread (\a desc set), 8 the check was stopped (\a desc set); 10 a callback bound to
+//! an object that governed code registers (\a desc set; qore#8245)
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
         std::vector<QoreObject*>* collect, bool* governed, bool publication) {
     assert(values || !count);
@@ -6183,6 +6227,7 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
         if (publication) {
             check->setPublication(true, false);
         }
+        check->setGovernedRegistration();
         for (size_t i = 0; i < count; ++i) {
             if (!check->check(values[i], 0)) {
                 if (check->busy()) {
@@ -6190,6 +6235,9 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
                 }
                 if (check->stopped()) {
                     return 8;
+                }
+                if (check->boundCallback()) {
+                    return 10;
                 }
                 return check->privateDataNotWalked() ? 5 : 3;
             }
@@ -7018,6 +7066,13 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
                 "is recorded, the publisher's sandbox cannot be resolved, or the two share only some of their "
                 "sandboxes), so the publication can neither freeze it nor leave it to another sandbox; nothing was "
                 "marked as shared", what, desc.c_str());
+            return;
+        case 10:
+            // a callback bound to an object that governed code registers (qore#8245)
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s: a "
+                "registered callback is called by the code of every Program in the process, which would reach the "
+                "object that it is bound to; register a function, a static method or a closure built in trusted code%s",
+                what, desc.c_str(), publication ? "; nothing was marked as shared" : "");
             return;
         default:
             xsink->outOfMemory();

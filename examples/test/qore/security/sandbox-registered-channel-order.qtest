@@ -12,8 +12,8 @@
 
 #! An object that a registered value holds is registered whether the walk reaches it first in a Queue's contents or not
 /** The contents of a Queue are channel data: a registration checks them but does not register them.  An object that
-    a Queue holds and that the value also holds outside the Queue (a member, a hash, a list, a closure or a call
-    reference) is part of the registered graph, whatever the order in which the check reaches it: governed code cannot
+    a Queue holds and that the value also holds outside the Queue (a member, a hash, a list, a closure, also one bound
+    to it, or a call reference of the host) is part of the registered graph, whatever the order in which the check reaches it: governed code cannot
     then attach its own objects to it.
 */
 
@@ -26,6 +26,11 @@ class Model {
     #! returns the object (the target of a call reference)
     Model get() {
         return self;
+    }
+
+    #! returns a closure of the host bound to the object, which captures nothing else
+    code bound() {
+        return Model sub () { return get(); };
     }
 }
 
@@ -117,8 +122,8 @@ hash<auto> sub make_detached() {
         addTestCase("governed: an object member reached after a Queue", \governedTest(), "member");
         addTestCase("governed: a Queue that holds itself, held by an object", \governedTest(), "cycle");
         addTestCase("governed: a closure that captures the object, after a Queue", \governedTest(), "closure");
-        addTestCase("governed: a call reference to a method of the object, after a Queue", \governedTest(),
-            "call-ref");
+        addTestCase("governed: a closure bound to the object, after a Queue", \governedTest(), "bound-closure");
+        addTestCase("governed: a call reference to a method of the object is refused", \governedCallRefTest());
         addTestCase("governed: the objects that an object first reached in a Queue holds", \depthTest());
         addTestCase("governed: a value that governed code made in callDetached()", \detachedTest());
         addTestCase("host: a Queue before the object", \hostTest());
@@ -169,6 +174,11 @@ hash<auto> sub make_detached() {
                 code c = \m.get();
                 return {"v": {"q": q, "c": c, "r": control}, "path": ("c", "()")};
             }
+            case "bound-closure": {
+                # m is reached outside the Queue only as the object that the host's closure is bound to
+                code c = m.bound();
+                return {"v": {"q": q, "c": c, "r": control}, "path": ("c", "()")};
+            }
         }
         throw "TEST-ERROR", kind;
     }
@@ -186,6 +196,18 @@ hash<auto> sub make_detached() {
         assertEq("SANDBOX-REGISTRATION-ERROR", gp.callFunction("attach", h.path));
         assertNothing(m.v);
         assertNothing(r.v);
+    }
+
+    #! governed code registers no call reference bound to an object (qore#8245), and marks nothing
+    governedCallRefTest() {
+        Model m();
+        Model r();
+        hash<auto> h = make("call-ref", m, r);
+        given = h.v;
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*a call reference to a method bound to an object",
+            gp.callFunction("reg", "q7882-f1-call-ref"));
+        assertFalse(SandboxManager::isRegisteredObject(m), "the object of the reference");
+        assertFalse(SandboxManager::isRegisteredObject(r), "control");
     }
 
     depthTest() {

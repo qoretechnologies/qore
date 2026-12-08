@@ -848,7 +848,11 @@ owner, and was not created in a detached call (`qore_object_private::created_det
 context of its creation, and kept by a copy).  The other captured values and the callback of a bound callback are
 still followed, each reference judged on its own.  A governed walk or a checked walk always follows the edge: a
 registration of governed code accepts only references with no provenance, created in a detached call, and marks their
-objects.  The object of a host callback, and what it holds, are the host's (a server's application object bound to its
+objects.  Of the callbacks, a registration of governed code accepts only those bound to no object (a function or a
+static method) and closures built by code that no sandbox governs (qore#8245): `checkCallReference()` refuses every
+kind of method reference bound to an object, and a pseudo-method reference of an object, before its provenance test,
+whoever created it (decision code 10, `SANDBOX-REGISTRATION-ERROR` naming the remedy); the callback of a bound
+callback (`SandboxManager::bindCall()`) is judged by the same rule, so the wrapper cannot launder a bound object.  The object of a host callback, and what it holds, are the host's (a server's application object bound to its
 signal handler); a host that hands it to governed code is responsible for it, as for references (qore#8185).  A call
 reference created in a detached call is marked in the provenance side table (`qore_call_reference_created_detached()`,
 a set next to the provenance contexts, erased with them), so the object that it is bound to is followed whatever its
