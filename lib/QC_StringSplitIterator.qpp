@@ -173,6 +173,7 @@ int StringSplitIterator::checkSource(ExceptionSink* xsink) {
     // searched for a delimiter in another encoding (the "\n" of <string>::splitLines() in a UTF-16 string); such a
     // source is walked in UTF-8, and the pieces are converted back to its encoding
     if (!qore_string_private::get(*src)->isStateful()
+            && !qore_string_private::get(*src)->hasSwappedBom()
             && (!sep_encoding || sep_encoding == enc || enc->isAsciiCompat())) {
         return 0;
     }
