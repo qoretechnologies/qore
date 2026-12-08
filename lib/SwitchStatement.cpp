@@ -150,9 +150,6 @@ bool QoreSwitchStringValue::equalsConverted(const char* case_str, size_t case_le
 }
 
 bool CaseNode::matches(QoreValue lhs_value, ExceptionSink* xsink) const {
-    if (def) {
-        return false;
-    }
     ValueEvalOptimizedRefHolder case_val(val, xsink);
     if (xsink && *xsink) {
         return false;
@@ -339,7 +336,7 @@ CaseNode* SwitchStatement::matchCase(QoreValue switch_val, ExceptionSink* xsink)
                         if (sv.equalsAscii(arena + w->ascii_str_offset, w->ascii_str_len)) {
                             return w;
                         }
-                    } else if (!w->isDefault()) {
+                    } else if (w != deflt) {
                         if (w->matches(switch_val, xsink)) {
                             return w;
                         }
@@ -354,7 +351,7 @@ CaseNode* SwitchStatement::matchCase(QoreValue switch_val, ExceptionSink* xsink)
                         if (sv.equals(arena + w->ascii_str_offset, w->ascii_str_len)) {
                             return w;
                         }
-                    } else if (!w->isDefault()) {
+                    } else if (w != deflt) {
                         if (w->matches(switch_val, xsink)) {
                             return w;
                         }
@@ -368,7 +365,7 @@ CaseNode* SwitchStatement::matchCase(QoreValue switch_val, ExceptionSink* xsink)
         }
         if (vt != NT_CHAR) {
             for (CaseNode* w = head; w; w = w->next) {
-                if (w->has_ascii_str || w->isDefault()) {
+                if (w->has_ascii_str || w == deflt) {
                     continue;
                 }
                 if (w->matches(switch_val, xsink)) {
@@ -383,7 +380,7 @@ CaseNode* SwitchStatement::matchCase(QoreValue switch_val, ExceptionSink* xsink)
     }
 
     for (CaseNode* w = head; w; w = w->next) {
-        if (w->isDefault()) {
+        if (w == deflt) {
             continue;
         }
         if (w->matches(switch_val, xsink)) {
@@ -944,6 +941,5 @@ bool CaseNodeRegex::matches(QoreValue lhs_value, ExceptionSink* xsink) const {
 bool CaseNodeNegRegex::matches(QoreValue lhs_value, ExceptionSink* xsink) const {
     QoreStringValueHelper str(lhs_value);
 
-    bool rv = re->exec(*str, xsink);
-    return !(xsink && *xsink) && !rv;
+    return !re->exec(*str, xsink);
 }

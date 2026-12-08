@@ -418,10 +418,10 @@ class SwitchDefaultOrderTest inherits QUnit::Test {
         assertEq("ENCODING-CONVERSION-ERROR", rr.err);
         assertFalse(rr.has_next, "second throwing regex case must not be evaluated after first throws");
 
-        # Two throwing negated-regex cases in a row: must stop on first without chaining or matching
+        # Two throwing negated-regex cases in a row: must propagate a single exception without chaining
         hash<auto> rnr = callExpectError(\swTwoThrowNRegex(), BAD_ENC);
         assertTrue(rnr.threw);
         assertEq("ENCODING-CONVERSION-ERROR", rnr.err);
-        assertFalse(rnr.has_next, "negated regex error must not match or chain a second exception");
+        assertFalse(rnr.has_next, "second throwing negated-regex case must not chain a second exception");
     }
 }
