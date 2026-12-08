@@ -3564,14 +3564,14 @@ DLLLOCAL bool q_url_authority_is_ambiguous(const std::string& url, size_t author
 */
 DLLLOCAL bool q_url_parser_reads_user_info(const std::string& url);
 
-//! Returns true if the user information of a URL that the parser reads without any can be hidden after a raw '#' or '?'
-/** That is when the parser reads no user information, an '@' follows, and either:
-    - the parser reads the URL as a path from its start (no host) while a ':' and a raw '#' come before the '@': the
-      text before the '#' can be a user name and a password with a raw '/' or '?' that neither the parser nor release
-      2.2.1 reads as such (as with a UNC-like path with an empty authority), or
-    - a raw '#' or '?' in the authority (before any '/') is followed by a ':' before the '@': the '#' or '?' ends the
-      host, and the text after it can be the rest of a user name and a password, which release 2.2.1 did not read
-      either when the text after the ':' starts like a port
+//! Returns true if a password in a URL in which the parser finds none can be hidden by a raw '#' or '?'
+/** That is when the parser finds no password, an '@' follows, and either:
+    - the parser reads the URL as a path from its start (no host and no user name) while a ':' and a raw '#' come
+      before the '@': the text before the '#' can be a user name and a password with a raw '/' or '?' that neither the
+      parser nor release 2.2.1 reads as such (as with a UNC-like path with an empty authority), or
+    - a raw '#' or '?' is followed by a ':' before the '@': the '#' or '?' ends the host or the path, and the text
+      before and after it can be a user name (also with a raw '/' or '@') and a password, which release 2.2.1 did not
+      read either when the text after the ':' starts like a port or has a raw '?' or '#'
 
     Such a URL is masked as one that cannot be parsed (qore#8827).
 

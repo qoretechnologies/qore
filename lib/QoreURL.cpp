@@ -830,27 +830,23 @@ bool q_url_path_hides_user_info(const std::string& url) {
     size_t hash = url.find('#', start);
     size_t colon = q_url_first_colon(url, start);
     bool path_form = hash != std::string::npos && hash < at && colon != std::string::npos && colon < hash;
-    // a raw '#' or '?' in the authority (before any '/') with a ':' after it and before the '@': the '#' or '?' ends
-    // the host, so the text after it, which can be the rest of a user name and a password, is not read as user
-    // information; release 2.2.1 read none here either when the text after the ':' starts like a port, so that
-    // neither password is found to be masked
-    size_t authority = start;
-    if (!start && url.compare(0, 2, "//") == 0) {
-        authority = 2;
-    }
-    size_t delim = url.find_first_of("#?/", authority);
-    bool authority_form = delim != std::string::npos && delim < at && url[delim] != '/'
-        && url.find(':', delim + 1) < at;
-    if (!path_form && !authority_form) {
+    // a raw '#' or '?' with a ':' after it and before the '@': the '#' or '?' ends the host or the path, so text
+    // before it and after it, which can be a user name with a raw '#', '?', '/' or '@' and a password, is not read
+    // as user information with a password; release 2.2.1 read no password here either when the text after the ':'
+    // starts like a port or has a raw '?' or '#', so that no password is found to be masked
+    size_t delim = url.find_first_of("#?", start);
+    bool delimiter_form = delim != std::string::npos && delim < at && url.find(':', delim + 1) < at;
+    if (!path_form && !delimiter_form) {
         return false;
     }
     qore_url_private url_priv;
     url_priv.parse(url.c_str());
-    if (!url_priv.isValid() || url_priv.username || url_priv.password) {
+    // any password that the parser finds is masked where it appears
+    if (!url_priv.isValid() || (url_priv.password && !url_priv.password->empty())) {
         return false;
     }
-    // the path form only where the parser reads no host
-    return authority_form || !url_priv.host;
+    // the path form only where the parser reads no host and no user name
+    return delimiter_form || (!url_priv.host && !url_priv.username);
 }
 
 bool q_url_legacy_password_differs(const std::string& url) {
@@ -924,11 +920,10 @@ std::string q_mask_url_password(const std::string& url) {
         valid = false;
     }
 
-    // a URL in which the parser reads no user information while it can be hidden after a raw '#' or '?' (a URL read
-    // as a path from its start while a ':' and a raw '#' come before an '@', as with a UNC-like path with an empty
-    // authority, or a raw '#' or '?' in the authority followed by a ':' before an '@'): the text can be a user name and
-    // a password that neither the parser nor release 2.2.1 reads as such, so it is masked as a URL that cannot be
-    // parsed (qore#8827)
+    // a URL in which the parser finds no password while one can be hidden by a raw '#' or '?' (a URL read as a path
+    // from its start while a ':' and a raw '#' come before an '@', as with a UNC-like path with an empty authority, or
+    // a raw '#' or '?' followed by a ':' before an '@'): the text can be a user name and a password that neither the
+    // parser nor release 2.2.1 reads as such, so it is masked as a URL that cannot be parsed (qore#8827)
     if (valid && q_url_path_hides_user_info(str)) {
         valid = false;
     }
