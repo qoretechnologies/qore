@@ -55,6 +55,9 @@ class RaceManager inherits HttpClientConnectionManager {
         Mutex made_lock();
         #! connection ID -> every connection that the manager created or submitted
         hash<string, HttpClientConnection> made = {};
+
+        #! called with the key when a call of abandonAsyncHEByKey() is about to take the lock of the races
+        *code<nothing(string)> abandon_hook;
     }
 
     constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
@@ -82,6 +85,19 @@ class RaceManager inherits HttpClientConnectionManager {
     private:internal record(HttpClientConnection conn) {
         AutoLock al(made_lock);
         made{string(conn.getConnectionId())} = conn;
+    }
+
+    #! Sets or removes the hook called when a call of abandonAsyncHEByKey() is about to take the lock of the races
+    setAbandonHook(*code<nothing(string)> hook) {
+        abandon_hook = hook;
+    }
+
+    #! Calls the hook, if any, then tears down the race of the key
+    private abandonAsyncHEByKeyIntern(string key) {
+        if (abandon_hook) {
+            abandon_hook(key);
+        }
+        HttpClientConnectionManager::abandonAsyncHEByKeyIntern(key);
     }
 
     #! Returns the lock of the async happy-eyeballs races
@@ -189,6 +205,8 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
             \testWatchAfterClose());
         addTestCase("a cancellation of a step that the manager takes ends the race for its waiters",
             \testManagerStepCancel());
+        addTestCase("closeAll() waits for a call of abandonAsyncHEByKey() that is inside the manager",
+            \testAbandonByKeyDrain());
         set_return_value(main());
     }
 
@@ -746,6 +764,70 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
             assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(),
                 sprintf("the %s candidate is closed", conn.getProtocol()));
         }
+    }
+
+    #! closeAll() waits for a call of abandonAsyncHEByKey() that is inside the manager
+    /** The call is held inside the manager, before it takes the lock of the races, and closeAll() is called in another
+        thread.  The call is counted in the in-flight calls, as the other public entry points are, so closeAll() (and
+        the destructor, which would delete the lock of the races that the call is about to take, or holds) waits for
+        it.  Before the fix, abandonAsyncHEByKey() was not counted: closeAll() returned while the call was still
+        inside the manager.  No race is in flight, so the call is the only one counted
+    */
+    testAbandonByKeyDrain() {
+        *RaceManager mgr = newManager();
+        on_exit if (mgr) {
+            mgr.closeAll();
+        }
+        string key = mgr.getKey("https://localhost:1");
+
+        Queue reached();
+        Queue go();
+        mgr.setAbandonHook(sub (string hook_key) {
+            if (hook_key == key) {
+                reached.push(True);
+                go.get(GuardMs);
+            }
+        });
+        on_exit go.push(True);
+
+        Counter abandon_done(1);
+        *hash<ExceptionInfo> abandon_err;
+        background sub () {
+            on_exit abandon_done.dec();
+            try {
+                mgr.abandonAsyncHEByKey(key);
+            } catch (hash<ExceptionInfo> ex) {
+                abandon_err = ex;
+            }
+        }();
+        on_exit abandon_done.waitForZero();
+        assertTrue(reached.get(GuardMs), "the call of abandonAsyncHEByKey() is held inside the manager");
+        assertEq(1, mgr.getInFlight(), "the call of abandonAsyncHEByKey() is counted in the in-flight calls");
+
+        Counter close_done(1);
+        *hash<ExceptionInfo> close_err;
+        background sub () {
+            on_exit close_done.dec();
+            try {
+                mgr.closeAll();
+            } catch (hash<ExceptionInfo> ex) {
+                close_err = ex;
+            }
+        }();
+        on_exit close_done.waitForZero();
+        # closeAll() waits in its drain for the call, which is still counted
+        assertEq(1, mgr.getInFlight(), "the held call is still counted");
+        assertEq(1, close_done.getCount(), "closeAll() has not returned while the call is inside the manager");
+
+        go.push(True);
+        assertEq(0, abandon_done.waitForZero(GuardMs), "the call of abandonAsyncHEByKey() returns");
+        assertEq(NOTHING, abandon_err, "the call of abandonAsyncHEByKey() succeeds");
+        assertEq(0, close_done.waitForZero(GuardMs), "closeAll() returns once the call has returned");
+        assertEq(NOTHING, close_err, "closeAll() succeeds");
+        assertEq(0, mgr.getInFlight(), "nothing is left in flight");
+        mgr.setAbandonHook();
+        # the manager is deleted with nothing in flight
+        delete mgr;
     }
 
     #! Checks that the race ended with its HTTP/1.1 winner pooled and every other candidate closed, and that a later

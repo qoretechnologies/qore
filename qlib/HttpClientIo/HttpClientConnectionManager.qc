@@ -5205,6 +5205,13 @@ printf("%d connection(s) migrated\n", migrated);
     */
     abandonAsyncHEByKey(string key) {
         checkStateCaller();
+        # Pin @c pool_lock across this method: see @ref pool_lock_pin.
+        RWLock pool_lock_pin = pool_lock;
+        # Register as an in-flight caller, so that closeAll() and the destructor wait for this call, which takes
+        # async_race_lock and can end a race (dropping the race's own count) before it returns: see
+        # @ref in_flight_drain.
+        in_flight.inc();
+        on_exit in_flight.dec();
         # a cleanup: it completes with a pending cancellation of the thread deferred, as its lock is a cancellation
         # point, so that the race's candidates are closed and its claim of the creation is released (qore#8891)
         defer_thread_cancel(\abandonAsyncHEByKeyIntern(), key);
