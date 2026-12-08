@@ -171,7 +171,11 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
         }
         foreach string ver in (("1.1", "2.0", "3.0")) {
             addTestCase(sprintf("HTTP/%s: a subclass that overrides eventRaw() gets every frame, and its return value "
-                "is honored for a message", ver), \testEventRawOverride(), ver);
+                "is honored for a message", ver), \testEventRawOverride(), (ver, "subclass"));
+            addTestCase(sprintf("HTTP/%s: a subclass named WebSocketClient in another namespace that overrides "
+                "eventRaw() gets every frame", ver), \testEventRawOverride(), (ver, "namespaced"));
+            addTestCase(sprintf("HTTP/%s: a subclass that overrides eventRaw() and has the raw_callback option: the "
+                "option is called once for each frame", ver), \testEventRawOverride(), (ver, "option"));
             addTestCase(sprintf("HTTP/%s: a client that is not subclassed calls the raw_callback option", ver),
                 \testPlainClient(), ver);
             addTestCase(sprintf("HTTP/%s: the raw callback is called once for a fragmented message, with its frames "
@@ -372,13 +376,17 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
     }
 
     #! A subclass that overrides eventRaw() (as in WebSocketClient 2.3) gets the messages and the control frames on every
-    #! protocol, without a raw_callback option; WSC_Continue skips a message; the default eventRaw() calls the
-    #! raw_callback option (see Client)
-    testEventRawOverride(string ver) {
+    #! protocol; WSC_Continue skips a message; the default eventRaw() calls the raw_callback option (see Client)
+    /** @param ver the HTTP version
+        @param kind \c "subclass": without a raw_callback option; \c "namespaced": the same in a class that is named
+        WebSocketClient in another namespace, which is still a subclass; \c "option": with a raw_callback option, which
+        the override's call of the default eventRaw() calls, once for each frame that it passes on
+    */
+    testEventRawOverride(string ver, string kind) {
         if (ver == "3.0" && !Option::HAVE_HTTP3) {
             testSkip("HTTP/3 is not available in this build");
         }
-        EventRawClient c(port, ver);
+        EventRawClient c(port, ver, kind);
         on_exit c.disconnect();
         c.wsc.connect();
         if (ver == "2.0" && !c.wsc.isHttp2()) {
@@ -398,6 +406,12 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
         c.wsc.send("close");
         assertEq((WSOP_Close, NOTHING), c.getEvent(), "eventRaw() got the close frame");
         assertEq(0, c.events.size(), "eventRaw() was called once for each frame");
+        if (kind == "option") {
+            # the skipped message does not reach the default eventRaw(), so the option does not see it
+            assertEq((WSOP_Text, WSOP_Ping, WSOP_Pong, WSOP_Close),
+                map c.raw.get(HangGuard), xrange(4), "the raw_callback option got each frame that it was passed");
+            assertEq(0, c.raw.size(), "the raw_callback option was called once for each frame");
+        }
     }
 
     #! A client that is not subclassed calls the raw_callback option for a message and a control frame
@@ -517,22 +531,43 @@ class TestWebSocketClient inherits WebSocketClient {
     }
 }
 
-#! A WebSocketClient that overrides eventRaw(), without a raw_callback option
+#! A WebSocketClient that overrides eventRaw()
 class EventRawClient {
     public {
         WebSocketClient wsc;
         Queue msgs();
+        #! the frames that eventRaw() saw
         Queue events();
+        #! the operations of the frames that the raw_callback option saw (kind \c "option")
+        Queue raw();
     }
 
-    constructor(int port, string ver) {
-        wsc = new EventRawWebSocketClient(events, \gotMessage(), {
+    #! @param kind see WebSocketClientRawCallbackErrorTest::testEventRawOverride()
+    constructor(int port, string ver, string kind) {
+        hash<auto> opts = {
             "url": sprintf("wss://127.0.0.1:%d", port),
             "http_version": ver,
             "ssl_verify_cert": False,
             "timeout": HangGuard,
             "heartbeat": HeartbeatInterval * 1000,
-        });
+        };
+        switch (kind) {
+            case "subclass":
+                wsc = new EventRawWebSocketClient(events, \gotMessage(), opts);
+                break;
+            case "namespaced":
+                wsc = new Probe::WebSocketClient(events, \gotMessage(), opts);
+                break;
+            case "option":
+                opts.raw_callback = int sub (hash<WsMsgInfo> event) {
+                    raw.push(event.op);
+                    return WSC_Process;
+                };
+                wsc = new EventRawWebSocketClient(events, \gotMessage(), opts);
+                break;
+            default:
+                throw "TEST-ERROR", sprintf("unknown kind %y", kind);
+        }
     }
 
     disconnect() {
@@ -571,6 +606,28 @@ class EventRawWebSocketClient inherits WebSocketClient {
         }
         return WebSocketClient::eventRaw(event);
     }
+}
+
+namespace Probe {
+#! The same override in a class that has the module's class name: still a subclass, whose eventRaw() is called
+class WebSocketClient inherits ::WebSocketClient::WebSocketClient {
+    private {
+        Queue events;
+    }
+
+    constructor(Queue events, code msg_callback, hash<auto> opts) : ::WebSocketClient::WebSocketClient(msg_callback,
+            opts) {
+        self.events = events;
+    }
+
+    private int eventRaw(hash<WsMsgInfo> event) {
+        events.push({"op": event.op, "msg": event.msg});
+        if (event.op == WSOP_Text && event.msg.toString() == "skip") {
+            return WSC_Continue;
+        }
+        return ::WebSocketClient::WebSocketClient::eventRaw(event);
+    }
+}
 }
 
 #! A client that records the messages and the raw frames that it receives
