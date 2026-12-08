@@ -182,7 +182,7 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         addTestCase("a module that sandboxed code loads first sets its callbacks only from the module path",
             \sandboxedCallbackModuleLoadTest());
         addTestCase("a module whose load fails removes its lazy values", \failedLoadValueTest());
-        addTestCase("a Program that may not use the sandbox APIs loads the module; registrations are deferred",
+        addTestCase("a Program that may not use the sandbox APIs loads the module; its registrations run at once",
             \restrictedLoaderTest());
         set_return_value(main());
     }
@@ -271,11 +271,12 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         # lazy and pending registrations of trusted code, read directly and through a trusted module
         assertEq(("eager-a", "lazy-b", "lazy-c"), r.callFunction("read", lazy));
         assertEq(("pending-a",), r.callFunction("read_via_module", pending));
-        # registrations of restricted code, which no sandbox governs: deferred as for any trusted code
+        # registrations of restricted code, which no sandbox governs: they run at once, on the calling thread and not
+        # as trusted code, so that an error is raised to the registrant (qore#8245)
         string app = registerApp("SafeRestrictedReg");
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
         r.callFunction("reg", app);
-        assertTrue(DataProviderActionCatalog::hasLazyAppActions(app));
+        assertFalse(DataProviderActionCatalog::hasLazyAppActions(app));
         assertEq(("later", "pend"), sort(r.callFunction("read", app)));
         # a lazy value
         assertEq("for restricted", r.callFunction("value", Values::for_restricted));
@@ -979,9 +980,9 @@ DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, 60s);
 
     restrictedLoaderTest() {
         # the first Program that loads the module may not use the sandbox APIs; the module, library code with its own
-        # options (qore#6874), creates its catalog worker all the same, so the restricted Program's lazy registration
-        # is deferred as for any other caller; the module loaded by its path (not library code) has the restriction
-        # and builds its lazy value at once
+        # options (qore#6874), creates its catalog worker all the same; the restricted Program's lazy registration
+        # runs at once all the same, on its own thread and not as trusted code (qore#8245); the module loaded by its
+        # path (not library code) has the restriction and builds its lazy value at once
         string dir = make_tmp_dir("lazy-safety-");
         on_exit remove_tree(dir);
         LazyAppActionsSafetyTest::writeFile(dir + "/restricted-code.q", "%requires DataProvider
@@ -1021,7 +1022,7 @@ printf(\"%s\\n\", p.callFunction(\"test\"));
             output));
         string out = ReadOnlyFile::readTextFile(output);
         assertEq(0, rc, out);
-        assertLines(("[] True 0 \"governed\"",), out);
+        assertLines(("[\"lazy-a\"] False 0 \"governed\"",), out);
     }
 
     governedNowTest() {

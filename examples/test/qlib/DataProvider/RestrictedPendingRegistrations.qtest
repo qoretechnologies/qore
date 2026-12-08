@@ -1,0 +1,366 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires QoreLlmTypes
+%requires QoreRagTypes
+%requires QoreMediaUtils
+%requires QoreSpeechUtils
+
+%exec-class RestrictedPendingRegistrationsTest
+
+#! The deferred registrations of code with a restricting parse option and no sandbox (qore#8245)
+/** Such code may register in the process-wide catalog and registries, but every value that it creates records its
+    restrictions, so a registry that publishes what it stores refuses it, naming the restrictions.  Its deferred
+    registrations (registerPendingApp(), registerPendingAppAction(), registerLazyAppActions()) therefore run at once, on
+    its own thread and not as trusted code, and their errors are raised to it: stored as trusted registrations, they
+    failed later for an unrelated reader of the app.  The deferred registrations of code without restrictions stay
+    deferred.
+*/
+
+#! the cause of a value that code with PO_NO_TERMINAL_IO created, and its remedy
+const RestrictedCause = "that records the restrictions of the code that created it or declared its class "
+    "\\(PO_NO_TERMINAL_IO; create the value, and declare its class, in code without these restrictions";
+
+#! the registries that publish what they store: the name of the module, of the base class, of the method that gives
+#! the key, of the type that the factory creates and of its configuration, and the registration and getter functions
+const Kinds = {
+    "llm": {
+        "module": "QoreLlmTypes", "base": "QoreLlmUtils::AbstractLlmProviderFactory", "key": "getMode",
+        "ret": "QoreLlmUtils::AbstractLlmProvider", "config": "QoreLlmUtils::LlmBackendConfig",
+        "register": "QoreLlmUtils::LlmProviderRegistry::registerFactory",
+        "get": "QoreLlmUtils::LlmProviderRegistry::getFactory",
+    },
+    "embedder": {
+        "module": "QoreRagTypes", "base": "QoreRagUtils::AbstractEmbedderFactory", "key": "getType",
+        "ret": "QoreRagUtils::AbstractEmbedder", "config": "QoreRagUtils::EmbedderConfig",
+        "register": "QoreRagUtils::RagProviderRegistry::registerEmbedderFactory",
+        "get": "QoreRagUtils::RagProviderRegistry::getEmbedderFactory",
+    },
+    "reranker": {
+        "module": "QoreRagTypes", "base": "QoreRagUtils::AbstractRerankerFactory", "key": "getType",
+        "ret": "QoreRagUtils::AbstractReranker", "config": "QoreRagUtils::RerankerConfig",
+        "register": "QoreRagUtils::RagProviderRegistry::registerRerankerFactory",
+        "get": "QoreRagUtils::RagProviderRegistry::getRerankerFactory",
+    },
+    "vector-store": {
+        "module": "QoreRagTypes", "base": "QoreRagUtils::AbstractVectorStoreFactory", "key": "getType",
+        "ret": "QoreRagUtils::AbstractVectorStore", "config": "QoreRagUtils::VectorStoreConfig",
+        "register": "QoreRagUtils::RagProviderRegistry::registerVectorStoreFactory",
+        "get": "QoreRagUtils::RagProviderRegistry::getVectorStoreFactory",
+    },
+    "chunker": {
+        "module": "QoreRagTypes", "base": "QoreRagUtils::AbstractChunkerFactory", "key": "getStrategy",
+        "ret": "QoreRagUtils::AbstractChunker", "config": "QoreRagUtils::ChunkerConfig",
+        "register": "QoreRagUtils::RagProviderRegistry::registerChunkerFactory",
+        "get": "QoreRagUtils::RagProviderRegistry::getChunkerFactory",
+    },
+    "image": {
+        "module": "QoreMediaUtils", "base": "QoreMediaUtils::AbstractImageGeneratorFactory", "key": "getMode",
+        "ret": "QoreMediaUtils::AbstractImageGenerator", "config": "QoreMediaUtils::ImageGeneratorConfig",
+        "register": "QoreMediaUtils::MediaProviderRegistry::registerImageGeneratorFactory",
+        "get": "QoreMediaUtils::MediaProviderRegistry::getImageGeneratorFactory",
+    },
+    "video": {
+        "module": "QoreMediaUtils", "base": "QoreMediaUtils::AbstractVideoGeneratorFactory", "key": "getMode",
+        "ret": "QoreMediaUtils::AbstractVideoGenerator", "config": "QoreMediaUtils::VideoGeneratorConfig",
+        "register": "QoreMediaUtils::MediaProviderRegistry::registerVideoGeneratorFactory",
+        "get": "QoreMediaUtils::MediaProviderRegistry::getVideoGeneratorFactory",
+    },
+    "transcriber": {
+        "module": "QoreSpeechUtils", "base": "QoreSpeechUtils::AbstractTranscriberFactory", "key": "getMode",
+        "ret": "QoreSpeechUtils::AbstractTranscriber", "config": "QoreSpeechUtils::TranscriberConfig",
+        "register": "QoreSpeechUtils::SpeechProviderRegistry::registerTranscriberFactory",
+        "get": "QoreSpeechUtils::SpeechProviderRegistry::getTranscriberFactory",
+    },
+    "synthesizer": {
+        "module": "QoreSpeechUtils", "base": "QoreSpeechUtils::AbstractSpeechSynthesizerFactory", "key": "getMode",
+        "ret": "QoreSpeechUtils::AbstractSpeechSynthesizer", "config": "QoreSpeechUtils::SynthesizerConfig",
+        "register": "QoreSpeechUtils::SpeechProviderRegistry::registerSynthesizerFactory",
+        "get": "QoreSpeechUtils::SpeechProviderRegistry::getSynthesizerFactory",
+    },
+};
+
+#! the code of the registrant: a data provider factory of its own class, and its registrations
+const CatalogSource = "
+%requires DataProvider
+
+class F inherits DataProvider::AbstractDataProviderFactory {
+    private {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    private hash<DataProvider::DataProviderFactoryInfo> getInfoImpl() {
+        return <DataProvider::DataProviderFactoryInfo>{'name': name, 'desc': 'qore#8245 fixture'};
+    }
+
+    private hash<DataProvider::DataProviderInfo> getProviderInfoImpl() {
+        return <DataProvider::DataProviderInfo>{'type': 'F'};
+    }
+
+    private Class getClassImpl() {
+        return Class::forName('F');
+    }
+}
+
+our bool init_ran;
+
+auto sub run(code c) {
+    try {
+        c();
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+public bool sub init_ran() {
+    return init_ran ?? False;
+}
+
+public auto sub register_app(hash<auto> app) {
+    return run(sub () { DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app)); });
+}
+
+public auto sub direct(hash<auto> app) {
+    return run(sub () {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+        DataProvider::registerFactory(new F(app.name));
+    });
+}
+
+public auto sub pending_app(hash<auto> app, bool factory) {
+    return run(sub () {
+        DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+            init_ran = True;
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+            if (factory) {
+                DataProvider::registerFactory(new F(app.name));
+            }
+        });
+    });
+}
+
+public auto sub pending_action(string app, string action) {
+    return run(sub () {
+        DataProviderActionCatalog::registerPendingAppAction(app, action, sub () {
+            init_ran = True;
+            DataProvider::registerFactory(new F(app + '-' + action));
+        });
+    });
+}
+
+public auto sub lazy_actions(string app) {
+    return run(sub () {
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            init_ran = True;
+            DataProvider::registerFactory(new F(app + '-lazy'));
+        });
+    });
+}
+
+public auto sub register_type(string path) {
+    return run(sub () { DataProvider::registerType(path, new HashDataType()); });
+}
+";
+
+#! the code of a sandboxed reader of the catalog
+const ReaderSource = "
+%requires DataProvider
+
+public auto sub read(string app) {
+    try {
+        return exists DataProviderActionCatalog::getApp(app) ? 'app' : 'none';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+class RestrictedPendingRegistrationsTest inherits QUnit::Test {
+    private {
+        int seq;
+    }
+
+    constructor() : Test("RestrictedPendingRegistrationsTest", "1.0", \ARGV) {
+        addTestCase("a pending app is registered now and refused to the registrant", \pendingAppTest());
+        addTestCase("a pending action is registered now and refused to the registrant", \pendingActionTest());
+        addTestCase("a lazy action registration runs now and is refused to the registrant", \lazyActionsTest());
+        addTestCase("a pending app that is not refused is registered now", \pendingAppOkTest());
+        addTestCase("code without restrictions keeps its registrations deferred", \unrestrictedTest());
+        addTestCase("the registries that publish refuse restricted code for its restrictions", \registriesTest());
+        set_return_value(main());
+    }
+
+    pendingAppTest() {
+        # the registration that the registrant makes itself
+        hash<auto> app = newApp("direct");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*SANDBOX-REGISTRATION-ERROR: .*" + RestrictedCause,
+            p.callFunction("direct", app), "direct");
+        assertEq(NOTHING, DataProvider::getFactory(app.name), "direct: no factory");
+
+        # the same registration deferred: refused to the registrant, and no reader fails
+        foreach string reader in ("host", "sandbox") {
+            hash<auto> pending = newApp("pending-" + reader);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(pending.name);
+            p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+            assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*SANDBOX-REGISTRATION-ERROR: .*" + RestrictedCause,
+                p.callFunction("pending_app", pending, True), reader);
+            assertTrue(p.callFunction("init_ran"), reader + ": the initialization ran at once");
+            assertEq("app", read(reader, pending.name), reader + ": the reader");
+            assertEq((), DataProviderActionCatalog::getInitializationFailures((pending.name,)),
+                reader + ": no initialization failure");
+            assertEq(NOTHING, DataProvider::getFactory(pending.name), reader + ": no factory");
+        }
+    }
+
+    pendingActionTest() {
+        hash<auto> app = newApp("action");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        assertEq("OK", p.callFunction("register_app", app));
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*SANDBOX-REGISTRATION-ERROR: .*" + RestrictedCause,
+            p.callFunction("pending_action", app.name, "a1"));
+        assertTrue(p.callFunction("init_ran"), "the initialization ran at once");
+        assertEq("app", read("host", app.name));
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app.name,)), "no initialization failure");
+        assertEq(NOTHING, DataProvider::getFactory(app.name + "-a1"), "no factory");
+    }
+
+    lazyActionsTest() {
+        hash<auto> app = newApp("lazy");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        assertEq("OK", p.callFunction("register_app", app));
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*SANDBOX-REGISTRATION-ERROR: .*" + RestrictedCause,
+            p.callFunction("lazy_actions", app.name));
+        assertTrue(p.callFunction("init_ran"), "the initialization ran at once");
+        assertEq("app", read("sandbox", app.name));
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app.name,)), "no initialization failure");
+        assertEq(NOTHING, DataProvider::getFactory(app.name + "-lazy"), "no factory");
+    }
+
+    pendingAppOkTest() {
+        hash<auto> app = newApp("ok");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        assertEq("OK", p.callFunction("pending_app", app, False));
+        # registered at once, not when it is first read
+        assertTrue(p.callFunction("init_ran"));
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app.name,)));
+        assertEq("app", read("host", app.name));
+    }
+
+    unrestrictedTest() {
+        hash<auto> app = newApp("deferred");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        Program p = registrant(PO_NEW_STYLE);
+        assertEq("OK", p.callFunction("pending_app", app, True));
+        # deferred: it runs when the app is first read
+        assertFalse(p.callFunction("init_ran"), "not run when it is registered");
+        assertEq("app", read("host", app.name));
+        assertTrue(p.callFunction("init_ran"), "run when the app is read");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app.name,)));
+        assertTrue(exists DataProvider::getFactory(app.name), "the factory is registered");
+    }
+
+    registriesTest() {
+        # each registry that publishes what it stores: the catalog's factories and types (qore#8245 step 3a) and the
+        # provider factories (step 3e)
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*SANDBOX-REGISTRATION-ERROR: .*an object of class 'F' "
+            + RestrictedCause, p.callFunction("direct", newApp("factory")), "data provider factory");
+        string path = newName("type");
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*SANDBOX-REGISTRATION-ERROR: .*an object of class "
+            "'HashDataType' " + RestrictedCause, p.callFunction("register_type", path), "data provider type");
+        assertEq(NOTHING, DataProvider::getType(path), "data provider type: not registered");
+
+        foreach hash<auto> i in (Kinds.pairIterator()) {
+            hash<auto> info = i.value;
+            string key = newName(i.key);
+            Program kp(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+            kp.parse(sprintf("%%requires %s
+class F inherits %s {
+    string %s() {
+        return %y;
+    }
+    string getDisplayName() {
+        return 'fixture';
+    }
+    %s create(hash<%s> config) {
+        throw 'FIXTURE', 'not for use';
+    }
+}
+public auto sub register() {
+    try {
+        %s(new F());
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+public bool sub stored() {
+    return exists %s(%y);
+}
+", info.module, info.base, info.key, key, info.ret, info.config, info.register, info.get, key), i.key);
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*an object of class 'F' " + RestrictedCause,
+                kp.callFunction("register"), i.key);
+            assertFalse(kp.callFunction("stored"), i.key + ": nothing stored");
+        }
+    }
+
+    #! returns the result of a reader of the app: the host's code, or a sandboxed Program's
+    private string read(string reader, string app) {
+        if (reader == "host") {
+            return exists DataProviderActionCatalog::getApp(app) ? "app" : "none";
+        }
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        Program r(PO_NEW_STYLE);
+        r.setSandboxManager(sm);
+        r.parse(ReaderSource, "reader");
+        return r.callFunction("read", app);
+    }
+
+    #! returns a new Program of the registrant with the given parse options and no sandbox
+    private static Program registrant(int po) {
+        Program p(po);
+        p.parse(CatalogSource, "registrant");
+        return p;
+    }
+
+    #! returns a name of its own
+    private string newName(string what) {
+        return sprintf("q8245c-%s-%d-%d", what, getpid(), ++seq);
+    }
+
+    #! returns the description of a new dynamic app
+    private hash<auto> newApp(string what) {
+        string name = newName(what);
+        return {
+            "name": name,
+            "display_name": name,
+            "short_desc": "qore#8245 fixture",
+            "desc": "qore#8245 fixture",
+            "scheme": name,
+            "logo": "<svg/>",
+            "logo_file_name": "fixture.svg",
+            "logo_mime_type": "image/svg+xml",
+            "dynamic": True,
+            "groups": ("fixture",),
+        };
+    }
+}

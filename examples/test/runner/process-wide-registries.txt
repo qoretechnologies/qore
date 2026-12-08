@@ -324,6 +324,7 @@ getter handed-out-live:f+code qlib/DataProvider/DataProviderActionCatalog.qc Dat
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getPresentationContributionsForModule
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initPending
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::isGoverned
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::isRestrictedRegistrant
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::lazyWorkerMain
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::makeLazyCall
 unchecked data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::markDiscoveryInventoryChanged discovery-revisions  # a registered source's name is enough to invalidate the snapshots and tokens (qore#8245)
@@ -338,9 +339,11 @@ entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc Data
 unchecked handed-out-live:f+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerLazyValue lazy-values  # only a module's initialization registers one; only the code of its Program reads it
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerPendingApp
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerPendingAppAction
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registersNow
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::removeCatalogChangeListener catalog-change-listeners
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::reportDiscoveryFailure discovery  # needs the session that beginDiscovery() gave its caller
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runInitNow
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runRegistrationNow
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runWithCatalogLock
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::sealDiscovery discovery  # needs the session that beginDiscovery() gave its caller
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::searchActionRegex
