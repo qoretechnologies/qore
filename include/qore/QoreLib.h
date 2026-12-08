@@ -893,6 +893,36 @@ static inline int q_move_from_standard_descriptor(int fd) {
     return q_move_from_standard_descriptor_intern(fd);
 }
 
+#ifndef _Q_WINDOWS
+//! Creates a socket for a module's own use: close-on-exec from its creation on, never on a standard descriptor number
+/** Where the system has \c SOCK_CLOEXEC, the flag is set when the socket is created; elsewhere (macOS) right after
+    \c socket(), within the close-on-exec window of the library, which fork() and the library's own program starts
+    wait for, so that no program that they start inherits the socket.  A module that calls \c socket() and then sets
+    the flag with \c fcntl() leaves a window in which a program that another thread starts inherits the socket.  The
+    socket is moved off the standard descriptor numbers as with q_move_from_standard_descriptor().  See
+    @ref interruptible_io_descriptors.
+
+    @param family the address family (\c AF_INET, \c AF_INET6, \c AF_UNIX, ...)
+    @param type the socket type (\c SOCK_STREAM, \c SOCK_DGRAM, ...)
+    @param protocol the protocol, or 0
+
+    @return the socket, or -1 with errno set and nothing open
+
+    @par Example:
+    @code{.cpp}
+int fd = q_socket_cloexec(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+if (fd < 0) {
+    return xsink->raiseErrnoException("MY-MODULE-SOCKET-ERROR", errno, "cannot create a socket");
+}
+    @endcode
+
+    @note POSIX only
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int q_socket_cloexec(int family, int type, int protocol);
+#endif
+
 //! list of qore options
 DLLEXPORT extern const qore_option_s* qore_option_list;
 //! number of elements in the option list

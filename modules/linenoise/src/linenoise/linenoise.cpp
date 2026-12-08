@@ -2381,8 +2381,14 @@ static void filenameCompletionCallback(const char* input, linenoiseCompletions* 
   }
 
   std::string openDir = dirPath.empty() ? "." : dirPath;
-  DIR* dir = opendir(openDir.c_str());
-  if (!dir) return;
+  // close-on-exec, so that no program that another thread starts meanwhile inherits it (qore#8844)
+  int dfd = open(openDir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (dfd < 0) return;
+  DIR* dir = fdopendir(dfd);
+  if (!dir) {
+    close(dfd);
+    return;
+  }
 
   struct dirent* entry;
   while ((entry = readdir(dir)) != NULL) {
@@ -4510,13 +4516,20 @@ int linenoiseHistorySave(const char* filename) {
 #if _WIN32
   FILE* fp = fopen(filename, "wt");
 #else
-  int fd = open(filename, O_CREAT | O_TRUNC | O_WRONLY, S_IRUSR | S_IWUSR);
+  // close-on-exec, so that no program that another thread starts while the file is open inherits it (qore#8844)
+  int fd = open(filename, O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC, S_IRUSR | S_IWUSR);
 
   if (fd < 0) {
     return -1;
   }
 
   FILE* fp = fdopen(fd, "wt");
+  if (fp == NULL) {
+    int err = errno;
+    close(fd);
+    errno = err;
+    return -1;
+  }
 #endif
 
   if (fp == NULL) {
@@ -4540,7 +4553,22 @@ int linenoiseHistorySave(const char* filename) {
  * If the file exists and the operation succeeded 0 is returned, otherwise
  * on error -1 is returned. */
 int linenoiseHistoryLoad(const char* filename) {
+#if _WIN32
   FILE* fp = fopen(filename, "rt");
+#else
+  // close-on-exec, so that no program that another thread starts while the file is open inherits it (qore#8844)
+  int fd = open(filename, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    return -1;
+  }
+  FILE* fp = fdopen(fd, "r");
+  if (fp == NULL) {
+    int err = errno;
+    close(fd);
+    errno = err;
+    return -1;
+  }
+#endif
   if (fp == NULL) {
     return -1;
   }

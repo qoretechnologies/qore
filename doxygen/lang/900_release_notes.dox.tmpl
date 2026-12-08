@@ -3939,6 +3939,10 @@
       programs that other threads start while the command runs: the descriptors that the library creates are not
       inherited (<a href="https://github.com/qoretechnologies/qore/issues/8567">issue 8567</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/8641">issue 8641</a>)
+    - a program that another thread starts no longer inherits the line editor's history file while it is open,
+      nor, on macOS, a socket that the library or the \c mongodb module is creating; modules create sockets with
+      <tt>q_socket_cloexec()</tt> (see @ref interruptible_io_descriptors;
+      <a href="https://github.com/qoretechnologies/qore/issues/8844">issue 8844</a>)
 
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an

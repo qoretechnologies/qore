@@ -1914,6 +1914,7 @@ static int q_pipe_cloexec_fallback(int (&fds)[2], bool nonblock) {
 }
 
 //! makes a descriptor just created close-on-exec; returns it, or -1 with errno set and the descriptor closed
+//! (the window is held)
 static int q_cloexec_fallback_finish(int fd) {
 #ifdef DEBUG
     if (void (*hook)(const int*) = qore_dbg_cloexec_window_hook.load(std::memory_order_acquire)) {
@@ -1930,14 +1931,38 @@ static int q_cloexec_fallback_finish(int fd) {
     return fd;
 }
 
+//! creates a descriptor with \a create and makes it close-on-exec, holding the close-on-exec window shared in between
+//! (qore#8844), as q_pipe_cloexec_fallback() does for a pipe; returns it, or -1 with errno set and nothing open
+/** A leaf: nothing is allocated, no exception is raised and no other lock is taken while the window is held, and
+    \a create must not wait (a socket() call, or an accept() on a non-blocking socket)
+*/
+template <typename T>
+static int q_cloexec_window_create(T create) {
+    int lrc = pthread_rwlock_rdlock(&qore_cloexec_window);
+    if (lrc) {
+        // EAGAIN: too many shared holders; nothing is created
+        errno = lrc;
+        return -1;
+    }
+    int fd = create();
+    if (fd >= 0) {
+        fd = q_cloexec_fallback_finish(fd);
+    }
+    int err = errno;
+    pthread_rwlock_unlock(&qore_cloexec_window);
+    errno = err;
+    return fd;
+}
+
 int qore_socket_cloexec_fallback(int family, int type, int protocol) {
-    int fd = ::socket(family, type, protocol);
-    return fd < 0 ? -1 : q_cloexec_fallback_finish(fd);
+    return q_cloexec_window_create([family, type, protocol] () { return ::socket(family, type, protocol); });
 }
 
 int qore_accept_cloexec_fallback(int fd, struct sockaddr* addr, socklen_t* size) {
-    int rc = ::accept(fd, addr, size);
-    return rc < 0 ? -1 : q_cloexec_fallback_finish(rc);
+    // the window must never be held while accept() waits for a connection, which fork() would wait for: the library
+    // accepts only on non-blocking sockets (OptionalNonBlockingHelper, qore_socket_hold_port_by_connection())
+    assert(fcntl(fd, F_GETFL) & O_NONBLOCK);
+    return q_cloexec_window_create([fd, addr, size] () { return ::accept(fd, addr, size); });
 }
 
 //! creates a pipe whose ends are close-on-exec (and non-blocking) when they are created, if the running system has

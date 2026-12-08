@@ -434,6 +434,12 @@ if (fd < 0) {
     return xsink->raiseErrnoException("MY-MODULE-SOCKET-ERROR", errno, "cannot create a socket");
 }
     @endcode
+    \c SOCK_CLOEXEC is not available everywhere (macOS has none): a module creates its sockets with
+    <tt>q_socket_cloexec()</tt>, which sets the flag when the socket is created where the system can, and elsewhere
+    right after \c socket() within the close-on-exec window of the library, which \c fork() and the library's own
+    program starts wait for, and which moves the socket as <tt>q_move_from_standard_descriptor()</tt> does; a socket
+    made close-on-exec with \c fcntl() after \c socket() is inherited by a program that another thread starts in
+    between (qore#8844).  A file or directory is opened with \c O_CLOEXEC.
     A directory stream is opened on a moved descriptor with \c fdopendir(), and a \c FILE stream with \c fdopen().
     For C++ stream I/O (\c std::istream / \c std::ostream), use \c QoreFdIStream or \c QoreFdOStream
     (<tt>qore/QoreFdStreambuf.h</tt>, feature macro \c _QORE_HAS_FD_STREAMBUF) instead of \c std::ifstream or

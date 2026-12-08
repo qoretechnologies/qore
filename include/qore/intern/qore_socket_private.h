@@ -512,7 +512,8 @@ DLLLOCAL inline bool qore_sock_cloexec_atomic() {
 /** A socket created by the library is never inherited by a program the process starts (with system(), backquote(),
     fork() and exec(), or a module); where the platform supports it (\c SOCK_CLOEXEC), the flag is set atomically, so
     that a fork() in another thread cannot take the socket into a child between its creation and the flag; elsewhere
-    (macOS) qore_socket_cloexec_fallback() sets it (qore#8844).  On Windows sockets are not inherited unless
+    (macOS) qore_socket_cloexec_fallback() sets it within the close-on-exec window, which fork() and the library's own
+    program starts wait for (qore#8844).  On Windows sockets are not inherited unless
     explicitly requested.
 */
 DLLLOCAL inline int qore_socket_cloexec_unmoved(int family, int type, int protocol) {
@@ -587,8 +588,8 @@ DLLLOCAL inline int qore_socket_cloexec_nonblock(int family, int type, int proto
 }
 
 //! Accepts a connection on a socket as a close-on-exec socket without moving it; QORE_INVALID_SOCKET on error
-/** With \c accept4() where the platform has it; elsewhere (macOS) qore_accept_cloexec_fallback() sets the flag
-    (qore#8844)
+/** With \c accept4() where the platform has it; elsewhere (macOS) qore_accept_cloexec_fallback() sets the flag within
+    the close-on-exec window (qore#8844); \a fd must then be non-blocking
 */
 DLLLOCAL inline int qore_accept_cloexec_unmoved(int fd, struct sockaddr* addr, socklen_t* size) {
 #ifdef _Q_WINDOWS
