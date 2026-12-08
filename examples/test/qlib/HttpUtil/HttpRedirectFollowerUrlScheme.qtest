@@ -1,0 +1,151 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    HttpUtil::HttpRedirectFollower with a URL whose text before "://" is not a scheme: no result and no error of
+    the object gives the user information, host or path of such a URL (qore#8912)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpUtil
+%requires Util
+
+%exec-class HttpRedirectFollowerUrlSchemeTest
+
+public class HttpRedirectFollowerUrlSchemeTest inherits QUnit::Test {
+    private {
+        # random markers, so that a check for one cannot match other text
+        string user = "us" + get_random_string(12);
+        string pass = "pw" + get_random_string(12);
+        string host = "ho" + get_random_string(12).lwr();
+        string path = "pa" + get_random_string(12);
+    }
+
+    constructor() : Test("HttpRedirectFollowerUrlSchemeTest", "1.0") {
+        addTestCase("a URL whose scheme text is not a scheme", \testRequestUrl());
+        addTestCase("a redirect location whose scheme text is not a scheme", \testLocation());
+        addTestCase("parseOrigin()", \testParseOrigin());
+        set_return_value(main());
+    }
+
+    # URLs with user information in which the text before "://" is not a scheme; built from parts so that no URL of
+    # this class appears as a literal
+    list<string> getUrls() {
+        string ui = user + ":" + pass + "@";
+        return (
+            ui + host + "/" + path + "?u=x" + "://y",
+            "//" + ui + host + "/" + path + "?u=x" + "://y",
+            "1" + ui + host + ":" + "//" + path,
+        );
+    }
+
+    # checks that the text has no part of a URL of getUrls()
+    checkNoUrlText(auto val, string label, bool user_info_only = False) {
+        string str = sprintf("%y", val);
+        foreach string marker in (user_info_only ? (user, pass) : (user, pass, host, path)) {
+            assertEq(-1, str.find(marker), sprintf("%s: %s", label, marker.substr(0, 2)));
+        }
+    }
+
+    checkException(hash<ExceptionInfo> ex, string label) {
+        checkNoUrlText(ex.desc, label + " desc");
+        checkNoUrlText(ex.arg, label + " arg");
+    }
+
+    testRequestUrl() {
+        foreach string url in (getUrls()) {
+            string label = sprintf("URL %d", $#);
+            HttpRedirectFollower rf;
+            try {
+                rf = new HttpRedirectFollower(url, "/", "GET", NOTHING, NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-URL-ERROR", ex.err, label);
+                checkException(ex, label);
+            }
+            if (!rf) {
+                continue;
+            }
+            # the object was created: no result and no error of it may give the URL
+            checkNoUrlText(rf.getOrigin(), label + " getOrigin()");
+            checkNoUrlText(rf.getRequestUrl(), label + " getRequestUrl()");
+            foreach *hash<auto> hdr in ({"location": "/next"}, NOTHING) {
+                if (!follow(rf, hdr, label + " follow()")) {
+                    continue;
+                }
+                checkNoUrlText(rf.getOrigin(), label + " getOrigin() after follow()");
+                checkNoUrlText(rf.getRequestUrl(), label + " getRequestUrl() after follow()");
+                checkNoUrlText(rf.getRedirects(), label + " getRedirects()");
+            }
+        }
+    }
+
+    # follows a 302 response with the given headers; returns False and checks the error if it raises one
+    bool follow(HttpRedirectFollower rf, *hash<auto> hdr, string label) {
+        try {
+            rf.follow(302, "Found", hdr);
+        } catch (hash<ExceptionInfo> ex) {
+            checkException(ex, label);
+            return False;
+        }
+        return True;
+    }
+
+    testLocation() {
+        foreach string location in (getUrls()) {
+            string label = sprintf("location %d", $#);
+            HttpRedirectFollower rf("http://127.0.0.1:8080", "/", "GET", NOTHING, NOTHING);
+            if (follow(rf, {"location": location}, label)) {
+                # a location that is followed is a reference that is resolved (ex: a network-path reference, or a
+                # relative path, which the request then has as its path): the request goes to its host, but user
+                # information is never part of the origin
+                checkNoUrlText(rf.getOrigin(), label + " getOrigin()", True);
+            }
+        }
+    }
+
+    testParseOrigin() {
+        foreach string url in (getUrls()) {
+            string label = sprintf("parseOrigin() %d", $#);
+            hash<UrlInfo> info;
+            try {
+                info = HttpRedirectFollower::parseOrigin(url);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-URL-ERROR", ex.err, label);
+                checkException(ex, label);
+                continue;
+            }
+            # a parsed origin must have a valid scheme and no user information
+            assertEq(get_masked_url_scheme(info.protocol), info.protocol, label + " scheme");
+            checkNoUrlText(info, label);
+        }
+        # a valid URL still gives its origin
+        hash<UrlInfo> info = HttpRedirectFollower::parseOrigin("http://" + host + ":8080/" + path);
+        assertEq("http", info.protocol);
+        assertEq(host, info.host);
+        assertEq(8080, info.port);
+        assertFalse(exists info.path);
+    }
+}

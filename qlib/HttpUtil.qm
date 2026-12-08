@@ -912,7 +912,8 @@ public class HttpRedirectFollower {
         @return the parsed URL; the \c protocol and \c port keys are always set, and \c username, \c password, and
         \c path are removed
 
-        @throw HTTP-CLIENT-URL-ERROR the URL is invalid or has no host
+        @throw HTTP-CLIENT-URL-ERROR the URL is invalid, its scheme is not valid (the message gives no form of the
+        URL), or it has no host
     */
     static hash<UrlInfo> parseOrigin(string url) {
         hash<UrlInfo> info;
@@ -922,6 +923,11 @@ public class HttpRedirectFollower {
             # the message of parse_url() only: a URL that it refuses is not given in any form, as the credentials in it
             # cannot be found reliably (qore#8959)
             throw "HTTP-CLIENT-URL-ERROR", sprintf("invalid URL: %s", ex.desc);
+        }
+        # the scheme is given in the origin and in errors: text that is not a scheme can be any part of the URL,
+        # including its credentials, so such a URL is refused with a message that gives no form of it (qore#8912)
+        if (exists info.protocol && get_masked_url_scheme(info.protocol) != info.protocol) {
+            throw "HTTP-CLIENT-URL-ERROR", "invalid URL: the URL scheme is not valid";
         }
         if (!info.host) {
             throw "HTTP-CLIENT-URL-ERROR", sprintf("invalid URL %y: missing host",
