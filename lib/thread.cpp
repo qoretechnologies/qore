@@ -18641,12 +18641,54 @@ QoreHostDirBaseMessageScopeHelper::~QoreHostDirBaseMessageScopeHelper() {
     qore_msg_host_dir_base = old;
 }
 
+static std::string sanitize_msg_utf8(std::string s) {
+    size_t len = s.size();
+    const char* p = s.data();
+    size_t i = 0;
+    while (i < len) {
+        unsigned char c = static_cast<unsigned char>(p[i]);
+        if (c < 0x80) {
+            ++i;
+            continue;
+        }
+        qore_offset_t clen = QCS_UTF8->getCharLen(p + i, len - i);
+        if (clen > 0 && static_cast<size_t>(clen) <= len - i) {
+            i += static_cast<size_t>(clen);
+            continue;
+        }
+        std::string safe;
+        safe.reserve(len + 16);
+        safe.append(p, i);
+        while (i < len) {
+            unsigned char b = static_cast<unsigned char>(p[i]);
+            if (b < 0x80) {
+                safe.push_back(p[i]);
+                ++i;
+                continue;
+            }
+            qore_offset_t n = QCS_UTF8->getCharLen(p + i, len - i);
+            if (n > 0 && static_cast<size_t>(n) <= len - i) {
+                safe.append(p + i, static_cast<size_t>(n));
+                i += static_cast<size_t>(n);
+                continue;
+            }
+            char buf[5];
+            snprintf(buf, sizeof(buf), "\\x%02x", static_cast<unsigned int>(b));
+            safe.append(buf, 4);
+            ++i;
+        }
+        return safe;
+    }
+    return s;
+}
+
 std::string qore_caller_msg_path(const char* path, const QoreProgram* pgm) {
     if (!path) {
         return std::string();
     }
-    return qore_msg_restricted_scope || qore_caller_no_external_info(pgm) ? qore_path_file_name(path)
+    std::string res = qore_msg_restricted_scope || qore_caller_no_external_info(pgm) ? qore_path_file_name(path)
         : std::string(path);
+    return sanitize_msg_utf8(std::move(res));
 }
 
 bool qore_caller_no_external_info(const QoreProgram* pgm) {
@@ -18664,10 +18706,25 @@ std::string qore_msg_path(const char* path) {
     if (!path) {
         return std::string();
     }
+    std::string res;
     if (qore_msg_restricted_scope) {
-        return qore_path_file_name(path);
+        res = qore_path_file_name(path);
+    } else {
+        res = qore_msg_host_dir_base ? qore_path_relative_to_base(path, *qore_msg_host_dir_base) : std::string(path);
     }
-    return qore_msg_host_dir_base ? qore_path_relative_to_base(path, *qore_msg_host_dir_base) : std::string(path);
+    return sanitize_msg_utf8(std::move(res));
+}
+
+std::string qore_msg_path(const QoreString& path) {
+    if (path.getEncoding() != QCS_DEFAULT) {
+        ExceptionSink xsink;
+        TempEncodingHelper tmp(&path, QCS_DEFAULT, &xsink);
+        if (!xsink && tmp) {
+            return qore_msg_path(tmp->c_str());
+        }
+        xsink.clear();
+    }
+    return qore_msg_path(path.c_str());
 }
 
 QoreStringNode* qore_msg_path_node(const char* path) {

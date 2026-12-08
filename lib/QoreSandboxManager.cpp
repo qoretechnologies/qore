@@ -459,7 +459,8 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
                         "Access to '%s' denied: path is outside the sandbox root", qore_msg_path(path).c_str());
                 } else {
                     xsink->raiseException("FILESYSTEM-ACCESS-DENIED",
-                        "Access to '%s' denied: path is outside sandbox root '%s'", path, root.c_str());
+                        "Access to '%s' denied: path is outside sandbox root '%s'",
+                        qore_msg_path(path).c_str(), qore_msg_path(root.c_str()).c_str());
                 }
                 return false;
 
