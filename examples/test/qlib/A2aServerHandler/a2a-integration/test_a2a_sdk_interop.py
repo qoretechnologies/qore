@@ -25,8 +25,14 @@ This requires: pip install 'a2a-sdk[sqlite,http-server]' uvicorn
 
 Usage:
     python test_a2a_sdk_interop.py <qore_server_url> --sdk-port <port>
+
+The Qore A2aClient case runs the Qore of QORE_BINARY (run_integration_test.sh sets it to the Qore of its servers), or
+else of the build of the source tree, never the qore on PATH (examples/test/runner/qore_executable.py); with neither,
+it is skipped.
 """
 
+import importlib.util
+from pathlib import Path
 import sys
 import json
 import uuid
@@ -34,6 +40,7 @@ import time
 import signal
 import threading
 import argparse
+import unittest
 
 # Check for required packages
 try:
@@ -55,6 +62,19 @@ except ImportError as e:
     print(f"ERROR: a required package is not installed ({e})")
     print("Install with: pip install 'a2a-sdk[sqlite,http-server]' uvicorn")
     sys.exit(1)
+
+
+
+def load_qore_executable():
+    """Loads examples/test/runner/qore_executable.py, which selects the Qore under test (never the one on PATH)."""
+    path = Path(__file__).resolve().parents[3] / "runner" / "qore_executable.py"
+    spec = importlib.util.spec_from_file_location("qore_executable", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+QORE_EXECUTABLE = load_qore_executable()
 
 
 class EchoExecutor(AgentExecutor):
@@ -146,6 +166,8 @@ class InteropTest:
             test_fn()
             print(f"  [\033[92mPASS\033[0m] {name}")
             self.results.append({"name": f"{category}/{name}", "passed": True})
+        except unittest.SkipTest as e:
+            print(f"  [SKIP] {name}: {e}")
         except Exception as e:
             print(f"  [\033[91mFAIL\033[0m] {name}: {e}")
             self.results.append({"name": f"{category}/{name}", "passed": False, "message": str(e)})
@@ -652,10 +674,11 @@ class InteropTest:
         qore_script = os.path.join(script_dir, "test_a2a_client_sdk.q")
 
         def test_qore_client():
+            qore = QORE_EXECUTABLE.select_qore()
             try:
                 result = subprocess.run(
-                    ["qore", qore_script, sdk_url],
-                    capture_output=True, text=True, timeout=30,
+                    [qore, qore_script, sdk_url],
+                    capture_output=True, text=True, timeout=30, env=QORE_EXECUTABLE.child_environment(qore),
                 )
             except subprocess.TimeoutExpired as e:
                 # Capture partial output for debugging

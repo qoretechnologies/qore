@@ -19187,7 +19187,14 @@ load_local_done:
                     cleanupLocalCaches();
                     return exitAfterUnwind();
                 }
-                QoreValue out = ref_expr.getInternalNode()->eval(needs_deref, xsink);
+                QoreValue out;
+                try {
+                    out = ref_expr.getInternalNode()->eval(needs_deref, xsink);
+                } catch (...) {
+                    // the reference cannot be created (std::bad_alloc, qore#8942)
+                    ref_expr.discard(xsink);
+                    throw;
+                }
                 if (!needs_deref && out.needsRef()) {
                     out = out.refSelf();
                 }
@@ -19219,13 +19226,19 @@ load_local_done:
                 QoreValue out;
                 // the object expression has been evaluated (operand 0); it is not evaluated again
                 const auto* omref = dynamic_cast<const ParseObjectMethodReferenceNode*>(ref_expr.getInternalNode());
-                if (omref && !mr_inst->operands.empty()) {
-                    out = omref->makeReference(getIRValue(values, mr_inst->operands[0]), xsink);
-                } else {
-                    out = ref_expr.getInternalNode()->eval(needs_deref, xsink);
-                    if (!needs_deref && out.needsRef()) {
-                        out = out.refSelf();
+                try {
+                    if (omref && !mr_inst->operands.empty()) {
+                        out = omref->makeReference(getIRValue(values, mr_inst->operands[0]), xsink);
+                    } else {
+                        out = ref_expr.getInternalNode()->eval(needs_deref, xsink);
+                        if (!needs_deref && out.needsRef()) {
+                            out = out.refSelf();
+                        }
                     }
+                } catch (...) {
+                    // the reference cannot be created (std::bad_alloc, qore#8942)
+                    ref_expr.discard(xsink);
+                    throw;
                 }
                 ref_expr.discard(xsink);
                 if (xsink && *xsink) {
