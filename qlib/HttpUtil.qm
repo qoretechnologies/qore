@@ -764,7 +764,19 @@ public class HttpRedirectFollower {
     }
 
     #! Updates the object for the next request to follow a redirect response
-    /** @param status_code the status code of the redirect response
+    /** The location is resolved against the URL of the request that received it, and its authority is found, as
+        RFC 3986 defines them (as with @ref Qore::resolve_url() "resolve_url()" and as the
+        @ref Qore::HTTPClient "HTTPClient" class follows a redirect): the authority ends at the first \c "/", \c "?" or
+        \c "#", any user information in it is removed and never used, and only the scheme and the authority are
+        parsed with @ref parseOrigin(), so a location with a \c ":" before an \c "\@" in its path or its query (ex:
+        <tt>https://idp.example/login?t=12:00&e=a\@b.example</tt>) is followed to the host before the path, although
+        @ref Qore::parse_url() "parse_url()" refuses such a URL, as %Qore 2 read user information in it up to the
+        \c "\@" and took the text after it for the host.  A location is chosen by the server and has none of the user
+        information of a URL configured for %Qore 2, and the origin-bound headers of the request are not sent to
+        another origin (see @ref isOriginBoundHeader()), so no credentials can be sent to a host that the location
+        does not name as RFC 3986 reads it.
+
+        @param status_code the status code of the redirect response
         @param status_message the status message of the redirect response
         @param resp_headers the headers of the redirect response with lower-case names
 
@@ -903,7 +915,9 @@ public class HttpRedirectFollower {
     }
 
     #! Returns the parsed origin of a URL with the default scheme and port applied
-    /** A URL without a scheme is an \c https URL, except for a UNIX domain socket (a <tt>socket=</tt> host with a
+    /** The URL is parsed with @ref Qore::parse_url() "parse_url()", so a URL that it refuses (ex: one with a \c ":"
+        before an \c "\@" after the end of the authority) raises \c HTTP-CLIENT-URL-ERROR; a redirect location is not
+        parsed here as a whole (see @ref follow()).  A URL without a scheme is an \c https URL, except for a UNIX domain socket (a <tt>socket=</tt> host with a
         URL-encoded absolute path), which is an \c http URL and has port 0; the default port of \c https is 443,
         and 80 for any other scheme
 
