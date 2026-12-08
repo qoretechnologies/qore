@@ -7,6 +7,9 @@
 # by sandboxed code of every kind, and the modules loaded by each call are recorded; then trusted code makes the same
 # calls as a control.  The test appends this file to the parse directives and sandboxHarnessHelper()
 
+# the sandboxed code also looks connection schemes up
+sbx_mods += "ConnectionProvider";
+
 #! the sandbox kinds
 const Kinds = (
     "default",
@@ -26,10 +29,10 @@ list<hash<auto>> probes = (
     # qore#9062 B1: one public call loaded any module for a sandbox
     {
         "name": "tryLoadModule",
-        "code": "return ProviderIndexUtil::tryLoadModule('SbxIdxFixtureMod');",
+        "code": "return ProviderIndexUtil::tryLoadModule('SbxLoadFixtureMod');",
         "dyn": "return call_static_method('ProviderIndexUtil::ProviderIndexUtil', 'tryLoadModule', "
-            "'SbxIdxFixtureMod');",
-        "cap": auto sub () { return ProviderIndexUtil::tryLoadModule("SbxIdxFixtureMod"); },
+            "'SbxLoadFixtureMod');",
+        "cap": auto sub () { return ProviderIndexUtil::tryLoadModule("SbxLoadFixtureMod"); },
     },
     # B1: the bulk load of every factory module
     {
@@ -57,6 +60,134 @@ list<hash<auto>> probes = (
             return rv;
         },
     },
+    # qore#9062 B2: lookups of an app or scheme that is not loaded load the modules that the index names
+    {
+        "name": "checkAppModule",
+        "code": "return ProviderIndexUtil::checkAppModule('SbxIdxApp');",
+        "cap": auto sub () { return ProviderIndexUtil::checkAppModule("SbxIdxApp"); },
+    },
+    {
+        "name": "checkSchemeModule",
+        "code": "return ProviderIndexUtil::checkSchemeModule('sbxscheme');",
+        "cap": auto sub () { return ProviderIndexUtil::checkSchemeModule("sbxscheme"); },
+    },
+    {
+        "name": "getScheme",
+        "code": "return ConnectionSchemeCache::getScheme('sbxscheme');",
+        "cap": auto sub () { return ConnectionSchemeCache::getScheme("sbxscheme"); },
+    },
+    # B2: the action getters answer from the index
+    {
+        "name": "getActionHash",
+        "code": "return (keys DataProviderActionCatalog::getActionHash('SbxIdxApp')) ?? ();",
+        "cap": auto sub () { return (keys DataProviderActionCatalog::getActionHash("SbxIdxApp")) ?? (); },
+    },
+    {
+        "name": "getActionHashEx",
+        "code": "return keys DataProviderActionCatalog::getActionHashEx('SbxIdxApp');",
+        "cap": auto sub () { return keys DataProviderActionCatalog::getActionHashEx("SbxIdxApp"); },
+    },
+    {
+        "name": "getActions",
+        "code": "return (map $1.action, DataProviderActionCatalog::getActions('SbxIdxApp')) ?? ();",
+        "cap": auto sub () { return (map $1.action, DataProviderActionCatalog::getActions("SbxIdxApp")) ?? (); },
+    },
+    {
+        "name": "getActionsEx",
+        "code": "return map $1.action, DataProviderActionCatalog::getActionsEx('SbxIdxApp');",
+        "cap": auto sub () { return map $1.action, DataProviderActionCatalog::getActionsEx("SbxIdxApp"); },
+    },
+    {
+        "name": "getAppAction",
+        "code": "*hash<DataProviderActionInfo> a = DataProviderActionCatalog::getAppAction('SbxIdxApp', 'run'); "
+            "return a ? {'desc': a.desc, 'opt_type': a.options.limit.type.getName()} : NOTHING;",
+        "cap": auto sub () {
+            *hash<DataProviderActionInfo> a = DataProviderActionCatalog::getAppAction("SbxIdxApp", "run");
+            return a ? {"desc": a.desc, "opt_type": a.options.limit.type.getName()} : NOTHING;
+        },
+    },
+    {
+        "name": "getAppActionEx",
+        "code": "hash<DataProviderActionInfo> a = DataProviderActionCatalog::getAppActionEx('SbxIdxApp', 'run'); "
+            "return {'desc': a.desc, 'opt_type': a.options.limit.type.getName()};",
+        "cap": auto sub () {
+            hash<DataProviderActionInfo> a = DataProviderActionCatalog::getAppActionEx("SbxIdxApp", "run");
+            return {"desc": a.desc, "opt_type": a.options.limit.type.getName()};
+        },
+    },
+    {
+        "name": "getAppActionEx-missing",
+        "code": "return DataProviderActionCatalog::getAppActionEx('SbxIdxApp', 'nope').action;",
+        "cap": auto sub () { return DataProviderActionCatalog::getAppActionEx("SbxIdxApp", "nope").action; },
+    },
+    {
+        "name": "searchAppActionSubstr",
+        "code": "return (map $1.action, DataProviderActionCatalog::searchAppActionSubstr('SbxIdxApp', "
+            "'ACTION DESC')) ?? ();",
+        "cap": auto sub () {
+            return (map $1.action, DataProviderActionCatalog::searchAppActionSubstr("SbxIdxApp", "ACTION DESC"))
+                ?? ();
+        },
+    },
+    {
+        "name": "searchAppActionSubstr-case",
+        "code": "return (map $1.action, DataProviderActionCatalog::searchAppActionSubstr('SbxIdxApp', "
+            "'ACTION DESC', False)) ?? ();",
+        "cap": auto sub () {
+            return (map $1.action, DataProviderActionCatalog::searchAppActionSubstr("SbxIdxApp", "ACTION DESC",
+                False)) ?? ();
+        },
+    },
+    {
+        "name": "searchAppActionRegex",
+        "code": "return (map $1.action, DataProviderActionCatalog::searchAppActionRegex('SbxIdxApp', "
+            "'^run action$')) ?? ();",
+        "cap": auto sub () {
+            return (map $1.action, DataProviderActionCatalog::searchAppActionRegex("SbxIdxApp", "^run action$"))
+                ?? ();
+        },
+    },
+    {
+        "name": "searchAppActionSubstrEx",
+        "code": "return (map $1.action, DataProviderActionCatalog::searchAppActionSubstrEx('SbxIdxApp', "
+            "'description')) ?? ();",
+        "cap": auto sub () {
+            return (map $1.action, DataProviderActionCatalog::searchAppActionSubstrEx("SbxIdxApp",
+                "description")) ?? ();
+        },
+    },
+    {
+        "name": "searchAppActionRegexEx",
+        "code": "return (map $1.action, DataProviderActionCatalog::searchAppActionRegexEx('SbxIdxApp', "
+            "'nomatch')) ?? ();",
+        "cap": auto sub () {
+            return (map $1.action, DataProviderActionCatalog::searchAppActionRegexEx("SbxIdxApp", "nomatch"))
+                ?? ();
+        },
+    },
+    # B2: the enumeration of the indexed apps with an action lookup of each
+    {
+        "name": "getActionHash-bulk",
+        "code": "int n = 0; foreach hash<auto> app in (ProviderIndexUtil::getCachedApps()) { "
+            "n += DataProviderActionCatalog::getActionHash(app.name).size(); } return n;",
+        "cap": auto sub () {
+            int n = 0;
+            foreach hash<auto> app in (ProviderIndexUtil::getCachedApps()) {
+                n += DataProviderActionCatalog::getActionHash(app.name).size();
+            }
+            return n;
+        },
+    },
+    # B2: the provider of an action of an app that is not loaded
+    {
+        "name": "dpForAction",
+        "code": "return DataProviderActionCatalog::getDataProviderForAction("
+            "DataProviderActionCatalog::getAppActionEx('SbxIdxApp', 'run'));",
+        "cap": auto sub () {
+            return DataProviderActionCatalog::getDataProviderForAction(
+                DataProviderActionCatalog::getAppActionEx("SbxIdxApp", "run"));
+        },
+    },
 );
 
 list<hash<auto>> rows = ();
@@ -75,15 +206,30 @@ foreach string kind in (Kinds) {
     }
 }
 
-# the controls: trusted code loads the module on demand, as before qore#9062
 hash<auto> controls;
+# the trusted lookups load the modules that the index names, if there is an index
 {
-    bool before = get_module_hash().hasKey("SbxIdxFixtureMod");
-    bool loaded = ProviderIndexUtil::tryLoadModule("SbxIdxFixtureMod");
+    bool before_app = get_module_hash().hasKey("SbxIdxFixtureMod");
+    bool before_scheme = get_module_hash().hasKey("SbxSchemeFixtureMod");
+    controls.checkSchemeModule = {
+        "before": before_scheme,
+        "rv": ProviderIndexUtil::checkSchemeModule("sbxscheme"),
+        "after": get_module_hash().hasKey("SbxSchemeFixtureMod"),
+    };
+    controls.getActionHash = {
+        "before": before_app,
+        "rv": (keys DataProviderActionCatalog::getActionHash("SbxIdxApp")) ?? (),
+    };
+}
+
+# the controls: trusted code loads the module on demand, as before qore#9062
+{
+    bool before = get_module_hash().hasKey("SbxLoadFixtureMod");
+    bool loaded = ProviderIndexUtil::tryLoadModule("SbxLoadFixtureMod");
     controls.tryLoadModule = {
         "before": before,
         "rv": loaded,
-        "after": get_module_hash().hasKey("SbxIdxFixtureMod"),
+        "after": get_module_hash().hasKey("SbxLoadFixtureMod"),
     };
 }
 

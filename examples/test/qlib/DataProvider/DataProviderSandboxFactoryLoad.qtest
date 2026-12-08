@@ -62,6 +62,19 @@ class DataProviderSandboxFactoryLoadTest inherits QUnit::Test {
         return "'" + replace(str, "'", "'\\''") + "'";
     }
 
+    #! returns the source of a module that does nothing
+    private static string bareModSource(string mod_name) {
+        return sprintf("%%modern
+module %s {
+    version = \"1.0\";
+    desc = \"qore#9062 test fixture\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+", mod_name);
+    }
+
     private static string fixtureModSource(string mod_name, *string sentinel_path) {
         string marker = sentinel_path.val()
             ? sprintf("File f(); f.open2(%y, O_CREAT | O_WRONLY | O_TRUNC); f.write(\"loaded\\n\"); f.close();",
@@ -229,7 +242,9 @@ module %s {
             "appmap": {
                 "SbxIdxApp": {fixture_mod: True},
             },
-            "schememap": {},
+            "schememap": {
+                "sbxscheme": {"SbxSchemeFixtureMod": True},
+            },
             "appinfomap": {
                 "SbxIdxApp": {
                     "name": "SbxIdxApp",
@@ -255,6 +270,14 @@ module %s {
                         "desc": "Run action description",
                         "action_code": DPAT_API,
                         "cls": "DataProvider::NullDataProvider",
+                        "options": {
+                            "limit": {
+                                "display_name": "Limit",
+                                "short_desc": "Limit",
+                                "desc": "The limit",
+                                "type_info": AbstractDataProviderType::get("int").getInfo(),
+                            },
+                        },
                         "processing": act_proc,
                         "billing": act_bill,
                     },
@@ -1001,9 +1024,13 @@ printf(\"%s\\n\", make_json({
 
         foreach *string idx_dir in ((NOTHING, idx.path)) {
             string mode_label = exists idx_dir ? "with-index" : "no-index";
-            string script = "%modern\n%requires DataProvider\n%requires ProviderIndexUtil\n%requires json\n"
-                + sandboxHarnessHelper() + child;
-            hash<auto> r = runChild(script, idx_dir, {"SbxIdxFixtureMod.qm": fixtureModSource("SbxIdxFixtureMod")});
+            string script = "%modern\n%requires DataProvider\n%requires ProviderIndexUtil\n%requires ConnectionProvider\n"
+                "%requires json\n" + sandboxHarnessHelper() + child;
+            hash<auto> r = runChild(script, idx_dir, {
+                "SbxIdxFixtureMod.qm": fixtureModSource("SbxIdxFixtureMod"),
+                "SbxSchemeFixtureMod.qm": bareModSource("SbxSchemeFixtureMod"),
+                "SbxLoadFixtureMod.qm": bareModSource("SbxLoadFixtureMod"),
+            });
             assertEq(0, r.rc, mode_label + " child stderr: " + r.err);
             hash<auto> data = parse_json(r.out);
             assertGt(0, data.rows.size(), mode_label + " premise: probes ran");
@@ -1016,6 +1043,13 @@ printf(\"%s\\n\", make_json({
             assertFalse(data.controls.tryLoadModule.before, mode_label + " control premise: fixture not loaded");
             assertTrue(data.controls.tryLoadModule.rv, mode_label + " control: trusted tryLoadModule() loads");
             assertTrue(data.controls.tryLoadModule.after, mode_label + " control: fixture loaded");
+            assertFalse(data.controls.checkSchemeModule.before, mode_label + " control premise: scheme fixture");
+            assertEq(exists idx_dir, data.controls.checkSchemeModule.rv, mode_label + " control: checkSchemeModule()");
+            assertEq(exists idx_dir, data.controls.checkSchemeModule.after, mode_label + " control: scheme fixture");
+            assertFalse(data.controls.getActionHash.before, mode_label + " control premise: app fixture");
+            # the module of the fixture registers the app's action
+            assertEq(exists idx_dir ? ("run",) : (), data.controls.getActionHash.rv,
+                mode_label + " control: trusted getActionHash()");
         }
     }
 
@@ -1030,7 +1064,7 @@ printf(\"%s\\n\", make_json({
                 assertEq(po_no_proc ? "INVALID-FUNCTION-ACCESS" : "PROVIDER-INDEX-REGISTRATION-DENIED", row.res.err,
                     lbl + " exact error code");
                 if (!po_no_proc) {
-                    assertRegex("sandboxed code cannot load module \"SbxIdxFixtureMod\"", row.res.desc, lbl);
+                    assertRegex("sandboxed code cannot load module \"SbxLoadFixtureMod\"", row.res.desc, lbl);
                 }
                 break;
             case "tryLoadModule-bulk":
@@ -1038,6 +1072,84 @@ printf(\"%s\\n\", make_json({
                 assertEq(0, row.res.val.loaded, lbl + " nothing loaded");
                 assertEq(0, row.res.val.other, lbl + " no other result");
                 assertEq(factory_modules, row.res.val.refused, lbl + " every module refused");
+                break;
+            case "checkAppModule":
+            case "checkSchemeModule":
+                assertTrue(row.res.ok, lbl);
+                assertFalse(row.res.val, lbl + " returns False for sandbox");
+                break;
+            case "getScheme":
+                assertTrue(row.res.ok, lbl);
+                assertNothing(row.res.val, lbl + " scheme not resolved");
+                break;
+            case "getActionHash":
+            case "getActions":
+            case "searchAppActionSubstr":
+            case "searchAppActionRegex":
+                assertTrue(row.res.ok, lbl + ": " + sprintf("%y", row.res));
+                assertEq(has_idx ? ("run",) : (), row.res.val, lbl + " actions from the index");
+                break;
+            case "searchAppActionSubstr-case":
+                assertTrue(row.res.ok, lbl + ": " + sprintf("%y", row.res));
+                assertEq((), row.res.val, lbl + " case-sensitive search does not match");
+                break;
+            case "searchAppActionRegexEx":
+                if (has_idx) {
+                    assertTrue(row.res.ok, lbl + ": " + sprintf("%y", row.res));
+                    assertEq((), row.res.val, lbl + " no action matches");
+                } else {
+                    assertFalse(row.res.ok, lbl);
+                    assertEq("APP-ERROR", row.res.err, lbl);
+                }
+                break;
+            case "getActionHashEx":
+            case "getActionsEx":
+            case "searchAppActionSubstrEx":
+                if (has_idx) {
+                    assertTrue(row.res.ok, lbl + ": " + sprintf("%y", row.res));
+                    assertEq(("run",), row.res.val, lbl + " actions from the index");
+                } else {
+                    assertFalse(row.res.ok, lbl);
+                    assertEq("APP-ERROR", row.res.err, lbl);
+                }
+                break;
+            case "getAppAction":
+                assertTrue(row.res.ok, lbl + ": " + sprintf("%y", row.res));
+                assertEq(has_idx ? {"desc": "Run action description", "opt_type": "int"} : NOTHING, row.res.val,
+                    lbl + " action restored from the index");
+                break;
+            case "getAppActionEx":
+                if (has_idx) {
+                    assertTrue(row.res.ok, lbl + ": " + sprintf("%y", row.res));
+                    assertEq({"desc": "Run action description", "opt_type": "int"}, row.res.val,
+                        lbl + " action restored from the index");
+                } else {
+                    assertFalse(row.res.ok, lbl);
+                    assertEq("APP-ACTION-ERROR", row.res.err, lbl);
+                }
+                break;
+            case "getAppActionEx-missing":
+                assertFalse(row.res.ok, lbl);
+                if (has_idx) {
+                    assertEq("ACTION-ERROR", row.res.err, lbl);
+                    assertRegex("known actions: \\[\"run\"\\]", row.res.desc, lbl);
+                } else {
+                    assertEq("APP-ACTION-ERROR", row.res.err, lbl);
+                }
+                break;
+            case "getActionHash-bulk":
+                assertTrue(row.res.ok, lbl + ": " + sprintf("%y", row.res));
+                assertEq(has_idx ? 1 : 0, row.res.val, lbl + " indexed actions counted");
+                break;
+            case "dpForAction":
+                assertFalse(row.res.ok, lbl);
+                if (has_idx) {
+                    assertEq("PROVIDER-ERROR", row.res.err, lbl + " exact error code");
+                    assertEq("application \"SbxIdxApp\" is not loaded and cannot be loaded from a sandbox",
+                        row.res.desc, lbl);
+                } else {
+                    assertEq("APP-ACTION-ERROR", row.res.err, lbl);
+                }
                 break;
             default:
                 fail(lbl + ": unknown probe");

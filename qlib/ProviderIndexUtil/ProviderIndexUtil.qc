@@ -2525,9 +2525,13 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     #! Try to ensure that any required modules are loaded for the given data provider application
     /** @param app the data provider application
 
-        @return @ref True if at lease one required module was loaded, @ref False if was not
+        @return @ref True if at least one required module was loaded, @ref False if none was (always @ref False for
+        sandbox-governed callers, which cannot load application modules on demand; see qore#9062)
     */
     static bool checkAppModule(string app) {
+        if (SandboxManager::isSandboxed()) {
+            return False;
+        }
         checkDataIndex();
 
         if (*hash<string, bool> h = index.appmap{app}) {
@@ -2545,9 +2549,13 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     #! Try to ensure that any required modules are loaded for the given connection scheme
     /** @param scheme the scheme
 
-        @return @ref True if at lease one required module was loaded, @ref False if was not
+        @return @ref True if at least one required module was loaded, @ref False if none was (always @ref False for
+        sandbox-governed callers, which cannot load connection scheme modules on demand; see qore#9062)
     */
     static bool checkSchemeModule(string scheme) {
+        if (SandboxManager::isSandboxed()) {
+            return False;
+        }
         checkDataIndex();
 
         if (*hash<string, bool> h = index.schememap{scheme}) {

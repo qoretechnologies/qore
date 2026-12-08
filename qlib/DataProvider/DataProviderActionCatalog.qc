@@ -4807,6 +4807,87 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
         return exists appcache{app} || DataProviderActionCatalog::isInitPending(app, InitAll);
     }
 
+    #! Returns @ref True if a lookup of the given app's actions is answered from the provider index (qore#9062)
+    /** Sandboxed code cannot load app modules (@ref ProviderIndexUtil::ProviderIndexUtil::checkAppModule()
+        "ProviderIndexUtil::checkAppModule()" loads nothing for it), so the action getters answer its lookups of an
+        app that is not registered or pending in the process, and that the provider index records, from the index
+    */
+    private:internal static bool answerFromIndex(string app) {
+        return SandboxManager::isSandboxed() && !DataProviderActionCatalog::isAppKnownLocally(app)
+            && exists ProviderIndexUtil::tryGetAppInfo(app);
+    }
+
+    #! Returns the indexed actions of the given app whose summaries match, restored; no module is loaded
+    /** @param app the app name
+        @param filter returns @ref True for the action summaries whose actions are returned; all if not given
+
+        @return the restored actions in index order; an action whose metadata cannot be restored is omitted, and the
+        error is reported to the module's diagnostic sink
+
+        @see restoreIndexedAction()
+    */
+    private:internal static list<hash<DataProviderActionInfo>> getIndexedActions(string app,
+            *code<bool(hash<auto>)> filter) {
+        list<hash<DataProviderActionInfo>> rv = ();
+        foreach hash<auto> summary in (ProviderIndexUtil::tryGetActionSummariesForApp(app)) {
+            if (filter && !filter(summary)) {
+                continue;
+            }
+            if (*hash<DataProviderActionInfo> action = DataProviderActionCatalog::getIndexedAction(app,
+                    summary.action)) {
+                rv += action;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the given indexed action, restored, or @ref nothing if it is not indexed or cannot be restored
+    private:internal static *hash<DataProviderActionInfo> getIndexedAction(string app, string action) {
+        *hash<auto> indexed = ProviderIndexUtil::tryGetActionMetadata(app, action);
+        if (!indexed) {
+            return;
+        }
+        try {
+            return DataProviderActionCatalog::restoreIndexedAction(indexed);
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportModuleDiagnostic(LoggerLevel::LevelError,
+                "[app %y] Cannot restore indexed action %y: %s: %s", app, action, ex.err, ex.desc);
+        }
+    }
+
+    #! Returns an action from its indexed metadata
+    /** The types of the options and of the data provider info are restored from their descriptions (see
+        @ref AbstractDataProviderType::get(hash<DataTypeInfo>) "AbstractDataProviderType::get()" and
+        @ref DataProvider::restoreIndexedInfo()), which loads no module; output types are not indexed
+    */
+    private:internal static hash<DataProviderActionInfo> restoreIndexedAction(hash<auto> indexed) {
+        # the indexed action is a typed hash whose options and data provider info hold type descriptions
+        hash<auto> rv = (map {$1.key: $1.value}, indexed.pairIterator(),
+            $1.key != "options" && $1.key != "data_provider_info") ?? {};
+        if (indexed.options) {
+            rv.options = map {$1.key: cast<hash<ActionOptionInfo>>(($1.value - "type_info") + {
+                "type": AbstractDataProviderType::get($1.value.type_info),
+            })}, indexed.options.pairIterator();
+        }
+        if (indexed.data_provider_info) {
+            rv.data_provider_info = DataProvider::restoreIndexedInfo(indexed.data_provider_info);
+        }
+        return cast<hash<DataProviderActionInfo>>(rv);
+    }
+
+    #! Returns a filter for indexed action summaries whose descriptions contain the substring, as searchAppActionSubstr()
+    private:internal static code<bool(hash<auto>)> getSubstrFilter(string substr, bool ignore_case) {
+        if (ignore_case) {
+            string usubstr = substr.upr();
+            return bool sub (hash<auto> a) {
+                return ((a.short_desc ?? "").upr().find(usubstr) >= 0) || ((a.desc ?? "").upr().find(usubstr) >= 0);
+            };
+        }
+        return bool sub (hash<auto> a) {
+            return ((a.short_desc ?? "").find(substr) >= 0) || ((a.desc ?? "").find(substr) >= 0);
+        };
+    }
+
     #! Returns @ref True if sandboxed callers may use the given app
     /** An app that declares @ref DataProvider::DataProviderAppInfo::external_io "external_io" (network or filesystem
         I/O that the %Qore sandbox does not see) may be used by sandboxed callers only if it also declares
@@ -5129,8 +5210,18 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getActionHashEx()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static *hash<string, hash<DataProviderActionInfo>> getActionHash(string app) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            if (list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getIndexedActions(app)) {
+                return map {$1.action: $1}, actions;
+            }
+            return;
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
@@ -5153,8 +5244,18 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getActionHash()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static *hash<string, hash<DataProviderActionInfo>> getActionHashEx(string app) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            if (list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getIndexedActions(app)) {
+                return map {$1.action: $1}, actions;
+            }
+            throw "APP-ERROR", sprintf("application %y is not registered", app);
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
@@ -5229,8 +5330,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getActionsEx()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static *list<hash<DataProviderActionInfo>> getActions(string app, bool check_index = True) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            return DataProviderActionCatalog::getIndexedActions(app) ?: NOTHING;
+        }
+
         # load app on demand
         if (check_index) {
             ProviderIndexUtil::checkAppModule(app);
@@ -5275,8 +5383,18 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getActions()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static list<hash<DataProviderActionInfo>> getActionsEx(string app) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            if (list<hash<DataProviderActionInfo>> rv = DataProviderActionCatalog::getIndexedActions(app)) {
+                return rv;
+            }
+            throw "APP-ERROR", sprintf("application %y is not registered", app);
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
@@ -5316,8 +5434,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getAppActionEx()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of the action cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static *hash<DataProviderActionInfo> getAppAction(string app, string action) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            return DataProviderActionCatalog::getIndexedAction(app, action);
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
@@ -5344,8 +5469,19 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getAppAction()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of the action cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static hash<DataProviderActionInfo> getAppActionEx(string app, string action) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            if (*hash<DataProviderActionInfo> rv = DataProviderActionCatalog::getIndexedAction(app, action)) {
+                return rv;
+            }
+            throw "ACTION-ERROR", sprintf("application %y has no action %y (known actions: %y)", app, action,
+                (map $1.action, ProviderIndexUtil::tryGetActionSummariesForApp(app)) ?? ());
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
@@ -5533,6 +5669,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             load_module(action.cls_mod);
         }
+        # an action of an app that is not loaded comes from the provider index; its app's module, which sandboxed code
+        # cannot load, did not initialize the app (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(action.app)) {
+            throw "PROVIDER-ERROR", sprintf("application %y is not loaded and cannot be loaded from a sandbox",
+                action.app);
+        }
         # the provider reaches the app's I/O: a sandboxed caller is refused an app whose external I/O its sandbox does
         # not control (see @ref dataprovider_external_io); checked after the module is loaded, which can register the
         # app; an app that is not registered is refused to sandboxed callers too
@@ -5556,9 +5698,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @note If the application does not exist, no results are returned
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static *list<hash<DataProviderActionInfo>> searchAppActionRegex(string app, string regex_pattern,
             int regex_options = RE_Caseless) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            return DataProviderActionCatalog::getIndexedActions(app, bool sub (hash<auto> a) { return regex(a.short_desc ?? "", regex_pattern, regex_options)
+                || regex(a.desc ?? "", regex_pattern, regex_options); }) ?: NOTHING;
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
@@ -5582,9 +5732,16 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @note If the application does not exist, no results are returned
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static *list<hash<DataProviderActionInfo>> searchAppActionSubstr(string app, string substr,
             bool ignore_case = True) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            return DataProviderActionCatalog::getIndexedActions(app, DataProviderActionCatalog::getSubstrFilter(substr, ignore_case)) ?: NOTHING;
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
@@ -5614,9 +5771,18 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @note If the application does not exist, an exception is thrown
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static *list<hash<DataProviderActionInfo>> searchAppActionRegexEx(string app, string regex_pattern,
             int regex_options = RE_Caseless) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            # the app is indexed, so it is registered
+            return DataProviderActionCatalog::getIndexedActions(app, bool sub (hash<auto> a) { return regex(a.short_desc ?? "", regex_pattern, regex_options)
+                || regex(a.desc ?? "", regex_pattern, regex_options); }) ?: NOTHING;
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
@@ -5646,9 +5812,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @note If the application does not exist, an exception is thrown
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static *list<hash<DataProviderActionInfo>> searchAppActionSubstrEx(string app, string substr,
             bool ignore_case = True) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            # the app is indexed, so it is registered
+            return DataProviderActionCatalog::getIndexedActions(app, DataProviderActionCatalog::getSubstrFilter(substr, ignore_case)) ?: NOTHING;
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 

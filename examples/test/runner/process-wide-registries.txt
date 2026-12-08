@@ -294,6 +294,7 @@ gate - qlib/DataProvider/DataProvider.qc DataProviderModuleLoader::loadKnownFact
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::abortDiscovery discovery  # needs the session that beginDiscovery() gave its caller
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addCatalogChangeListener catalog-change-listeners
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addDiscoveryExpectedInventory discovery  # needs the session that beginDiscovery() gave its caller
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::answerFromIndex
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::assertQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::beginDiscovery discovery  # sessions and tokens go only to the code that makes them
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkAppActionOptions
@@ -543,14 +544,14 @@ entry data-only qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::runIndexWorke
 entry handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::addActionToCache
 entry handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::addAppToCache
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkActionSummaries
-reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkAppModule
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkAppModule
 helper - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkChange
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkDataIndex
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkFactoryModule
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkLogAccess
 helper - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkPublishedIndexChange
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkRawMetadataIndex
-reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkSchemeModule
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::checkSchemeModule
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getAllAppModulesToLoad provider-index
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getAllCachedActions
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getCachedApps

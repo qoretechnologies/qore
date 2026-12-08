@@ -1282,8 +1282,9 @@ authenticate();
       @ref DataProvider::DataProvider::getFactory() "DataProvider::getFactory()" and
       @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction() "DataProviderActionCatalog::getDataProviderForAction()"
       refuse to load unloaded factory or action modules on demand for a sandbox-governed caller (\c PROVIDER-ERROR),
-      @ref ProviderIndexUtil::ProviderIndexUtil::checkFactoryModule() "ProviderIndexUtil::checkFactoryModule()"
-      returns @ref False, and
+      @ref ProviderIndexUtil::ProviderIndexUtil::checkFactoryModule() "ProviderIndexUtil::checkFactoryModule()",
+      @ref ProviderIndexUtil::ProviderIndexUtil::checkAppModule() "checkAppModule()" and
+      @ref ProviderIndexUtil::ProviderIndexUtil::checkSchemeModule() "checkSchemeModule()" return @ref False, and
       @ref ProviderIndexUtil::ProviderIndexUtil::tryLoadModule() "ProviderIndexUtil::tryLoadModule()" is refused
       (\c PROVIDER-INDEX-REGISTRATION-DENIED), also when the sandbox or \c PO_NO_MODULES does not let the code load
       modules itself; where a provider index is configured, metadata lookups
@@ -1291,7 +1292,13 @@ authenticate();
       @ref DataProvider::DataProviderActionCatalog::getApp() "DataProviderActionCatalog::getApp()",
       @ref DataProvider::DataProviderActionCatalog::getActionProcessing() "getActionProcessing()", and
       @ref DataProvider::DataProviderActionCatalog::getActionBilling() "getActionBilling()") answer from the index
-      without loading factory modules
+      without loading factory modules; the action getters
+      (@ref DataProvider::DataProviderActionCatalog::getActionHash() "DataProviderActionCatalog::getActionHash()",
+      \c getActions(), \c getAppAction(), \c searchAppAction*() and their \c Ex variants) answer a sandboxed
+      caller's lookup of an app that is not loaded from the index, and
+      @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction() "getDataProviderForAction()" refuses
+      such a caller a provider for an action of such an app (\c PROVIDER-ERROR): the host loads the apps that its
+      sandboxes use
     - type descriptors, constants and settings that hold no data of any caller can still be read, such as the types
       of the process-wide type cache of \c DataProvider and the global options of that module
     - a public static member of a standard module that the host sets cannot be hidden from sandboxed code: such a
