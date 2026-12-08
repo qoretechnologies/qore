@@ -10,15 +10,18 @@
 
 #include "QC_DateTimeFeatures.h"
 #include "ml_serialization.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <cmath>
 #include <unordered_set>
 
 // All supported feature names
-static const std::unordered_set<std::string> VALID_FEATURES = {
+static const QoreNeverDestroyed<std::unordered_set<std::string>> VALID_FEATURES_storage(
+    std::initializer_list<std::string>{
     "year", "month", "day", "hour", "minute", "second",
     "day_of_week", "day_of_year", "quarter", "is_weekend", "week_of_year"
-};
+});
+static const std::unordered_set<std::string>& VALID_FEATURES = VALID_FEATURES_storage.value;
 
 QoreDateTimeFeatures::QoreDateTimeFeatures(const std::vector<std::string>& features)
     : features(features) {

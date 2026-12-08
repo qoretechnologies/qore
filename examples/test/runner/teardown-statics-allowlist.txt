@@ -127,10 +127,7 @@ modules/reflection/src/reflection-module.cpp | QoreNamespace ReflectionNS | modu
 modules/sshutil/src/sshutil-module.cpp | QoreNamespace SshUtilNS | module namespace registered in mod_info.ns; purged during qore_cleanup() before types are freed (QoreModuleInfo::ns)
 modules/tokenizer/src/tokenizer-module.cpp | static QoreNamespace TokNS | module namespace registered in mod_info.ns; purged during qore_cleanup() before types are freed (QoreModuleInfo::ns)
 modules/yaml/src/yaml-module.cpp | QoreNamespace YNS | module namespace registered in mod_info.ns; purged during qore_cleanup() before types are freed (QoreModuleInfo::ns)
-# remaining pre-existing statics of ml and logger_bin (qore#8833 parts 2 and 3)
-modules/ml/src/OnnxModel.cpp | static const std::vector<std::string> preferred | pre-existing, has a destructor; review: qore#8833
-modules/ml/src/ml_serialization.cpp | static std::map<std::string, DeserializeFunc> registry | pre-existing, has a destructor; review: qore#8833
-modules/ml/src/QC_OnnxModel.h | static std::string empty | pre-existing, has a destructor; review: qore#8833
+# remaining pre-existing statics of logger_bin (qore#8833 part 3)
 modules/logger_bin/src/QoreLoggerEvent.cpp | SimpleRefHolder<DateTimeNode> QoreLoggerEvent::startTime | pre-existing, has a destructor; review: qore#8833
 modules/logger_bin/src/QoreLoggerEvent.cpp | Sequence QoreLoggerEvent::sequence | pre-existing, has a destructor; review: qore#8833
 modules/logger_bin/src/QoreLoggerEvent.cpp | QoreThreadLock QoreLoggerEvent::m | pre-existing, has a destructor; review: qore#8833
@@ -146,12 +143,3 @@ modules/logger_bin/src/QoreLoggerPattern.cpp | QoreRegexInterface QoreLoggerPatt
 modules/logger_bin/src/QoreLoggerPattern.cpp | QoreRegexInterface QoreLoggerPattern::t3 | pre-existing, has a destructor; review: qore#8833
 modules/logger_bin/src/QoreLoggerPattern.cpp | QoreRegexInterface QoreLoggerPattern::t4 | pre-existing, has a destructor; review: qore#8833
 modules/logger_bin/src/QoreLoggerPattern.cpp | QoreRegexSubstInterface QoreLoggerPattern::t5 | pre-existing, has a destructor; review: qore#8833
-modules/ml/src/DateTimeFeatures.cpp | static const std::unordered_set<std::string> VALID_FEATURES | pre-existing, has a destructor; review: qore#8833
-modules/ml/src/OnnxModel.cpp | std::mutex auto_provider_mutex | pre-existing, has a destructor; review: qore#8833
-modules/ml/src/OnnxModel.cpp | std::unordered_map<std::string, AutoProviderFailure> unusable_auto_providers | pre-existing, has a destructor; review: qore#8833
-modules/ml/src/OnnxModel.cpp | static const std::unordered_set<std::string> onnx_sandbox_session_config_allowed | pre-existing, has a destructor; review: qore#8833
-modules/ml/src/OnnxModel.cpp | static const std::unordered_map<std::string, int> onnx_sandbox_session_config_paths | pre-existing, has a destructor; review: qore#8833
-modules/ml/src/OnnxModel.cpp | static const std::unordered_map<std::string, const char*> onnx_sandbox_session_config_flags | pre-existing, has a destructor; review: qore#8833
-modules/ml/src/OnnxModel.cpp | static const std::unordered_set<std::string> onnx_sandbox_run_config_allowed | pre-existing, has a destructor; review: qore#8833
-modules/ml/src/OnnxModel.cpp | static const std::unordered_map<std::string, std::unordered_set<std::string>> onnx_sandbox_provider_options | pre-existing, has a destructor; review: qore#8833
-modules/ml/src/ml_common.cpp | MLDbgHold ml_dbg_hold | pre-existing, has a destructor; review: qore#8833
