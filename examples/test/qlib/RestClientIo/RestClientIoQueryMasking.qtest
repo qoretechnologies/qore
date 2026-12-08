@@ -87,6 +87,7 @@ class RestClientIoQueryMaskingTest inherits QUnit::Test {
         addTestCase("request logs mask query values", \logsMasked());
         addTestCase("query values are masked after the URL path mask", \composesWithPathMask());
         addTestCase("exceptions mask query values", \exceptionsMasked());
+        addTestCase("the inactivity timeout of a request masks query values", \ioTimeoutMasked());
         addTestCase("HttpClientIo messages mask query values", \httpClientIoMasked());
         addTestCase("a failed ping masks query values", \pingMasked());
         set_return_value(main());
@@ -164,6 +165,19 @@ class RestClientIoQueryMaskingTest inherits QUnit::Test {
         assertEq("/missing?token=<masked>&page=2", ex.arg.request_path);
         assertEq(url + "/missing?token=<masked>&page=2", ex.arg.effective_url);
         checkNoSecret((ex.desc, make_json(ex.arg - "response_body_raw")));
+    }
+
+    #! The inactivity timeout of a request gives the target with its sensitive query values masked
+    ioTimeoutMasked() {
+        RestClientIo rest = getClient(NOTHING, {"io_timeout": 200ms});
+        on_exit rest.close();
+        hash<ExceptionInfo> ex = getException(sub () {
+            rest.restDoRequestAsync("GET", "stall?token=" + Token + "&page=2", NOTHING, NOTHING).get();
+        });
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err);
+        assertRegex("io_timeout", ex.desc);
+        assertRegex("/stall\\?token=<masked>&page=2", ex.desc);
+        checkNoSecret((ex.desc,));
     }
 
     #! The goal of a request of a connection manager, its cancellation and the messages of a response stream give

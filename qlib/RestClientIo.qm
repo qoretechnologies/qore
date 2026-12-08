@@ -7639,8 +7639,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         timeout io_timeout = rcio.getConnectionManager().getIoTimeout();
         if (io_timeout > 0 && pending_stream && sent && pending_stream.getInactiveTimeSince(sent) >= io_timeout * 1000) {
             cancelPendingStream();
-            throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for REST %s %s for %d ms (io_timeout)", method, path,
-                io_timeout);
+            throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for REST %s %s for %d ms (io_timeout)", method,
+                rcio.maskDiagnosticPath(path), io_timeout);
         }
     }
 
