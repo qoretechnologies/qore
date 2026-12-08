@@ -492,6 +492,42 @@ SequencePostProcessor::SequencePostProcessor(const QoreHashNode* config, Excepti
     }
 }
 
+// Applies a later processor of a Sequence to the result of the processors before it: the result is its sequence A,
+// with no sequence B, and its tokens keep their type IDs and special tokens mask; the tokens that the processor adds
+// get the type IDs of its template and are marked special (qore#8713)
+static EncodingResult applyToPrevious(const AbstractPostProcessor& proc, const EncodingResult& prev,
+        bool add_special) {
+    static const std::vector<int> no_ids;
+    static const std::vector<std::string> no_tokens;
+    static const std::vector<std::pair<size_t, size_t>> no_offsets;
+
+    EncodingResult next = proc.processWithOffsets(prev.ids, no_ids, prev.tokens, no_tokens, prev.offsets,
+        no_offsets, prev.word_ids, no_ids, add_special);
+    assert(next.special_tokens_mask.size() == next.ids.size());
+    assert(next.type_ids.size() == next.ids.size());
+
+    // the tokens that are not marked special are those of the previous result, in order (for each sequence A of
+    // the template)
+    size_t n = prev.ids.size();
+    size_t k = 0;
+    for (size_t i = 0; i < next.ids.size(); ++i) {
+        // with no previous tokens, a processor adds only special tokens
+        if (next.special_tokens_mask[i] || !n) {
+            assert(next.special_tokens_mask[i]);
+            continue;
+        }
+        size_t j = k++ % n;
+        if (j < prev.type_ids.size()) {
+            next.type_ids[i] = prev.type_ids[j];
+        }
+        if (j < prev.special_tokens_mask.size()) {
+            next.special_tokens_mask[i] = prev.special_tokens_mask[j];
+        }
+    }
+    assert(!n || !(k % n));
+    return next;
+}
+
 EncodingResult SequencePostProcessor::process(
         const std::vector<int>& ids_a,
         const std::vector<int>& ids_b,
@@ -524,15 +560,20 @@ EncodingResult SequencePostProcessor::process(
     EncodingResult result = processors[first]->process(ids_a, ids_b, tokens_a, tokens_b, add_special);
 
     // Apply subsequent non-passthrough processors: they receive the previous result as sequence A
-    // and an empty sequence B
+    // and an empty sequence B; its tokens keep their type IDs (see applyToPrevious())
+    bool applied = false;
     for (size_t i = first + 1; i < processors.size(); ++i) {
         if (processors[i]->isPassthrough()) {
             continue;
         }
-        std::vector<int> empty_ids;
-        std::vector<std::string> empty_tokens;
-        result = processors[i]->process(result.ids, empty_ids, result.tokens, empty_tokens,
-            add_special);
+        result = applyToPrevious(*processors[i], result, add_special);
+        applied = true;
+    }
+    if (applied) {
+        // process() returns no offsets, special tokens mask or word IDs
+        result.offsets.clear();
+        result.special_tokens_mask.clear();
+        result.word_ids.clear();
     }
 
     return result;
@@ -561,32 +602,35 @@ EncodingResult SequencePostProcessor::processWithOffsets(
     EncodingResult result = processors[first]->processWithOffsets(
         ids_a, ids_b, tokens_a, tokens_b, offsets_a, offsets_b, word_ids_a, word_ids_b, add_special);
 
+    // later processors receive the previous result as sequence A (see applyToPrevious())
     for (size_t i = first + 1; i < processors.size(); ++i) {
         if (processors[i]->isPassthrough()) {
             continue;
         }
-        std::vector<int> empty_ids;
-        std::vector<std::string> empty_tokens;
-        std::vector<std::pair<size_t, size_t>> empty_offsets;
-        std::vector<int> empty_word_ids;
-        result = processors[i]->processWithOffsets(
-            result.ids, empty_ids, result.tokens, empty_tokens,
-            result.offsets, empty_offsets, result.word_ids, empty_word_ids, add_special);
+        result = applyToPrevious(*processors[i], result, add_special);
     }
 
     return result;
 }
 
 int SequencePostProcessor::numAddedTokens(bool has_pair) const {
+    // the first processor that is not a passthrough gets the input; the later ones get its result as a single
+    // sequence, so they add what they add for a single sequence (qore#8713)
     int total = 0;
+    bool first = true;
     for (const auto& proc : processors) {
-        total += proc->numAddedTokens(has_pair);
+        if (proc->isPassthrough()) {
+            continue;
+        }
+        total += proc->numAddedTokens(first && has_pair);
+        first = false;
     }
     return total;
 }
 
 int TemplateProcessor::numAddedTokens(bool has_pair) const {
-    const auto& tmpl = has_pair ? pair_template : single_template;
+    // the template that process() applies: the single template for pair input without a pair template
+    const auto& tmpl = (has_pair && !pair_template.empty()) ? pair_template : single_template;
     int count = 0;
     for (const auto& piece : tmpl) {
         if (piece.type == TemplatePiece::SPECIAL_TOKEN) {
