@@ -7352,6 +7352,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # kept (qore#7303)
             remove request_helper.platform_changes;
 
+            # the authenticator that the handler has when the request starts is read once, here, before any code of the
+            # handler runs for the request: the authentication of the request, the request filter and the end of the
+            # request use that value, not the member again (code of the handler or of other threads can change it while
+            # the request is served)
+            *HttpRequestAuthScope request_scope;
+            if (handler) {
+                request_scope = new HttpRequestAuthScope(handler);
+            }
+            on_exit delete request_scope;
+
             *string expect = handler ? http_get_list_field(hdr, "expect") : NOTHING;
             if (expect) {
                 if (expect == "100-continue") {
@@ -7446,11 +7456,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 #    exists handler.auth && handler.auth.requiresAuthentication(), hdr);
 
                 # allow the handler to remove any authentication information in thread-local data, for example; the
-                # authenticator that the handler has when the request starts is the one that is told (the member is
-                # read once: code of the handler or of other threads can change it while the request is served)
-                auto request_auth = handler.auth;
-                on_exit if (request_auth) {
-                    request_auth.endRequest();
+                # authenticator that the handler had when the request started (request_scope) authenticates the
+                # request and is the one that is told
+                on_exit if (request_scope) {
+                    request_scope.endRequest();
                 }
 
                 *hash<auto> tld_save = handler.saveThreadLocalData();
