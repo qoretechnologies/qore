@@ -129,8 +129,10 @@ module HttpClientIo {
     |\c Transfer-Encoding|\c chunked for a streamed body over HTTP/1.1
     |\c TE|\c trailers
     |\c Upgrade|over HTTP/1.1, to ask for a protocol upgrade
-    |\c Connection|\c upgrade over HTTP/1.1, with an \c Upgrade field
+    |\c Connection|over HTTP/1.1: \c close, and \c upgrade or \c te for an \c Upgrade or \c TE field of the request
     |\c Keep-Alive, \c Proxy-Connection, \c Expect|never
+    A field name that is not an HTTP token (or a <tt>:</tt>-prefixed pseudo-header), and a field above that is given
+    more than once (in another case), are refused too.
     HTTP/2 and HTTP/3 do not allow connection-specific fields (RFC 9113 section 8.2.2, RFC 9114 section 4.2).
     @ref Qore::HTTPClient "HTTPClient" replaces a caller's \c Content-Length with its own; this client refuses one
     that differs instead, as a silent replacement would hide a request whose declared framing does not match its
@@ -1277,6 +1279,18 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         }
     }
 
+    #! The lower-case names of the request header fields that the client checks (qore#9020)
+    const FramingFields = {
+        "connection": True,
+        "content-length": True,
+        "expect": True,
+        "keep-alive": True,
+        "proxy-connection": True,
+        "te": True,
+        "transfer-encoding": True,
+        "upgrade": True,
+    };
+
     #! Refuses request header fields that frame the message or are specific to the connection (qore#9020)
     /** The client frames every request and owns its connection, so a caller's field is refused unless it says
         what the client does itself; see @ref httpclientio_request_headers.
@@ -1289,12 +1303,22 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a field is refused; the error names the field, not its value
     */
     sub check_http_request_headers(*hash<auto> headers, bool http1, *data body, bool body_streaming = False) {
-        bool upgrade = False;
+        # the fields named as options by Connection, and the lower-case names already seen
+        hash<string, bool> present;
         foreach string key in (keys headers) {
-            if (key.lwr() == "upgrade") {
-                upgrade = True;
-                break;
+            # a name that is not a token (or a pseudo-header) would be sent with characters that a server may trim
+            if (key !~ /^:?[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field name %y is not an HTTP token",
+                    key);
             }
+            string lkey = key.lwr();
+            if (exists present{lkey} && FramingFields{lkey}) {
+                # a field that frames the message is given once
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y is given more than once",
+                    key);
+            }
+            # a field without a value is not sent as an option
+            present{lkey} = exists headers{key} && headers{key} !== "";
         }
         foreach hash<auto> i in (headers.pairIterator()) {
             auto v = i.value;
@@ -1314,11 +1338,20 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
                     ok = v.typeCode() == NT_STRING && trim(v).lwr() == "trailers";
                     break;
                 case "upgrade":
-                    ok = http1;
+                    ok = http1 && present.upgrade;
                     break;
                 case "connection":
-                    # only the option that asks for the protocol upgrade of an HTTP/1.1 request
-                    ok = http1 && upgrade && v.typeCode() == NT_STRING && trim(v).lwr() == "upgrade";
+                    # over HTTP/1.1: close, and the options for the Upgrade and TE fields that the request has
+                    if (http1 && v.typeCode() == NT_STRING) {
+                        ok = True;
+                        foreach string opt in (v.split(",")) {
+                            opt = trim(opt).lwr();
+                            if (opt != "close" && ((opt != "upgrade" && opt != "te") || !present{opt})) {
+                                ok = False;
+                                break;
+                            }
+                        }
+                    }
                     break;
                 case "keep-alive":
                 case "proxy-connection":
