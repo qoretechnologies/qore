@@ -532,7 +532,10 @@ connection is still connecting releases only its own stream reservation, and the
 connecting, bounded by `connect_timeout`, for other waiters and later requests.  A synchronous
 happy-eyeballs race that the caller's deadline cuts off goes on in a background thread (counted in
 `in_flight`, its candidates closed by `closeAll()`), with the creation of the key still claimed, and its
-winner is pooled; so a link slower than the request timeout still gets a connection.  Deadlines are on
+winner is pooled; so a link slower than the request timeout still gets a connection.  As no caller waits for
+that winner, it is pooled only while the pool of the origin holds fewer than `max_connections_per_host` open
+connections, and closed otherwise (`poolRaceWinnerLocked()` and `closeUnpooledRaceWinner()`, which the unwaited
+winner of an async race shares; qore#8956).  Deadlines are on
 the monotonic clock (`clock_get_monotonic_us()`), and waits are rounded up to milliseconds; whether a
 request may be sent again is decided by the stream's `requestDeadlineExpired()` flag, not by comparing
 clocks after a wait.

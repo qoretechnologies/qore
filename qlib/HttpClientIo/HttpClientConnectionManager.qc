@@ -4717,7 +4717,9 @@ printf("%d connection(s) migrated\n", migrated);
     #! Internal: takes a step of a happy-eyeballs race that goes on in the background (#6429)
     /** Called by the completion of the race's watch (see @ref heWatchBackgroundRace()), on a callback worker of the
         I/O controller; it does not block.  The winner is committed (the losers are closed and its protocol cached,
-        as in a normal race) and pooled for later requests, which reserve its streams as usual; when every candidate
+        as in a normal race) and pooled for later requests, which reserve its streams as usual, unless the pool of the
+        origin already holds \c max_connections_per_host open connections, in which case it is closed (see
+        @ref poolRaceWinnerLocked(); qore#8956); when every candidate
         settled without connecting, or the race's bound passed, heThrowConnectError() applies the cache rules of a
         failed race and closes the candidates, and the error is logged.  Otherwise the notifier is watched again.
         When the race ends, it releases its claim of the key's creation (if it is still its own) and its count in
@@ -4771,19 +4773,26 @@ printf("%d connection(s) migrated\n", migrated);
                 *HttpClientConnection w = hePickReady(h3conn, h2conn, h1conn);
                 if (w) {
                     heCommitWinner(w, h3conn, h2conn, h1conn, key);
-                    AutoWriteLock al(pool_lock);
-                    if (shutdown) {
-                        try { w.close(); } catch () {}
-                        return;
+                    bool pooled;
+                    {
+                        AutoWriteLock al(pool_lock);
+                        if (shutdown) {
+                            try { w.close(); } catch () {}
+                            return;
+                        }
+                        # no caller waits for the winner: it is pooled only within the pool's limit (qore#8956)
+                        pooled = poolRaceWinnerLocked(key, w);
+                        if (pooled) {
+                            w.setControllerRef(controller);
+                            submitConnectionToController(key, w);
+                        }
                     }
-                    if (!pool.hasKey(key)) {
-                        pool{key} = ();
+                    if (pooled) {
+                        log(LoggerLevel::DEBUG, "happy eyeballs: pooled %s connection %d, the winner of the race for "
+                            "%s that went on in the background", w.getProtocol(), w.getConnectionId(), key);
+                    } else {
+                        closeUnpooledRaceWinner(key, w);
                     }
-                    push pool{key}, w;
-                    w.setControllerRef(controller);
-                    submitConnectionToController(key, w);
-                    log(LoggerLevel::DEBUG, "happy eyeballs: pooled %s connection %d, the winner of the race for %s "
-                        "that went on in the background", w.getProtocol(), w.getConnectionId(), key);
                     return;
                 }
                 # as in heRunRace(): HTTP/1.1 starts at once when the server refuses HTTP/2 via ALPN
@@ -5908,14 +5917,9 @@ printf("%d connection(s) migrated\n", migrated);
                 removeAsyncRaceLocked(key);
                 throw err.err, err.desc;
             }
-            int max = opts.max_connections_per_host;
-            if (max && countOpenPooledLocked(key) >= max) {
+            if (!poolRaceWinnerLocked(key, winner)) {
                 full = True;
             } else {
-                if (!pool.hasKey(key)) {
-                    pool{key} = ();
-                }
-                push pool{key}, winner;
                 pooled = True;
                 callAsyncRaceStepHook(key, "pooled");
                 winner.setControllerRef(controller);
@@ -5926,15 +5930,54 @@ printf("%d connection(s) migrated\n", migrated);
             }
         }
         if (full) {
-            log(LoggerLevel::DEBUG, "happy eyeballs (async): the pool of %s is full: closing the %s connection that "
-                "won the race", key, winner.getProtocol());
             HttpClientIoSocketAccess::setRaceOutcome(winner, NOTHING);
-            recordClose(winner, sprintf("the pool of %s was full when it won its protocol race (happy eyeballs)",
-                key));
-            try { winner.close(); } catch () {}
+            closeUnpooledRaceWinner(key, winner);
         }
         removeAsyncRaceLocked(key);
         return pooled;
+    }
+
+    #! Internal: adds the winner of a happy-eyeballs race that no caller waits for to the pool, if it has room
+    /** The winner of a synchronous race that went on in the background (@ref heStepBackgroundRace()) and that of an
+        async race that the manager drove (@ref finishAsyncRace()) can have no caller waiting for them any more: they
+        are pooled for later requests only while the pool of the origin holds fewer than \c max_connections_per_host
+        open connections (see @ref countOpenPooledLocked(); connections that requests created while the race ran, for
+        example), so that a race never takes the pool of its origin beyond the limit (qore#8913, qore#8956).  The
+        caller submits a winner that was pooled to the I/O controller, and closes one that was not with
+        @ref closeUnpooledRaceWinner() once it has released the pool's lock.
+
+        @param key the pool key
+        @param winner the committed winner of the race
+
+        @return @ref True if the winner was added to the pool, @ref False if the pool is full
+
+        @note Caller holds pool_lock for writing.
+    */
+    private bool poolRaceWinnerLocked(string key, HttpClientConnection winner) {
+        int max = opts.max_connections_per_host;
+        if (max && countOpenPooledLocked(key) >= max) {
+            return False;
+        }
+        if (!pool.hasKey(key)) {
+            pool{key} = ();
+        }
+        push pool{key}, winner;
+        return True;
+    }
+
+    #! Internal: closes the winner of a happy-eyeballs race that was not pooled, as the pool of its origin was full
+    /** See @ref poolRaceWinnerLocked(); the close is recorded with its reason (see @ref getStats())
+
+        @param key the pool key
+        @param winner the committed winner of the race
+
+        @note Called without pool_lock.
+    */
+    private closeUnpooledRaceWinner(string key, HttpClientConnection winner) {
+        log(LoggerLevel::DEBUG, "happy eyeballs: the pool of %s is full: closing the %s connection %d that won the "
+            "race", key, winner.getProtocol(), winner.getConnectionId());
+        recordClose(winner, sprintf("the pool of %s was full when it won its protocol race (happy eyeballs)", key));
+        try { winner.close(); } catch () {}
     }
 
     #! Internal: returns the number of open connections in the pool of a key that can take new requests

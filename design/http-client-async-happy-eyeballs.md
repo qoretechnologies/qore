@@ -71,7 +71,9 @@ background race keeps its count across each watch it submits again).
   the `idle_timeout` option, and if the pool of the origin already holds `max_connections_per_host` open connections
   that can take requests (`countOpenPooledLocked()`: neither closed nor draining), the winner is closed instead, with
   the close reason "the pool of ... was full when it won its protocol race (happy eyeballs)", and its outcome is
-  "lost".  A waiter that tracked it then acquires again and gets a pooled connection.
+  "lost".  The check and the close (`poolRaceWinnerLocked()`, `closeUnpooledRaceWinner()`) are those of the winner
+  of a synchronous race that went on in the background (qore#8956).  A waiter that tracked it then acquires again
+  and gets a pooled connection.
 - **Failed.**  The race's error (`heThrowConnectError()`: a refused certificate is `SOCKET-SSL-ERROR`, a sandbox
   denial `NETWORK-ACCESS-DENIED`, a refused TCP connection `SOCKET-CONNECT-ERROR`, otherwise
   `HTTPCLIENT-CONNECT-ERROR`) is recorded as the outcome of each candidate, and the candidates are closed.  When the
