@@ -19,6 +19,9 @@
     the module exports none of them, and every module that requires the reinjected module afterwards cannot find its
     classes and constants.
 
+    Only a declaration of the same module is kept: one of another module, or of code that is not in a module, with the
+    same name is a duplicate, and the parse fails.
+
     Every case uses modules of its own, and the cases do not depend on their order.
 */
 class ReinjectedModuleExportsTest inherits QUnit::Test {
@@ -28,14 +31,25 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("ReinjectedModuleExportsTest", "1.0") {
         addTestCase("a reinjected module exports the declarations that its Program inherited", \reinjectedExports());
-        addTestCase("an inherited declaration that a failed parse declares again is not exported",
-            \rolledBackDeclaration());
-        addTestCase("an inherited declaration that a parse declares again is exported", \committedDeclaration());
+        addTestCase("a failed reinjection leaves no exports behind", \failedReinjection());
+        addTestCase("another module that declares an inherited class is refused", sub () {
+            otherModuleDuplicate("Class", "public class C {\n    public {\n        const Origin = \"%s\";\n    }\n}\n",
+                "class 'C' has already been defined");
+        });
+        addTestCase("another module that declares an inherited constant is refused", sub () {
+            otherModuleDuplicate("Constant", "public const Origin = \"%s\";\n",
+                "constant \"Origin\" has already been defined");
+        });
+        addTestCase("another module that declares an inherited enum is refused", sub () {
+            otherModuleDuplicate("Enum", "public enum Origin : string {\n    Value = \"%s\",\n}\n",
+                "enum 'Origin' has already been defined");
+        });
+        addTestCase("code outside a module that declares inherited declarations is refused", \nonModuleDuplicate());
         set_return_value(main());
     }
 
-    #! The reinjected module: a class with a constant, a namespace constant and an enum
-    private static string apiSource(string name) {
+    #! The header of a module
+    private static string moduleHeader(string name) {
         return sprintf("module %s {\n"
             "    version = \"1.0\";\n"
             "    desc = \"reinjected module export test\";\n"
@@ -45,8 +59,23 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             "}\n"
             "\n"
             "%%new-style\n"
-            "\n"
-            "%s\n", name, apiDeclarations(name));
+            "\n", name);
+    }
+
+    #! The reinjected module: a class with a constant, a namespace constant and an enum
+    /** @param broken adds a function whose call cannot be resolved, which makes the parse fail after the declarations
+        have been added to the Program's namespace
+    */
+    private static string apiSource(string name, *bool broken) {
+        string rv = moduleHeader(name) + apiDeclarations(name);
+        if (broken) {
+            rv += sprintf("public namespace %s {\n"
+                "    public sub broken() {\n"
+                "        reinjected_module_exports_no_such_function();\n"
+                "    }\n"
+                "}\n", name);
+        }
+        return rv;
     }
 
     #! The public declarations of the module
@@ -65,39 +94,9 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             "}\n", name);
     }
 
-    #! A module that declares a constant of its own, and declares the given namespace public if any
-    /** The namespace that a Program inherited is not public in it; only a module's declaration of it makes it public,
-        and its declarations can then be exported by the module
-    */
-    private static string hostSource(string name, *string public_ns) {
-        return sprintf("module %s {\n"
-            "    version = \"1.0\";\n"
-            "    desc = \"reinjected module export test host\";\n"
-            "    author = \"Qore Technologies, s.r.o.\";\n"
-            "    url = \"https://qore.org\";\n"
-            "    license = \"MIT\";\n"
-            "}\n"
-            "\n"
-            "%%new-style\n"
-            "\n"
-            "public namespace %s {\n"
-            "    public const Loaded = True;\n"
-            "}\n"
-            "%s", name, name, public_ns ? sprintf("public namespace %s {\n}\n", public_ns) : "");
-    }
-
     #! A module that requires the given module and uses the declarations of the API module
     private static string userSource(string name, string required_path, string api) {
-        return sprintf("module %s {\n"
-            "    version = \"1.0\";\n"
-            "    desc = \"reinjected module export test user\";\n"
-            "    author = \"Qore Technologies, s.r.o.\";\n"
-            "    url = \"https://qore.org\";\n"
-            "    license = \"MIT\";\n"
-            "}\n"
-            "\n"
-            "%%new-style\n"
-            "%%requires %s\n"
+        return moduleHeader(name) + sprintf("%%requires %s\n"
             "\n"
             "public namespace %s {\n"
             "    public hash<auto> sub info() {\n"
@@ -109,7 +108,7 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             "            \"class\": (new %s::Api()).className(),\n"
             "        };\n"
             "    }\n"
-            "}\n", name, required_path, name, api, api, api, api);
+            "}\n", required_path, name, api, api, api, api);
     }
 
     #! Writes a module file in the temporary directory and returns its path
@@ -127,7 +126,7 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         return new Program(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
     }
 
-    #! Checks that a Program created here inherits the declarations of the given module
+    #! Checks that a Program created here inherits the declarations of the given API module
     private checkInherited(string api) {
         Program probe = inheritingProgram();
         probe.parse(sprintf("int sub value() { return %s::Api::Value; }", api), "probe");
@@ -160,54 +159,59 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         assertEq(expectedInfo(), call_function(user + "::info"));
     }
 
-    #! The redeclaration of the API module's declarations in a Program that inherited them
-    private static string redeclaration(string api, bool fail) {
-        string rv = "%new-style\n" + apiDeclarations(api);
-        if (fail) {
-            # resolved after the declarations above have been added to the Program's namespace
-            rv += "sub broken() { reinjected_module_exports_no_such_function(); }\n";
+    failedReinjection() {
+        string api = "ReinjectedFailureApi";
+        string api_path = writeModule(api, apiSource(api));
+        load_module(api_path);
+        checkInherited(api);
+
+        # a reinjection whose parse fails after the module's declarations have been added is rolled back
+        string broken_path = tmp.path + DirSep + "broken" + DirSep + api + ".qm";
+        mkdir(dirname(broken_path));
+        {
+            File f();
+            f.open2(broken_path, O_WRONLY | O_CREAT | O_TRUNC);
+            f.write(apiSource(api, True));
         }
-        return rv;
-    }
+        assertThrows("PARSE-EXCEPTION", "reinjected_module_exports_no_such_function",
+            \inheritingProgram().loadApplyToUserModule(), (broken_path, True));
+        assertFalse(get_module_hash(){api}.reinjected);
 
-    rolledBackDeclaration() {
-        string api = "ReinjectedRollbackApi";
-        string api_path = writeModule(api, apiSource(api));
-        load_module(api_path);
-        checkInherited(api);
-
-        # a parse that fails declares the inherited declarations again; the parse is rolled back
-        Program container = inheritingProgram();
-        assertThrows("PARSE-EXCEPTION", "reinjected_module_exports_no_such_function", \container.parse(),
-            (redeclaration(api, True), "redeclaration"));
-
-        # a module loaded into the Program exports the Program's declarations in the namespace that it declares
-        # public; the inherited ones are not, as the parse that declared them was rolled back
-        string host = "ReinjectedRollbackHost";
-        string host_path = writeModule(host, hostSource(host, api));
-        container.loadApplyToUserModule(host_path);
-        string user = "ReinjectedRollbackUser";
-        assertThrows("PARSE-EXCEPTION", api, \load_module(),
-            writeModule(user, userSource(user, host_path, api)));
-    }
-
-    committedDeclaration() {
-        string api = "ReinjectedCommitApi";
-        string api_path = writeModule(api, apiSource(api));
-        load_module(api_path);
-        checkInherited(api);
-
-        # a parse declares the inherited declarations again; it is committed with the module loaded into the Program
-        Program container = inheritingProgram();
-        container.parsePending(redeclaration(api, False), "redeclaration");
-
-        # a module loaded into the Program exports the Program's declarations in the namespace that it declares
-        # public, which include those that the Program declared
-        string host = "ReinjectedCommitHost";
-        string host_path = writeModule(host, hostSource(host, api));
-        container.loadApplyToUserModule(host_path);
-        string user = "ReinjectedCommitUser";
-        load_module(writeModule(user, userSource(user, host_path, api)));
+        # the module is reinjected afterwards, and exports its declarations
+        inheritingProgram().loadApplyToUserModule(api_path, True);
+        assertTrue(get_module_hash(){api}.reinjected);
+        string user = "ReinjectedFailureUser";
+        load_module(writeModule(user, userSource(user, api_path, api)));
         assertEq(expectedInfo(), call_function(user + "::info"));
+    }
+
+    #! A module of another name declares a class, a constant or an enum that a Program inherited from a module
+    /** @param kind distinguishes the modules and namespaces of the case
+        @param decl the declaration, a format string that takes the origin of the declaration
+        @param error the expected parse error
+    */
+    private otherModuleDuplicate(string kind, string decl, string error) {
+        string ns = "SharedDeclaration" + kind;
+        string first = "SharedOrigin" + kind + "A";
+        string second = "SharedOrigin" + kind + "B";
+        load_module(writeModule(first, moduleHeader(first)
+            + sprintf("public namespace %s {\n%s}\n", ns, sprintf(decl, "A"))));
+
+        # the declaration of the other module is not the inherited one: it is a duplicate
+        string second_path = writeModule(second, moduleHeader(second)
+            + sprintf("public namespace %s {\n%s}\n", ns, sprintf(decl, "B")));
+        assertThrows("PARSE-EXCEPTION", error, \inheritingProgram().loadApplyToUserModule(), (second_path, True));
+        assertNothing(get_module_hash(){second});
+    }
+
+    nonModuleDuplicate() {
+        string api = "ReinjectedNonModuleApi";
+        load_module(writeModule(api, apiSource(api)));
+        checkInherited(api);
+
+        # code outside a module declares the inherited declarations of the module again: they are duplicates
+        Program container = inheritingProgram();
+        assertThrows("PARSE-EXCEPTION", "has already been defined", \container.parse(),
+            ("%new-style\n" + apiDeclarations(api), "redeclaration"));
     }
 }
