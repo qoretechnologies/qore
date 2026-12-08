@@ -627,19 +627,18 @@ bool q_url_misreads_scheme(const std::string& url) {
 // brackets are skipped only if they close such a host: the ']' comes before any '/', '?', '#' or '@' (a ']' after them
 // would hide the ':' of a password in user information that starts with a '[' and ends with a ']'), the text in them
 // is an IPv6 address, the ']' is followed by the end of the host (a ':' and a port, '/', '?', '#', ',' or the end),
-// and no '@' follows in the authority; otherwise the text in the brackets is the start of user information, as every
-// parser reads it when an '@' is still to come, and the password can start in it (also one that has the form of an
-// IPv6 address, with or without a zone)
+// and no '@' follows it anywhere; otherwise the text in the brackets is the start of user information, as the parser
+// and release 2.2.1 read it when an '@' is still to come, also after a '/', '?' or '#' (the user information is
+// carried on to a later '@' through a path or a query, and release 2.2.1 did not end it at a '#'), and the password
+// can start in it (also one that has the form of an IPv6 address, with or without a zone)
 static size_t q_url_first_colon(const std::string& str, size_t start) {
     if (start < str.size() && str[start] == '[') {
         size_t right_bracket = str.find(']', start);
         size_t end = str.find_first_of("/?#@", start);
         if (right_bracket != std::string::npos && (end == std::string::npos || right_bracket < end)) {
             size_t next = right_bracket + 1;
-            // the end of the authority after the ']'; an '@' there ends user information
-            size_t authority_end = str.find_first_of("/?#@", next);
             if ((next == str.size() || memchr(":/?#,", str[next], 5))
-                    && (authority_end == std::string::npos || str[authority_end] != '@')
+                    && str.find('@', next) == std::string::npos
                     && q_url_is_ip_literal(str.c_str() + start + 1, right_bracket - start - 1)) {
                 start = next;
             }

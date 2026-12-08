@@ -153,6 +153,12 @@ class GetMaskedUrlTest inherits QUnit::Test {
             ("[fe80::1%" + secret + "]:x" + secret + "@h://y", "[fe80:<masked>@h://y"),
             ("[fe80::1%" + secret + "]:x@h/a://b", "[fe80:<masked>@h/a://b"),
             ("[abcd::ef12]:" + secret + "@h://y", "[abcd:<masked>@h://y"),
+            # an IPv6 address in brackets followed by a '/', '?' or '#', password text and a later '@': the user
+            # information is carried on to the '@', as with a scheme
+            ("[::1]/" + secret + ":x@h/a://b", "[:<masked>@h/a://b"),
+            ("[::1]?" + secret + ":x@h/a://b", "[:<masked>@h/a://b"),
+            ("[::1]#" + secret + ":x@h/a://b", "[:<masked>@h/a://b"),
+            ("[fe80::1%" + secret + "]/x@h/a://b", "[fe80:<masked>@h/a://b"),
         );
         int i = 0;
         foreach list<string> c in (cases) {
