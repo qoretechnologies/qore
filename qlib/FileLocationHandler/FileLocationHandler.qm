@@ -259,7 +259,8 @@ string csv = FileLocationHandler::getTextFileFromLocation("conn://prod-sftp/orde
       \c Sudo, \c X-Middleware-Subrequest, the client certificate headers \c X-Client-Cert, \c X-SSL-Cert,
       \c X-ARR-ClientCert and any \c SSL-Client-* or \c X-SSL-Client-*, the cloud identity proxy headers
       \c X-Goog-IAP-JWT-Assertion and any \c X-Amzn-OIDC-*, \c X-Goog-Authenticated-User-*,
-      \c X-MS-Client-Principal* or \c Cf-Access-*, and any \c Impersonate-*, \c X-Auth-Request-*,
+      \c X-MS-Client-Principal* or \c Cf-Access-* (which also covers the \c CF-Access-Client-Id and
+      \c CF-Access-Client-Secret credentials of a service token), and any \c Impersonate-*, \c X-Auth-Request-*,
       \c X-WEBAUTH-* or \c X-Authenticated-* header
     - headers that frame the message, apply to the connection or route it through proxies: \c Transfer-Encoding,
       \c Content-Length, \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive, \c Trailer, \c Via,
