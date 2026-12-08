@@ -4552,6 +4552,28 @@ rest.addSensitiveHeaders("Qorus-Token");
             setUrlPathMaskIntern(mask, id);
         }
 
+        #! Gives a client derived from this client the URL path mask of this client (see @ref setUrlPathMask())
+        /** Code that creates another client from this client (from its options, @ref getConstructorOptions(), from
+            its URL, or with its connection manager) calls this method, so that the exceptions and logs of the derived
+            client are masked as those of this client are (qoretechnologies/qore#8810).  The mask is set with the
+            \c setUrlPathMask() method of the derived client; nothing is done if this client has no mask.  The mask is
+            copied when this method is called: a later change of the mask of either client does not change the other's.
+
+            @param client the derived client: an object of a class with a \c setUrlPathMask() method, such as
+            \c RestClientIo or \c RestClient
+
+            @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to set the mask
+            of a client that its sandbox did not create (see \c setUrlPathMask())
+
+            @since RestClientIo 1.0
+        */
+        copyUrlPathMaskTo(object client) {
+            *code<string(string)> mask = getUrlPathMask();
+            if (mask) {
+                client.setUrlPathMask(mask);
+            }
+        }
+
         #! Sets the URL path mask, its registration with the connection manager and the masking logger
         /** @param mask the mask, if any
             @param id the registration of the mask with the connection manager, which the client owns from now on
@@ -9080,6 +9102,8 @@ public class RestClientSyncSseStream {
         }
         # the stream is closed if it cannot be opened
         on_error rest.close();
+        # the client of the stream masks as the synchronous client does (qore#8810)
+        sync_rest.copyUrlPathMaskTo(rest);
         string resolved_path = sync_rest.getLegacyRequestPath(path);
         hash<auto> headers = sync_rest.getDefaultHeaders() + (hdr ?? {});
         # only an event stream is accepted

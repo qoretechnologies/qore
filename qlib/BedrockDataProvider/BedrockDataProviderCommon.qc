@@ -67,7 +67,9 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body,
             *hash<auto> hdr) {
         return control && !BedrockEndpointRestClientIo::isRuntimePath(path)
-            ? control.restDoRequest(method, path, body, hdr)
+            ? controlRequest(hash<RestClient::RestResponseInfo> sub () {
+                return control.restDoRequest(method, path, body, hdr);
+            })
             : AwsRestClient::AwsRestClientIo::restDoRequest(method, path, body, hdr);
     }
 
@@ -81,7 +83,9 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body,
             *hash<auto> hdr) {
         return control && !BedrockEndpointRestClientIo::isRuntimePath(path)
-            ? control.restDoEncodedRawRequest(method, path, body, hdr)
+            ? controlRequest(hash<RestClient::RestResponseInfo> sub () {
+                return control.restDoEncodedRawRequest(method, path, body, hdr);
+            })
             : AwsRestClient::AwsRestClientIo::restDoEncodedRawRequest(method, path, body, hdr);
     }
 
@@ -90,7 +94,9 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     hash<RestClient::RestResponseInfo> restDoRequestTarget(string method,
             hash<RestClient::RestRequestTarget> target, auto body, *hash<auto> hdr) {
         return control && !BedrockEndpointRestClientIo::isRuntimePath(target.path)
-            ? control.restDoRequestTarget(method, target, body, hdr)
+            ? controlRequest(hash<RestClient::RestResponseInfo> sub () {
+                return control.restDoRequestTarget(method, target, body, hdr);
+            })
             : AwsRestClient::AwsRestClientIo::restDoRequestTarget(method, target, body, hdr);
     }
 
@@ -99,7 +105,9 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     hash<RestClient::RestResponseInfo> restDoRawRequestTarget(string method,
             hash<RestClient::RestRequestTarget> target, *data body, *hash<auto> hdr) {
         return control && !BedrockEndpointRestClientIo::isRuntimePath(target.path)
-            ? control.restDoEncodedRawRequestTarget(method, target, body, hdr)
+            ? controlRequest(hash<RestClient::RestResponseInfo> sub () {
+                return control.restDoEncodedRawRequestTarget(method, target, body, hdr);
+            })
             : AwsRestClient::AwsRestClientIo::restDoEncodedRawRequestTarget(method, target, body, hdr);
     }
 
@@ -109,6 +117,22 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     }
 
     #! Preserves the supplied manager's owner when the router is copied
+    #! Sends a request through the control-plane client: its exceptions are masked with the URL path mask of this client
+    /** The control-plane client is created with this client, before a URL path mask can be set on it
+        (@ref RestClientIo::RestClientIo::setUrlPathMask() "setUrlPathMask()"), so the exceptions of its requests are
+        masked here, where they leave this client, with the mask that this client has then (qore#8810); its logs are
+        masked by the connection manager that the clients share, which masks with the masks of all of its clients
+    */
+    private hash<RestClient::RestResponseInfo> controlRequest(code<hash<RestClient::RestResponseInfo>()> request) {
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
+        return request();
+    }
+
     private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
         return new BedrockEndpointRestClientIo(opts, getConnectionManager(), source_client);
     }

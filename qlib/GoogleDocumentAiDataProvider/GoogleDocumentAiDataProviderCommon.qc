@@ -159,7 +159,10 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
     private:internal GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo recreateClient(
             GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo rest, hash<auto> opts) {
         source_rest = rest;
-        return new GoogleDocumentAiRestClientIo(rest.getConstructorOptions() + opts, rest.getConnectionManager());
+        GoogleDocumentAiRestClientIo rv(rest.getConstructorOptions() + opts, rest.getConnectionManager());
+        # the re-created client masks as the supplied client does (qore#8810)
+        rest.copyUrlPathMaskTo(rv);
+        return rv;
     }
 
     #! Posts a Document AI request through the authenticated client

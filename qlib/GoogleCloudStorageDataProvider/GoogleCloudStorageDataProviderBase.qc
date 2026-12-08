@@ -330,10 +330,13 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         if (!rest) {
             return;
         }
-        return new GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo({
+        GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo rv({
             "url": rest.getUrl(),
             "headers": getGcsHeaders(),
         }, rest.getConnectionManager());
+        # the derived client masks as this provider's client does (qore#8810)
+        rest.copyUrlPathMaskTo(rv);
+        return rv;
     }
 
     #! Returns a bearer access token for the configured credential and storage access level

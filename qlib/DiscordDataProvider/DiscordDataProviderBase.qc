@@ -102,6 +102,8 @@ public class DiscordDataProviderBase inherits DataProvider::AbstractDataProvider
     static DiscordRestClientIo getAsyncClient(DiscordRestClient rest) {
         DiscordRestClientIo rv(rest.getConstructorOptions());
         rv.setConnectionPath(rest.getConnectionPath());
+        # the asynchronous client masks as the synchronous client does (qore#8810)
+        rest.copyUrlPathMaskTo(rv);
         return rv;
     }
 

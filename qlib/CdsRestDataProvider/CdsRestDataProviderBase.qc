@@ -233,6 +233,8 @@ public class CdsRestDataProviderBase inherits DataProvider::AbstractDataProvider
                 break;
         }
         rv.setConnectionPath(rest.getConnectionPath());
+        # the asynchronous client masks as the synchronous client does (qore#8810)
+        rest.copyUrlPathMaskTo(rv);
         return rv;
     }
 

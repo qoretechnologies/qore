@@ -535,6 +535,10 @@ class RestIoSupport {
         }
         object rest = RestIoSupport::createClient(client.getConstructorOptions());
         rest.setConnectionPath(client.getConnectionPath());
+        # the asynchronous client masks as the synchronous client does (qore#8810)
+        if (client.hasCallableMethod("copyUrlPathMaskTo")) {
+            client.copyUrlPathMaskTo(rest);
+        }
         return rest;
     }
 

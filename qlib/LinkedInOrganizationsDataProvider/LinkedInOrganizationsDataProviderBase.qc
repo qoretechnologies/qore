@@ -107,7 +107,7 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
         if (!tok.val()) {
             return rest;
         }
-        return new RestClientIo::RestClientIo({
+        RestClientIo::RestClientIo rv({
             "url": rest.getUrl(),
             "token": tok,
             "token_type": rest.getTokenType(),
@@ -119,6 +119,9 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
                     LinkedInRestClient::RestliProtocolVersion,
             },
         }, rest.getConnectionManager());
+        # the derived client masks as this provider's client does (qore#8810)
+        rest.copyUrlPathMaskTo(rv);
+        return rv;
     }
 
     #! Returns the reference data types supported by this provider
