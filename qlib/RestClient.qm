@@ -181,7 +181,9 @@ printf("%Y\n", ans.body);
     - token exchanges (GCP service-account and user credentials, Microsoft Entra client credentials, AWS STS
       \c AssumeRole) carry credentials and have no opt-out: they take the options of
       @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()", the trust options of the client
-      and a setting that turns verification on, never the pin, the client certificate or an opt-out
+      and a setting that turns verification on, which a pin also gives (the exchange of a pinned client, also of one
+      whose shared connection manager pins a certificate, is always verified), never the pin, the client
+      certificate or an opt-out
     - a client that uses a caller's shared
       @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager", or a client object supplied by
       the caller (ex: a \c restclient option), keeps its own TLS settings; a
