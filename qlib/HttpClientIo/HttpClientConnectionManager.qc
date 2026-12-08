@@ -1964,6 +1964,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTPCLIENT-URL-ERROR if the URL is invalid
         @throw HTTPCLIENT-CAPACITY-ERROR if no connection can be acquired
         @throw HTTPCLIENT-TIMEOUT \a timeout_ms ran out before a connection was acquired (since HttpClientIo 1.0)
+        @throw HTTPCLIENT-NOT-READY called in the continuePoll() of a poll operation (see
+        @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()") when a connection
+        would have to be waited for: the happy-eyeballs race of a new connection of the \c "auto" protocol, or a
+        connection that another request is creating; acquire a connection with @ref acquireConnectionAsync() and call
+        it again
     */
     HttpClientStreamHandle acquireStream(string url, *bool non_blocking, *timeout timeout_ms,
             *reference<bool> expired_before_wait) {
@@ -4382,6 +4387,28 @@ printf("%d connection(s) migrated\n", migrated);
         return !proxy_info && opts.enable_http3;
     }
 
+    #! Internal: raises \c HTTPCLIENT-NOT-READY if the calling thread runs a poll operation, where no wait can be made
+    /** The async I/O controller runs the continuePoll() methods of the poll operations written in %Qore one at a time
+        (see @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()"): a wait of the
+        synchronous happy-eyeballs race, for a notifier on the controller, made in one completes only at its safety
+        bound, after the request's deadline, and a wait for a connection that another request is creating holds every
+        poll operation of the process (qore#8896).  A poll operation acquires a stream there when its connection
+        closed after the non-blocking acquisition (@ref acquireConnectionAsync()) gave it, as an HTTP/3 connection
+        does when the server refuses the client certificate after the handshake; the error makes it acquire a
+        connection again with @ref acquireConnectionAsync(), as when a connection refuses a request.
+
+        @param key the host:port pool key
+        @param what the wait that is not made, for the description
+
+        @throw HTTPCLIENT-NOT-READY the calling thread runs the continuePoll() of a poll operation
+    */
+    private static checkWaitAllowed(string key, string what) {
+        if (AsyncIoController::onIoExecutionPath()) {
+            throw "HTTPCLIENT-NOT-READY", sprintf("no connection to %s is ready, and %s cannot be waited for in a "
+                "poll operation; acquire a connection with acquireConnectionAsync() and retry", key, what);
+        }
+    }
+
     #! Internal: gets or creates a connection for the given URL info
     /** @param url_info parsed target URL, including host and port
         @param from_pool set to True when an existing connection is reused
@@ -4546,6 +4573,7 @@ printf("%d connection(s) migrated\n", migrated);
                     # Condition::wait uses zero for an unlimited wait, while a zero connect timeout takes over.
                     int rc = ETIMEDOUT;
                     if (wait_ms != 0) {
+                        checkWaitAllowed(key, "the connection that another request is creating");
                         log(LoggerLevel::DEBUG, "waiting for the connection that another request is creating for %s",
                             key);
                         waited = True;
@@ -4641,6 +4669,7 @@ printf("%d connection(s) migrated\n", migrated);
             # stall unrelated pool operations.
             HttpClientConnection conn;
             if (protocol == "happy-eyeballs") {
+                checkWaitAllowed(key, "the happy-eyeballs race of HTTP/3 and HTTP/2");
                 # Synchronous request path: the blocking H3/H2 happy-eyeballs
                 # race (byte-identical to its pre-stopgap behavior).  The
                 # cancelable non-blocking happy-eyeballs race for poll-op

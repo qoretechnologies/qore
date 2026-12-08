@@ -212,6 +212,15 @@ re-entering it each time the returned readiness notifier fires.  The contract:
   same way as a failure detected later, never as an exception from the call that started the operation.
 - **Release the attempt once a request is submitted**: a used connection that closes later (e.g. after a
   `Connection: close` response before a Negotiate retry) is not a failed connection attempt.
+- **No wait in a `continuePoll()`.**  The controller runs the `continuePoll()` methods of the Qore poll
+  operations one at a time (`qore_continue_poll_lock`), so a wait there for another controller operation
+  (the synchronous happy-eyeballs race's `waitForNotifier()`) completes only at its safety bound, and a
+  `create_cond` wait for a connection that another request creates holds every poll operation.  When the
+  connection that `acquireConnectionAsync()` gave closes before the stream is acquired (an HTTP/3 connection
+  that the server closes after the handshake when it refuses the client certificate), `acquireStream()` raises
+  `HTTPCLIENT-NOT-READY` instead of making either wait (`AsyncIoController::onIoExecutionPath()`), and the
+  operation acquires again with `acquireConnectionAsync()`, counting the closed connection as a failed attempt
+  (qore#8896).
 
 `RestClientIoAsyncConnector` in `RestClientIo.qm` implements this for the request and SSE startup
 operations.
