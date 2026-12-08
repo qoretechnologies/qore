@@ -677,10 +677,17 @@ hash<auto> sub run_set_context(string spec) {
         string script_path = dir.path + "/child.qr";
         string out_path = dir.path + "/out.txt";
         string err_path = dir.path + "/err.txt";
+        string mode_path = dir.path + "/exec-mode.txt";
+        # Every child reports its actual active ExecMode so silently dropped --exec-mode forwarding fails immediately
+        string instrumented_script = script + sprintf("\n{\n"
+            "    File _qore_mode_f();\n"
+            "    _qore_mode_f.open2(%y, O_CREAT | O_WRONLY | O_TRUNC);\n"
+            "    _qore_mode_f.write(string(int((new Program(get_parse_options())).getExecMode())));\n"
+            "}\n", mode_path);
         {
             File f();
             f.open2(script_path, O_CREAT | O_WRONLY | O_TRUNC);
-            f.write(script);
+            f.write(instrumented_script);
             f.close();
         }
         string idx_env = exists index_dir
@@ -696,11 +703,34 @@ hash<auto> sub run_set_context(string spec) {
             idx_env, shellQuote(mod_path), shellQuote(TestInterpreter::qore_interpreter()),
             opt_str, shellQuote(script_path), shellQuote(out_path), shellQuote(err_path));
         int rc = system(cmd);
-        return {
+        hash<auto> rv = {
             "rc": rc,
             "out": trim(ReadOnlyFile::readTextFile(out_path)),
             "err": trim(ReadOnlyFile::readTextFile(err_path)),
         };
+        if (rc == 0) {
+            hash<string, int> mode_map = {
+                "ast": EM_AST,
+                "ir": EM_IR,
+                "jit": EM_JIT,
+                "tiered": EM_TIERED,
+            };
+            *string req_mode = TestInterpreter::exec_mode(get_script_path());
+            int expected_mode;
+            if (exists req_mode) {
+                assertTrue(mode_map.hasKey(req_mode),
+                    sprintf("recognized requested --exec-mode %y", req_mode));
+                expected_mode = mode_map{req_mode};
+            } else {
+                expected_mode = int((new Program(get_parse_options())).getExecMode());
+            }
+            assertTrue(is_file(mode_path), "child process must report its active exec mode");
+            int actual_mode = int(trim(ReadOnlyFile::readTextFile(mode_path)));
+            assertEq(expected_mode, actual_mode,
+                sprintf("child exec mode must match requested mode (requested=%y expected=%d actual=%d)",
+                    req_mode ?? "default", expected_mode, actual_mode));
+        }
+        return rv;
     }
 
     lookupFirstSkipsLoadKnownFactoriesTest() {
