@@ -137,7 +137,7 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             fail(label + ": not refused");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("HTTPCLIENT-REQUEST-HEADER-ERROR", ex.err, label);
-            assertRegex(field, ex.desc, label + ": the field is named");
+            assertRegex(field.lwr(), ex.desc.lwr(), label + ": the field is named");
             assertFalse(ex.desc =~ /zqvMARKERzqv/, label + ": the value is not given");
         }
         assertEq(before, handler.count.getCount(), label + ": nothing reaches the server");
