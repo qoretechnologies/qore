@@ -77,6 +77,7 @@ class PlatformHeaderAuth inherits AbstractAuthenticator {
     private {
         *list<string> declared;
         bool raise = False;
+        *code on_read;
     }
 
     constructor(*list<string> declared, bool raise = False) {
@@ -89,7 +90,15 @@ class PlatformHeaderAuth inherits AbstractAuthenticator {
         self.raise = raise;
     }
 
+    #! sets the code that runs each time the declaration is read
+    setOnRead(*code on_read) {
+        self.on_read = on_read;
+    }
+
     *list<string> getPlatformCredentialHeaders() {
+        if (on_read) {
+            on_read();
+        }
         if (raise) {
             throw "PLATFORM-ERROR", "the declaration of the platform fails";
         }
@@ -822,6 +831,10 @@ l50Xb2GWQesIt9k5jF5IOw==
             \platformHeadersOwedTest());
         addTestCase("platform credential header fields: an authenticator assigned after the constructor (qore#8946)",
             \platformHeadersAssignmentTest());
+        addTestCase("platform credential header fields: a declaration that first fails at a request (qore#8946)",
+            \platformHeadersRequestTimeTest());
+        addTestCase("platform credential header fields: setAuthenticator() records before it assigns (qore#8946)",
+            \platformHeadersOrderTest());
         addTestCase("platform credential header fields: a host's dispatch (qore#8946)",
             \platformHeadersHostDispatchTest());
         addTestCase("the raw request is current only while the handler serves the request", \lateScopeTest());
@@ -1732,6 +1745,41 @@ l50Xb2GWQesIt9k5jF5IOw==
         platformCall(d, 501);
         later.setRaise(False);
         assertEq(expected, platformCall(d).hdr, "a declaration that failed at a request");
+    }
+
+    platformHeadersRequestTimeTest() {
+        Program t = tenantProgram();
+        list<string> expected = ("x-api-key", "x-other");
+        # the declaration is read for the first time at a request, and fails there: the handler was created with no
+        # authenticator and registered, then the member was assigned directly, so that nothing read the declaration
+        # before the request
+        PlatformHeaderAuth failing(("x-session-token",), True);
+        AbstractHttpRequestHandler h = t.callFunction("probe_handler");
+        platformCall(h, 501, "", sub () { h.auth = failing; });
+        # the code of the handler removes the authenticator: the declaration that failed at the request is owed
+        h.auth = NOTHING;
+        platformCall(h, 501);
+        platformCall(h, 501);
+        # until the declaration can be read, whatever the member holds
+        failing.setRaise(False);
+        assertEq(expected, platformCall(h).hdr, "the declaration can be read again");
+        assertEq(expected, platformCall(h).hdr, "and stays");
+    }
+
+    platformHeadersOrderTest() {
+        Program t = tenantProgram();
+        list<string> expected = ("x-api-key", "x-other");
+        # setAuthenticator() reads the declaration before it assigns the member: while the declaration is read, the
+        # member does not hold the new authenticator yet
+        AbstractHttpRequestHandler h = t.callFunction("probe_handler");
+        PlatformHeaderAuth watched(("x-session-token",));
+        list<bool> seen = ();
+        watched.setOnRead(sub () { seen += exists h.auth; });
+        h.setAuthenticator(watched);
+        assertEq((False,), seen, "the member did not hold the authenticator while its declaration was read");
+        assertEq(watched, h.auth);
+        h.auth = NOTHING;
+        assertEq(expected, platformCall(h).hdr, "recorded");
     }
 
     platformHeadersAssignmentTest() {
