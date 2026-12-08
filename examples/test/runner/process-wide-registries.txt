@@ -620,6 +620,7 @@ getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getReran
 getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getRerankerFactoryEx
 getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getVectorStoreFactory
 getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getVectorStoreFactoryEx
+gate - qlib/QoreRagTypes.qm RagProviderRegistry::loadProviderModule
 entry handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::registerChunkerFactory
 entry handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::registerEmbedderFactory
 entry handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::registerRerankerFactory
