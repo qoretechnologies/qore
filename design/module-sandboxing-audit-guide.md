@@ -1082,8 +1082,8 @@ Further rules of the generic path:
   A binary module that calls the C++ member-write API of a registered object must not hold a lock that a thread
   holding an object's lock, a private-data visitor or a destructor can wait for, nor the lock of an object of the
   value.  A reference, or a weak reference to a list or a hash, that host code stores in a registered graph (a
-  registration, an attach, a member of an object of the value), also one that a closure captured, is not followed by
-  any walk: the storage that it designates is not part of the graph, and whoever else holds that storage can change
+  registration, an attach, a member of an object of the value), also one that a closure captured (qore#9043), is not
+  followed by any walk: the storage that it designates is not part of the graph, and whoever else holds that storage can change
   it.  Governed code cannot store one (the registration check and the change check refuse "a reference"); host code
   must not give a registered graph a reference to storage that governed code can reach.  This includes a hash or a
   list that governed code supplied and host code keeps in a context of its own (a member of a host object, a global
@@ -1171,7 +1171,7 @@ Further rules of the generic path:
   closure that captured the variable in it.  The refusal of a write is raised when the lvalue helper ends, so an
   operation that holds several helpers (a list assignment) tests the exception sink after each helper has ended
   (`QoreListAssignmentOperatorNode`).  Known limits: a captured variable that holds a reference is not followed by
-  the walk of host code (the target of the reference is not marked); a governed write to a captured list or hash that
+  the walk of host code (the target of the reference is not marked; qore#9043); a governed write to a captured list or hash that
   already holds code is refused whatever it changes (the check compares what the value held with what it holds);
   a governed registration that fails after the registration marked the closure's variables leaves them registered
 
