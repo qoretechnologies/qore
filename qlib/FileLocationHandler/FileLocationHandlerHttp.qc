@@ -883,7 +883,8 @@ class HttpIoSupport {
             as set by a trusted proxy (\c x-remote-, \c x-auth-request-, \c x-webauth-, \c x-authenticated-), the
             client certificate of a TLS terminator (\c x-ssl-client-, \c ssl-client-), the user asserted by a cloud
             identity proxy (\c x-amzn-oidc-, \c x-goog-authenticated-user-, \c x-ms-client-principal,
-            \c cf-access-) and the user to impersonate (\c impersonate-); see checkBoundHeaders() (qore#8931)
+            \c cf-access-, which also covers the \c CF-Access-Client-Id and \c CF-Access-Client-Secret credentials of
+            a service token) and the user to impersonate (\c impersonate-); see checkBoundHeaders() (qore#8931)
         */
         const BoundRefusedHeaderPrefixes = ("proxy-", "x-forwarded", "x-original-", "x-envoy-", "x-remote-",
             "x-auth-request-", "x-webauth-", "x-authenticated-", "x-ssl-client-", "ssl-client-", "x-amzn-oidc-",
