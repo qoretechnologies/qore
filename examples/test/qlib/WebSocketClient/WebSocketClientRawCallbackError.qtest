@@ -168,6 +168,8 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
             addTestCase(sprintf("HTTP/%s: the raw callback gets the close code and the reason of a close frame, and "
                 "1005 for one without a status code", ver), \testCloseDetails(), ver);
         }
+        addTestCase("HTTP/1.1: the raw callback is called once for a fragmented message, with its frames joined",
+            \testFragmentedMessage());
         addTestCase("HTTP/1.1: the automatic pong reaches the server whatever the raw callback does",
             \testAutomaticPong());
         set_return_value(main());
@@ -360,6 +362,29 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
         }
     }
 
+    #! The peer sends a text message in two frames ("ab" without fin, then the continuation "cd"): the raw callback is
+    #! called once, with the joined message and fin set (the C++ frame state joins the fragments; HTTP/2 and HTTP/3 use
+    #! the same frame state), where WebSocketClient 2.3 called it for each frame
+    testFragmentedMessage() {
+        binary frames = ws_encode_message("ab", WSOP_Text, False, False)
+            + ws_encode_message("cd", WSOP_Continuation, False, True);
+        RawPeer peer(frames);
+        on_exit peer.stop();
+        Client c(peer.port, "1.1", "none", "ws", "127.0.0.1");
+        on_exit c.disconnect();
+        c.wsc.connect();
+
+        c.waitFor(1);
+        assertEq(("abcd",), c.getReceived(), "the message is delivered joined");
+        assertEq(("abcd",), c.getRaw(), "the raw callback was called once, with the joined message");
+        assertEq((True,), c.getRawFin(), "the raw callback got fin set");
+        # the peer reads two frames from the client
+        c.wsc.send("one");
+        c.wsc.send("two");
+        assertEq("one", peer.getResult().msg, "the peer got the client's first text");
+        assertEq("two", peer.getResult().msg, "the peer got the client's second text");
+    }
+
     #! "throw" logs the exception of the raw callback for a control frame once, the other modes log no error
     private checkControlLogged(Client c, string mode) {
         if (mode == "throw") {
@@ -430,6 +455,8 @@ class Client {
         Mutex m();
         list<string> received = ();
         list<string> raw = ();
+        #! the fin flags of the text frames that the raw callback saw
+        list<bool> raw_fin = ();
         Counter pending();
         list<string> control = ();
         #! what the raw callback does for a control frame (see ControlModes)
@@ -509,6 +536,11 @@ class Client {
         return raw;
     }
 
+    list<bool> getRawFin() {
+        AutoLock al(m);
+        return raw_fin;
+    }
+
     private gotMessage(*data msg) {
         if (!exists msg) {
             return;
@@ -542,6 +574,7 @@ class Client {
         {
             AutoLock al(m);
             raw += msg;
+            raw_fin += event.fin;
         }
         if (msg == FailingMessage) {
             throw "TEST-RAW-ERROR", "the raw frame callback fails";

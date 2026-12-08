@@ -648,6 +648,12 @@
     automatic pong or the close and @ref WebSocketClient::WSC_Break "WSC_Break" no longer stops the I/O thread (both
     were honored in WebSocketClient 2.3; @ref WebSocketClient::WebSocketClient::constructor(); issue #8795).
 
+    @par The WebSocketClient Raw Callback Is Called Once for a Fragmented Message
+    The \c raw_callback of @ref websocketclientintro "WebSocketClient" is called once for a fragmented message, with
+    its frames joined and \c fin set, where WebSocketClient 2.3 called it for each frame, so
+    @ref WebSocketClient::WSC_Continue "WSC_Continue" skips the whole message
+    (@ref WebSocketClient::WebSocketClient::constructor(); issue #8795).
+
     @par Error Responses Give No Exception Location Unless Debugging Is Enabled
     The error responses for an exception of @ref httpserverintro "HttpServer", @ref resthandlerintro "RestHandler"
     (its \c 409 body), \c DataStreamRequestHandler and \c YamlRpcHandler no longer give the location of the exception
@@ -3435,8 +3441,9 @@
         with code 1011 (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8735">issue 8735</a>)
       - a \c ssl_verify_cert or \c accept_all_certs option given a value that is not a boolean value raises
         \c WEBSOCKET-ERROR (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8875">issue 8875</a>)
-      - the return value of the \c raw_callback is ignored for a ping, a pong or a close frame (@ref wsc_v2_5;
-        <a href="https://github.com/qoretechnologies/qore/issues/8795">issue 8795</a>)
+      - the return value of the \c raw_callback is ignored for a ping, a pong or a close frame, and it is called once
+        for a fragmented message (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8795">issue
+        8795</a>)
       - see @ref wsc_v2_5 for all changes
 
     - @ref websockethandlerintro "WebSocketHandler" module
