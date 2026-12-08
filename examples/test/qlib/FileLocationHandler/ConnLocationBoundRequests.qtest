@@ -63,13 +63,8 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
         server.waitForAsyncIo();
 
         # the REST connection serves its locations with a handler bound to its own client
-        RestConnection rest("rest-rec", "", sprintf("rest://127.0.0.1:%d/base", port), {},
-            {"username": "restuser", "password": "restpass"});
-        # NOTE: the connection's asynchronous client is created once before ConnectionProvider is applied to the
-        # provider Program below: created first after it, the AOT-compiled RestClientIo module fails with
-        # AOT-CONTEXT-ERROR (it cannot resolve a ConnectionProvider constant), which is a separate issue
-        rest.getAsync(False);
-        TestStore::conns."rest-rec" = rest;
+        TestStore::conns."rest-rec" = new RestConnection("rest-rec", "", sprintf("rest://127.0.0.1:%d/base", port),
+            {}, {"username": "restuser", "password": "restpass"});
 
         Program providers(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
         providers.setGlobalVarValue("ENV", ENV + {"QORE_CONNECTION_PROVIDERS":
