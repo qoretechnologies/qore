@@ -2932,7 +2932,9 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         @param hook the hook, called with the pool key and the point of the step in the thread of the step, with the
         lock of the async races held, or @ref nothing to remove it: \c "claim" (startAsyncHE(): the race and its HTTP/3
         candidate are registered, before the lock of the creation claims), \c "single" (startSingleConnectionAsync():
-        the connection is created, before the lock of the pool), \c "step" (the start of a step that the manager takes,
+        the connection is created, before the lock of the pool), \c "handed" (startSingleConnectionAsync(): the
+        connection that the caller gets is chosen, and the new connection is pooled or closed, before the caller's
+        notifier is made; qore#8964), \c "step" (the start of a step that the manager takes,
         on a callback worker of its I/O controller, see heStepAsyncRace(); qore#8913), \c "commit" (before the winner
         is committed), \c "finish" (before the winner is pooled), \c "pooled" (the winner is pooled, with the lock of
         the pool held); the first step of a race runs in the thread of the caller that starts it, the others on a
@@ -5053,28 +5055,14 @@ printf("%d connection(s) migrated\n", migrated);
         {
             *HttpClientConnection reuse;
             list<HttpClientConnection> dead_conns = ();
+            # the pin is read before the pool's lock: pin_lock is never taken with another lock held
+            *HttpClientConnection pinned = getPinnedConnection();
             {
                 AutoReadLock al(pool_lock);
                 if (shutdown) {
                     throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
                 }
-                if (pool.hasKey(key)) {
-                    foreach HttpClientConnection conn in (pool{key}) {
-                        if (conn.isClosed() || conn.isDraining()) {
-                            continue;
-                        }
-                        if (!isConnectionAlive(conn)) {
-                            push dead_conns, conn;
-                            continue;
-                        }
-                        # a connection is handed only to code whose network sandbox allows it
-                        if (!conn.sandboxAllowsUse()) {
-                            continue;
-                        }
-                        reuse = conn;
-                        break;
-                    }
-                }
+                reuse = findAsyncReusableLocked(key, pinned, \dead_conns);
             }
             if (reuse) {
                 conn_out = reuse;
@@ -5258,10 +5246,13 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Internal: starts a single non-blocking connection (cached/forced protocol)
-    /** Mirrors the synchronous @ref getConnection() (a creation claim, a check of \c max_connections_per_host when the
-        connection is pooled, pool-insert + submit) minus the held stream reservation (the async caller holds no
-        StreamHandle) and minus any wait: the call never blocks (qore#8964).  It is called when the pooled fast path of
-        @ref acquireConnectionAsync() found no connection that the caller can use.
+    /** Mirrors the synchronous @ref getConnection() (a creation claim, a check of the pool and of
+        \c max_connections_per_host before the connection is created and again when it is pooled, pool-insert +
+        submit) minus the held stream reservation (the async caller holds no StreamHandle) and minus any wait: the call
+        never blocks (qore#8964).  It is called when the pooled fast path of @ref acquireConnectionAsync() found no
+        connection that the caller can use; the pool is checked again with the lock of the races held, so a
+        connection that another async caller pooled while this one waited for the lock is used, and a full pool gives
+        its pooled connection (see @ref reserveAtLimitLocked()) or its error, with no connection created.
 
         The creation of the key is claimed when no other request claims it, so that a synchronous request that
         starts meanwhile waits for this connection (on @ref create_cond) and takes it from the pool instead of
@@ -5306,22 +5297,46 @@ printf("%d connection(s) migrated\n", migrated);
             }
         }
 
-        HttpClientConnection conn = createConnection(url_info, key, protocol);
+        # The pool is checked again with the lock of the races held, before a connection is created: a connection
+        # that another caller pooled since the fast path scanned the pool (another async caller, which this call
+        # waited for on the lock of the races, or a synchronous request) is used, and a full pool gives its pooled
+        # connection or its error, as in getConnection(), so that no connection is created then (qore#8964)
+        {
+            *HttpClientConnection found;
+            *HttpClientConnection pinned = getPinnedConnection();
+            {
+                AutoWriteLock al(pool_lock);
+                if (shutdown) {
+                    throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
+                }
+                # a dead connection that the fast path did not see is left to the next scan
+                list<HttpClientConnection> dead_conns = ();
+                found = findAsyncReusableLocked(key, pinned, \dead_conns) ?? takeAtLimitForAsyncLocked(key);
+            }
+            if (found) {
+                conn_out = found;
+                return getAsyncReadyNotifier(found);
+            }
+        }
+
+        # the new connection keeps its own variable: the caller can be given a pooled connection instead, which the
+        # error handling below must never close
+        HttpClientConnection new_conn = createConnection(url_info, key, protocol);
         # a connection that a failure leaves outside the pool, also with a cancellation in the wait for the pool's lock,
         # is closed: it belongs to nobody (one that the shutdown closed keeps its reason; qore#8891); one that the full
         # pool leaves outside it, also when no pooled connection can take a request, is closed with that reason
         bool pooled;
         string unpooled_reason = "its creation failed";
-        on_error if (!pooled && !conn.isClosed()) {
-            closeOutsidePool(conn, unpooled_reason);
+        on_error if (!pooled && !new_conn.isClosed()) {
+            closeOutsidePool(new_conn, unpooled_reason);
         }
         callAsyncRaceStepHook(key, "single");
         *HttpClientConnection pooled_conn;
         {
             AutoWriteLock al(pool_lock);
             if (shutdown) {
-                recordClose(conn, "the manager is shutting down");
-                try { conn.close(); } catch () {}
+                recordClose(new_conn, "the manager is shutting down");
+                try { new_conn.close(); } catch () {}
                 throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
             }
             # the lock of the pool was not held while the connection was created: another request, or the winner of a
@@ -5334,25 +5349,73 @@ printf("%d connection(s) migrated\n", migrated);
                 if (!pool.hasKey(key)) {
                     pool{key} = ();
                 }
-                push pool{key}, conn;
+                push pool{key}, new_conn;
                 pooled = True;
-                conn.setControllerRef(controller);
-                submitConnectionToController(key, conn);
+                new_conn.setControllerRef(controller);
+                submitConnectionToController(key, new_conn);
                 # Reserve+release under the same lock so the pool-scan path can't
                 # grab the sole slot mid-insert (mirrors the sync tail); released
                 # immediately because the async caller holds no StreamHandle —
                 # net-zero, like ensureConnectionAsync().
-                if (conn.tryReserveStream()) {
-                    conn.releaseStreamReservation();
+                if (new_conn.tryReserveStream()) {
+                    new_conn.releaseStreamReservation();
                 }
             }
         }
         if (pooled_conn) {
-            closeOutsidePool(conn, unpooled_reason);
-            conn = pooled_conn;
+            closeOutsidePool(new_conn, unpooled_reason);
         }
+        HttpClientConnection conn = pooled_conn ?? new_conn;
         conn_out = conn;
+        # the caller has its connection: a failure from here on (the notifier) closes no connection, as the new one is
+        # pooled or closed already
+        callAsyncRaceStepHook(key, "handed");
         return getAsyncReadyNotifier(conn);
+    }
+
+    #! Internal: returns a pooled connection that an async caller can use, if any (qore#8964)
+    /** The connection is open, neither draining nor dead (see @ref isConnectionAlive()), and the network sandbox of
+        the caller allows its use.  A connection leased for a persistent session belongs to its session (#6194): it is
+        used only if it is the pinned connection of the session (see @ref pinConnection()), as in getConnection(), and
+        it is never reported dead, so that the caller does not evict it.  No stream is reserved: the async caller holds
+        no StreamHandle.
+
+        @param key the pool key
+        @param pinned the pinned connection of a persistent session, if any (see @ref getPinnedConnection(), read
+        before the pool's lock)
+        @param dead_conns the dead connections that the scan found before the connection returned, which the caller
+        evicts once it has released the pool's lock (see @ref evictConnections())
+
+        @return the connection, or @ref nothing if the pool holds none that the caller can use
+
+        @note Caller holds pool_lock.
+    */
+    private *HttpClientConnection findAsyncReusableLocked(string key, *HttpClientConnection pinned,
+            reference<list<HttpClientConnection>> dead_conns) {
+        if (!pool.hasKey(key)) {
+            return;
+        }
+        foreach HttpClientConnection conn in (pool{key}) {
+            if (conn.isClosed() || conn.isDraining()) {
+                continue;
+            }
+            if (conn.isLeased()) {
+                # the session's connection is used for the session's traffic only, and is never evicted here
+                if (conn === pinned && isConnectionAlive(conn) && conn.sandboxAllowsUse()) {
+                    return conn;
+                }
+                continue;
+            }
+            if (!isConnectionAlive(conn)) {
+                push dead_conns, conn;
+                continue;
+            }
+            # a connection is handed only to code whose network sandbox allows it
+            if (!conn.sandboxAllowsUse()) {
+                continue;
+            }
+            return conn;
+        }
     }
 
     #! Internal: gives an async caller a pooled connection of a full pool (qore#8964)
