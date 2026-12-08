@@ -1787,10 +1787,10 @@
     <a href="https://github.com/qoretechnologies/qore/issues/8959">issue 8959</a>).
 
     @par A switch default Label No Longer Matches NOTHING Before Later Cases
-    In a @ref switch "switch statement", a \c default label placed before other cases no longer matches a
-    @ref nothing "NOTHING" value ahead of later \c case labels (such as \c case \c NOTHING or <tt>case &lt; 1</tt>);
-    all cases are evaluated in declaration order and \c default runs only when no case matches, as documented
-    (<a href="https://github.com/qoretechnologies/qore/issues/8986">issue 8986</a>).
+    In a @ref switch "switch statement", a \c default label before other cases no longer matches @ref nothing "NOTHING"
+    ahead of later \c case labels (such as \c case \c NOTHING or <tt>case &lt; 1</tt>), \c default runs only when no
+    case matches, and a case that raises an exception stops matching without evaluating later cases or chaining
+    \c ex.next (<a href="https://github.com/qoretechnologies/qore/issues/8986">issue 8986</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
