@@ -675,7 +675,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             is inside the manager when teardown completes.
 
             The calls that the thread of @ref closeAll() is itself inside of
-            (user code that a call of the manager runs, a callback of a request
+            (user code that a call of the manager runs in its own thread, the
+            first-connection callback or an appender of the manager's logger
             for example, that closes the manager) cannot end while it waits:
             the drain waits only for the others
             (HttpClientInFlightCalls::waitForOthers()), and they stay counted,
@@ -1025,8 +1026,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         (unless the drain timed out) and no callback of the manager runs when its members are destroyed.  The drain of
         the completion waits at most its ceiling (the connect timeout, if positive, plus 5 seconds), by which a time
         limit of the sandbox can be exceeded; the interruption is raised at the next cancellation point after the
-        destructor (qore#8913).  The teardown is run again after any exception of its first run, so an error of the
-        teardown itself (other than an interruption) can be logged twice.
+        destructor (qore#8913).  The teardown is run again after any exception of its first run (the exception is not
+        logged): the second run repeats the log messages of the teardown and can wait for its drain again.
     */
     destructor() {
         try {
@@ -2912,8 +2913,9 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
 
     #! Closes all connections
     /** Waits for the calls of other threads that are inside the manager to end (at most the connect timeout plus 5
-        seconds).  Called by user code that a call of the manager runs on the same thread inside the call (an
-        appender of the manager's logger, for example; not the completion callback of an asynchronous request, which
+        seconds).  Called by user code that a call of the manager runs on the same thread inside the call (the
+        first-connection callback (setFirstConnectionCallback()) or an appender of the manager's logger, for example;
+        not the completion callback of an asynchronous request, which
         runs on a callback worker of the I/O controller outside the call that started the request), it does not wait
         for that call, which goes on with the manager shut down; a closeAll() or
         destructor in another thread still waits for it.  If that user code deletes the manager, the call that runs
@@ -3023,8 +3025,9 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # waits in the barrier and closes the pool then.  The destructor completes its own interrupted teardown in this
         # way at once, with the cancellation of the thread deferred (see destructor()).
         #
-        # The calls of the manager that the calling thread is inside of (user code that a call runs, a callback of a
-        # request for example, that closes or deletes the manager) cannot end while it waits here: the drain waits
+        # The calls of the manager that the calling thread is inside of (user code that a call runs in its own thread,
+        # the first-connection callback or an appender of the manager's logger for example, that closes or deletes the
+        # manager) cannot end while it waits here: the drain waits
         # only for the others.  They stay counted, so that a closeAll() or the destructor in another thread goes on
         # waiting for them; a call in which the manager is deleted ends its count on its own local reference to the
         # counter (qore#8913).  Two threads that each close the manager in a call of their own wait for each other's
@@ -3083,6 +3086,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # queued by the cancellations above, not just those already
         # picked up by a worker.
         controller.flushCallbacksByOwner(owner: owner_id);
+        # the teardown is complete here: an exception of a test hook at this point is raised from a complete teardown
+        # (the destructor then runs the teardown again)
         callAsyncRaceStepHook("", "closed");
     }
 
