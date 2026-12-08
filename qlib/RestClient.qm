@@ -181,7 +181,9 @@ printf("%Y\n", ans.body);
     - token exchanges (GCP service-account and user credentials, Microsoft Entra client credentials, AWS STS
       \c AssumeRole) carry credentials and have no opt-out: they take the options of
       @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()", the trust options of the client
-      and a setting that turns verification on, never the pin, the client certificate or an opt-out
+      and a setting that turns verification on, which a pin also gives (the exchange of a pinned client, also of one
+      whose shared connection manager pins a certificate, is always verified), never the pin, the client
+      certificate or an opt-out
     - a client that uses a caller's shared
       @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager", or a client object supplied by
       the caller (ex: a \c restclient option), keeps its own TLS settings; a
@@ -193,7 +195,10 @@ printf("%Y\n", ans.body);
       process-wide mode (see @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient::constructor()"); a client
       that a service client creates for another server, such as a token endpoint or another service of the provider,
       takes its TLS options with @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()", without
-      the pin and the opt-outs that rely on it
+      the pin and the opt-outs that rely on it, and always verifies its server, whatever the process-wide mode;
+      TLS options that are given for more than one server (ex: those of the deliveries to webhook servers) are
+      taken in the same way with
+      @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()"
 
     @par Example:
     @code{.py}
@@ -240,8 +245,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       follow the process-wide TLS verification mode when they do not set verification themselves (see
       @ref restclient_service_tls)
     - the clients and connections take the \c ssl_pinned_cert option, which pins the certificate of the server, and
-      @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives the TLS options of a client to a
-      client for another server without the pin, and
+      @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" and
+      @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()" give the TLS options
+      of a client to a client for another server without the pin, and
       @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" those of a credential exchange
       (see @ref restclient_service_tls;
       <a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>)
@@ -1046,11 +1052,12 @@ bool sub rest_service_tls_trust_value(auto v) {
 /** The value must be a boolean value (qore#8875): a \c bool is returned as it is, an \c int is converted with
     @ref Qore::boolean() "boolean()" (\c 0 is @ref False "False", any other value @ref True "True"), and a string is
     converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()"; any other string, including an empty or
-    whitespace-only string, and a value of any other type (such as a list, a hash, a float, a number, a binary, a
-    date, an object or @ref NULL) raise an exception, so that it does not set the verification of the server other
-    than intended: before, such a value was converted as with \c toBool(), and an empty list or hash or \c 0.0 turned
-    verification off.  This is the rule of \c HttpClientIo::http_client_bool_option() and of a \c bool location
-    option of the FileLocationHandler module (\c FileLocationHandler::checkOptions(), qore#8897)
+    whitespace-only string and a string that is not valid in its encoding, and a value of any other type (such as a
+    list, a hash, a float, a number, a binary, a date, an object, a closure or @ref NULL) raise an exception, so that
+    it does not set the verification of the server other than intended: before, such a value was converted as with
+    \c toBool(), and an empty list or hash or \c 0.0 turned verification off.  This is the rule of
+    \c HttpClientIo::http_client_bool_option() and of a \c bool location option of the FileLocationHandler module
+    (\c FileLocationHandler::checkOptions(), qore#8897)
 
     @param opt the name of the option (\c ssl_verify_cert or \c accept_all_certs)
     @param v the value of the option
@@ -1187,21 +1194,22 @@ public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trus
     same provider) gives it its TLS options (@ref RestClient::ServiceTlsOptions "ServiceTlsOptions") with this
     function, as the certificate pinned with \c ssl_pinned_cert is that of the client's own server:
     - for a URL of the client's origin (scheme, host and port), the client's TLS options are returned
-    - for a URL of another origin, which is another server, the client's trust options
-      (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions") are returned and:
+    - for a URL of another origin, which is another server, the options of
+      @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()" are returned: the
+      client's trust options (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions") and:
       - for a client without \c ssl_pinned_cert, its verification options too (\c ssl_verify_cert,
         \c ssl_verify_mode and \c accept_all_certs), also an opt-out
       - for a client with \c ssl_pinned_cert, neither the pin nor the verification opt-outs (\c ssl_verify_cert
         @ref False "False", \c ssl_verify_mode \c SSL_VERIFY_NONE, \c accept_all_certs @ref True "True"), which rely on
-        the pin; only a setting that turns verification on is returned (a \c ssl_verify_mode other than
-        \c SSL_VERIFY_NONE, or else \c ssl_verify_cert @ref True "True"), and without one, the new client follows
-        the process-wide TLS verification mode (see set_global_tls_verify_mode())
+        the pin; the new client always verifies its server: a \c ssl_verify_mode other than \c SSL_VERIFY_NONE is
+        returned, or else \c ssl_verify_cert @ref True "True", also without a verification setting in the options,
+        whatever the process-wide TLS verification mode (see set_global_tls_verify_mode())
 
     @par Example:
     @code{.py}
 hash<auto> opts = rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_cert": False,
     "ssl_ca_file": "/etc/pki/ca.pem"}, "https://api.example.com", "https://auth.example.com/token");
-# opts == {"ssl_ca_file": "/etc/pki/ca.pem"}
+# opts == {"ssl_ca_file": "/etc/pki/ca.pem", "ssl_verify_cert": True}
     @endcode
 
     @param opts the options of the client
@@ -1210,20 +1218,65 @@ hash<auto> opts = rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_
 
     @return the TLS options for the new client; other options are not returned
 
-    @throw RESTCLIENT-ERROR for a client with \c ssl_pinned_cert and a URL of another origin: \c ssl_verify_cert is
-    not a boolean value (a \c bool, an \c int or a string that
+    @throw RESTCLIENT-ERROR for a client with \c ssl_pinned_cert and a URL of another origin: \c ssl_verify_cert or
+    \c accept_all_certs is not a boolean value (a \c bool, an \c int or a string that
     @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts)
 
     @since RestClient 2.7 (qore#8723)
 */
 public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_url, string url) {
+    if (exists opts.ssl_pinned_cert && HttpRedirectFollower::isSameOrigin(client_url, url)) {
+        hash<auto> rv = {};
+        foreach string opt in (ServiceTlsOptions) {
+            if (exists opts{opt}) {
+                rv{opt} = opts{opt};
+            }
+        }
+        return rv;
+    }
+    return rest_tls_options_for_other_server(opts);
+}
+
+#! Returns the TLS options that apply to a server other than the one whose certificate the options pin
+/** For TLS options that are given for clients of more than one server, such as those of the deliveries to webhook
+    servers, or that a client gives to a client of another origin (see
+    @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"): the certificate pinned with
+    \c ssl_pinned_cert is that of one server, so the trust options
+    (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions") are returned and:
+    - for options without \c ssl_pinned_cert, the verification options too (\c ssl_verify_cert, \c ssl_verify_mode
+      and \c accept_all_certs), also an opt-out
+    - for options with \c ssl_pinned_cert, neither the pin nor the verification opt-outs (\c ssl_verify_cert
+      @ref False "False", \c ssl_verify_mode \c SSL_VERIFY_NONE, \c accept_all_certs @ref True "True"), which rely
+      on the pin; the client of another server always verifies it, as the servers of the pinned client were never
+      accepted without a check: a \c ssl_verify_mode other than \c SSL_VERIFY_NONE is returned, or else
+      \c ssl_verify_cert @ref True "True", also without a verification setting in the options, whatever the
+      process-wide TLS verification mode (see set_global_tls_verify_mode())
+
+    @par Example:
+    @code{.py}
+hash<auto> opts = rest_tls_options_for_other_server({"ssl_pinned_cert": pem, "ssl_verify_cert": False,
+    "ssl_ca_file": "/etc/pki/ca.pem"});
+# opts == {"ssl_ca_file": "/etc/pki/ca.pem", "ssl_verify_cert": True}
+    @endcode
+
+    @param opts the TLS options; other options are ignored
+
+    @return the TLS options for a client of another server; other options are not returned
+
+    @throw RESTCLIENT-ERROR with \c ssl_pinned_cert: \c ssl_verify_cert or \c accept_all_certs is not a boolean value
+    (a \c bool, an \c int or a boolean string; see
+    @ref RestClient::rest_service_tls_options() "rest_service_tls_options()"), although it is not returned
+
+    @since RestClient 2.7 (qore#8723)
+*/
+public hash<auto> sub rest_tls_options_for_other_server(*hash<auto> opts) {
     hash<auto> rv = {};
     foreach string opt in (ServiceTlsTrustOptions) {
         if (exists opts{opt}) {
             rv{opt} = opts{opt};
         }
     }
-    if (!exists opts.ssl_pinned_cert || HttpRedirectFollower::isSameOrigin(client_url, url)) {
+    if (!exists opts.ssl_pinned_cert) {
         foreach string opt in (ServiceTlsVerifyOptions) {
             if (exists opts{opt}) {
                 rv{opt} = opts{opt};
@@ -1231,11 +1284,18 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
         }
         return rv;
     }
-    # a pinned client's verification opt-outs rely on the pin, which is not given for another server
+    # the verification opt-outs given with a pin rely on the pin, which is not given for another server; their values
+    # must still be boolean values (qore#8875)
+    foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
+        if (exists opts{opt}) {
+            rest_tls_bool_option(opt, opts{opt});
+        }
+    }
+    # the servers of a pinned client are never accepted without a check, so another server is always verified, also
+    # when the process-wide TLS verification mode would not verify it
     if (exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE) {
         rv.ssl_verify_mode = opts.ssl_verify_mode;
-    } else if (exists opts.ssl_verify_cert && rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert)) {
-        # the value must be a boolean value (qore#8875)
+    } else {
         rv.ssl_verify_cert = True;
     }
     return rv;
@@ -1244,19 +1304,22 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
 #! Returns the TLS options that a client gives to the client of a credential exchange with another server
 /** A credential exchange (an OAuth2 token request of a cloud credential, such as a GCP service account or Microsoft
     Entra client credentials, or the AWS STS \c AssumeRole request) sends credentials to a token endpoint, which is
-    another server than the client's: it has no opt-out, and it is given the options of
-    @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" for a URL of another origin of a pinned
-    client, whether or not the client is pinned:
+    another server than the client's: it has no opt-out, whether or not the client is pinned, and it is given:
     - the client's trust options (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions") that have a
       value: one with an empty string gives no trust, as for
       @ref RestClient::rest_service_tls_options() "rest_service_tls_options()"
     - \c ssl_verify_cert @ref True "True" if the client has a setting that turns verification on (a
-      \c ssl_verify_mode other than \c SSL_VERIFY_NONE, or else a \c ssl_verify_cert that is true), converted as
-      for @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()": \c ssl_verify_cert must be a
-      boolean value (a \c bool, an \c int or a string that @ref Util::parse_boolean_strict() "parse_boolean_strict()"
-      accepts, qore#8875), so that a string such as \c "false" or \c "no" is an opt-out, which is not given to the
-      exchange, and a string that is not a boolean value raises an exception; without a setting that turns
-      verification on, the exchange follows the process-wide TLS verification mode (see set_global_tls_verify_mode())
+      \c ssl_verify_mode other than \c SSL_VERIFY_NONE, or a \c ssl_verify_cert that is true) or a pinned
+      certificate (\c ssl_pinned_cert): the servers of a pinned client are never accepted without a check, so its
+      credential exchange is always verified, as its other servers are (see
+      @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()"); \c ssl_verify_cert
+      must be a boolean value (a \c bool, an \c int or a string that
+      @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts), as for
+      @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and for a pinned client in
+      @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" (qore#8875), so that a string such as
+      \c "false" or \c "no" is an opt-out, which is not given to the exchange, and a value that is not a boolean
+      value (also an empty string) raises an exception, also with a pin; without a setting that turns verification
+      on, the exchange follows the process-wide TLS verification mode (see set_global_tls_verify_mode())
     - never the pinned certificate, the client certificate and key, or a setting that turns verification off, which
       are those of the client's own server
 
@@ -1269,7 +1332,7 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
     @code{.py}
 *hash<auto> opts = rest_credential_tls_options({"ssl_pinned_cert": pem, "ssl_verify_cert": False,
     "ssl_ca_file": "/etc/pki/ca.pem", "ssl_cert_path": "/etc/pki/client.pem"});
-# opts == {"ssl_ca_file": "/etc/pki/ca.pem"}
+# opts == {"ssl_ca_file": "/etc/pki/ca.pem", "ssl_verify_cert": True}
     @endcode
 
     @param opts the TLS options of the client, if any
@@ -1277,7 +1340,8 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
     @return the TLS options for the client of the credential exchange, if any
 
     @throw RESTCLIENT-ERROR \c ssl_verify_cert is not a boolean value (a \c bool, an \c int or a string that
-    @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts), as for
+    @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts), also with \c ssl_pinned_cert, as for
+    @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and for a pinned client in
     @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"
 
     @since RestClient 2.7 (qore#8724)
@@ -1292,11 +1356,14 @@ public *hash<auto> sub rest_credential_tls_options(*hash<auto> opts) {
             rv{opt} = opts{opt};
         }
     }
-    # the settings are converted as in rest_tls_options_for_url(): an ssl_verify_mode other than SSL_VERIFY_NONE, or
-    # else a true ssl_verify_cert (ex: 1 or "1" from a configuration), which must be a boolean value, so that "false"
-    # or "no" is an opt-out, which is not given, and a string that is not a boolean value is refused (qore#8875)
-    if ((exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE)
-            || (exists opts.ssl_verify_cert && rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert))) {
+    # a pinned client's credential exchange is always verified, whatever the process-wide mode, as are the other
+    # servers of a pinned client (rest_tls_options_for_other_server(), qore#8723); ssl_verify_cert is read as a
+    # boolean value, as by rest_service_tls_options() (qore#8875), so that "false" or "no" is an opt-out, which is
+    # not given, and a value that is not a boolean value is refused, also with a pin or a ssl_verify_mode, as it is
+    # converted before either is checked
+    bool verify_cert = exists opts.ssl_verify_cert && rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
+    if (verify_cert || exists opts.ssl_pinned_cert
+            || (exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE)) {
         rv.ssl_verify_cert = True;
     }
     return rv ?* NOTHING;

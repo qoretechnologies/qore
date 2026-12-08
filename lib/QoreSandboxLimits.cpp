@@ -332,7 +332,7 @@ int qore_get_process_thread_cpu_times(QoreListNode* out, ExceptionSink* xsink) {
     QoreSandboxCallBudget::onEvent()).  Everything here is done with the watchdog lock held, which is a leaf: expiry
     sets the threads' bits in QoreSandboxCallBudget::fireEvent(), after the lock has been released.
 */
-class QoreSandboxBudgetTimer {
+class DLLLOCAL QoreSandboxBudgetTimer {
 public:
     //! the result of attaching a thread
     enum AttachResult {
@@ -422,7 +422,7 @@ public:
 
 #ifdef DEBUG
     //! Returns the CPU time in nanoseconds that the threads of a budget have used (debug builds, for tests)
-    static int64 dbgMeasure(const QoreSandboxCallBudget* budget) {
+    DLLLOCAL static int64 dbgMeasure(const QoreSandboxCallBudget* budget) {
         AutoLocker al(qore_watchdog.lck);
         return measure(budget);
     }

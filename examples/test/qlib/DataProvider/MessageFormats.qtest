@@ -7,6 +7,7 @@
 %requires QUnit
 %requires DataProvider
 %requires FsUtil
+%requires ../../ProviderIndexTestHelper.qm
 %exec-class MessageFormatsTest
 
 class MessageFormatsTest inherits QUnit::Test {
@@ -141,16 +142,9 @@ class MessageFormatsTest inherits QUnit::Test {
 
     private indexTest() {
         string first = make_tmp_dir();
-        # live-provider-optin: restore the index environment after testing two independent snapshots
-        *string old = ENV{ProviderIndexEnvVar};
+        *string old = ProviderIndexTestHelper::save_provider_index_dir();
         on_exit {
-            if (exists old) {
-                ProviderIndexUtil::setEnvironmentVariable(old);
-            } else {
-                unsetenv(ProviderIndexEnvVar);
-                # live-provider-optin: remove the test index environment variable
-                remove ENV{ProviderIndexEnvVar};
-            }
+            ProviderIndexTestHelper::restore_provider_index_dir(old);
             remove_tree(first);
         }
         hash<auto> source = fixture();

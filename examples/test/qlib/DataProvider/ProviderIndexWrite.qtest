@@ -10,6 +10,7 @@
 %requires FsUtil
 %requires DataProvider
 %requires ProviderIndexUtil
+%requires ../../ProviderIndexTestHelper.qm
 
 %requires yaml
 
@@ -45,17 +46,7 @@ public class ProviderIndexWriteTest inherits QUnit::Test {
 
     #! Sets the index environment variable and restores the original value when the caller's scope exits
     private code setIndexDir(string dir) {
-        bool had_env = exists ENV{ProviderIndexEnvVar};
-        string old_env = had_env ? ENV{ProviderIndexEnvVar} : "";
-        ProviderIndexUtil::setEnvironmentVariable(dir);
-        return sub () {
-            if (had_env) {
-                ProviderIndexUtil::setEnvironmentVariable(old_env);
-            } else {
-                unsetenv(ProviderIndexEnvVar);
-                remove ENV{ProviderIndexEnvVar};
-            }
-        };
+        return ProviderIndexTestHelper::use_provider_index_dir(dir);
     }
 
     #! An index that exists but cannot be parsed must be reported and not silently ignored

@@ -217,6 +217,63 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-09.csv", r
 string csv = FileLocationHandler::getTextFileFromLocation("conn://prod-sftp/orders.csv{encoding=ISO-8859-1}");
     @endcode
 
+    @section filelocationhandler_conn_fixed What a Location Cannot Change
+
+    The path and the options of a location cannot change the target of the connection or the security settings
+    that the connection gives its requests.
+
+    A connection that hands its locations to the handler of another scheme (the \c file, \c ftp, \c ftps,
+    \c http and \c https locations of the \c ConnectionProvider module's filesystem, FTP and HTTP connections)
+    gives the host, the port and the credentials in the location for that handler.  A location whose path would
+    make the handler find another host, port, user name or password than the connection's raises \c LOCATION-ERROR:
+    - in the path of an HTTP connection's location, a \c "\@" is percent-encoded (sent as \c "\%40"), so a path such
+      as <tt>a\@b.txt</tt> names a file of the connection's server
+    - the path of an FTP connection's location cannot contain a \c "\@", as the FTP handler does not decode
+      percent-encoding
+
+    Such a connection can also fix options of its locations: the options in braces of a location take precedence
+    over those of the connection, except for these, which a location may repeat but not change.  A location option
+    that sets another value, also a value where the connection has none, raises \c LOCATION-ERROR naming the
+    connection and the option, but not the value.  Options whose value is secret cannot be given at all, not even
+    with the connection's value, and raise the same error, so that a location cannot be used to test a guess.  A
+    connection fixes its security settings in this way, so that a location string cannot send the connection's
+    requests and credentials elsewhere or weaken how the server is authenticated:
+    - an FTP connection fixes \c ssl_verify_cert
+    - an HTTP connection fixes \c max_response_body_size, \c ssl_cert_data, \c ssl_pinned_cert and
+      \c ssl_verify_cert, and keeps \c proxy, \c ssl_cert_path, \c ssl_key_data, \c ssl_key_password and
+      \c ssl_key_path secret (the paths name local files, which a location cannot confirm by a guess either)
+
+    A read with a \c method option other than \c GET or \c HEAD can change data on the server, so it is allowed
+    only if the connection may be written to (see @ref filelocationhandler_conn_filter).  A handler bound to a
+    client (such as the one that a REST connection serves its locations with) does not take these headers in the
+    \c headers option of a location:
+    - headers that name the target or carry credentials: \c Host, \c Authorization, \c Cookie, \c Forwarded,
+      \c X-Host, \c X-HTTP-Host-Override, \c X-Rewrite-URL, \c Proxy, and any \c Proxy-*, \c X-Forwarded*,
+      \c X-Original-* or <tt>:</tt>-prefixed header
+    - headers that name the client's address: \c X-Real-IP, \c True-Client-IP, \c X-Client-IP,
+      \c X-Cluster-Client-IP, \c Client-IP, \c X-Originating-IP, \c X-Remote-Addr, \c X-ProxyUser-Ip,
+      \c CF-Connecting-IP, \c Fastly-Client-IP, \c X-Azure-ClientIP, \c X-Envoy-External-Address
+    - headers that name the path or the scheme of the request: \c X-Envoy-Original-Path, \c Front-End-Https,
+      \c X-Url-Scheme, \c X-Scheme
+    - headers that frame the message, apply to the connection or route it through proxies: \c Transfer-Encoding,
+      \c Content-Length, \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive, \c Trailer, \c Via,
+      \c Max-Forwards
+    - headers that override the request method: \c X-HTTP-Method-Override, \c X-HTTP-Method, \c X-Method-Override
+
+    Header names are compared without case and with \c "_" taken as \c "-"; a name that is not an HTTP token is
+    refused too.  The list is best-effort: it covers the common framing, routing, override and client-address
+    headers, and a server that trusts other custom headers to decide its routing or authentication must not rely
+    on it.
+
+    @par Example: a location that repeats or leaves out a fixed option
+    @code{.py}
+# accepted: the connection "prod-web" verifies the server, and the location leaves the option out or repeats it
+string a = FileLocationHandler::getTextFileFromLocation("conn://prod-web/reports/a.csv");
+string b = FileLocationHandler::getTextFileFromLocation("conn://prod-web/reports/b.csv{ssl_verify_cert=true}");
+    @endcode
+
+    A location that needs other settings names a connection that has them.
+
     @section filelocationhandler_conn_filter Restricting Reachable Connections
 
     @note Location strings are frequently derived from user or partner data, and a named connection can reach any
@@ -237,6 +294,10 @@ FileLocationHandler::setConnectionFilter(bool sub (string name, bool write) {
     If no filter is set in code, \c QORE_FILE_LOCATION_CONNECTIONS is used instead; when set, it lists the allowed
     connection names separated by @ref Qore::PathSep "PathSep" characters (without the whitespace around each name).
     If neither is set, all connections are allowed.
+
+    A read whose \c method option is another method than \c GET or \c HEAD is allowed only if the connection may
+    also be written to, as such a request can change data on the server; otherwise it raises \c LOCATION-ERROR.
+
     @section filelocationhandler_conn_callers Calling Code Restricted From the File System or the Network
 
     A \c conn location is used as the connection's policy decides (the filter above, and the connection's
@@ -244,11 +305,14 @@ FileLocationHandler::setConnectionFilter(bool sub (string name, bool write) {
     @ref FileLocationHandler::AbstractFileLocationHandler::getCallerDomains() "getCallerDomains()"): the handler that
     the connection gives the location to does not refuse the domains that it uses with the options of the connection.
     The options that the caller adds in braces are checked against the caller: a caller restricted from the file
-    system cannot add \c ssl_cert_path to a connection's \c https location, for example, also when the connection
-    gives a certificate file of its own, which the caller's option would replace, and a caller restricted from the
-    network cannot add a \c proxy.  The URL that an application's file API returns for a read (the second mechanism
-    above) is read with the restrictions of the code that calls the handler (not with those of the code that a lent
-    object was lent to, as the URL is the application's), as it can name any location, \c file locations included.
+    system cannot add \c ssl_cert_path to a connection's \c https location, for example, and a caller restricted
+    from the network cannot add a \c proxy; these checks come before the connection is resolved, so they apply also
+    where the connection fixes the option (see @ref filelocationhandler_conn_fixed).  The location that the
+    connection resolves to is checked before it is used, so the path of a location cannot use the connection's policy
+    to reach another host.  The URL that an application's
+    file API returns for a read (the second mechanism above) is read with the restrictions of the code that calls the
+    handler (not with those of the code that a lent object was lent to, as the URL is the application's), as it can
+    name any location, \c file locations included.
 */
 /** @page filelocationhandler_nonblocking Non-Blocking Reads
 
@@ -377,13 +441,16 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
     - a timeout raises \c SOCKET-TIMEOUT; the \c timeout option is the maximum time to wait for any I/O event
     - redirect errors raise \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED, \c HTTP-CLIENT-REDIRECT-ERROR, or
       \c HTTP-CLIENT-UNKNOWN-PROTOCOL; up to 5 redirects are followed for <tt>http(s)://</tt> locations
-    - user information in the location is sent with HTTP basic authentication, and server certificates are only
-      verified if the \c ssl_verify_cert option is set
+    - user information in the location is sent with HTTP basic authentication; server certificates are verified as
+      the \c ssl_verify_cert option says, or, when it is not set, as the process-wide mode does (see
+      @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies them by default
     - with the \c ssl_pinned_cert option (a certificate in PEM or DER format), the server is accepted if and only if
       its certificate is the pinned certificate, whatever the \c ssl_verify_cert option and the process-wide TLS
       verification mode; a handler bound to an @ref Qore::HTTPClient "HTTPClient" keeps the client's pinned
       certificate
     - content encodings are decoded unless the \c encoding_passthru option is set
+    - with the \c max_response_body_size option, a response body received into memory that is larger, as received
+      or after its content encoding is decoded, fails the request
     - characters that cannot be sent in a request target (spaces, control and non-ASCII characters, and
       <tt>&quot; &lt; &gt; \\ ^ &#96; { | }</tt>) are percent-encoded; percent-encoded octets are sent as given
 
@@ -396,6 +463,8 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
 
 
     @section filelocationhandler_v3_0 FileLocationHandler v3.0
+    - the \c max_response_body_size option of \c http and \c https locations limits the size of a response body
+      received into memory (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
     - the \c ssl_pinned_cert option of HTTP and REST locations pins the certificate of the server, and a handler
       bound to an @ref Qore::HTTPClient "HTTPClient" keeps the client's pinned certificate
       (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>)
@@ -487,8 +556,10 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
       @ref FileLocationHandler::FileLocationHandler::getHttpHandlerForClient() "FileLocationHandler::getHttpHandlerForClient()", which returns a handler bound to an already-authenticated
       @ref Qore::HTTPClient "HTTPClient" or to an \c HttpClientIo::HttpClientConnectionManager with a URL, and
       @ref FileLocationHandler::FileLocationHandler::getRestHandlerForClient() "FileLocationHandler::getRestHandlerForClient()", which returns a handler bound to a
-      \c RestClientIo::RestClientIo client, or to one created from a synchronous \c RestClient::RestClient
-      (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
+      \c RestClientIo::RestClientIo client, or to one created from a synchronous \c RestClient::RestClient; the
+      \c headers option of their locations cannot give the headers listed in @ref filelocationhandler_conn_fixed
+      (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
     - fixed reading text from \c rest:// and \c rests:// locations with options whose values all have the same type,
       such as a literal <tt>{"encoding": "utf-8"}</tt>; adding the \c Accept header raised \c RUNTIME-TYPE-ERROR
 

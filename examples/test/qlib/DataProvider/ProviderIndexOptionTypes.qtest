@@ -11,6 +11,7 @@
 %requires Logger
 %requires DataProvider
 %requires ProviderIndex
+%requires ../../ProviderIndexTestHelper.qm
 %requires ./ProviderIndexOptionTypeFixture.qm
 
 %requires yaml
@@ -193,21 +194,7 @@ public class ProviderIndexOptionTypesTest inherits QUnit::Test {
 
     #! Makes the given directory the index directory; returns code that restores the previous directory
     private static code useIndexDir(string dir) {
-        bool had_env = exists ENV{ProviderIndexEnvVar};
-        string old_env = had_env ? ENV{ProviderIndexEnvVar} : "";
-        ProviderIndexUtil::setEnvironmentVariable(dir);
-        ProviderIndexUtil::setBuildMode(True);
-        ProviderIndexUtil::setBuildMode(False);
-        return sub () {
-            if (had_env) {
-                ProviderIndexUtil::setEnvironmentVariable(old_env);
-            } else {
-                unsetenv(ProviderIndexEnvVar);
-                remove ENV{ProviderIndexEnvVar};
-            }
-            ProviderIndexUtil::setBuildMode(True);
-            ProviderIndexUtil::setBuildMode(False);
-        };
+        return ProviderIndexTestHelper::use_provider_index_dir(dir, True);
     }
 
     #! Returns the contents of all index files in a directory

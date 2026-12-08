@@ -199,7 +199,7 @@ void qore_program_private::dbgNoteLockedEntry() {
 
 //! The state of the debug hold of a finishing background thread (issue #6405); never freed, so that it outlives the
 //! static objects that exit() destroys
-struct QoreDbgFinishHold {
+struct DLLLOCAL QoreDbgFinishHold {
     std::mutex m;
     std::condition_variable cv;
     //! the time the next finishing thread is held, if positive
@@ -224,7 +224,7 @@ static QoreNeverDestroyed<QoreForkStdMutex> dbg_finish_hold_fork_handler(dbg_fin
     the destroyed counter, as it did when exit() ran the static destructors under it.  It waits a moment for the
     released thread, which aborts the process on the destroyed counter's lock in a debug build.
 */
-struct QoreDbgFinishHoldReleaser {
+struct DLLLOCAL QoreDbgFinishHoldReleaser {
     ~QoreDbgFinishHoldReleaser() {
         std::unique_lock<std::mutex> l(dbg_finish_hold->m);
         if (!dbg_finish_hold->held) {
@@ -232,13 +232,20 @@ struct QoreDbgFinishHoldReleaser {
         }
         dbg_finish_hold->released = true;
         dbg_finish_hold->cv.notify_all();
-        dbg_finish_hold->cv.wait_for(l, std::chrono::seconds(5), [] () { return !dbg_finish_hold->held; });
+        // a loop, not wait_for() with a predicate: a lambda as a template argument of wait_for() makes libqore export
+        // that instance (qore#8563)
+        const std::chrono::steady_clock::time_point end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (dbg_finish_hold->held) {
+            if (dbg_finish_hold->cv.wait_until(l, end) == std::cv_status::timeout) {
+                break;
+            }
+        }
     }
 };
 static QoreDbgFinishHoldReleaser dbg_finish_hold_releaser;
 
 //! The state of the debug hold of a starting thread before it registers (qore#6469); never freed, as dbg_finish_hold
-struct QoreDbgStartHold {
+struct DLLLOCAL QoreDbgStartHold {
     std::mutex m;
     std::condition_variable cv;
     //! the time the next starting thread is held, if positive
@@ -18547,56 +18554,88 @@ QoreParseOptions runtime_get_effective_program_parse_options() {
     return runtime_get_effective_parse_options_for(thread_data.get()->current_pgm);
 }
 
-//! returns \a pgm, the Program running the code that makes a call, as the Program of that code, or nullptr if the code
-//! is not the own code of a library module that declares functional domains (qore#8634)
+#ifdef DEBUG
+std::atomic<qore_dbg_after_caller_code_decision_t> qore_dbg_after_caller_code_decision{nullptr};
+
+//! runs qore_dbg_after_caller_code_decision, if set, for \a pgm
+static void qore_dbg_run_after_caller_code_decision(const QoreProgram* pgm) {
+    if (qore_dbg_after_caller_code_decision_t hook
+            = qore_dbg_after_caller_code_decision.load(std::memory_order_acquire)) {
+        hook(pgm);
+    }
+}
+#endif
+
+//! sets \a code to the code making a call that runs in \a pgm: \a pgm with \a module_dom, or no Program if the code is
+//! not the own code of a library module that declares functional domains (qore#8634)
 /** The domains that the module declares relieve the restrictions of its own code only (see
     qore_relieve_module_declared_domains()); whether the code running is its own is decided here, where the options
     of the code making the call are taken, as the call changes the thread's state (the Program and the override of a
-    module that it enters) before the options are checked.  A null Program gives no relief and fails closed: the
-    options are then checked as those of a caller in another Program.  A Program whose module declares no domain is
-    returned as it is
+    module that it enters) before the options are checked.  No Program gives no relief and fails closed: the options
+    are then checked as those of a caller in another Program.  A Program whose module declares no domain is the
+    code's Program as it is.  The relief lifts \a module_dom, the value that the decision read, and no domain applied
+    to the Program after it (qore#8778)
 
+    @param code the code making the call, set last, as a store through the reference could alias the thread's state
+    for the compiler
     @param td the thread's data
     @param pgm the Program running the code that makes the call
     @param module_dom the domains that the module of \a pgm declares
     (qore_program_private::getModuleTrustedDomainsForDecision()), read by the caller with the private data of \a pgm
     that the options load; 0 for a null Program
 */
-static QORE_INTERN_ALWAYS_INLINE const QoreProgram* qore_caller_code_program(const ThreadData* td,
+static QORE_INTERN_ALWAYS_INLINE void qore_caller_code_program(QoreCallerCode& code, const ThreadData* td,
         const QoreProgram* pgm, int64 module_dom) {
+#ifdef DEBUG
+    qore_dbg_run_after_caller_code_decision(pgm);
+#endif
     if (module_dom && !runtime_runs_library_own_code(td, pgm)) [[unlikely]] {
-        return nullptr;
+        code.pgm = nullptr;
+        code.dom = 0;
+        return;
     }
-    return pgm;
+    code.pgm = pgm;
+    code.dom = module_dom;
 }
 
 QoreParseOptions runtime_take_call_caller_parse_options() {
-    const QoreProgram* code_pgm;
-    return runtime_take_call_caller_parse_options(code_pgm);
+    QoreCallerCode code;
+    return runtime_take_call_caller_parse_options(code);
 }
 
-QoreParseOptions runtime_take_call_caller_parse_options(const QoreProgram*& code_pgm) {
-    return runtime_take_call_caller_parse_options(thread_data.get(), code_pgm);
+QoreParseOptions runtime_take_call_caller_parse_options(QoreCallerCode& code) {
+    return runtime_take_call_caller_parse_options(thread_data.get(), code);
 }
 
-QoreParseOptions runtime_get_call_caller_parse_options(const QoreProgram*& code_pgm) {
-    ThreadData* td = thread_data.get();
-    // as runtime_take_call_caller_parse_options(), which a call that follows still takes it for
-    if (td->callback_caller_pgm && td->current_pgm == td->callback_from_pgm) {
-        code_pgm = td->callback_caller_pgm;
-        return qore_program_private::getParseOptions(*td->callback_caller_pgm);
-    }
-    // the module's declared domains are read with the Program's private data that the options load, and the decision
-    // is taken after the options; code_pgm is stored last, as a store through the reference could alias the thread's
-    // state for the compiler
-    const QoreProgram* pgm = td->current_pgm;
-    const int64 module_dom = pgm ? qore_program_private::getModuleTrustedDomainsForDecision(*pgm) : 0;
-    QoreParseOptions po = runtime_get_effective_parse_options_for(td, pgm);
-    code_pgm = qore_caller_code_program(td, pgm, module_dom);
+//! sets \a code to the Program that a callback is called for (QoreCallbackCallerHelper), with the domains that its
+//! module declares, read once for the relief (qore#8778), and returns its parse options
+static QoreParseOptions qore_callback_caller_code(QoreCallerCode& code, const QoreProgram* caller) {
+    const int64 module_dom = qore_program_private::getModuleTrustedDomainsForDecision(*caller);
+    QoreParseOptions po = qore_program_private::getParseOptions(*caller);
+#ifdef DEBUG
+    qore_dbg_run_after_caller_code_decision(caller);
+#endif
+    code.pgm = caller;
+    code.dom = module_dom;
     return po;
 }
 
-QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, const QoreProgram*& code_pgm) {
+QoreParseOptions runtime_get_call_caller_parse_options(QoreCallerCode& code) {
+    ThreadData* td = thread_data.get();
+    // as runtime_take_call_caller_parse_options(), which a call that follows still takes it for
+    if (td->callback_caller_pgm && td->current_pgm == td->callback_from_pgm) {
+        return qore_callback_caller_code(code, td->callback_caller_pgm);
+    }
+    // the module's declared domains are read with the Program's private data that the options load, and the decision
+    // is taken after the options
+    const QoreProgram* pgm = td->current_pgm;
+    const int64 module_dom = pgm ? qore_program_private::getModuleTrustedDomainsForDecision(*pgm) : 0;
+    QoreParseOptions po = runtime_get_effective_parse_options_for(td, pgm);
+    qore_caller_code_program(code, td, pgm, module_dom);
+    return po;
+}
+
+QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, QoreCallerCode& code) {
     ThreadData* td = static_cast<ThreadData*>(thread_data_ptr);
     assert(td == thread_data.get());
     if (td->callback_caller_pgm && td->current_pgm == td->callback_from_pgm) {
@@ -18604,16 +18643,14 @@ QoreParseOptions runtime_take_call_caller_parse_options(void* thread_data_ptr, c
         // the call made on behalf of the Program is the first call only; the code it calls, and any code of the
         // Program running on the thread that it calls back, have the effective options of their own callers
         td->callback_caller_pgm = nullptr;
-        code_pgm = caller;
-        return qore_program_private::getParseOptions(*caller);
+        return qore_callback_caller_code(code, caller);
     }
     // the module's declared domains are read with the Program's private data that the options load, and the decision
-    // is taken after the options; code_pgm is stored last, as a store through the reference could alias the thread's
-    // state for the compiler
+    // is taken after the options
     const QoreProgram* pgm = td->current_pgm;
     const int64 module_dom = pgm ? qore_program_private::getModuleTrustedDomainsForDecision(*pgm) : 0;
     QoreParseOptions po = runtime_get_effective_parse_options_for(td, pgm);
-    code_pgm = qore_caller_code_program(td, pgm, module_dom);
+    qore_caller_code_program(code, td, pgm, module_dom);
     return po;
 }
 
@@ -19514,16 +19551,23 @@ bool runtime_runs_library_own_code(const QoreProgram* lib_pgm) {
     return td && runtime_runs_library_own_code(td, lib_pgm);
 }
 
-const QoreProgram* runtime_caller_code_program(const QoreProgram* pgm) {
+QoreCallerCode runtime_caller_code_program(const QoreProgram* pgm) {
+    QoreCallerCode code;
     if (!pgm) {
-        return nullptr;
+        return code;
     }
     const int64 module_dom = qore_program_private::getModuleTrustedDomainsForDecision(*pgm);
     if (!module_dom) {
-        return pgm;
+#ifdef DEBUG
+        qore_dbg_run_after_caller_code_decision(pgm);
+#endif
+        code.pgm = pgm;
+        return code;
     }
-    ThreadData* td = thread_data.get();
-    return td ? qore_caller_code_program(td, pgm, module_dom) : nullptr;
+    if (ThreadData* td = thread_data.get()) {
+        qore_caller_code_program(code, td, pgm, module_dom);
+    }
+    return code;
 }
 
 bool runtime_runs_library_own_code(const ThreadData* td, const QoreProgram* lib_pgm) {

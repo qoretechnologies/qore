@@ -361,7 +361,7 @@ private:
 #ifdef DEBUG
 #include <vector>
 //! Debug-only: the outcome of qore_aot_dbg_batch_schedule()
-struct QoreAOTDbgScheduleResult {
+struct DLLLOCAL QoreAOTDbgScheduleResult {
     unsigned started = 0;       //!< workers started by the coordinator
     unsigned memory_waits = 0;  //!< coordinator waits for memory
     unsigned waits = 0;         //!< all coordinator waits

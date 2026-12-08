@@ -59,8 +59,18 @@ public:
         return returnTypeInfo;
     }
 
+    DLLLOCAL bool hasTimeoutVariant() const {
+        return check_timeout_date_variant || check_date_timeout_variant;
+    }
+
     DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
-        return copyBackgroundExplicit<QorePlusOperatorNode>(xsink);
+        QorePlusOperatorNode* rv = copyBackgroundExplicit<QorePlusOperatorNode>(xsink);
+        if (rv) {
+            rv->returnTypeInfo = returnTypeInfo;
+            rv->check_timeout_date_variant = check_timeout_date_variant;
+            rv->check_date_timeout_variant = check_date_timeout_variant;
+        }
+        return rv;
     }
 
 protected:

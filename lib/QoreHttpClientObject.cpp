@@ -2273,7 +2273,7 @@ struct qore_httpclient_priv {
             event_sink->setId(active->getObjectIDForEvents());
             std::swap(active->assume_http_encoding, old->assume_http_encoding);
             std::swap(active->assume_http_encoding_resolved, old->assume_http_encoding_resolved);
-            active->enc.store(old->enc.load());
+            active->setEncoding(old->enc.load());
 
             proxy_connected = false;
             persistent = false;
@@ -4045,18 +4045,23 @@ static int qore_http_client_get_bool_option(QoreValue n, const char* key, bool& 
             return 0;
 
         case NT_STRING: {
-            // in UTF-8, which is ASCII-compatible, for the parser
-            QoreStringValueHelper str(n, QCS_UTF8, xsink);
-            if (*xsink) {
-                return -1;
+            // a string that is not valid in its encoding is not a boolean value: it is not converted, so that the
+            // error is the option error and not that of the conversion (qore#8875); the value can be an inline short
+            // string, which has no node (qore#7038)
+            QoreStringValueHelper val(n);
+            if (qore_string_encoding_valid(**val)) {
+                // in UTF-8, which is ASCII-compatible, for the parser
+                QoreStringValueHelper str(n, QCS_UTF8, xsink);
+                if (*xsink) {
+                    return -1;
+                }
+                if (!qore_string_parse_bool_strict(str->c_str(), str->size(), rv)) {
+                    return 0;
+                }
             }
-            if (qore_string_parse_bool_strict(str->c_str(), str->size(), rv)) {
-                xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "the \"%s\" option was passed a string that is "
-                    "not a boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or "
-                    "\"0\"", key);
-                return -1;
-            }
-            return 0;
+            xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "the \"%s\" option was passed a string that is not a "
+                "boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", key);
+            return -1;
         }
 
         default:
@@ -4095,7 +4100,15 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
                         "missing or zero", hi.getKey());
                     return -1;
                 }
-                need_ssl = vh->getKeyValue("ssl").getAsBool();
+                // the ssl key must be a boolean value, as ssl_verify_cert (qore#9017); without it, the protocol
+                // does not use TLS
+                QoreValue ssl = vh->getKeyValue("ssl");
+                if (!ssl.isNothing()) {
+                    QoreStringMaker key("protocols.%s.ssl", hi.getKey());
+                    if (qore_http_client_get_bool_option(ssl, key.c_str(), need_ssl, xsink)) {
+                        return -1;
+                    }
+                }
             }
             http_priv->prot_map[hi.getKey()] = make_protocol(need_port, need_ssl);
         }

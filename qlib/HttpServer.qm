@@ -778,7 +778,10 @@ log("started listener on %s", lh.desc);
     - fixed the response to a \c HEAD request (RFC 9110 section 9.3.2): it has the headers of the response to a
       \c GET request, including the character encoding of the \c Content-Type and the \c Content-Encoding, no message
       body, and a \c Content-Length only if it is the length of the \c GET response's message body (it was always
-      \c 0), and an error response to a \c HEAD request has no message body
+      \c 0), and an error response to a \c HEAD request has no message body; a \c HEAD request to a handler answering
+      \c text/event-stream (including a socket SSE handler) now returns the headers of the \c GET response without
+      starting an SSE stream (in 2.2.1, a \c HEAD request to a socket handler answering \c text/event-stream started
+      the dedicated handler)
     - new @ref HttpServer::HttpServer::acceptsHttpMethod() "acceptsHttpMethod()" method
     - the time allowed for an I/O operation of a connection, which was always 30 seconds, can be set with the new
       \c io_operation_timeout option in @ref HttpServer::HttpServerOptionInfo "HttpServerOptionInfo"
@@ -1765,6 +1768,11 @@ public class HttpServer inherits HttpServer::AbstractLogger {
     }
 
     private:internal {
+        #! SSE response classification bits used by sendReply() without adding locals to its hot-path frame (qore#8851)
+        const SseFlagMediaType = 1;
+        const SseFlagWouldStream = 2;
+        const SseFlagStream = 4;
+
         #! the masking of the query values of the request targets that the server logs
         /** replaced as a whole, so that a reader gets a consistent copy (see setRequestQueryLogMasking())
         */
@@ -7352,6 +7360,15 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # kept (qore#7303)
             remove request_helper.platform_changes;
 
+            # the authenticator that the handler has when the request starts is read once, here, before any code of the
+            # handler runs for the request: the authentication of the request, the request filter and the end of the
+            # request use that value, not the member again (code of the handler or of other threads can change it while
+            # the request is served)
+            *object request_scope = handler && dispatch_capability
+                ? dispatch_capability.beginRequest(handler)
+                : NOTHING;
+            on_exit delete request_scope;
+
             *string expect = handler ? http_get_list_field(hdr, "expect") : NOTHING;
             if (expect) {
                 if (expect == "100-continue") {
@@ -7445,9 +7462,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 #printf("HTTP DEBUG: handler: %y (auth: %y) hdr: %y\n", cx.handler_name,
                 #    exists handler.auth && handler.auth.requiresAuthentication(), hdr);
 
-                # allow the handler to remove any authentication information in thread-local data, for example
-                on_exit if (handler.auth) {
-                    handler.auth.endRequest();
+                # allow the handler to remove any authentication information in thread-local data, for example; the
+                # authenticator that the handler had when the request started (request_scope) authenticates the
+                # request and is the one that is told
+                on_exit if (request_scope) {
+                    request_scope.endRequest();
                 }
 
                 *hash<auto> tld_save = handler.saveThreadLocalData();
@@ -7926,9 +7945,39 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         connection
     */
     private:internal bool refusesLongLived(HttpListener listener, hash<auto> rv, hash<auto> cx, hash<auto> hdr) {
-        if ((rv."code" == 101 || hdr.method == "CONNECT"
-                || (rv.sse_source ? rv.sse_source.isUsed() : rv.hdr."Content-Type" == MimeTypeSse))
-                && (stopping || listener.isDraining())) {
+        if (!(stopping || listener.isDraining())) {
+            return False;
+        }
+        bool is_sse_stream = False;
+        if (rv.sse_source) {
+            # rv.sse_source is the handler's raw AbstractSseEventSource here (before takeSseSource() wraps it in a
+            # SseEventSourceRun); match takeSseSource()'s eligibility (qore#8881)
+            if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource
+                    && hdr.method != "HEAD" && rv."code" >= 200 && rv."code" < 300 && rv."code" != 204) {
+                auto ct = rv.hdr."Content-Type";
+                if (!exists ct && rv.hdr) {
+                    foreach hash<auto> i in (rv.hdr.pairIterator()) {
+                        if (i.key.lwr() == "content-type") {
+                            ct = i.value;
+                            break;
+                        }
+                    }
+                }
+                is_sse_stream = isEventStreamMediaType(ct);
+            }
+        } else {
+            is_sse_stream = rv.hdr."Content-Type" == MimeTypeSse;
+        }
+        if (rv."code" == 101 || hdr.method == "CONNECT" || is_sse_stream) {
+            # stop a refused event source before sendReply() discards rv for the 503 response (qore#8881)
+            if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource) {
+                try {
+                    rv.sse_source.stop();
+                } catch (hash<ExceptionInfo> ex) {
+                    logErrorToListener(listener, "cid %d: the refused SSE event source of handler %y could not be "
+                        "stopped: %s", cx.id, cx.handler_name, get_exception_string(ex));
+                }
+            }
             logToListener(listener, "cid %d: refusing %s from handler %y: the server is stopping", cx.id,
                 (rv."code" == 101 || hdr.method == "CONNECT") ? "a protocol upgrade or tunnel" : "an event stream",
                 cx.handler_name);
@@ -8073,6 +8122,30 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         rv.hdr = getMergedResponseHeaders(conf_hdr, hdr_info, cx."listener-id",
             http_canonicalize_reply_header_names(rv.hdr));
 
+        # SSE response classification bits (SseFlagMediaType | SseFlagWouldStream | SseFlagStream); replaces the
+        # single bool is_sse local so no local variable is added to sendReply() (qore#5758, qore#8851)
+        int sse_flags = 0;
+        if (rv.hdr."Content-Type") {
+            string ct = rv.hdr."Content-Type".lwr();
+            # the exact media type check is made only for a value that can be an event stream, as this runs for every
+            # response
+            if (ct.startsWith(MimeTypeSse) && isEventStreamMediaType(ct)) {
+                sse_flags = SseFlagMediaType;
+                # an event stream is always UTF-8 (WHATWG HTML, "text/event-stream"), whatever the Accept-Charset of
+                # the request: a message body of the response is sent in UTF-8 too (qore#8793); set before
+                # prepareHeadResponse() so HEAD gets the same UTF-8 charset as GET (qore#8851)
+                cx."response-encoding" = "utf8";
+                # record whether a non-sse_source response is a bodyless 2xx (non-204) socket SSE stream before HEAD
+                # body stripping, so HEAD and finite/streamed text/event-stream bodies (string, binary, InputStream,
+                # send_callback, chunked_body) are never misrouted to setupSseResponse() (qore#8851)
+                if (!rv.sse_source && !exists rv.body && !exists rv.chunked_body && !exists rv.send_callback
+                        && rv."code" >= 200 && rv."code" < 300 && rv."code" != 204
+                        && rv.hdr."Content-Type" == MimeTypeSse) {
+                    sse_flags |= head ? SseFlagWouldStream : (SseFlagWouldStream | SseFlagStream);
+                }
+            }
+        }
+
         # a response to a HEAD request has the headers of the GET response (RFC 9110 section 9.3.2)
         if (head && rv."code" >= 200 && rv."code" != 204 && rv."code" != 304) {
             prepareHeadResponse(\rv, cx, s);
@@ -8091,37 +8164,30 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             remove rv.send_callback;
         }
 
-        bool is_sse = False;
-        if (rv.hdr."Content-Type") {
-            string ct = rv.hdr."Content-Type".lwr();
-            # the exact media type check is made only for a value that can be an event stream, as this runs for every
-            # response
-            if (ct.startsWith(MimeTypeSse)) {
-                is_sse = isEventStreamMediaType(ct);
-                # an event stream is always UTF-8 (WHATWG HTML, "text/event-stream"), whatever the Accept-Charset of
-                # the request: a message body of the response is sent in UTF-8 too (qore#8793)
-                if (is_sse) {
-                    cx."response-encoding" = "utf8";
-                }
-            }
-        }
-
         bool is_h1 = !(cx."header-info".http2 ?? False) && !(cx."header-info".http3 ?? False);
 
         # the source of an event stream that pushes its events to a stream sent by the async I/O controller, so that no
         # thread waits for them (qore#5758): it is replaced by its run (see takeSseSource()); no local variable is
         # added to this method, which every response runs
         if (rv.sse_source) {
-            rv.sse_source = takeSseSource(rv, listener, cx, is_sse && !head && rv."code" >= 200 && rv."code" < 300
-                && (!is_h1 || exists async_response_out));
+            if ((sse_flags & SseFlagMediaType) && rv."code" >= 200 && rv."code" < 300 && rv."code" != 204
+                    && (!is_h1 || exists async_response_out)) {
+                sse_flags |= SseFlagWouldStream;
+            }
+            rv.sse_source = takeSseSource(rv, listener, cx, !head && boolean(sse_flags & SseFlagWouldStream));
             if (rv.sse_source.isUsed()) {
+                sse_flags |= SseFlagStream;
                 remove rv.send_callback;
-            } else if (is_sse) {
+            } else if (sse_flags & SseFlagMediaType) {
                 # the response of an event source that is not sent as a stream is sent by its send_callback, which
                 # gives the UTF-8 bytes of the events: it declares charset=utf-8 like a stream (qore#8793); it is not
                 # a stream
                 rv.hdr = getEventStreamResponseHeaders(rv.hdr);
             }
+        } else if (head && (sse_flags & SseFlagWouldStream)) {
+            # a HEAD request to a socket SSE handler never starts a stream, and returns the same headers that
+            # setupSseResponse() would send for GET (including charset=utf-8; qore#8851)
+            rv.hdr = getEventStreamResponseHeaders(rv.hdr);
         }
 
         # a response to an HTTP/1.0 request must not have Transfer-Encoding (RFC 9112 section 6.1); a message body of
@@ -8129,8 +8195,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         bool chunked_allowed = !is_h1 || HttpServer::requestAllowsChunked(hdr);
         if (!chunked_allowed) {
             remove rv.hdr."Transfer-Encoding";
-            if (!is_sse && !rv.hdr."Content-Length" && (rv.send_callback || rv.hasKeyValue("chunked_body")
-                    || (rv.body instanceof InputStream))) {
+            if (!(sse_flags & SseFlagMediaType) && !rv.hdr."Content-Length" && (rv.send_callback
+                    || rv.hasKeyValue("chunked_body") || (rv.body instanceof InputStream))) {
                 cx.close = True;
                 rv.close = True;
                 # a stream request handler has already set the header
@@ -8143,12 +8209,24 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             rv.hdr."Transfer-Encoding" = "chunked";
             has_transfer_encoding = True;
         }
-        if (is_h1 && is_sse && !rv.body && !rv.hasKey("chunked_body") && !rv.send_callback
-                && !has_content_length && !has_transfer_encoding) {
+        if (is_h1 && !has_content_length && !has_transfer_encoding
+                && (head ? boolean(sse_flags & SseFlagWouldStream)
+                    : (boolean(sse_flags & SseFlagMediaType)
+                        && !(rv.body instanceof InputStream) && !rv.body.val()
+                        && !rv.hasKey("chunked_body") && !rv.send_callback
+                        && rv."code" >= 200 && rv."code" < 400 && rv."code" != 204 && rv."code" != 304))) {
             rv.hdr.Connection = "close";
+            if (!(sse_flags & SseFlagStream)) {
+                # RFC 9112 sections 6.3 and 9.6: a server sending "Connection: close" closes the connection after the
+                # response, and a bodyless 2xx/3xx text/event-stream GET whose Content-Length: 0 is suppressed by
+                # Socket::do_headers() is close-delimited (qore#8851, qore#9030); live SSE streams are closed by
+                # setupSseResponse() and rely on !rv.close to preserve rv.user_state (e.g. GraphQLHandler)
+                cx.close = True;
+                rv.close = True;
+            }
         }
 
-        if (!head && rv."code" == 200 && hdr.method != "OPTIONS" && !rv.streaming && !is_sse
+        if (!head && rv."code" == 200 && hdr.method != "OPTIONS" && !rv.streaming && !(sse_flags & SseFlagMediaType)
             && !rv.hasKey("chunked_body") && !(rv.body instanceof InputStream) && !rv.send_callback) {
             bool empty_body = !rv.hasKey("body");
             if (!empty_body) {
@@ -8190,6 +8268,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 http_get_field(hdr, ":protocol"), cx.handler_name, rv."code");
             # the refusal replaces the handler's response and is sent as an error response below, which also works
             # with the asynchronous I/O controller (HTTP/2 multiplexing, HTTP/3)
+            sse_flags = 0;
             rv."code" = 501;
             rv.body = sprintf("the resource does not support the requested protocol (%s extended CONNECT)",
                 proto_label);
@@ -8290,15 +8369,13 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # it's handled in the dedicated socket section
             if (!rv.streaming || !ext_connect) {
                 doResponse(listener, s, cx, rv, chunked_allowed, after_send, \async_response_out,
-                    request_helper.log_info);
+                    request_helper.log_info, boolean(sse_flags & SseFlagStream));
             }
         }
 
         # a response that does not end the exchange (a Server-Sent Events stream, a protocol upgrade, or an extended
         # CONNECT response) is never completely sent
-        if (after_send && ((rv.streaming && ext_connect)
-                || (rv.sse_source ? rv.sse_source.isUsed() : rv.hdr."Content-Type" == MimeTypeSse)
-                || rv."code" == 101)) {
+        if (after_send && ((rv.streaming && ext_connect) || boolean(sse_flags & SseFlagStream) || rv."code" == 101)) {
             if (async_response_out) {
                 remove async_response_out.after_send;
             }
@@ -8430,9 +8507,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             return;
         }
         # a response with an event source (see takeSseSource()) is an event stream only if the source is used, and
-        # never needs a socket handler; the stream is set up in a method of its own, so that its locals are not part
-        # of the frame of this method, which every response runs (qore#5758)
-        if (rv.sse_source ? rv.sse_source.isUsed() : rv.hdr."Content-Type" == MimeTypeSse) {
+        # never needs a socket handler; HEAD and responses with a message body never enter setupSseResponse()
+        # (qore#8851); the stream is set up in a method of its own, so that its locals are not part of the frame of
+        # this method, which every response runs (qore#5758)
+        if (sse_flags & SseFlagStream) {
             setupSseResponse(request_helper, listener, s, handler, rv, cx, hdr, handler_close, \async_response_out);
         } else if (rv."code" == 101) {
             # WebSocket upgrade — use async I/O controller
@@ -9358,7 +9436,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     # log_info: if True, the request's INFO messages are logged (RequestHelper::log_info)
     private:internal doResponse(HttpListener listener, Socket s, hash<auto> cx, hash rv, bool chunked_allowed,
             *ResponseAfterSendNotifier after_send, *reference<hash<HttpAsyncResponseInfo>> async_response_out,
-            bool log_info) {
+            bool log_info, bool is_sse_stream = False) {
         # Handle send_callback responses (e.g. DataStream protocol)
         if (rv.send_callback) {
             # Capture callback for the response-sending code
@@ -9451,8 +9529,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         };
         # the response is logged by the code that sends it, as above; an event stream and a protocol upgrade are sent by
         # sendReply() itself, which does not log them
-        if (rv."code" == 101
-                || (rv.sse_source ? rv.sse_source.isUsed() : rv.hdr."Content-Type" == MimeTypeSse)) {
+        if (rv."code" == 101 || is_sse_stream) {
             listener.logResponse(cx, rv);
         }
     }
@@ -9631,6 +9708,23 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
 
         # default handler info
         *HandlerInfo defaultHandler;
+    }
+
+    private:internal {
+        #! The capability of the server's dispatch, claimed by the initialization of the module (see
+        #! HttpServer::dispatch_capability)
+        static *object inline_capability = HttpListener::claimInlineCapability();
+    }
+
+    #! Returns the capability of the server's dispatch, claimed by the initialization of the module, or @ref nothing
+    /** Fails closed: without it, the requests that are answered inline use the member \c auth, as the dispatch does
+        without a scope
+    */
+    private:internal static *object claimInlineCapability() {
+        try {
+            return AbstractHttpRequestHandler::claimServerDispatch();
+        } catch (hash<ExceptionInfo> ex) {
+        }
     }
 
     private {
@@ -10060,6 +10154,19 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         *hash<HttpServerAsyncIo::HttpRequestResultInfo> rv;
         *HttpServer server_hold = serv;
         *AbstractHttpRequestHandler handler = findHandlerForInlineCheck(hdr);
+        # the authenticator that the request starts with is read once for canHandleInline() and the request (the
+        # request is processed on this thread)
+        *object request_scope = handler && inline_capability
+            ? inline_capability.beginRequest(handler)
+            : NOTHING;
+        on_exit delete request_scope;
+        # a request is answered inline only by a handler that requires no authentication: the inline path does not
+        # authenticate (a handler of restricted code could otherwise make the server serve unauthenticated requests
+        # that the handler's authenticator would refuse; qore#9041), so a handler that has an authenticator when the
+        # request starts, also a deleted one, gets the request on the full path, which authenticates it
+        if (handler && (request_scope ? request_scope.hasAuthenticator() : exists handler.auth)) {
+            handler = NOTHING;
+        }
         if (handler && (handler.handlerCodeIsRestricted()
                 ? handler.canHandleInline(handler.withholdCredentialsForDispatch(cx, hdr).cx,
                     handler.withholdCredentialsForDispatch(cx, hdr).hdr)
@@ -12602,7 +12709,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 };
             }
             cx.close = True;
-            serv.sendHttpError(self, cx, s, 500, err, NOTHING, NOTHING, cx."response-encoding", False);
+            serv.sendHttpError(self, cx, s, 500, err, NOTHING, NOTHING, cx."response-encoding",
+                cx.hdr.method == "HEAD");
         }
 
         if ((!cx.close || is_multiplexed) && s.isOpen()) {

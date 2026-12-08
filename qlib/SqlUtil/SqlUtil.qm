@@ -2366,10 +2366,10 @@ list<auto> sql = live_orders.getAlignSql(template_orders, opt);
     after the statement. A maintenance window must cover planning and execution when returning standalone
     DDL on other engines; a population check at planning time describes the data visible to that transaction.
 
-    SqlUtil does not use a session-dependent ALTER for these populated Oracle or Firebird columns. MySQL lacks MariaDB's
-    statement-scoped time-zone setting. On these drivers, a supplied zone for a populated column raises
-    @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED; use an explicit column migration
-    (see @ref oracle_timestamp_migration for Oracle). The SQL Server drivers also refuse recognized
+    Oracle uses online redefinition for populated timestamp conversions when the table and session support it.
+    See @ref oracle_timestamp_migration for privileges, interruption recovery and manual migration.
+    Firebird and MySQL require an explicit column migration and raise @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED
+    when a zone is supplied for a populated conversion. The SQL Server drivers also refuse recognized
     @c datetimeoffset transitions. SQL Server @c timestamp is a row version. SQLite has no native zoned
     timestamp type.
 
@@ -10389,8 +10389,10 @@ list l = col.getModifySql(t, newcol);
             @return a list of sql strings that can be used to modify the column to the new definition; if the column definitions are identical then an empty list is returned
             @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
             @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
+            @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
          */
         list<auto> getModifySql(AbstractTable t, AbstractColumn c, *hash<auto> opt) {
+            t.checkAlignmentRecovery();
             checkTimestampAlignment(t, c, opt, t.getName());
             return getCheckedModifySql(t, c, opt);
         }
@@ -10398,6 +10400,7 @@ list l = col.getModifySql(t, newcol);
         #! Checks the live source before a rename, returning the generator to run under the final DDL names
         /** @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR a populated conversion requires a valid explicit zone
             @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a populated conversion requires a manual migration
+            @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
         */
         code<list<auto>(AbstractTable, AbstractColumn)> prepareTimestampAlignment(AbstractTable t, AbstractColumn target, *hash<auto> opt,
                 string target_table) {
@@ -10415,6 +10418,11 @@ list l = col.getModifySql(t, newcol);
         #! Whether the driver can embed the chosen zone in the column's ALTER statement
         private bool supportsTimestampSourceZone(AbstractTable t, string zone) {
             return False;
+        }
+
+        #! Target-aware support check for drivers whose online migration supports only certain destination types
+        private bool supportsTimestampSourceZone(AbstractTable t, AbstractColumn target, string zone) {
+            return supportsTimestampSourceZone(t, zone);
         }
 
         #! True for a change between a wall clock and a timestamp representing an instant
@@ -10437,7 +10445,7 @@ list l = col.getModifySql(t, newcol);
                     throw "TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.%s requires a nonempty source zone (UTC, an IANA region, or a signed HH:MM offset)",
                         target_table, target.name);
                 }
-                if (supportsTimestampSourceZone(t, zone)) {
+                if (supportsTimestampSourceZone(t, target, zone)) {
                     return;
                 }
             }

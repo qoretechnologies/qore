@@ -35,7 +35,10 @@
 #include <qore/PollPipeline.h>
 #include <qore/QoreSandboxManager.h>
 
+#include <memory>
 #include <utility>
+
+struct QoreNetworkLeaseState;
 
 /** The non-virtual DLLLOCAL member functions of PollPipelinePriv, QoreSandboxManager and QoreNetworkSecurityManager were declared in the public headers although no module can call them (they are
     not exported); they are members of the classes below, in the implementation of the library.  Each class is a friend
@@ -246,6 +249,34 @@ public:
     DLLLOCAL static bool allowsPortImpl(QoreNetworkSecurityManager* b, int port, int proto);
     DLLLOCAL bool allowsPort(int port, int proto) {
         return allowsPortImpl(b, port, proto);
+    }
+
+    //! Adds the grant of a network fixture lease to the rules in one change (qore#8854)
+    /** @return 0 for success, -1 if an exception was raised: the manager is a composition, which holds no rules of its
+        own (its members decide each check)
+    */
+    DLLLOCAL static int addLeaseImpl(QoreNetworkSecurityManager* b, std::shared_ptr<const QoreNetworkLeaseState> state,
+            ExceptionSink* xsink);
+    DLLLOCAL int addLease(std::shared_ptr<const QoreNetworkLeaseState> state, ExceptionSink* xsink) {
+        return addLeaseImpl(b, std::move(state), xsink);
+    }
+
+    //! Removes the grant of a lease from the rules in one change, if they hold it
+    /** @throw std::bad_alloc if the copy of the rules cannot be allocated; the rules are then unchanged
+    */
+    DLLLOCAL static void removeLeaseImpl(QoreNetworkSecurityManager* b, const QoreNetworkLeaseState* state);
+    DLLLOCAL void removeLease(const QoreNetworkLeaseState* state) {
+        removeLeaseImpl(b, state);
+    }
+
+    //! Revokes every lease whose grant the rules hold and removes the grants, in one change
+    /** @return the number of leases that this call revoked
+
+        @throw std::bad_alloc if the copy of the rules cannot be allocated; the leases are revoked all the same
+    */
+    DLLLOCAL static int64 revokeLeasesImpl(QoreNetworkSecurityManager* b);
+    DLLLOCAL int64 revokeLeases() {
+        return revokeLeasesImpl(b);
     }
 
 };

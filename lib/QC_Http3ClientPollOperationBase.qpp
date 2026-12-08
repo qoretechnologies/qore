@@ -1399,11 +1399,7 @@ AbstractAsyncAction* Http3ClientPollOperationPriv::registerStream(int64_t stream
 #ifdef DEBUG
     // the stream has a single dispatch owner, which delivers a cancellation that races a delivery after it (qore#8220),
     // so nothing reaches the action after the end of its stream (qore#8527)
-    if (ChannelAction* ca = dynamic_cast<ChannelAction*>(action)) {
-        ca->dbgAssertNothingAfterEnd();
-    } else if (SseAction* sa = dynamic_cast<SseAction*>(action)) {
-        sa->dbgAssertNothingAfterEnd();
-    }
+    dbgAssertNothingAfterEnd(action);
 #endif
 
     // the stream credit of a streaming response is granted as the action's consumer takes the data (issue #5820);

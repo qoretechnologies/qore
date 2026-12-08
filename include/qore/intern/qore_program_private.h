@@ -37,6 +37,7 @@
 extern QoreListNode* ARGV, * QORE_ARGV;
 extern QoreHashNode* ENV;
 
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <new>
@@ -227,6 +228,12 @@ public:
 
     DLLLOCAL ~ThreadLocalProgramData() {
         printd(5, "ThreadLocalProgramData::~ThreadLocalProgramData() this: %p, rs: %d\n", this, runState);
+        if (dbg_attach_frames_registered) {
+            dbgReleaseAttachFrames();
+        }
+        if (dbg_block_chain) {
+            dbgReleaseBlocks();
+        }
         assert(lvstack.empty());
         assert(cvstack.empty());
     }
@@ -418,24 +425,22 @@ public:
             ExceptionSink* xsink);
 
 private:
-    //! A frame of the Program's code that was running when the debugger attached (issue #6602)
+    //! The frames of the Program's code that were running when the debugger attached (issue #6602)
     /** Native code makes no function exit event: the frame makes it when it returns normally into the C++ code that
         called it (dbgNativeFrameReturn()), and, when it ends with an exception, with no value at the next event of
         the debugger in the thread (dbgCheckAttachFrames()), as the interpreters make it when the exception leaves the
         frame.  A frame of the AST or IR interpreter makes its own exit event, and its record is removed then
         (dbgFunctionExit()).
+
+        The records (the outermost frame first) are kept in lib/QoreProgram.cpp, in a table and in a type that have
+        internal linkage: a std::vector of a debug-only type held here made libqore export every instance of the
+        vector that the debug code uses, and hiding the type made GCC warn (-Wattributes) for this struct and for each
+        type that holds it (qore#8604).  Only the thread that runs with this data reads and writes the records.
     */
-    struct DbgAttachFrame {
-        //! the frame's call stack location
-        const QoreStackLocation* loc;
-        //! the frame's block, if known (a location of native code: a native entry or a direct native call)
-        const StatementBlock* block;
-        //! true for a location of native code, which is tagged (qore_rt_native_frame_tagged()), else the location of
-        //! a call (CodeEvaluationHelper)
-        bool native_loc;
-    };
-    //! the frames of the Program's code that were running when the debugger attached, the outermost first
-    std::vector<DbgAttachFrame> dbg_attach_frames;
+    //! the count of the recorded frames (dbgRecordAttachFrames(), dbgDropAttachFrames())
+    size_t dbg_attach_frame_count = 0;
+    //! true if the table of the records has an entry for this data, to be removed by dbgReleaseAttachFrames()
+    bool dbg_attach_frames_registered = false;
     //! the count of the records of all Programs in the thread (qore_jit_debug_frame_count()), set when frames are
     //! recorded; the native returns keep the exit events requested while it is not zero
     std::atomic<int>* dbg_frame_count = nullptr;
@@ -445,21 +450,35 @@ private:
 
     //! makes the exit events of the frames that were running when the debugger attached and have left the call stack
     DLLLOCAL void dbgCheckAttachFrames(ExceptionSink* xsink) {
-        if (!dbg_attach_frames.empty()) {
+        if (dbg_attach_frame_count) {
             dbgFlushReturnedFrames(xsink);
         }
     }
 
+    //! the result of dbgFlushReturnedFrames()
+    struct DbgAttachFlushResult {
+        //! the number of the recorded frames that are still on the call stack
+        size_t live = 0;
+        //! true if the innermost of them is the location asked about
+        bool top_matches = false;
+        //! the block of the innermost of them, if known, when it is the location asked about
+        const StatementBlock* top_block = nullptr;
+    };
+
     //! makes the exit events of the recorded frames that are no longer on the call stack, innermost first
-    /** @return the number of the recorded frames that are still on the call stack
+    /** The innermost frame that is left is compared with \a match while the records are at hand, so that the caller
+        does not take the table of the records again
+
+        @param match the location that the innermost recorded frame that is left is compared with, if any
     */
-    DLLLOCAL size_t dbgFlushReturnedFrames(ExceptionSink* xsink);
+    DLLLOCAL DbgAttachFlushResult dbgFlushReturnedFrames(ExceptionSink* xsink,
+            const QoreStackLocation* match = nullptr);
 
     //! removes the records after the first \a keep ones and updates the thread's count
     DLLLOCAL void dbgDropAttachFrames(size_t keep);
 
-    //! returns true if a recorded frame is the location \a loc
-    DLLLOCAL static bool dbgIsAttachFrame(const DbgAttachFrame& frame, const QoreStackLocation* loc);
+    //! removes the records, and the entry of this data in the table of the records
+    DLLLOCAL void dbgReleaseAttachFrames();
 
     //! the function exit event, without the check of the frames that were running when the debugger attached
     DLLLOCAL void dbgFunctionExitIntern(const StatementBlock* statement, QoreValue& returnValue,
@@ -560,31 +579,38 @@ private:
     // the members for the jumps that a debugger requests (qore#5566), at the end: the offsets of the members before
     // them, which the step checks of the AST interpreter read in every block, are unchanged
 public:
-    //! a block of an AST frame of the thread that runs while a debugger is attached, and its statement that runs
-    /** The entries of the blocks that the thread runs, innermost last, which a jump that a debugger requests at a step
-        stop is checked against (qore#5566); an entry without a block starts the blocks of a function's frame
+    //! opaque pointer to the per-thread AST block chain (DbgBlockChain in lib/QoreProgram.cpp), allocated on first push
+    //! while a debugger is attached (qore#5566, qore#8563)
+    /** Kept as void* pointing to an anonymous-namespace struct in lib/QoreProgram.cpp so libqore exports no
+        std::vector instances of a debug-only type, emits no visibility or subobject-linkage warnings, and takes no lock
+        on block/statement updates.
     */
-    struct DbgBlockEntry {
-        const StatementBlock* block;
-        const AbstractStatement* current;
-    };
-    //! the blocks of the thread's AST frames that started while a debugger was attached (see DbgBlockEntry)
-    std::vector<DbgBlockEntry> dbg_blocks;
+    void* dbg_block_chain = nullptr;
+    //! adds an entry for \a block (or nullptr for the start of a frame) to the thread's AST block chain
+    /** @return true if the entry was pushed (with its index in \a idx), false on allocation failure
+    */
+    DLLLOCAL bool dbgPushBlock(const StatementBlock* block, size_t& idx);
+    //! removes the entry at \a idx (and any inner entries) from the thread's AST block chain
+    DLLLOCAL void dbgPopBlock(const StatementBlock* block, size_t idx);
+    //! records the statement currently executing in the block at \a idx
+    DLLLOCAL void dbgSetCurrentStatement(size_t idx, const AbstractStatement* st);
+    //! deletes the thread's AST block chain when this data is destroyed
+    DLLLOCAL void dbgReleaseBlocks();
     //! guards the step stop and the jump target below, which the debugger reads and sets in another thread while the
     //! thread waits in DebugProgram::onStep()
     std::mutex dbg_jump_lock;
     //! the block of the step stop that the debugger handles now, or nullptr
     const StatementBlock* dbg_stop_block = nullptr;
-    //! the entry in dbg_blocks of the block of the step stop, if dbg_stop_ast
+    //! the entry in dbg_block_chain of the block of the step stop, if dbg_stop_ast
     size_t dbg_stop_depth = 0;
-    //! true if the step stop is in a block of the AST interpreter that dbg_blocks has
+    //! true if the step stop is in a block of the AST interpreter that dbg_block_chain has
     bool dbg_stop_ast = false;
     //! the statement that the thread continues at, which the debugger requested at the step stop (qore#5566)
     const AbstractStatement* dbg_jump_target = nullptr;
     //! true if the jump was requested at the step stop that the debugger handles now: the stop's step event then
     //! leaves its block (a stop in an exit handler that the jump runs does not)
     bool dbg_jump_new = false;
-    //! the entry in dbg_blocks of the start of the frame of the jump target, or SIZE_MAX for top-level code: the
+    //! the entry in dbg_block_chain of the start of the frame of the jump target, or SIZE_MAX for top-level code: the
     //! jump ends with its frame (an exception that leaves the frame before the target is reached)
     size_t dbg_jump_frame = SIZE_MAX;
 
@@ -1404,7 +1430,17 @@ public:
     };
     //! debug-only hook called while a Program is torn down, before its data is deleted
     typedef void (*dbg_teardown_hook_t)(QoreProgram* pgm, DbgTeardownPoint point);
-    DLLLOCAL static std::atomic<dbg_teardown_hook_t> dbg_teardown_hook;
+    //! stores the hook as an integer so libqore does not export std::atomic<dbg_teardown_hook_t> (qore#8563)
+    struct DLLLOCAL TeardownHookPtr {
+        std::atomic<uintptr_t> ptr{0};
+        DLLLOCAL dbg_teardown_hook_t load(std::memory_order mo = std::memory_order_seq_cst) const noexcept {
+            return reinterpret_cast<dbg_teardown_hook_t>(ptr.load(mo));
+        }
+        DLLLOCAL void store(dbg_teardown_hook_t fn, std::memory_order mo = std::memory_order_seq_cst) noexcept {
+            ptr.store(reinterpret_cast<uintptr_t>(fn), mo);
+        }
+    };
+    DLLLOCAL static TeardownHookPtr dbg_teardown_hook;
     //! the value of fast_closed that Program::cancelThreads() found right after its adoption of the fast entries
     //! (dbg_last_cancel_fast_closed()); -1 before the first call
     DLLLOCAL static std::atomic<int> dbg_cancel_fast_closed;
@@ -8607,13 +8643,12 @@ public:
         store of the domains publishes, so the acquire of getModuleTrustedDomains() would order nothing, while it keeps
         the compiler from reusing the Program's private data that the options of the call load next.
 
-        The decision and the relief that follows it (qore_relieve_module_declared_domains()) are separate loads of the
-        same variable, which only grows (setModuleOwnDomainsIntern()); they observe the same value unless the domains
-        are applied between them.  A module's own Program gets them while its header is parsed, before any of its
-        code, or code of another Program, can run in it, so the two loads cannot differ there.  A Program container
-        that trusted code loads a library module into (Program::loadApplyToUserModule()) can already run code: a call
-        made by code of another Program in it whose options are taken before the domains are applied and checked
-        after it is relieved by them; the container's own code gets them from then on in any case
+        The relief that follows the decision (qore_relieve_module_declared_domains()) lifts the value read here, which
+        the capture returns (QoreCallerCode::dom), and does not load the variable again (qore#8778): the variable only
+        grows (setModuleOwnDomainsIntern()), and the domains can be applied between the decision and the relief to a
+        Program container that trusted code loads a library module into (Program::loadApplyToUserModule()), which can
+        already run code; a call made by code of another Program in it whose options are taken before the domains are
+        applied is then not relieved by them (fail closed).  The container's own code gets them from its next decision
     */
     DLLLOCAL static QORE_INTERN_ALWAYS_INLINE int64 getModuleTrustedDomainsForDecision(const QoreProgram& pgm) {
         return pgm.priv->module_trusted_dom.load(std::memory_order_relaxed);

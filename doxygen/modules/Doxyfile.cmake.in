@@ -1582,6 +1582,17 @@ HAVE_DOT               = NO
 
 DOT_NUM_THREADS        = 0
 
+# Render each graph in its own dot process. Graphviz before 14.1.5 (graphviz
+# issue #2827) leaves the page counter of the previous graph set when one dot
+# process renders several graphs, so every graph after the first gets
+# id="page0,1_graph0". Doxygen 1.17 renders the graphs in batches of
+# DOT_BATCH_SIZE in random order and normalizes the id only in the SVG files it
+# patches, not in graph_legend.svg, so batched rendering makes that file
+# non-reproducible (qore#9010).
+# Older doxygen versions render one graph per dot process and do not know the
+# setting, so it is only set for doxygen 1.17 or later.
+@QORE_DOXYGEN_DOT_BATCH@
+
 # By default doxygen will use the Helvetica font for all dot files that
 # doxygen generates. When you want a differently looking font you can specify
 # the font name using DOT_FONTNAME. You need to make sure dot is able to find

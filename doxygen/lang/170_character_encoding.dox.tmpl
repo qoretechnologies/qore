@@ -314,6 +314,22 @@ while (i.next()) {
     - @ref Qore::InputStreamLineIterator
     - @ref Qore::StreamReader
 
+    A @ref Qore::Socket "Socket" whose encoding is the generic \c "UTF-16" or \c "UTF-32" tracks text-start byte
+    order per connection: the first non-empty string read resolves a leading BOM (keeping the generic tag on that
+    first string so conversion strips the BOM) or defaults to big-endian (\c "UTF-16BE" / \c "UTF-32BE") if no
+    complete BOM is present, and every subsequent string read on that connection is tagged with the resolved
+    explicit encoding (\c "UTF-16BE", \c "UTF-16LE", \c "UTF-32BE", or \c "UTF-32LE") instead of the generic name
+    so that a leading U+FEFF or U+FFFE in later chunks remains a character.  Because @ref Qore::Socket::recv()
+    "Socket::recv()" returns raw bytes without buffering across calls, a first non-empty read shorter than the BOM
+    (fewer than 2 bytes for \c "UTF-16" or fewer than 4 bytes for \c "UTF-32") cannot recognize a split BOM and
+    fixes the connection to big-endian; ensure the first read requests at least the BOM length, or read raw bytes
+    with @ref Qore::Socket::recvBinary() "Socket::recvBinary()" or @ref Qore::Socket::recvToOutputStream()
+    "Socket::recvToOutputStream()" and decode through @ref Qore::StreamReader "StreamReader" for buffered
+    character reading.  The per-connection state resets on @ref Qore::Socket::setEncoding() "Socket::setEncoding()",
+    on closing/reconnecting, on HTTP header encoding updates, and for each newly accepted child socket;
+    upgrading an existing connection to TLS (@ref Qore::Socket::upgradeClientToSSL() "Socket::upgradeClientToSSL()"
+    or @ref Qore::Socket::upgradeServerToSSL() "Socket::upgradeServerToSSL()") does not reset it.
+
     @subsubsection utf16_unsupported Operations Not Supported with UTF-16
 
     Operations that are defined in terms of ASCII bytes throw an \c UNSUPPORTED-ENCODING exception with UTF-16

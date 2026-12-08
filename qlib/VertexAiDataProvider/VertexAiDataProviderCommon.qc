@@ -98,7 +98,9 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
     constructor(RestClientIo::RestClientIo rest, string project_id,
             *string region, *string sa_json_path, *list<string> scopes) {
         self.rest = rest;
-        token_tls = RestClient::rest_credential_tls_options(rest.getConstructorOptions());
+        # with the pin of the client's connection manager, also of a shared one, which turns verification on
+        # (qore#8723)
+        token_tls = rest.getCredentialTlsOptions();
         self.project_id = project_id;
         if (region.val()) {
             self.region = region;
@@ -128,7 +130,9 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
             # the server's TLS certificate and host name are verified with the system's CA certificates
             rest = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({"url": url, "data": "json"}));
         }
-        token_tls = RestClient::rest_credential_tls_options(rest.getConstructorOptions());
+        # with the pin of the client's connection manager, also of a shared one, which turns verification on
+        # (qore#8723)
+        token_tls = rest.getCredentialTlsOptions();
     }
 
     *RestClientIo::RestClientIo getRestClient() {

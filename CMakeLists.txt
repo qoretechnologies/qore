@@ -553,6 +553,7 @@ set(QORE_DOX_TMPL_SRC
     doxygen/lang/228_interruptible_io_module_guide.dox.tmpl
     doxygen/lang/229_debugging.dox.tmpl
     doxygen/lang/230_signal_handling.dox.tmpl
+    doxygen/lang/232_tls_verification_migration.dox.tmpl
     doxygen/lang/235_event_handling.dox.tmpl
     doxygen/lang/240_command_line_processing.dox.tmpl
     doxygen/lang/245_parse_directives.dox.tmpl
@@ -4084,6 +4085,9 @@ if (DOXYGEN_FOUND)
     _qore_doxygen_paths(QPP_DOX_SRC_STRING ${QPP_DOX_SRC})
 
     add_dependencies(libqore QORE_DOX_FILES)
+
+    # the DOT_BATCH_SIZE line of the Doxyfile templates (qore#9010)
+    _qore_doxygen_dot_batch(QORE_DOXYGEN_DOT_BATCH)
 
     # library
     message(STATUS "Preparing Doxyfile for library")

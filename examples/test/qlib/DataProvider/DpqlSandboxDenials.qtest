@@ -29,6 +29,8 @@
 %requires FsUtil
 %requires DataProvider
 %requires reflection
+%requires json
+%requires ../../TestInterpreter.qm
 
 %exec-class DpqlSandboxDenialsTest
 
@@ -186,7 +188,7 @@ public namespace DpqlDenialFixture {
         *string prev_index_dir;
     }
 
-    constructor() : Test("DpqlSandboxDenialsTest", "1.0") {
+    constructor() : Test("DpqlSandboxDenialsTest", "1.0", \ARGV) {
         app_name = sprintf("dpql-sandbox-denials-%d", getpid());
 
         addTestCase("feature constant and DataProvider version", \featureConstantTest());
@@ -233,6 +235,16 @@ public namespace DpqlDenialFixture {
         addTestCase("non-string exception err values are wrapped as CONTEXT-ERROR by typeCode guard",
             \nonStringErrorGuardTest());
         addTestCase("sandboxed caller APP-SANDBOX-ACCESS-DENIED preserved end-to-end", \realSandboxDenialTest());
+        addTestCase("lookup-first skips loadKnownFactories for registered app actions",
+            \lookupFirstSkipsLoadKnownFactoriesTest());
+        addTestCase("raw runtime setenv does not break discovery when ProviderIndexUtil is unconfigured",
+            \rawSetenvDoesNotBreakDiscoveryTest());
+        addTestCase("runtime ProviderIndexUtil::setEnvironmentVariable resolves indexed-only app without factory scan",
+            \runtimeSetEnvironmentVariablePopulatedIndexTest());
+        addTestCase("unregistered app action discovers tree-only factory modules via loadKnownFactories",
+            \treeOnlyDiscoveryLoadsKnownFactoriesTest());
+        addTestCase("sandboxed caller with PO_NO_EXTERNAL_INFO ignores raw runtime env mutations",
+            \sandboxedCallerIgnoresRuntimeEnvMutationTest());
 
         set_return_value(main());
     }
@@ -241,8 +253,8 @@ public namespace DpqlDenialFixture {
         tmp = new TmpDir("qore-dpql-sandbox-denials-");
         string empty_index = tmp.path + "/empty-index";
         mkdir(empty_index);
-        prev_index_dir = ENV.QORE_PROVIDER_INDEX_DIR;
-        setenv("QORE_PROVIDER_INDEX_DIR", empty_index);
+        prev_index_dir = getenv("QORE_PROVIDER_INDEX_DIR");
+        ProviderIndexUtil::setEnvironmentVariable(empty_index);
 
         fixture_mod_path = tmp.path + "/DpqlDenialFixture.qm";
         File f();
@@ -289,8 +301,9 @@ public namespace DpqlDenialFixture {
     globalTearDown() {
         DataProviderActionCatalog::deregisterDynamicApp(app_name);
         if (exists prev_index_dir) {
-            setenv("QORE_PROVIDER_INDEX_DIR", prev_index_dir);
+            ProviderIndexUtil::setEnvironmentVariable(prev_index_dir);
         } else {
+            ProviderIndexUtil::setEnvironmentVariable("");
             unsetenv("QORE_PROVIDER_INDEX_DIR");
         }
         delete tmp;
@@ -624,5 +637,416 @@ hash<auto> sub run_set_context(string spec) {
         assertEq("APP-SANDBOX-ACCESS-DENIED", res.err);
         assertRegex(restricted_app, res.desc);
         assertTrue(res.desc !~ /^error acquiring data provider/, "description must not be wrapped in CONTEXT-ERROR");
+    }
+
+    private static string shellQuote(string val) {
+        return "'" + replace(val, "'", "'\\''") + "'";
+    }
+
+    #! Builds a tree-only QORE_MODULE_DIR containing only symlinks to the repo's qlib core modules + FileDataProvider
+    #! and the 5 required binary .qmod files, excluding every other module on the host or in qlib (qore#8930)
+    private string buildTreeOnlyModuleDir(string dir, *hash<string, string> extra_mods) {
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        string mod_dir = dir + "/tree-only-mods";
+        mkdir(mod_dir);
+        foreach string entry in (("DataProvider", "Util.qm", "MapperUtil.qm", "Mime.qm", "Logger.qm",
+                "ProviderIndexUtil", "FsUtil.qm", "FileDataProvider")) {
+            symlink(qlib_dir + "/" + entry, mod_dir + "/" + entry);
+        }
+        hash<auto> mhash = get_module_hash();
+        foreach string bin_mod in (("reflection", "yaml", "json", "logger_bin", "i18n")) {
+            *string fn = mhash{bin_mod}.filename;
+            assertTrue(fn.val() && fn =~ /\.qmod$/,
+                sprintf("required binary module %y must be loaded as a .qmod (got %y)", bin_mod, fn));
+            symlink(realpath(fn), mod_dir + "/" + basename(fn));
+        }
+        foreach hash<auto> pair in (extra_mods.pairIterator()) {
+            File f();
+            f.open2(mod_dir + "/" + pair.key, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(pair.value);
+            f.close();
+        }
+        return mod_dir;
+    }
+
+    private hash<auto> runTreeOnlyChild(string script, *string index_dir, *hash<string, string> extra_mods) {
+        TmpDir dir("qore-dpql-tree-only-");
+        string mod_path = buildTreeOnlyModuleDir(dir.path, extra_mods);
+        string script_path = dir.path + "/child.qr";
+        string out_path = dir.path + "/out.txt";
+        string err_path = dir.path + "/err.txt";
+        {
+            File f();
+            f.open2(script_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(script);
+            f.close();
+        }
+        string idx_env = exists index_dir
+            ? sprintf("-u QORE_DATA_PROVIDERS QORE_PROVIDER_INDEX_DIR=%s", shellQuote(index_dir))
+            : "-u QORE_PROVIDER_INDEX_DIR -u QORE_DATA_PROVIDERS";
+        list<string> interp_opts = TestInterpreter::interpreter_options(get_script_path());
+        if (!inlist("--enable-debug", interp_opts)) {
+            push interp_opts, "--enable-debug";
+        }
+        string opt_str = foldl $1 + " " + $2, (map shellQuote($1), interp_opts);
+        string cmd = sprintf("env %s QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s %s "
+            "%s %s > %s 2> %s < /dev/null",
+            idx_env, shellQuote(mod_path), shellQuote(TestInterpreter::qore_interpreter()),
+            opt_str, shellQuote(script_path), shellQuote(out_path), shellQuote(err_path));
+        int rc = system(cmd);
+        return {
+            "rc": rc,
+            "out": trim(ReadOnlyFile::readTextFile(out_path)),
+            "err": trim(ReadOnlyFile::readTextFile(err_path)),
+        };
+    }
+
+    lookupFirstSkipsLoadKnownFactoriesTest() {
+        string script = "%modern
+%requires DataProvider
+%requires FsUtil
+%requires json
+
+string app = sprintf(\"dpql-lookup-first-%d\", getpid());
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+    \"name\": app,
+    \"display_name\": \"Lookup First Fixture\",
+    \"short_desc\": \"Fixture\",
+    \"desc\": \"Fixture\",
+    \"groups\": (AppGroup::DataTransformation,),
+    \"logo\": \"<svg/>\",
+    \"logo_mime_type\": \"image/svg+xml\",
+    \"logo_file_name\": \"f.svg\",
+    \"dynamic\": True,
+});
+on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+    \"app\": app,
+    \"action\": \"ping\",
+    \"path\": \"/\",
+    \"display_name\": \"Ping\",
+    \"short_desc\": \"Ping\",
+    \"desc\": \"Ping\",
+    \"action_code\": DPAT_API,
+    \"cls\": \"DataProvider::NullDataProvider\",
+});
+
+bool env_unset = !exists getenv(\"QORE_PROVIDER_INDEX_DIR\");
+bool before = get_module_hash().hasKey(\"FileDataProvider\");
+DpqlActionSession session();
+hash<auto> rv = session.handleAction(\"dpql-set-context\", {\"provider\": \"@\" + app + \"/ping\"});
+bool after = get_module_hash().hasKey(\"FileDataProvider\");
+printf(\"%s\\n\", make_json({
+    \"env_unset\": env_unset,
+    \"before\": before,
+    \"after\": after,
+    \"provider\": rv.provider,
+}));
+";
+        hash<auto> r = runTreeOnlyChild(script);
+        assertEq(0, r.rc, "child stderr: " + r.err);
+        hash<auto> d = parse_json(r.out);
+        assertTrue(d.env_unset, "precondition: QORE_PROVIDER_INDEX_DIR unset");
+        assertFalse(d.before, "precondition: FileDataProvider not loaded before call");
+        assertFalse(d.after, "lookup-first must not load FileDataProvider");
+        assertRegex("^@dpql-lookup-first-[0-9]+/ping$", d.provider);
+    }
+
+    rawSetenvDoesNotBreakDiscoveryTest() {
+        # B1: raw runtime setenv() does not update ProviderIndexUtil's ENV copy, so the discovery gate and the index
+        # reader must agree that no index is configured and fall back to loadKnownFactories() (qore#8930)
+        string script = "%modern
+%requires DataProvider
+%requires FsUtil
+%requires json
+
+TmpDir idx(\"dpql-raw-setenv-idx-\");
+setenv(\"QORE_PROVIDER_INDEX_DIR\", idx.path);
+bool env_set = getenv(\"QORE_PROVIDER_INDEX_DIR\") == idx.path;
+bool before = get_module_hash().hasKey(\"FileDataProvider\");
+DpqlActionSession session();
+*string err;
+*string desc;
+try {
+    session.handleAction(\"dpql-set-context\", {\"provider\": \"@Filesystem/no-such-action\"});
+} catch (hash<ExceptionInfo> ex) {
+    err = ex.err;
+    desc = ex.desc;
+}
+bool after = get_module_hash().hasKey(\"FileDataProvider\");
+bool has_stat = DataProviderActionCatalog::getActionHash(\"Filesystem\").hasKey(\"stat\");
+printf(\"%s\\n\", make_json({
+    \"env_set\": env_set,
+    \"before\": before,
+    \"after\": after,
+    \"has_stat\": has_stat,
+    \"err\": err,
+    \"desc\": desc,
+}));
+";
+        hash<auto> r = runTreeOnlyChild(script);
+        assertEq(0, r.rc, "child stderr: " + r.err);
+        hash<auto> d = parse_json(r.out);
+        assertTrue(d.env_set, "precondition: raw setenv() mutated process env");
+        assertFalse(d.before, "precondition: FileDataProvider not loaded before call");
+        assertTrue(d.after, "FileDataProvider loaded via loadKnownFactories() fallback");
+        assertTrue(d.has_stat, "Filesystem app actions available after discovery");
+        assertEq("CONTEXT-ERROR", d.err);
+        assertEq("Application \"Filesystem\" does not provide action \"no-such-action\"", d.desc);
+    }
+
+    runtimeSetEnvironmentVariablePopulatedIndexTest() {
+        # B1 positive control: configuring a populated index at runtime via ProviderIndexUtil::setEnvironmentVariable()
+        # updates both the gate and the index reader, resolving an indexed-only app without scanning FactoryModuleList
+        # and suppressing loadKnownFactories() on a miss (qore#8930)
+        TmpDir idx("dpql-populated-idx-");
+        string prev = getenv(ProviderIndexEnvVar) ?? "";
+        bool had_prev = exists getenv(ProviderIndexEnvVar);
+        on_exit {
+            if (had_prev) {
+                ProviderIndexUtil::setEnvironmentVariable(prev);
+            } else {
+                ProviderIndexUtil::setEnvironmentVariable("");
+                unsetenv(ProviderIndexEnvVar);
+            }
+        }
+        ProviderIndexUtil::setEnvironmentVariable(idx.path);
+        ProviderIndexUtil::writeDataProviderIndex(<DataProviderIndexInfo>{
+            "factorymap": {},
+            "appmap": {
+                "DpqlIndexedOnlyApp": {"DpqlIndexedOnlyMod": True},
+            },
+            "schememap": {},
+            "appinfomap": {
+                "DpqlIndexedOnlyApp": {
+                    "name": "DpqlIndexedOnlyApp",
+                    "display_name": "Indexed Only App",
+                    "short_desc": "Indexed Only",
+                    "desc": "Indexed Only App",
+                    "groups": (AppGroup::DataTransformation,),
+                    "logo": "<svg/>",
+                    "logo_mime_type": "image/svg+xml",
+                    "logo_file_name": "f.svg",
+                },
+            },
+            "actioninfomap": {
+                "DpqlIndexedOnlyApp": {
+                    "ping": {
+                        "app": "DpqlIndexedOnlyApp",
+                        "action": "ping",
+                        "path": "/",
+                        "display_name": "Ping",
+                        "short_desc": "Ping",
+                        "desc": "Ping",
+                        "action_code": DPAT_API,
+                        "cls": "DataProvider::NullDataProvider",
+                    },
+                },
+            },
+        }, 0ms, {}, True);
+        # restore parent index dir before spawning child
+        ProviderIndexUtil::setEnvironmentVariable(prev);
+
+        string mod_src = "%modern
+%requires DataProvider
+module DpqlIndexedOnlyMod {
+    version = \"1.0\";
+    desc = \"indexed-only app fixture for qore#8930\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            \"name\": \"DpqlIndexedOnlyApp\",
+            \"display_name\": \"Indexed Only App\",
+            \"short_desc\": \"Indexed Only\",
+            \"desc\": \"Indexed Only App\",
+            \"groups\": (AppGroup::DataTransformation,),
+            \"logo\": \"<svg/>\",
+            \"logo_mime_type\": \"image/svg+xml\",
+            \"logo_file_name\": \"f.svg\",
+        });
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            \"app\": \"DpqlIndexedOnlyApp\",
+            \"action\": \"ping\",
+            \"path\": \"/\",
+            \"display_name\": \"Ping\",
+            \"short_desc\": \"Ping\",
+            \"desc\": \"Ping\",
+            \"action_code\": DPAT_API,
+            \"cls\": \"DataProvider::NullDataProvider\",
+        });
+    };
+}
+";
+        string script = sprintf("%%modern
+%%requires DataProvider
+%%requires json
+
+bool cfg_before = ProviderIndexUtil::hasConfiguredIndexDir();
+bool fdp_before = get_module_hash().hasKey(\"FileDataProvider\");
+bool mod_before = get_module_hash().hasKey(\"DpqlIndexedOnlyMod\");
+ProviderIndexUtil::setEnvironmentVariable(%y);
+bool cfg_after = ProviderIndexUtil::hasConfiguredIndexDir();
+DpqlActionSession session();
+hash<auto> rv = session.handleAction(\"dpql-set-context\", {\"provider\": \"@DpqlIndexedOnlyApp/ping\"});
+bool mod_after = get_module_hash().hasKey(\"DpqlIndexedOnlyMod\");
+bool fdp_after_hit = get_module_hash().hasKey(\"FileDataProvider\");
+*string miss_err;
+*string miss_desc;
+try {
+    session.handleAction(\"dpql-set-context\", {\"provider\": \"@NoSuchIndexedApp/ping\"});
+} catch (hash<ExceptionInfo> ex) {
+    miss_err = ex.err;
+    miss_desc = ex.desc;
+}
+bool fdp_after_miss = get_module_hash().hasKey(\"FileDataProvider\");
+printf(\"%%s\\n\", make_json({
+    \"cfg_before\": cfg_before,
+    \"cfg_after\": cfg_after,
+    \"mod_before\": mod_before,
+    \"mod_after\": mod_after,
+    \"fdp_before\": fdp_before,
+    \"fdp_after_hit\": fdp_after_hit,
+    \"fdp_after_miss\": fdp_after_miss,
+    \"provider\": rv.provider,
+    \"miss_err\": miss_err,
+    \"miss_desc\": miss_desc,
+}));
+", idx.path);
+        hash<auto> r = runTreeOnlyChild(script, NOTHING, {"DpqlIndexedOnlyMod.qm": mod_src});
+        assertEq(0, r.rc, "child stderr: " + r.err);
+        hash<auto> d = parse_json(r.out);
+        assertFalse(d.cfg_before, "precondition: no provider index at startup");
+        assertTrue(d.cfg_after, "setEnvironmentVariable() configures ProviderIndexUtil");
+        assertFalse(d.mod_before, "precondition: DpqlIndexedOnlyMod not loaded before lookup");
+        assertTrue(d.mod_after, "DpqlIndexedOnlyMod loaded on demand from populated index");
+        assertFalse(d.fdp_before, "precondition: FileDataProvider not loaded before lookup");
+        assertFalse(d.fdp_after_hit, "indexed hit must not scan FactoryModuleList");
+        assertFalse(d.fdp_after_miss, "miss with runtime-configured index must not scan FactoryModuleList");
+        assertEq("@DpqlIndexedOnlyApp/ping", d.provider);
+        assertEq("CONTEXT-ERROR", d.miss_err);
+        assertEq("Application \"NoSuchIndexedApp\" is unknown", d.miss_desc);
+    }
+
+    treeOnlyDiscoveryLoadsKnownFactoriesTest() {
+        string script = "%modern
+%requires DataProvider
+%requires json
+
+bool env_unset = !exists getenv(\"QORE_PROVIDER_INDEX_DIR\");
+bool before = get_module_hash().hasKey(\"FileDataProvider\");
+DpqlActionSession session();
+*string err;
+*string desc;
+try {
+    session.handleAction(\"dpql-set-context\", {\"provider\": \"@Filesystem/no-such-action\"});
+} catch (hash<ExceptionInfo> ex) {
+    err = ex.err;
+    desc = ex.desc;
+}
+bool after = get_module_hash().hasKey(\"FileDataProvider\");
+bool has_stat = DataProviderActionCatalog::getActionHash(\"Filesystem\").hasKey(\"stat\");
+printf(\"%s\\n\", make_json({
+    \"env_unset\": env_unset,
+    \"before\": before,
+    \"after\": after,
+    \"has_stat\": has_stat,
+    \"err\": err,
+    \"desc\": desc,
+}));
+";
+        hash<auto> r = runTreeOnlyChild(script);
+        assertEq(0, r.rc, "child stderr: " + r.err);
+        hash<auto> d = parse_json(r.out);
+        assertTrue(d.env_unset, "precondition: QORE_PROVIDER_INDEX_DIR unset");
+        assertFalse(d.before, "precondition: FileDataProvider not loaded before call");
+        assertTrue(d.after, "FileDataProvider discovered when no index is configured");
+        assertTrue(d.has_stat, "Filesystem actions registered after discovery");
+        assertEq("CONTEXT-ERROR", d.err);
+        assertEq("Application \"Filesystem\" does not provide action \"no-such-action\"", d.desc);
+    }
+
+    sandboxedCallerIgnoresRuntimeEnvMutationTest() {
+        # S1: prove sandboxed/PO_NO_EXTERNAL_INFO callers ignore raw runtime environment mutations in BOTH directions
+        # (startup unset + runtime setenv, and startup set + runtime unsetenv), killing any mutant that reads getenv()
+        string probe_src = "
+%requires DataProvider
+hash<auto> sub probe() {
+    DpqlActionSession session();
+    try {
+        session.handleAction(\"dpql-set-context\", {\"provider\": \"@Filesystem/no-such-action\"});
+        return {\"err\": NOTHING, \"desc\": NOTHING};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err, \"desc\": ex.desc};
+    }
+}
+";
+        # Case A: startup env UNSET, then raw runtime setenv() -> sandboxed caller still discovers FileDataProvider
+        {
+            TmpDir idx("dpql-sandbox-setenv-");
+            string script = sprintf("%%modern
+%%requires DataProvider
+%%requires json
+
+setenv(\"QORE_PROVIDER_INDEX_DIR\", %y);
+bool env_set = getenv(\"QORE_PROVIDER_INDEX_DIR\") == %y;
+bool before = get_module_hash().hasKey(\"FileDataProvider\");
+SandboxManager sm();
+Program sp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_EXTERNAL_INFO);
+sp.setSandboxManager(sm);
+sp.parse(%y, \"sandbox-index-setenv\");
+hash<auto> res = sp.callFunction(\"probe\");
+bool after = get_module_hash().hasKey(\"FileDataProvider\");
+printf(\"%%s\\n\", make_json({
+    \"env_set\": env_set,
+    \"before\": before,
+    \"after\": after,
+    \"err\": res.err,
+    \"desc\": res.desc,
+}));
+", idx.path, idx.path, probe_src);
+            hash<auto> r = runTreeOnlyChild(script);
+            assertEq(0, r.rc, "child stderr: " + r.err);
+            hash<auto> d = parse_json(r.out);
+            assertTrue(d.env_set, "precondition: raw setenv() mutated process env");
+            assertFalse(d.before, "precondition: FileDataProvider not loaded before call");
+            assertTrue(d.after, "sandboxed caller ignores raw setenv() and loads FileDataProvider");
+            assertEq("CONTEXT-ERROR", d.err);
+            assertEq("Application \"Filesystem\" does not provide action \"no-such-action\"", d.desc);
+        }
+        # Case B: startup env SET to empty index, then raw runtime unsetenv() -> sandboxed caller still skips discovery
+        {
+            TmpDir idx("dpql-sandbox-unsetenv-");
+            string script = sprintf("%%modern
+%%requires DataProvider
+%%requires json
+
+unsetenv(\"QORE_PROVIDER_INDEX_DIR\");
+bool env_unset = !exists getenv(\"QORE_PROVIDER_INDEX_DIR\");
+bool before = get_module_hash().hasKey(\"FileDataProvider\");
+SandboxManager sm();
+Program sp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_EXTERNAL_INFO);
+sp.setSandboxManager(sm);
+sp.parse(%y, \"sandbox-index-unsetenv\");
+hash<auto> res = sp.callFunction(\"probe\");
+bool after = get_module_hash().hasKey(\"FileDataProvider\");
+printf(\"%%s\\n\", make_json({
+    \"env_unset\": env_unset,
+    \"before\": before,
+    \"after\": after,
+    \"err\": res.err,
+    \"desc\": res.desc,
+}));
+", probe_src);
+            hash<auto> r = runTreeOnlyChild(script, idx.path);
+            assertEq(0, r.rc, "child stderr: " + r.err);
+            hash<auto> d = parse_json(r.out);
+            assertTrue(d.env_unset, "precondition: raw unsetenv() cleared process env");
+            assertFalse(d.before, "precondition: FileDataProvider not loaded before call");
+            assertFalse(d.after, "sandboxed caller ignores raw unsetenv() and skips discovery");
+            assertEq("CONTEXT-ERROR", d.err);
+            assertEq("Application \"Filesystem\" is unknown", d.desc);
+        }
     }
 }

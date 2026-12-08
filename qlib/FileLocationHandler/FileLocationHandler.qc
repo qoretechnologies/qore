@@ -1554,8 +1554,14 @@ getHandlerNames
         @throw LOCATION-ERROR \a client is not supported, no URL was given for a connection manager, or an unsupported
         request option was given
 
-        @note The client is shared with everything else using the connection, so the handler sends any request
-        headers per request rather than changing the client's own defaults
+        @note
+        - The client is shared with everything else using the connection, so the handler sends any request headers
+          per request rather than changing the client's own defaults
+        - The \c headers option of a location cannot give a header that names the target, carries credentials,
+          names the client's address, frames the message, applies to the connection, routes it through proxies
+          or overrides the request method, nor a header name that is not an HTTP token; such a location raises
+          \c LOCATION-ERROR (see @ref filelocationhandler_conn_fixed for the headers;
+          <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
 
         @since FileLocationHandler 3.0
     */
@@ -1573,6 +1579,10 @@ getHandlerNames
         another kind of object raise \c UNIMPLEMENTED
 
         @return a file location handler bound to \a client
+
+        @note The \c headers option of a location cannot give a header that names the target or carries credentials,
+        as for @ref getHttpHandlerForClient() (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue
+        8931</a>)
 
         @since FileLocationHandler 3.0
     */

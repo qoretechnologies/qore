@@ -95,6 +95,12 @@
     call in parentheses, as in <tt>(deprecated("text")) * n</tt>, to distinguish it from the
     @ref deprecated-functions "declaration modifier" (issue #96).
 
+    @par Socket Resolves Generic UTF-16 and UTF-32 Byte Order Per Connection
+    On a @ref Qore::Socket "Socket" with generic \c "UTF-16" or \c "UTF-32" encoding, a leading byte order mark is
+    resolved only on the first non-empty string read of the connection; subsequent reads (and a first read without a
+    complete BOM) are tagged with the explicit \c "UTF-16BE"/\c "UTF-16LE" or \c "UTF-32BE"/\c "UTF-32LE" encoding
+    instead of the generic name (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8761">issue 8761</a>).
+
     @par Deprecated Closures Are No Longer Implicitly Synchronized
     Closures declared with @ref deprecated-functions "deprecated" alone (without @ref synchronized "synchronized")
     are no longer implicitly serialized on a per-closure lock; add \c synchronized explicitly if mutual exclusion
@@ -359,6 +365,11 @@
     @c TIMESTAMP-ZONE-ALIGNMENT-ERROR unless the @c timestamp_source_zones option gives the zone to convert with;
     see @ref sqlutil_timestamp_alignment and
     <a href="https://github.com/qoretechnologies/qore/issues/8684">issue 8684</a>.
+
+    @par Oracle Converts Populated Timestamp Columns Online
+    On Oracle, populated tables are converted with @c DBMS_REDEFINITION where eligible; see
+    @ref oracle_timestamp_migration for the privileges, restrictions and recovery
+    (<a href="https://github.com/qoretechnologies/qore/issues/8685">issue 8685</a>).
 
     @par Serialized SqlUtil Objects Keep No Datasource Credentials
     Serialized @ref sqlutilintro "SqlUtil" objects keep the connection name or the masked configuration of their
@@ -641,6 +652,18 @@
     An exception that the \c raw_callback of @ref websocketclientintro "WebSocketClient" raises is logged and its
     data frame is skipped; the connection stays open, where WebSocketClient 2.3 closed it with code 1011
     (@ref wsc_v2_5; issue #8735).
+
+    @par The WebSocketClient Raw Callback's Return Value Is Ignored for a Ping, a Pong or a Close Frame
+    The return value of the \c raw_callback of @ref websocketclientintro "WebSocketClient" for a ping, a pong or a
+    close frame is ignored on every protocol, so @ref WebSocketClient::WSC_Continue "WSC_Continue" no longer skips the
+    automatic pong or the close and @ref WebSocketClient::WSC_Break "WSC_Break" no longer stops the I/O thread (both
+    were honored in WebSocketClient 2.3; @ref WebSocketClient::WebSocketClient::constructor(); issue #8795).
+
+    @par The WebSocketClient Raw Callback Is Called Once for a Fragmented Message
+    The \c raw_callback of @ref websocketclientintro "WebSocketClient" is called once for a fragmented message, with
+    its frames joined and \c fin set, where WebSocketClient 2.3 called it for each frame, so
+    @ref WebSocketClient::WSC_Continue "WSC_Continue" skips the whole message
+    (@ref WebSocketClient::WebSocketClient::constructor(); issue #8795).
 
     @par Error Responses Give No Exception Location Unless Debugging Is Enabled
     The error responses for an exception of @ref httpserverintro "HttpServer", @ref resthandlerintro "RestHandler"
@@ -1424,17 +1447,19 @@
     value raises an error, both one that was taken as @ref False "False" (\c "", \c "ture") and one that was taken
     as True (\c " 1", \c "1.0", \c "1abc", \c "enable1"); see @ref connectionprovider_bool_options (issue #8857).
 
-    @par TLS Verification Options of the HTTP Clients Accept Only Booleans, Integers and Boolean Strings
+    @par The TLS Options of HTTPClient Accept Only Booleans, Integers and Boolean Strings
     @parblock
-    The \c ssl_verify_cert and \c accept_all_certs options of @ref Qore::HTTPClient "HTTPClient" and the clients
-    based on it, @ref restclientiointro "RestClientIo", @ref WebSocketClient::WebSocketClient "WebSocketClient", the
-    SSE clients, the \c HttpClientIo connection managers, \c HttpConnection, \c HttpClientDataProvider and
-    @ref RestClient::rest_service_tls_options() take a \c bool, an \c int or a boolean string (issue #8875):
+    The \c ssl_verify_cert option of @ref Qore::HTTPClient "HTTPClient" and of the clients that give it to one
+    (\c RestClient, @ref WebSocketClient::WebSocketClient "WebSocketClient" and \c ServerSentEventClient), and the
+    \c ssl key of an entry of its \c protocols option, take a \c bool, an \c int or a
+    boolean string; see @ref httpclient_bool_strings (issues #8875 and #9017):
     - a string that is not a boolean value (\c "", \c "ture") and a value of another type (@ref NULL, \c 0.0, a
-      number, a list, a hash, a binary or a date) raise an error; they were taken as @ref True "True" or
-      @ref False "False", and @ref NULL, \c 0.0, an empty list, hash or binary turned verification off
-    - \c "false", \c "no" and \c "off" turn verification off, as @ref False "False" does: before, \c HTTPClient
-      took every non-empty string except \c "0" as @ref True "True", so these spellings verified the server
+      number, a list, a hash, a binary, a date, an object or a closure) raise an error; they were taken as
+      @ref True "True" or @ref False "False", and @ref NULL, \c 0.0 or an empty list, hash or binary turned
+      verification or TLS off
+    - \c "false", \c "no" and \c "off" are @ref False "False"; under the default @ref perl-bool-eval "%perl-bool-eval",
+      every non-empty string except \c "0" was @ref True "True", so these spellings verified the server or made a TLS
+      connection (under @ref strict-bool-eval "%strict-bool-eval" they were already @ref False "False")
     - to fix a configuration, give a \c bool or a spelling listed in @ref httpclient_bool_strings, or leave the
       option out for the process-wide mode of @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"
     @endparblock
@@ -1722,13 +1747,14 @@
     @par TLS Client Connections Verify the Server by Default
     A TLS client connection that does not set verification itself verifies the certificate chain and the host name of
     the server and fails if they are not valid; @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"
-    with @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" restores the previous behavior for such connections
-    (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+    with @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" restores the previous behavior for such connections (see
+    @ref tls_verification_migration; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
 
     @par A TLS Client Connection Without a Target Host Name Must Set Verification
     With @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", a TLS client connection that has no target host name (over a
     UNIX domain socket, for example) and does not set verification itself is refused with \c SOCKET-SSL-ERROR (see
-    @ref Qore::TlsVerifyMode "TlsVerifyMode"; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+    @ref Qore::TlsVerifyMode "TlsVerifyMode" and @ref tls_migration_unix;
+    <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
 
     @par HTTPClient Honors ssl_verify_cert False
     The \c ssl_verify_cert option of @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" set to
@@ -1935,6 +1961,11 @@
     \c QoreFdIStream, and \c QoreFdOStream (\c qore/QoreFdStreambuf.h, \c _QORE_HAS_FD_STREAMBUF; additive in module
     API 2.4; see @ref interruptible_io_descriptors;
     <a href="https://github.com/qoretechnologies/qore/issues/8639">issue 8639</a>).
+
+    @par Close-On-Exec Sockets for Binary Modules
+    Binary modules create their sockets with the new <tt>q_socket_cloexec()</tt> (\c qore/QoreLib.h, POSIX; additive
+    in module API 2.4), close-on-exec also on systems without \c SOCK_CLOEXEC (macOS); see
+    @ref interruptible_io_descriptors (<a href="https://github.com/qoretechnologies/qore/issues/8844">issue 8844</a>).
 
     @par Locale-Independent Float Text in the C++ API
     Binary modules that write a data format append a float as \c "%.*g" writes it in the C locale, whatever numeric
@@ -3228,6 +3259,9 @@
       - %Qore code in the HTML documentation is highlighted as %Qore (see
         @ref Qdx::QoreCodeFragmentHighlighter "QoreCodeFragmentHighlighter";
         <a href="https://github.com/qoretechnologies/qore/issues/5573">issue 5573</a>)
+      - added the \c -B / \c --dot-batch-size option to \c qdx and configured \c DOT_BATCH_SIZE=1 for Doxygen 1.17+ so
+        generated documentation graphs are reproducible across builds
+        (<a href="https://github.com/qoretechnologies/qore/issues/9010">issue 9010</a>)
       - see @ref qdx_1_1_3 for all changes
 
     - @ref qunitintro "QUnit" module
@@ -3429,6 +3463,9 @@
         with code 1011 (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8735">issue 8735</a>)
       - a \c ssl_verify_cert or \c accept_all_certs option given a value that is not a boolean value raises
         \c WEBSOCKET-ERROR (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8875">issue 8875</a>)
+      - the return value of the \c raw_callback is ignored for a ping, a pong or a close frame, and it is called once
+        for a fragmented message (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8795">issue
+        8795</a>)
       - see @ref wsc_v2_5 for all changes
 
     - @ref websockethandlerintro "WebSocketHandler" module
@@ -4737,9 +4774,9 @@
     - @ref Qore::ReadOnlyFile::readLine() "ReadOnlyFile::readLine()" with an end of line marker ends a line only where
       the marker starts at a character boundary, where a marker byte inside a character of a double-byte encoding
       such as \c Shift_JIS ended the line in the character (issue #6648)
-    - @ref Qore::ReadOnlyFile::readLine() "ReadOnlyFile::readLine()" reads a byte order mark at the start of a file in
-      a Unicode encoding, which gives the byte order of the lines read in \c "UTF-16" and \c "UTF-32", where it
-      returned the mark in the first line and read little-endian text big-endian (issue #8689)
+    - @ref Qore::ReadOnlyFile::readLine() "ReadOnlyFile::readLine()" reads a byte order mark at the start of a file, a
+      pipe or stdin in a Unicode encoding, which gives the byte order of the lines read in \c "UTF-16" and \c "UTF-32",
+      where it returned the mark in the first line and read little-endian text big-endian (issues #8689 and #8899)
     - reflection (such as @ref Qore::Reflection::NormalMethod::call() "NormalMethod::call()") uses the methods and
       members that an object's class inherits through a class inherited with
       @ref private_inheritance "private:internal", where it raised \c METHOD-ERROR or \c MEMBER-ERROR (issue #6644)

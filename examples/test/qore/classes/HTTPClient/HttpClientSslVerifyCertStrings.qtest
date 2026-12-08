@@ -15,6 +15,7 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires ../../../TestCertificates.qm
+%requires ../../../BoolOptionTestValues.qm
 
 %exec-class HttpClientSslVerifyCertStringsTest
 
@@ -76,7 +77,7 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         const NoServerUrl = "https://127.0.0.1:1";
 
         #! a string that the error must not show: it is in the values that can hold it
-        const Sentinel = "SENTINEL-8875-VALUE";
+        const Sentinel = BoolOptionSentinel;
 
         #! the start of the error for a string that is not a boolean value
         const StringError = "the \"ssl_verify_cert\" option was passed a string that is not a boolean value; "
@@ -96,6 +97,8 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         addTestCase("bool and int values are converted; values of other types are refused", \otherTypes());
         addTestCase("the verification of the server follows the value read", \verification());
         addTestCase("a trust store implies verification unless the string is a false value", \trustStore());
+        addTestCase("the ssl key of the protocols option", \protocolsSsl());
+        addTestCase("strings held inline in the value", \shortStrings());
         set_return_value(main());
     }
 
@@ -117,17 +120,11 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         }
     }
 
-    #! Returns values of other types than bool, int and string, which are not boolean values
-    static list<auto> otherTypeValues() {
-        return (0.0, 1.5, -1.0, 0n, 1n, (), {}, (Sentinel,), (True,), {Sentinel: Sentinel}, {"a": True}, binary(),
-            binary(Sentinel), 2026-12-07, 0s, NULL, new Mutex());
-    }
-
     badStrings() {
-        foreach string str in (BadStrings + (Sentinel,)) {
+        foreach string str in (BadStrings + (Sentinel,) + bool_option_invalid_strings()) {
             hash<auto> ex = createClient(str);
-            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, sprintf("%y", str));
-            assertEq(StringError, ex.desc, sprintf("%y", str));
+            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, bool_option_label(str));
+            assertEq(StringError, ex.desc, bool_option_label(str));
         }
     }
 
@@ -200,12 +197,12 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
             binary_to_string(binary(Sentinel) + <ff>, "UTF-8"),
             convert_encoding(Sentinel, "UTF-16LE"),
             " " + Sentinel + " ",
-        ) + otherTypeValues();
+        ) + bool_option_invalid_strings() + bool_option_other_type_values();
         foreach auto val in (vals) {
             hash<auto> ex = createClient(val);
-            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, sprintf("%y", val));
-            assertEq(-1, ex.desc.find("SENTINEL"), sprintf("%y", val));
-            assertNothing(ex.arg, sprintf("%y", val));
+            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, bool_option_label(val));
+            assertEq(-1, ex.desc.find("SENTINEL"), bool_option_label(val));
+            assertNothing(ex.arg, bool_option_label(val));
         }
     }
 
@@ -216,9 +213,12 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         assertEq(True, createClient(1));
         assertEq(True, createClient(-1));
         assertEq(True, createClient(2));
+        # a 64-bit int whose low 32 bits are 0
+        assertEq(True, createClient(1 << 32));
+        assertEq(True, createClient(-(1 << 40)));
         assertEq(False, createClient(0));
         # any other type is refused; 0.0, an empty list and an empty hash turned verification off before
-        foreach auto val in (otherTypeValues()) {
+        foreach auto val in (bool_option_other_type_values()) {
             hash<auto> ex = createClient(val);
             assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, sprintf("%y", val));
             assertEq(sprintf("the \"ssl_verify_cert\" option was passed a value of type \"%s\", which is not a "
@@ -271,5 +271,92 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
                 HTTPClient hc({"url": NoServerUrl, "ssl_trust_store": ts, "ssl_verify_cert": val});
             }, NOTHING, sprintf("%y", val));
         }
+    }
+
+    #! Returns the protocol that a client reports for the given value of the ssl key of a protocols entry, or the
+    #! error of creating it
+    private auto createProtocolClient(auto val, bool with_key = True) {
+        try {
+            hash<auto!> entry = {"port": 8443};
+            if (with_key) {
+                entry.ssl = val;
+            }
+            HTTPClient hc({"url": NoServerUrl, "protocols": {"myp": entry}});
+            return hc.getHttpConfig().protocols.myp;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! The ssl key of a protocols entry follows the rule of ssl_verify_cert, and the error names the key but not the
+    #! value (qore#9017)
+    protocolsSsl() {
+        # a TLS protocol is reported with its port and ssl True, another one with its port only
+        hash<auto> tls = {"ssl": True, "port": 8443};
+        foreach auto val in (TrueStrings + (True, 1, -1, 1 << 32)) {
+            assertEq(tls, createProtocolClient(val), bool_option_label(val));
+        }
+        # "no", "off" and "false" were True before (a non-empty string)
+        foreach auto val in (FalseStrings + (False, 0)) {
+            assertEq(8443, createProtocolClient(val), bool_option_label(val));
+        }
+        # no value, and no key: no TLS
+        assertEq(8443, createProtocolClient(NOTHING));
+        assertEq(8443, createProtocolClient(NOTHING, False));
+
+        foreach auto val in (BadStrings + (Sentinel, " " + Sentinel) + bool_option_invalid_strings()) {
+            string label = bool_option_label(val);
+            *hash<ExceptionInfo> ex = createProtocolClient(val);
+            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, label);
+            assertEq("the \"protocols.myp.ssl\" option was passed a string that is not a boolean value; expecting for "
+                "example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", ex.desc, label);
+            assertEq(-1, (ex.desc ?? "").find("SENTINEL"), label);
+        }
+        foreach auto val in (bool_option_other_type_values()) {
+            string label = bool_option_label(val);
+            *hash<ExceptionInfo> ex = createProtocolClient(val);
+            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, label);
+            assertEq(sprintf("the \"protocols.myp.ssl\" option was passed a value of type \"%s\", which is not a "
+                "boolean value; expecting a bool, an int or a string such as \"true\", \"false\", \"yes\", \"no\", "
+                "\"1\" or \"0\"", val.type()), ex.desc, label);
+            assertEq(-1, (ex.desc ?? "").find("SENTINEL"), label);
+        }
+    }
+
+    #! A string of up to 6 bytes can be held inline in the value, with no string node, as compiled code holds the
+    #! strings of a constant hash (qore#7038): it is read as a string held in a node is, also when it is not valid in
+    #! its encoding (qore#8875)
+    shortStrings() {
+%ifdef QoreDebug
+        # strings of up to 6 bytes that are not valid UTF-8: an invalid byte, an overlong form, an encoded surrogate
+        list<string> invalid = (binary_to_string(<ff>, "UTF-8"), binary_to_string(<c0af>, "UTF-8"),
+            binary_to_string(<eda080>, "UTF-8"));
+        list<auto> cases = (
+            ("yes", True), ("1", True), ("on", True), ("Y", True),
+            ("no", False), ("0", False), ("off", False), ("n", False),
+        );
+        foreach string str in (("", " ", "ture", " 1", "1.0") + invalid) {
+            push cases, (str, NOTHING);
+        }
+        foreach list<auto> c in (cases) {
+            string str = dbg_make_short_string(c[0]);
+            string label = bool_option_label(str);
+            assertTrue(dbg_is_short_string(str), label);
+            auto rv = createClient(str);
+            if (exists c[1]) {
+                assertEq(c[1], rv, label);
+                assertEq(c[1] ? {"ssl": True, "port": 8443} : 8443, createProtocolClient(str), label);
+            } else {
+                assertEq("HTTP-CLIENT-OPTION-ERROR", rv.err, label);
+                assertEq(StringError, rv.desc, label);
+                *hash<ExceptionInfo> ex = createProtocolClient(str);
+                assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, label);
+                assertEq("the \"protocols.myp.ssl\" option was passed a string that is not a boolean value; expecting "
+                    "for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", ex.desc, label);
+            }
+        }
+%else
+        testSkip("dbg_make_short_string() is only available in a debug build");
+%endif
     }
 }

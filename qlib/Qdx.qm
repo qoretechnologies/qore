@@ -77,6 +77,9 @@ module Qdx {
       and @ref Qdx::count_all_brackets() "count_all_brackets()" functions for counting brackets in %Qore code
       (<a href="https://github.com/qoretechnologies/qore/issues/5109">issue 5109</a>)
     - module documentation resolves the symbols of transitive user and bundled native module dependencies
+    - added the \c -B / \c --dot-batch-size option to \c qdx to configure \c DOT_BATCH_SIZE in generated module
+      Doxyfiles for reproducible graph output with Doxygen 1.17+
+      (<a href="https://github.com/qoretechnologies/qore/issues/9010">issue 9010</a>)
 
     @subsection qdx_1_1_1 Qdx v1.1.1
     - fixed stripping the final <tt>\\</tt> character in multi-line entries in tables

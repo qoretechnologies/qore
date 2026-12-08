@@ -2112,9 +2112,12 @@ DLLLOCAL inline int qore_move_internal_descriptor(int fd) {
 */
 DLLLOCAL int qore_pipe_cloexec(int (&fds)[2], bool nonblock);
 
-//! Holds the close-on-exec window of the pipes exclusively while the library starts a program (qore#8595)
+//! Holds the close-on-exec window exclusively while the library starts a program (qore#8595, qore#8844)
 /** Where the system has no pipe2() (macOS before 27), qore_pipe_cloexec() makes the ends of a pipe close-on-exec
-    right after pipe(), holding the window shared in between; a program started then would inherit the ends.  fork()
+    right after pipe(), holding the window shared in between; a program started then would inherit the ends.  The
+    same holds for the sockets that the library creates and accepts where the system has no \c SOCK_CLOEXEC and no
+    \c accept4() (macOS: qore_socket_cloexec_fallback(), qore_accept_cloexec_fallback()), and for those of the
+    modules (q_socket_cloexec()).  fork()
     waits for the window through a fork handler; the library's posix_spawn() and exec() calls, which run no fork
     handler, hold this helper around the call, after the environment lock (see QFLR_CLOEXEC_WINDOW).  The programs
     that other code starts with posix_spawn(), vfork() or the C library's system() cannot wait for it.
@@ -2140,7 +2143,35 @@ DLLLOCAL extern std::atomic<void (*)(const int* fds)> qore_dbg_cloexec_window_ho
 //! debug builds, tests: called when a thread starts waiting for the close-on-exec window exclusively (fork() or a
 //! program start of the library) and when it has it (qore#8595)
 DLLLOCAL extern std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait_hook;
+
+//! debug builds, tests: true to make the library create and accept sockets as on a system without \c SOCK_CLOEXEC
+//! and \c accept4() (macOS): with qore_socket_cloexec_fallback() and qore_accept_cloexec_fallback() (qore#8844)
+DLLLOCAL extern std::atomic<bool> qore_dbg_sock_cloexec_fallback;
 #endif
+
+//! Creates a socket and makes it close-on-exec, for a system without \c SOCK_CLOEXEC (macOS); returns the socket, or
+//! -1 with errno set and nothing open (qore#8844)
+/** The flag is set right after \c socket(), within the close-on-exec window (see QoreCloexecWindowSpawnHelper).  The
+    descriptor is not moved off the standard descriptor numbers; the callers do that.
+*/
+DLLLOCAL int qore_socket_cloexec_fallback(int family, int type, int protocol);
+
+//! Accepts a connection and makes its socket close-on-exec, for a system without \c accept4() (macOS); returns the
+//! socket, or -1 with errno set and nothing open (qore#8844)
+/** The flag is set right after \c accept(), within the close-on-exec window (see QoreCloexecWindowSpawnHelper), so
+    \a fd must be non-blocking: the window is never held while \c accept() waits.  The descriptor is not moved off the
+    standard descriptor numbers; the callers do that.
+*/
+DLLLOCAL int qore_accept_cloexec_fallback(int fd, struct sockaddr* addr, socklen_t* size);
+
+//! Duplicates \a fd onto the number \a target, which is close-on-exec afterwards; returns \a target, or -1 with errno
+//! set and nothing changed (qore#8844)
+/** \c dup2() clears the close-on-exec flag of \a target: on Linux \c dup3() sets it in the same call; elsewhere
+    (macOS) \c fcntl() sets it right after \c dup2(), within the close-on-exec window (see
+    QoreCloexecWindowSpawnHelper).  Retried on \c EINTR.  A failure of the \c fcntl() call leaves \a target as
+    \c dup2() made it (the number is the caller's, so it is not closed).
+*/
+DLLLOCAL int qore_dup2_cloexec(int fd, int target);
 #endif
 
 #ifndef _Q_WINDOWS
@@ -2201,7 +2232,7 @@ DLLLOCAL bool qore_read_stream_internal(FILE* f, std::string& contents);
 
 #ifdef DEBUG
 //! The moves of standard descriptors made in a thread (debug builds, tests; qore#8540)
-struct QoreDbgStdMoveRecord {
+struct DLLLOCAL QoreDbgStdMoveRecord {
     //! the number of moves
     unsigned count = 0;
     //! the standard descriptor that the last move freed, or -1

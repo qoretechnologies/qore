@@ -18,6 +18,7 @@
 %requires QoreLlmTypes
 %requires QoreRagTypes
 %requires QoreLlmUtils
+%requires RestClientIo
 %requires GcpAuth
 %requires GeminiBodyShape
 %requires GeminiRestClient
@@ -153,6 +154,40 @@ class FakeVertexHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+class HashdeclThrowingVertexRetryPolicy inherits RestClientIo::RestRetryPolicy {
+    private {
+        string err;
+        string desc;
+        auto err_arg;
+    }
+
+    constructor(string err, string desc, auto err_arg)
+            : RestRetryPolicy(<RestClientIo::RestRetryOptions>{"max_retries": 0}) {
+        self.err = err;
+        self.desc = desc;
+        self.err_arg = err_arg;
+    }
+
+    hash<auto> execute(code<hash<auto>(int)> request) {
+        throw err, desc, err_arg;
+    }
+}
+
+class HashdeclThrowingVertexEmbedder inherits VertexAiRestClient::VertexAiEmbedder {
+    private {
+        RestClientIo::RestRetryPolicy injected_policy;
+    }
+
+    constructor(hash<QoreRagUtils::EmbedderConfig> cfg, RestClientIo::RestRetryPolicy policy)
+            : VertexAiEmbedder(cfg) {
+        injected_policy = policy;
+    }
+
+    private RestClientIo::RestRetryPolicy newEmbedderRetryPolicy(hash<RestClientIo::RestRetryOptions> options) {
+        return injected_policy;
+    }
+}
+
 public class VertexAiTest inherits QUnit::Test {
     private {
         HttpServer fake_http;
@@ -186,6 +221,7 @@ public class VertexAiTest inherits QUnit::Test {
         addTestCase("chat with cached content omits cached parts", \cachedChatTest());
         addTestCase("Gemini usage normalization", \usageNormalizationTest());
         addTestCase("streamed usage counts thinking tokens once", \streamUsageTest());
+        addTestCase("VertexAiEmbedder handles hashdecl and non-int attempts args", \embedderHashdeclAttemptsTest());
 
         try {
             setupFakeServer();
@@ -1107,6 +1143,50 @@ public class VertexAiTest inherits QUnit::Test {
         assertEq(20, tokens.total_tokens);
         assertEq(8, tokens.cached_input_tokens);
         assertFalse(tokens.reasoning_in_output);
+    }
+
+    private embedderHashdeclAttemptsTest() {
+        if (!fake_http) {
+            testSkip("no fake server");
+        }
+        GcpAuth::clearTokenCache();
+        hash<QoreRagUtils::EmbedderConfig> cfg = <QoreRagUtils::EmbedderConfig>{
+            "model": "text-embedding-005",
+            "url": "http://localhost:" + fake_port,
+            "options": {
+                "gcp_project_id": "fake-project",
+                "gcp_region": "us-central1",
+                "gcp_sa_json_path": sa_path,
+            },
+        };
+        # 1. Hashdecl ex.arg without attempts member must surface EMBEDDER-ERROR (attempts=1), not INVALID-MEMBER
+        HashdeclThrowingVertexEmbedder emb1(cfg, new HashdeclThrowingVertexRetryPolicy(
+            "CUSTOM-VERTEX-EMBED", "simulated failure", <ExceptionInfo>{"err": "INNER", "desc": "inner"}));
+        *string caught_err;
+        auto caught_arg;
+        try {
+            emb1.encode("hello");
+        } catch (hash<ExceptionInfo> ex) {
+            caught_err = ex.err;
+            caught_arg = ex.arg;
+        }
+        assertEq("EMBEDDER-ERROR", caught_err, "hashdecl arg must not be masked by INVALID-MEMBER");
+        assertEq("CUSTOM-VERTEX-EMBED", caught_arg.err);
+        assertEq(1, caught_arg.attempts);
+
+        # 2. Non-int attempts value in ex.arg must be preserved (auto attempts), not raise RUNTIME-TYPE-ERROR
+        HashdeclThrowingVertexEmbedder emb2(cfg, new HashdeclThrowingVertexRetryPolicy(
+            "CUSTOM-VERTEX-EMBED", "simulated failure", {"attempts": "two"}));
+        caught_err = NOTHING;
+        caught_arg = NOTHING;
+        try {
+            emb2.encode("hello");
+        } catch (hash<ExceptionInfo> ex) {
+            caught_err = ex.err;
+            caught_arg = ex.arg;
+        }
+        assertEq("EMBEDDER-ERROR", caught_err, "non-int attempts must not raise RUNTIME-TYPE-ERROR");
+        assertEq("two", caught_arg.attempts);
     }
 
     private VertexAiRestClient::VertexAiLlmProvider newProvider() {
