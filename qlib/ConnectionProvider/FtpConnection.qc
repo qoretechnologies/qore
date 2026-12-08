@@ -259,10 +259,13 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         } else if (sv.typeCode() == NT_STRING) {
             *bool b = parse_boolean_strict(sv);
             if (!exists b) {
+                # the value of a string that is not valid in its encoding, which cannot be written as text, is not
+                # given (qore#8875)
                 throw "CONNECTION-OPTION-ERROR", sprintf("Connection %y (type %y) data provider %y option "
-                    "\"ssl_verify_cert\" was passed with string %y, which is not a boolean value; expecting for "
+                    "\"ssl_verify_cert\" was passed with %s, which is not a boolean value; expecting for "
                     "example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", name,
-                    getConnectionSchemeInfo().display_name, subtype, sv);
+                    getConnectionSchemeInfo().display_name, subtype,
+                    sv.isEncodingValid() ? sprintf("string %y", sv) : "a string");
             }
             sv = b;
         }

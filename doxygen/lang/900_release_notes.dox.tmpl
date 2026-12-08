@@ -1432,15 +1432,19 @@
 
     @par TLS Verification Options of the HTTP Clients Accept Only Booleans, Integers and Boolean Strings
     @parblock
-    The \c ssl_verify_cert and \c accept_all_certs options of @ref Qore::HTTPClient "HTTPClient" and the clients
-    based on it, @ref restclientiointro "RestClientIo", @ref WebSocketClient::WebSocketClient "WebSocketClient", the
-    SSE clients, the \c HttpClientIo connection managers, \c HttpConnection, \c HttpClientDataProvider and
-    @ref RestClient::rest_service_tls_options() take a \c bool, an \c int or a boolean string (issue #8875):
+    The \c ssl_verify_cert and \c accept_all_certs options of the HTTP clients take a \c bool, an \c int or a
+    boolean string, and raise an error for any other value; see @ref httpclient_bool_strings (issue #8875):
+    - the clients are @ref Qore::HTTPClient "HTTPClient" and those based on it, @ref restclientiointro "RestClientIo",
+      @ref WebSocketClient::WebSocketClient "WebSocketClient", the SSE clients, the \c HttpClientIo managers,
+      \c HttpConnection, \c HttpClientDataProviderBase::getHttpConnectionManager() and
+      @ref RestClient::rest_service_tls_options() (the \c HttpClientDataProvider option takes a \c bool only)
     - a string that is not a boolean value (\c "", \c "ture") and a value of another type (@ref NULL, \c 0.0, a
-      number, a list, a hash, a binary or a date) raise an error; they were taken as @ref True "True" or
-      @ref False "False", and @ref NULL, \c 0.0, an empty list, hash or binary turned verification off
-    - \c "false", \c "no" and \c "off" turn verification off, as @ref False "False" does: before, \c HTTPClient
-      took every non-empty string except \c "0" as @ref True "True", so these spellings verified the server
+      number, a list, a hash, a binary, a date, an object or a closure) raise an error; they were taken as
+      @ref True "True" or @ref False "False", and @ref NULL, \c 0.0 or an empty list, hash or binary was an opt-out
+    - \c "false", \c "no" and \c "off" turn verification off, as @ref False "False" does; under the default
+      @ref perl-bool-eval "%perl-bool-eval", \c HTTPClient took every non-empty string except \c "0" as
+      @ref True "True", so these spellings verified the server (under @ref strict-bool-eval "%strict-bool-eval"
+      they were already @ref False "False")
     - to fix a configuration, give a \c bool or a spelling listed in @ref httpclient_bool_strings, or leave the
       option out for the process-wide mode of @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"
     @endparblock

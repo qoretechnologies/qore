@@ -58,6 +58,7 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
         addTestCase("connection attributes", \connectionAttributes());
         addTestCase("scheme validation", \schemeValidation());
         addTestCase("sensitive bool options", \sensitiveOption());
+        addTestCase("strings that are not valid in their encoding", \invalidEncoding());
         set_return_value(main());
     }
 
@@ -191,6 +192,77 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
             assertRegex("https-8857", ex.desc);
             assertRegex("\"ssl_verify_cert\"", ex.desc);
             assertRegex("string \"verify\", which is not a boolean value", ex.desc);
+        }
+    }
+
+    #! Returns a label for a value: a string that is not valid in its encoding cannot be written with %y
+    static string lbl(auto v) {
+        if (v.typeCode() == NT_STRING && !v.isEncodingValid()) {
+            return sprintf("invalid %s string %y", v.encoding(), binary(v));
+        }
+        return sprintf("%y", v);
+    }
+
+    #! Returns strings that are not valid in their encoding; the sentinel is in those that can hold it (qore#8875)
+    static list<string> invalidStrings() {
+        return (
+            # UTF-8 with an invalid byte, an overlong form and an encoded surrogate
+            binary_to_string(binary("SENTINEL-8875-VALUE") + <ff>, "UTF-8"),
+            binary_to_string(<c0af>, "UTF-8"),
+            binary_to_string(<eda080>, "UTF-8"),
+            # UTF-16LE with a lone surrogate
+            binary_to_string(binary(convert_encoding("SENTINEL-8875-VALUE", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+
+    #! Returns the exception of a call, or NOTHING
+    static *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        return NOTHING;
+    }
+
+    #! A string that is not valid in its encoding raises the documented error of each path, and not the
+    #! INVALID-ENCODING of a regular expression (qore#8875)
+    invalidEncoding() {
+        hash<ConnectionSchemeInfo> scheme = <ConnectionSchemeInfo>{
+            "display_name": "Example",
+            "options": {
+                "secret_flag": <ConnectionOptionInfo>{"type": "bool", "sensitive": True},
+            },
+        };
+        foreach string str in (invalidStrings()) {
+            string label = lbl(str);
+            # OptionHelper::getBool(): the error does not give the value
+            *hash<ExceptionInfo> ex = getError(sub () { OptionHelper::getBool({"flag": str}, "flag"); });
+            assertEq("OPTION-ARG-ERROR", ex.err, label);
+            assertEq("option \"flag\" was passed with a string that is not a boolean value; expecting for example "
+                "\"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", ex.desc, label);
+            # a connection option, whose error gives the value of an option that is not sensitive
+            ex = getError(sub () {
+                ConnectionSchemeCache::validateConnectionOptions("https-8875", "https", {"ssl_verify_cert": str});
+            });
+            assertEq("CONNECTION-OPTION-ERROR", ex.err, label);
+            # a string that is not valid in its encoding cannot be written as text: it is not given
+            assertNeq(-1, (ex.desc ?? "").find("option \"ssl_verify_cert\" was passed with a string, which is not a "
+                "boolean value"), label);
+            assertEq(-1, (ex.desc ?? "").find("SENTINEL"), label);
+            ex = getError(sub () {
+                HttpConnection conn("http-8875", "test", "https://127.0.0.1:1", {"monitor": False},
+                    {"ssl_verify_cert": str});
+            });
+            assertEq("CONNECTION-OPTION-ERROR", ex.err, label);
+            # a sensitive option: the error does not give the value
+            ex = getError(sub () {
+                ConnectionSchemeCache::validateConnectionOptions("example", scheme, {"secret_flag": str});
+            });
+            assertEq("CONNECTION-OPTION-ERROR", ex.err, label);
+            assertNeq(-1, (ex.desc ?? "").find("\"secret_flag\" was passed with a string, which is not a boolean "
+                "value"), label);
+            assertEq(-1, (ex.desc ?? "").find("SENTINEL"), label);
         }
     }
 

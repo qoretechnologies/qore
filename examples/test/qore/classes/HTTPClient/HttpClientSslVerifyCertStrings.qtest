@@ -123,11 +123,31 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
             binary(Sentinel), 2026-12-07, 0s, NULL, new Mutex());
     }
 
+    #! Returns a label for a value: a string that is not valid in its encoding cannot be written with %y
+    static string lbl(auto v) {
+        if (v.typeCode() == NT_STRING && !v.isEncodingValid()) {
+            return sprintf("invalid %s string %y", v.encoding(), binary(v));
+        }
+        return sprintf("%y", v);
+    }
+
+    #! Returns strings that are not valid in their encoding; the sentinel is in those that can hold it (qore#8875)
+    static list<string> invalidStrings() {
+        return (
+            # UTF-8 with an invalid byte, an overlong form and an encoded surrogate
+            binary_to_string(binary("SENTINEL-8875-VALUE") + <ff>, "UTF-8"),
+            binary_to_string(<c0af>, "UTF-8"),
+            binary_to_string(<eda080>, "UTF-8"),
+            # UTF-16LE with a lone surrogate
+            binary_to_string(binary(convert_encoding("SENTINEL-8875-VALUE", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+
     badStrings() {
-        foreach string str in (BadStrings + (Sentinel,)) {
+        foreach string str in (BadStrings + (Sentinel,) + invalidStrings()) {
             hash<auto> ex = createClient(str);
-            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, sprintf("%y", str));
-            assertEq(StringError, ex.desc, sprintf("%y", str));
+            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, lbl(str));
+            assertEq(StringError, ex.desc, lbl(str));
         }
     }
 
@@ -200,12 +220,12 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
             binary_to_string(binary(Sentinel) + <ff>, "UTF-8"),
             convert_encoding(Sentinel, "UTF-16LE"),
             " " + Sentinel + " ",
-        ) + otherTypeValues();
+        ) + invalidStrings() + otherTypeValues();
         foreach auto val in (vals) {
             hash<auto> ex = createClient(val);
-            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, sprintf("%y", val));
-            assertEq(-1, ex.desc.find("SENTINEL"), sprintf("%y", val));
-            assertNothing(ex.arg, sprintf("%y", val));
+            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, lbl(val));
+            assertEq(-1, ex.desc.find("SENTINEL"), lbl(val));
+            assertNothing(ex.arg, lbl(val));
         }
     }
 
@@ -216,6 +236,9 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         assertEq(True, createClient(1));
         assertEq(True, createClient(-1));
         assertEq(True, createClient(2));
+        # a 64-bit int whose low 32 bits are 0
+        assertEq(True, createClient(1 << 32));
+        assertEq(True, createClient(-(1 << 40)));
         assertEq(False, createClient(0));
         # any other type is refused; 0.0, an empty list and an empty hash turned verification off before
         foreach auto val in (otherTypeValues()) {
