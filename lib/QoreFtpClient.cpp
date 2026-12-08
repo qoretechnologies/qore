@@ -804,12 +804,14 @@ struct qore_ftp_private {
 
     // private unlocked
     DLLLOCAL void setURLIntern(const QoreString* url_arg, ExceptionSink* xsink) {
-        // the URL is parsed as text in UTF-8: in an encoding whose delimiters are other bytes (EBCDIC, UTF-16) its
-        // bytes would be read as a host name holding the user information, which the errors of the connection give
-        // (qore#9022); a URL that is not valid in its encoding is refused without its text
+        // a URL in an encoding whose delimiters are other bytes (EBCDIC, UTF-16) is parsed as text in UTF-8, as its
+        // bytes would be read as a host name holding the user information, which the errors of the connection give;
+        // a URL in an encoding whose ASCII characters are ASCII bytes is parsed as bytes, so that the user name,
+        // password and path are sent with its bytes, as in release 2.2.1 (qore#9022); a URL that is not valid in its
+        // encoding is refused without its text
         std::string utf8;
         bool converted;
-        if (!q_url_utf8_text(*url_arg, utf8, converted)) {
+        if (!q_url_wire_text(*url_arg, utf8, converted)) {
             xsink->raiseException("FTP-URL-ERROR", "URL cannot be parsed: it is not valid in its encoding");
             return;
         }

@@ -739,7 +739,8 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       @ref httpclient_bool_strings
     - \c timeout: The timeout value in milliseconds (also can be a @ref relative_dates "relative date-time value" for
       clarity, ex: \c 5m)
-    - \c url: A string giving the URL to connect to
+    - \c url: A string giving the URL to connect to; for a URL in another encoding than UTF-8, see the note of
+      setURL()
     - \c username: The username for HTTP basic authentication; only used if no username or password is set in the
       URL and if the \c password option is also used
 
@@ -3350,10 +3351,12 @@ httpclient.setURL("https://user:password@hostname:8080/path");
 
     @see HTTPClient::getURL()
 
-    @note The URL is read as text in any encoding: a URL in an encoding whose bytes are not those of its characters in
-    UTF-8 (such as an EBCDIC encoding or UTF-16) is converted first, also for the \c url and \c proxy options of the
-    constructor and for setProxyURL(), where before %Qore 3.0 the bytes of a URL in the options were read as a host
-    name, which connection errors gave with its password; a URL that is not valid in its encoding is refused
+    @note The URL is read as text in any encoding: it is converted to the default encoding, as by setProxyURL().  A
+    URL in the \c url or \c proxy option of the constructor in an encoding whose ASCII characters are other bytes
+    (such as an EBCDIC encoding, UTF-16, UTF-32 or UTF-7) is converted to UTF-8 (before %Qore 3.0 its bytes were read
+    as a host name, which connection errors gave with its password), and one in an encoding whose ASCII characters
+    are ASCII bytes (such as ISO-8859-1) is parsed as bytes, as before; a URL that is not valid in its encoding is
+    refused
 
     @note URLs with UNIX sockets are generally supported in Qore with the following syntax: <tt><b>scheme://socket=</b></tt><i>url_encoded_path</i><tt><b>/path</b></tt>, where <i>url_encoded_path</i> is a path with URL-encoding as performed by @ref encode_url() "encode_url(string, True)"; for example: \c "http://socket=%2ftmp%socket-dir%2fsocket-file-1/url/path"; this allows a filesystem path to be used in the host portion of the URL and for the URL to include a URL path as well.
  */

@@ -3543,6 +3543,26 @@ DLLLOCAL std::string q_url_message_text(const std::string& url);
 */
 DLLLOCAL bool q_url_utf8_text(const QoreString& url, std::string& utf8, bool& converted);
 
+//! Returns the text of a URL that a client parses and sends: its bytes, or its text in UTF-8 for an encoding whose
+//! ASCII characters are other bytes
+/** A string in an encoding in which every ASCII character is the same byte as in ASCII and no other character
+    has an ASCII byte except as a trail byte (UTF-8, the ISO-8859 encodings, Shift_JIS, GB18030 and the like; see
+    qore_encoding_private::isAsciiIdentical()) is given as is, so that the user name, password and path are sent
+    with the bytes of the URL, as before (the delimiters of the URL are the same bytes in it); a string in any other
+    encoding (EBCDIC, UTF-16, UTF-32, UTF-7, a stateful encoding) is converted to UTF-8, as its bytes would be read
+    as a host name holding the user information (qore#9022).  Unlike q_url_utf8_text(), which converts a string
+    with characters other than ASCII in any encoding but UTF-8 to find a password reliably for masking, the bytes
+    sent are kept for the encodings that clients parsed as bytes in release 2.2.1.
+
+    @param url the URL string
+    @param text set to the text of the URL to parse, if it is converted
+    @param converted set to true if the string was converted; \a text is then set, otherwise the string is used as
+    given
+
+    @return false if the string cannot be converted to UTF-8 (it is not valid in its encoding)
+*/
+DLLLOCAL bool q_url_wire_text(const QoreString& url, std::string& text, bool& converted);
+
 //! Returns a URL string with any password masked, in the encoding of the argument: what get_masked_url() returns
 /** The text of the URL in UTF-8 (see q_url_utf8_text()) is masked as q_url_message_text() masks it; a string that
     was converted to UTF-8 is returned as given if nothing is masked, otherwise the result is converted back to its

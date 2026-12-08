@@ -967,6 +967,24 @@ bool q_url_utf8_text(const QoreString& url, std::string& utf8, bool& converted) 
     return true;
 }
 
+bool q_url_wire_text(const QoreString& url, std::string& text, bool& converted) {
+    const QoreEncoding* enc = url.getEncoding();
+    if (enc == QCS_UTF8 || qore_encoding_private::get(*enc)->isAsciiIdentical()) {
+        converted = false;
+        return true;
+    }
+    ExceptionSink xsink;
+    TempEncodingHelper tmp(url, QCS_UTF8, &xsink);
+    if (xsink) {
+        // a string that is not valid in its encoding has no text that can be read as a URL
+        xsink.clear();
+        return false;
+    }
+    text.assign(tmp->c_str(), tmp->size());
+    converted = true;
+    return true;
+}
+
 QoreStringNode* q_url_text_to_encoding(const std::string& utf8, const QoreEncoding* enc) {
     SimpleRefHolder<QoreStringNode> str(new QoreStringNode(utf8, QCS_UTF8));
     if (enc == QCS_UTF8) {

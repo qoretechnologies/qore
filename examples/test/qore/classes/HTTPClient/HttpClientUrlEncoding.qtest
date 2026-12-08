@@ -16,6 +16,66 @@
 
 %exec-class HttpClientUrlEncodingTest
 
+#! a minimal HTTP server that records the bytes of each request header block received on one connection
+class RawHttpServer {
+    private {
+        Socket listener();
+        Queue requests();
+        Counter done(1);
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        background run();
+    }
+
+    int getPort() {
+        return listener.getPort();
+    }
+
+    #! returns the header blocks received, after the client has disconnected
+    list<binary> getRequests() {
+        done.waitForZero();
+        list<binary> rv = ();
+        while (requests.size()) {
+            rv += requests.get();
+        }
+        return rv;
+    }
+
+    #! serves one connection: each request (without a body) is answered with an empty response
+    private run() {
+        on_exit done.dec();
+        Socket ns;
+        try {
+            ns = listener.accept(30s);
+        } catch (hash<ExceptionInfo> ex) {
+            # no client connected
+            return;
+        }
+        binary buf = binary();
+        while (True) {
+            binary c;
+            try {
+                c = ns.recvBinary(-1, 30s);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            if (!c.size()) {
+                return;
+            }
+            buf += c;
+            int end;
+            while ((end = buf.find(<0d0a0d0a>)) >= 0) {
+                requests.push(buf.substr(0, end + 4));
+                buf = buf.substr(end + 4);
+                ns.send("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+            }
+        }
+    }
+}
+
 public class HttpClientUrlEncodingTest inherits QUnit::Test {
     public {
         # the encodings of the URLs; UTF-16 and UTF-32 have NUL bytes, the others not
@@ -28,6 +88,7 @@ public class HttpClientUrlEncodingTest inherits QUnit::Test {
         addTestCase("URLs that are not valid in their encoding", \invalidTest());
         addTestCase("URLs with a CR, LF or NUL character in other encodings", \lineTest());
         addTestCase("short URLs in the options", \shortTest());
+        addTestCase("the bytes sent for URLs in other encodings", \wireTest());
         set_return_value(main());
     }
 
@@ -137,5 +198,41 @@ public class HttpClientUrlEncodingTest inherits QUnit::Test {
         assertEq("http://h:81", c.getSafeURL());
         HTTPClient p({"url": "http://h:82", "proxy": short("p:83")});
         assertEq("http://p:83", p.getSafeProxyURL());
+    }
+
+    #! returns the decoded credentials of the Basic Authorization header of a request
+    private *binary getBasicCredentials(binary request) {
+        int i = request.find(binary("\r\nAuthorization: Basic "));
+        if (i < 0) {
+            return;
+        }
+        i += 23;
+        int e = request.find(<0d0a>, i);
+        return parse_base64_string(request.substr(i, e - i).toString());
+    }
+
+    #! the user name and password of a URL in the url option are sent with the bytes of a URL in an encoding whose
+    #! ASCII characters are ASCII bytes, as in Qore 2, and with the text in UTF-8 of a URL in another encoding
+    #! (qore#9022)
+    wireTest() {
+        # (encoding, the bytes of the credentials)
+        list<list<auto>> cases = (
+            ("ISO-8859-1", <7573e9723a7077e958>),
+            ("CP1252", <7573e9723a7077e958>),
+            ("UTF-8", <7573c3a9723a7077c3a958>),
+            ("IBM037", <7573c3a9723a7077c3a958>),
+            ("UTF-16LE", <7573c3a9723a7077c3a958>),
+        );
+        foreach list<auto> c in (cases) {
+            RawHttpServer server();
+            string url = convert_encoding(sprintf("http://us\u00e9r:pw\u00e9X@127.0.0.1:%d/", server.getPort()),
+                c[0]);
+            HTTPClient h({"url": url});
+            h.get("/");
+            h.disconnect();
+            list<binary> reqs = server.getRequests();
+            assertEq(1, reqs.size(), c[0]);
+            assertEq(c[1], getBasicCredentials(reqs[0]), c[0]);
+        }
     }
 }

@@ -15,6 +15,84 @@
 
 %exec-class FtpClientUrlEncodingTest
 
+#! a minimal FTP server that records the bytes of every command received on one control connection
+class WireFtpServer {
+    private {
+        Socket listener();
+        Queue commands();
+        Counter done(1);
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        background run();
+    }
+
+    int getPort() {
+        return listener.getPort();
+    }
+
+    #! returns the commands received as bytes without their line end, after the client has disconnected
+    list<binary> getCommands() {
+        done.waitForZero();
+        list<binary> rv = ();
+        while (commands.size()) {
+            rv += commands.get();
+        }
+        return rv;
+    }
+
+    private *binary readCommand(Socket ns) {
+        binary line = binary();
+        while (True) {
+            binary c;
+            try {
+                c = ns.recvBinary(1, 30s);
+            } catch (hash<ExceptionInfo> ex) {
+                # the client closed the connection
+                return;
+            }
+            if (!c.size()) {
+                return;
+            }
+            if (c == <0a>) {
+                break;
+            }
+            line += c;
+        }
+        if (line.size() && line[line.size() - 1] == 0x0d) {
+            line = line.substr(0, line.size() - 1);
+        }
+        return line;
+    }
+
+    #! serves one connection, until it is closed or the client sends QUIT
+    private run() {
+        on_exit done.dec();
+        Socket ns = listener.accept(30s);
+        ns.send("220 ready\r\n");
+        while (True) {
+            *binary cmd = readCommand(ns);
+            if (!cmd) {
+                return;
+            }
+            commands.push(cmd);
+            string verb = cmd.substr(0, 4).toString();
+            if (verb == "USER") {
+                ns.send("331 password required\r\n");
+            } else if (verb == "PASS") {
+                ns.send("230 logged in\r\n");
+            } else if (verb == "QUIT") {
+                ns.send("221 bye\r\n");
+                return;
+            } else {
+                ns.send("250 OK\r\n");
+            }
+        }
+    }
+}
+
 public class FtpClientUrlEncodingTest inherits QUnit::Test {
     public {
         # the encodings of the URLs; UTF-16 and UTF-32 have NUL bytes, the others not
@@ -26,6 +104,7 @@ public class FtpClientUrlEncodingTest inherits QUnit::Test {
         addTestCase("URLs in other encodings", \encodingTest());
         addTestCase("URLs that are not valid in their encoding", \invalidTest());
         addTestCase("URLs with a CR, LF or NUL character in other encodings", \lineTest());
+        addTestCase("the bytes sent for URLs in other encodings", \wireTest());
         set_return_value(main());
     }
 
@@ -129,6 +208,33 @@ public class FtpClientUrlEncodingTest inherits QUnit::Test {
                     }
                 }
             }
+        }
+    }
+
+    #! the user name and password are sent with the bytes of a URL in an encoding whose ASCII characters are ASCII
+    #! bytes, as in Qore 2, and with the text in UTF-8 of a URL in another encoding (qore#9022)
+    wireTest() {
+        # fake credentials with a character that is not ASCII
+        string user = "us\u00e9r";
+        string pass = "pw\u00e9X";
+        # (encoding, the bytes of the user name, the bytes of the password)
+        list<list<auto>> cases = (
+            ("ISO-8859-1", <7573e972>, <7077e958>),
+            ("ISO-8859-15", <7573e972>, <7077e958>),
+            ("CP1252", <7573e972>, <7077e958>),
+            ("UTF-8", <7573c3a972>, <7077c3a958>),
+            ("IBM037", <7573c3a972>, <7077c3a958>),
+            ("UTF-16LE", <7573c3a972>, <7077c3a958>),
+        );
+        foreach list<auto> c in (cases) {
+            WireFtpServer server();
+            string url = convert_encoding(sprintf("ftp://%s:%s@127.0.0.1:%d", user, pass, server.getPort()), c[0]);
+            FtpClient ftp(url);
+            ftp.connect();
+            ftp.disconnect();
+            list<binary> cmds = server.getCommands();
+            assertEq(binary("USER ") + c[1], cmds[0], c[0] + ": USER");
+            assertEq(binary("PASS ") + c[2], cmds[1], c[0] + ": PASS");
         }
     }
 }
