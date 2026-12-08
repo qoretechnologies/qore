@@ -4731,6 +4731,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     }
 
     #! Returns the logger for the logging of the object itself, unchecked (see LoggerWrapper::getInternalLogger())
+    /** With a URL path mask, the logger is a @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" that masks with
+        it, which gives its masks to no code, so a subclass logs with the mask but does not get it
+        (qoretechnologies/qore#8810).  The method is private rather than private:internal, as it overrides the method
+        of LoggerWrapper with which the logging methods of LoggerWrapper get the logger, and subclasses log with it.
+    */
     private *LoggerInterface getInternalLogger() {
         # with a URL path mask, everything the client logs is masked (see setUrlPathMask())
         return log_masker ?? logger;

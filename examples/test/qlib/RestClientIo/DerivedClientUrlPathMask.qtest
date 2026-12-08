@@ -120,6 +120,16 @@ class CaptureLogAppender inherits LoggerAppenderWithLayout {
 }
 
 #! records the calls of setUrlPathMask()
+#! a subclass of RestClient that logs with the logger of the client
+class LoggingSubclass inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    *LoggerInterface internalLogger() {
+        return getInternalLogger();
+    }
+}
+
 class MaskRecorder inherits RestClientIo {
     public {
         int calls = 0;
@@ -179,6 +189,7 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
         addTestCase("url_path_mask_source: the mask from the construction", \sourceOptionTest());
         addTestCase("the mask is given to no code outside of the client classes", \noMaskApiTest());
         addTestCase("the logs of a derived client are masked", \logTest());
+        addTestCase("a subclass logs with the mask but cannot get it", \subclassLoggerTest());
         addTestCase("the log masks of a new connection manager", \managerInitialMasksTest());
 
         set_return_value(main());
@@ -559,6 +570,42 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
             assertEq("/links/<masked>/x", rec.maskDiagnosticPath("/links/" + sec + "/x"),
                 cls + ": the client of the subclass masks");
         }
+    }
+
+    #! a subclass of a client logs with the logger of the client, which masks, but cannot get the mask from it, also
+    #! in code that no sandbox restricts
+    subclassLoggerTest() {
+        LoggingSubclass rc({"url": getUrl()});
+        CaptureLogAppender app();
+        app.open();
+        Logger logger("subclass", LoggerLevel::getLevelDebug());
+        logger.addAppender(app);
+        rc.setLogger(logger);
+        rc.setUrlPathMask(getMask("text"));
+        assertFalse(rc.hasCallableMethod("getInternalLogger"), "the logger of the client is not public");
+        *LoggerInterface l = rc.internalLogger();
+        assertEq("MaskingLoggerWrapper", l.className(), "the subclass gets the masking logger");
+        l.info("path: /links/%s/x", sec);
+        assertEq(("path: /links/<masked>/x",), app.getMessages(), "the subclass logs with the mask");
+
+        # the masks of the logger are private to its class
+        Program p(PO_NEW_STYLE);
+        hash<ExceptionInfo> ex = getException("subclass of the masking logger", sub () {
+            p.parse("%requires Logger
+class Peek inherits Logger::MaskingLoggerWrapper {
+    auto peek(Logger::MaskingLoggerWrapper w) {
+        return w.masks;
+    }
+}
+auto sub peek(object w) {
+    Peek p();
+    return p.peek(w);
+}
+", "peek");
+            fail("a subclass can read the masks: " + p.callFunction("peek", l).type());
+        });
+        assertEq("PARSE-EXCEPTION", ex.err, "a subclass cannot read the masks: " + ex.desc);
+        assertNeq(-1, ex.desc.find("masks"), "the error names the member: " + ex.desc);
     }
 
     #! the client and its connection manager log masked, for a client derived from a RestClient client (on a manager

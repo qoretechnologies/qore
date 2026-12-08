@@ -122,7 +122,7 @@ class HttpClientLogMasker inherits Logger::MaskingLoggerWrapper {
     #! Sets the masks, without a caller check, if @a key is the key of the object
     setMasksIntern(string key, *list<code<string(string)>> masks) {
         checkKey(key);
-        self.masks = masks ?? ();
+        replaceMasks(masks);
     }
 
     #! Throws an exception if @a key is not the key of the object
