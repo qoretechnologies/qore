@@ -594,8 +594,48 @@ results."foreign-runtime-frame-unknown" = call_function("dbg_attest_call_with_fo
                 throw "EMBEDDER-ERR", "boom";
             }, True, tc.mode);
         bool deregistered = foreign_tid > 0 && !inlist(foreign_tid, thread_list());
-        results{tc.key} = sprintf("mark=%d after=%d result=%y error=%s dereg_failed=%y deregistered=%y",
+        results{tc.key} = sprintf("mark=%d after=%d result=%y error=%s fallback=%y dereg_failed=%y deregistered=%y",
+            h2.mark_rc, h2.mark_after_rc, h2.result, h2.error, h2.used_fallback, h2.dereg_failed, deregistered);
+    }
+    # deregistration failure paths: real non-zero return (dereg_fault=1) and thrown exception (dereg_fault=2)
+    foreach hash<auto> tc in ((
+        {"key": "embedder-dereg-fail-rc",    "dereg_fault": 1},
+        {"key": "embedder-dereg-fail-throw", "dereg_fault": 2},
+    )) {
+        int foreign_tid = -1;
+        hash<auto> h2 = call_function("dbg_attest_embedder_thread",
+            auto sub () {
+                foreign_tid = gettid();
+                return svc() == "OK";
+            }, True, 0, tc.dereg_fault);
+        bool deregistered = foreign_tid > 0 && !inlist(foreign_tid, thread_list());
+        results{tc.key} = sprintf("mark=%d after=%d result=%y error=%y dereg_failed=%y deregistered=%y",
             h2.mark_rc, h2.mark_after_rc, h2.result, h2.error, h2.dereg_failed, deregistered);
+    }
+    # negative range validation for throw_after (0..4) and dereg_fault (0..2) on full int64 before narrowing
+    foreach hash<auto> tc in ((
+        {"key": "embedder-throw-after-neg",       "ta": -1,               "df": 0},
+        {"key": "embedder-throw-after-high",      "ta": 5,                "df": 0},
+        {"key": "embedder-throw-after-trunc-1",   "ta": (1 << 32) + 1,    "df": 0},
+        {"key": "embedder-throw-after-trunc-2",   "ta": (1 << 32) + 2,    "df": 0},
+        {"key": "embedder-dereg-fault-neg",       "ta": 0,                "df": -1},
+        {"key": "embedder-dereg-fault-high",      "ta": 0,                "df": 3},
+        {"key": "embedder-dereg-fault-trunc-1",   "ta": 0,                "df": (1 << 32) + 1},
+    )) {
+        bool called = False;
+        try {
+            call_function("dbg_attest_embedder_thread",
+                auto sub () {
+                    called = True;
+                    return True;
+                }, True, tc.ta, tc.df);
+            results{tc.key} = sprintf("UNEXPECTED-OK called=%y", called);
+        } catch (hash<ExceptionInfo> ex) {
+            bool desc_ok = tc.df != 0
+                ? (ex.desc =~ /dereg_fault must be in range 0\.\.2/)
+                : (ex.desc =~ /throw_after must be in range 0\.\.4/);
+            results{tc.key} = sprintf("err=%s desc_ok=%y called=%y", ex.err, desc_ok, called);
+        }
     }
     results."embedder-mark-from-qore" = call_function("dbg_attest_mark_current_thread_clean");
     # a thread that the library starts for a binary module, before any Qore code runs on it: not a foreign thread, so
