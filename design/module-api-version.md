@@ -167,6 +167,12 @@ no symbol, and a module built with the previous headers does not use it (its wai
 declarations, as before).  As with every additive 2.4 export, a module built with the macro loads into an earlier 2.4
 library (modules are opened with lazy binding) and fails with a symbol lookup error at its first wait.
 
+`QoreClass::setReleasePrivateDataAfterDestructors()` (qore/QoreClass.h, with the feature macro
+`_QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS` in qore/Qore.h) adds a nonvirtual exported member function under
+API 2.4 (#8753): a builtin class marked with it (and without a destructor) keeps its private data until all the
+destructors of an object have run; the flag is in the private part of the class, so the layout of `QoreClass` is unchanged, and a module built
+with the previous headers does not use it.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that
