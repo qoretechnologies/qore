@@ -1538,10 +1538,13 @@ class DebugBuiltinFile {
             if (DebugBuiltinScanner::BlockKeywords{name}) {
                 return;
             }
-            if (bc =~ /[.=(,\[\?!~+\-\/%&|^]/) {
+            if (bc =~ /[.=(,\[\?!~+\-\/%&|^<*]/) {
                 return;
             }
             int hs = stmtStart(full_offset);
+            if (bc == ">" && !isGenericTypeEnd(before, hs)) {
+                return;
+            }
             string prefix = code.substr(hs, full_offset - hs);
             if (prefix =~ /\b(?:exists|return|delete|remove|throw|new|cast|elements|keys|background|case)\s*$/) {
                 return;
@@ -1552,6 +1555,43 @@ class DebugBuiltinFile {
             def_header{open} = name_offset;
             return name;
         }
+    }
+
+    #! True if the ">" at \a gt closes a generic return type (e.g. "hash<auto>", "code<nothing()>") rather than a
+    #! comparison or shift operator (">", ">>", "<=>") before a call expression (qore#8877)
+    private bool isGenericTypeEnd(int gt, int hs) {
+        int depth = 0;
+        int lt = -1;
+        for (int p = gt; p >= hs; --p) {
+            string ch = code.substr(p, 1);
+            if (ch == ">") {
+                ++depth;
+            } else if (ch == "<") {
+                if (!--depth) {
+                    lt = p;
+                    break;
+                }
+            } else if (ch !~ /[\w:*,\s!().=?]/) {
+                return False;
+            }
+        }
+        if (lt <= hs) {
+            return False;
+        }
+        # generic type arguments must start with a valid TYPE_ARG_START character (rejects "<>" and "<=>")
+        if (code.substr(lt + 1, gt - lt - 1) !~ /^\s*[A-Za-z_*:?]/) {
+            return False;
+        }
+        # Qore ANGLE_IDENTIFIER attaches "<" directly to a type name with no intervening whitespace
+        string before_lt = code.substr(hs, lt - hs);
+        *list<*string> tm = (before_lt =~ x/(?:^|[^\w:*])((?:\*\s*)?(?:::)?(?:\w+::)*[A-Za-z_]\w*)$/);
+        if (!tm) {
+            return False;
+        }
+        # anything before the return type in the same statement may only be declaration modifiers and %directives
+        string head = before_lt.substr(0, before_lt.size() - tm[0].size());
+        head = regex_subst(head, "(?m)^[ \\t]*%[^\\n]*", "", RE_Global);
+        return head =~ /^\s*(?:(?:public|private(?::(?:internal|hierarchy))?|static|synchronized|abstract|final|@override|deprecated)\s+|deprecated\s*\((?:\s*(?:"\s*"|'\s*'))+\s*\)\s*)*$/;
     }
 
     #! the offset of the last character before the offset that is not white space, -1 for none
@@ -1967,6 +2007,134 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             "}\n"
             "hash<string, string> m = {\"k\": \"a\"};\n"
             "if (exists helper(){m{\"k\"}}) {}\n"
+        }));
+        # 4. "<", "*", ">" (and ">>", "<=>", ternary ":") operator prefixes before a nested-key lookup (qore#8877):
+        # each guarded call is recognized as a use rather than a definition, unguarded is still caught, and generic
+        # method return types ending in ">" (hash<auto>, code<nothing()>) are still recognized as definitions
+        assertEq((), scanSample({"hash_lookup_op_lt.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "bool b = 0 < helper(){m{\"k\"}};\n"
+        }));
+        assertEq((), scanSample({"hash_lookup_op_mul.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "int n = 2 * helper(){m{\"k\"}}.size();\n"
+        }));
+        assertEq((), scanSample({"hash_lookup_op_gt.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "bool c = 1 > helper(){m{\"k\"}};\n"
+        }));
+        assertEq((), scanSample({"hash_lookup_op_rshift.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "int s = 1 >> helper(){m{\"k\"}};\n"
+        }));
+        assertEq((), scanSample({"hash_lookup_op_spaceship.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "int cmp = 1 <=> helper(){m{\"k\"}};\n"
+        }));
+        assertEq((), scanSample({"hash_lookup_op_ternary.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "auto t = True ? 0 : helper(){m{\"k\"}};\n"
+        }));
+        assertEq((), scanSample({"hash_lookup_op_ternary_call.qtest":
+            "%modern\n"
+            "int sub other() { return 0; }\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "auto t = True ? other() : helper(){m{\"k\"}};\n"
+        }));
+        # sibling guarded call ensures that misreading the unguarded ">" call as a definition would become a false negative
+        assertEq(("hash_lookup_op_gt_unguarded.qtest:3 dbg_x name",), scanSample({"hash_lookup_op_gt_unguarded.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    helper();\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "bool c = 1 > helper(){m{\"k\"}};\n"
+        }));
+        assertEq((), scanSample({"generic_return_type_defs.qtest":
+            "%modern\n"
+            "class Base {\n"
+            "    hash<auto> overridden() {\n"
+            "        return {};\n"
+            "    }\n"
+            "}\n"
+            "class T inherits Base {\n"
+            "    private static code<nothing()> makeHook() {\n"
+            "        return sub () { call_function(\"dbg_x\"); };\n"
+            "    }\n"
+            "    static hash<auto> blockers() {\n"
+            "        return {\"1\": call_function(\"dbg_y\")};\n"
+            "    }\n"
+            "    deprecated(\"use blockers\") hash<auto> oldBlockers() {\n"
+            "        return {\"1\": call_function(\"dbg_x\")};\n"
+            "    }\n"
+            "    public @override hash<auto> overridden() {\n"
+            "        return {\"1\": call_function(\"dbg_y\")};\n"
+            "    }\n"
+            "    static * hash<auto> spacedOrNothing() {\n"
+            "        return {\"1\": call_function(\"dbg_x\")};\n"
+            "    }\n"
+            "    testRun() {\n"
+            "        if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "            return;\n"
+            "        }\n"
+            "        auto f = makeHook();\n"
+            "        auto h = blockers();\n"
+            "        auto o = oldBlockers();\n"
+            "        auto r = overridden();\n"
+            "        auto s = spacedOrNothing();\n"
+            "    }\n"
+            "}\n"
         }));
 
         # every guard is accepted

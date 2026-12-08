@@ -21,7 +21,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[3]
 
 FOREACH = re.compile(r"\bforeach\s+(?:[\w:<>*,\s]+?\s+)?(\w+)\s+in\s*\(")
-ADD_CLOSURE = re.compile(r"\baddTestCase\s*\(")
+ADD_CLOSURE = re.compile(r"\b(?:addTestCase|addPartCase)\s*\(")
 # Match each literal or comment as a whole so delimiters inside it do not affect the surrounding code.
 # Qore single quotes and backticks use their contents verbatim; $# is the implicit element index.
 NON_CODE = re.compile(r'''"(?:[^"\\]|\\.)*"|'[^']*'|`[^`]*`|/\*.*?\*/|(?<!\$)\#[^\n]*''', re.S)
@@ -74,16 +74,24 @@ def offenders(text):
     return rv
 
 
-def test_files(root=ROOT):
-    """returns every .qtest file under examples/test and modules/*/test, sorted.
+QORE_EXTENSIONS = frozenset({".qtest", ".qc", ".qm", ".q", ".qr", ".ql", ".qi"})
 
-    Only *.qtest files are scanned (matching the original examples/test scope): helper .q/.qm files do not inherit
-    QUnit::Test or register cases with addTestCase().
+
+def test_files(root=ROOT):
+    """returns every Qore source file under examples/test and modules/*/test, sorted.
+
+    Helper files (.qc, .qm, .q, .qr, .ql, .qi) are scanned as well as .qtest scripts because split-test classes and
+    shared helpers under examples/test and modules/*/test register cases with addTestCase() or addPartCase().
     """
-    paths = list((root / "examples/test").rglob("*.qtest"))
+    paths = []
+    examples_test = root / "examples/test"
+    if examples_test.is_dir():
+        paths.extend(p for p in examples_test.rglob("*") if p.suffix in QORE_EXTENSIONS and p.is_file())
     modules = root / "modules"
     if modules.is_dir():
-        paths.extend(modules.glob("*/test/**/*.qtest"))
+        for mod_test in modules.glob("*/test"):
+            if mod_test.is_dir():
+                paths.extend(p for p in mod_test.rglob("*") if p.suffix in QORE_EXTENSIONS and p.is_file())
     return sorted(paths)
 
 
@@ -150,6 +158,57 @@ foreach string mode in (modes) {
                 with self.assertRaises(AssertionError) as cm:
                     self.test_no_loop_variable_in_closures()
             self.assertIn("modules/sample/test/bad.qtest (loop variable fmt)", str(cm.exception))
+
+    def test_scans_helper_extensions(self):
+        # qore#8822: split-test classes (.qc) and other Qore helper files under examples/test and modules/*/test
+        # register cases with addTestCase() or addPartCase() and must be scanned as well as *.qtest
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad_ex_qc = root / "examples/test/split/Helper.qc"
+            bad_ex_qm = root / "examples/test/lib/shared.qm"
+            ok_ex_q = root / "examples/test/lib/run.q"
+            ok_ex_qr = root / "examples/test/lib/rest.qr"
+            ok_ex_ql = root / "examples/test/lib/inc.ql"
+            ok_ex_qi = root / "examples/test/lib/checks.qi"
+            ignored_txt = root / "examples/test/lib/notes.txt"
+            ignored_dir = root / "examples/test/split/dir.qc"
+            bad_mod_qc = root / "modules/sample/test/mod_helper.qc"
+            bad_mod_nested_qm = root / "modules/sample/test/sub/nested.qm"
+            for p in (bad_ex_qc, bad_ex_qm, ok_ex_q, ok_ex_qr, ok_ex_ql, ok_ex_qi, ignored_txt, bad_mod_qc,
+                      bad_mod_nested_qm):
+                p.parent.mkdir(parents=True, exist_ok=True)
+            ignored_dir.mkdir(parents=True, exist_ok=True)
+            bad_ex_qc.write_text('foreach string mode in (("ast", "ir")) {\n'
+                                 '    addPartCase(1, mode, sub () { run(mode); });\n'
+                                 '}\n')
+            bad_ex_qm.write_text('foreach string enc in (("utf8", "ascii")) {\n'
+                                 '    addTestCase(enc, sub () { run(enc); });\n'
+                                 '}\n')
+            bad_mod_qc.write_text('foreach string fmt in (("csv", "parquet")) {\n'
+                                  '    addTestCase(fmt, sub () { run(fmt); });\n'
+                                  '}\n')
+            bad_mod_nested_qm.write_text('foreach string k in (("a", "b")) {\n'
+                                         '    addTestCase(k, sub () { run(k); });\n'
+                                         '}\n')
+            for p in (ok_ex_q, ok_ex_qr, ok_ex_ql, ok_ex_qi):
+                p.write_text('addTestCase("ok", sub () {});\n')
+            ignored_txt.write_text('foreach string x in (("a", "b")) {\n'
+                                   '    addTestCase(x, sub () { run(x); });\n'
+                                   '}\n')
+            expected = sorted([bad_ex_qc, bad_ex_qm, ok_ex_q, ok_ex_qr, ok_ex_ql, ok_ex_qi, bad_mod_qc,
+                               bad_mod_nested_qm])
+            self.assertEqual(expected, test_files(root))
+            with mock.patch.object(sys.modules[__name__], "ROOT", root):
+                with self.assertRaises(AssertionError) as cm:
+                    self.test_no_loop_variable_in_closures()
+            msg = str(cm.exception)
+            self.assertIn("examples/test/split/Helper.qc (loop variable mode)", msg)
+            self.assertIn("examples/test/lib/shared.qm (loop variable enc)", msg)
+            self.assertIn("modules/sample/test/mod_helper.qc (loop variable fmt)", msg)
+            self.assertIn("modules/sample/test/sub/nested.qm (loop variable k)", msg)
+            self.assertNotIn("notes.txt", msg)
+            self.assertNotIn("dir.qc", msg)
 
 
 if __name__ == "__main__":
