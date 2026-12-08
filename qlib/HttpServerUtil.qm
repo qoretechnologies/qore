@@ -6301,12 +6301,15 @@ class HttpRequestAuthScope {
 
         #! the state of the scope's entry: invalid once the scope ended on another thread
         HttpRawRequestState state();
+
+        #! @ref True once any scope has ended on another thread than the one that created it: only then can an entry
+        #! be invalid, so only then do the lookups look for one (it is never reset)
+        static bool invalidated = False;
     }
 
     #! Creates the scope on this thread: reads the handler's authenticator once
     constructor(AbstractHttpRequestHandler handler) {
         configured = handler.auth;
-        HttpRequestAuthScope::dropInvalid();
         push http_request_auths, {"token": token, "handler": handler, "authenticator": configured, "state": state};
     }
 
@@ -6317,6 +6320,7 @@ class HttpRequestAuthScope {
     destructor() {
         if (tid != string(gettid())) {
             state.valid = False;
+            invalidated = True;
             return;
         }
         for (int i = elements http_request_auths - 1; i >= 0; --i) {
@@ -6334,8 +6338,11 @@ class HttpRequestAuthScope {
     }
 
     #! drops the entries of the scopes that ended on another thread from the entries of this thread
+    /** Does nothing until a scope has ended on another thread; the lookups call it, the constructor does not (an
+        invalid entry is never used, and the next lookup drops it)
+    */
     private:internal static dropInvalid() {
-        if (http_request_auths && (select http_request_auths, !$1.state.valid)) {
+        if (invalidated && http_request_auths && (select http_request_auths, !$1.state.valid)) {
             http_request_auths = select http_request_auths, $1.state.valid;
         }
     }
