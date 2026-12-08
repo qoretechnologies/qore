@@ -1,0 +1,213 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+# required for Program::loadApplyToUserModule()
+%allow-injection
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class ReinjectedModuleExportsTest
+
+#! A module loaded into a Program that inherited its declarations from its parent exports them (qore#8948)
+/** A Program created by code that has loaded a module inherits the module's public classes, constants and enums from
+    its parent.  When the module is reinjected into it with Program::loadApplyToUserModule(), the module's source
+    declares them again: the Program keeps the inherited declarations, and must export them as the module's own, or
+    the module exports none of them, and every module that requires the reinjected module afterwards cannot find its
+    classes and constants.
+
+    Every case uses modules of its own, and the cases do not depend on their order.
+*/
+class ReinjectedModuleExportsTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("reinjected-module-exports-");
+    }
+
+    constructor() : QUnit::Test("ReinjectedModuleExportsTest", "1.0") {
+        addTestCase("a reinjected module exports the declarations that its Program inherited", \reinjectedExports());
+        addTestCase("an inherited declaration that a failed parse declares again is not exported",
+            \rolledBackDeclaration());
+        addTestCase("an inherited declaration that a parse declares again is exported", \committedDeclaration());
+        set_return_value(main());
+    }
+
+    #! The reinjected module: a class with a constant, a namespace constant and an enum
+    private static string apiSource(string name) {
+        return sprintf("module %s {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"reinjected module export test\";\n"
+            "    author = \"Qore Technologies, s.r.o.\";\n"
+            "    url = \"https://qore.org\";\n"
+            "    license = \"MIT\";\n"
+            "}\n"
+            "\n"
+            "%%new-style\n"
+            "\n"
+            "%s\n", name, apiDeclarations(name));
+    }
+
+    #! The public declarations of the module
+    private static string apiDeclarations(string name) {
+        return sprintf("public namespace %s {\n"
+            "    public class Api {\n"
+            "        public {\n"
+            "            const Value = 1;\n"
+            "        }\n"
+            "    }\n"
+            "    public const Answer = 42;\n"
+            "    public enum Level : int {\n"
+            "        Low = 1,\n"
+            "        High = 2,\n"
+            "    }\n"
+            "}\n", name);
+    }
+
+    #! A module that declares a constant of its own, and declares the given namespace public if any
+    /** The namespace that a Program inherited is not public in it; only a module's declaration of it makes it public,
+        and its declarations can then be exported by the module
+    */
+    private static string hostSource(string name, *string public_ns) {
+        return sprintf("module %s {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"reinjected module export test host\";\n"
+            "    author = \"Qore Technologies, s.r.o.\";\n"
+            "    url = \"https://qore.org\";\n"
+            "    license = \"MIT\";\n"
+            "}\n"
+            "\n"
+            "%%new-style\n"
+            "\n"
+            "public namespace %s {\n"
+            "    public const Loaded = True;\n"
+            "}\n"
+            "%s", name, name, public_ns ? sprintf("public namespace %s {\n}\n", public_ns) : "");
+    }
+
+    #! A module that requires the given module and uses the declarations of the API module
+    private static string userSource(string name, string required_path, string api) {
+        return sprintf("module %s {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"reinjected module export test user\";\n"
+            "    author = \"Qore Technologies, s.r.o.\";\n"
+            "    url = \"https://qore.org\";\n"
+            "    license = \"MIT\";\n"
+            "}\n"
+            "\n"
+            "%%new-style\n"
+            "%%requires %s\n"
+            "\n"
+            "public namespace %s {\n"
+            "    public hash<auto> sub info() {\n"
+            "        int level = %s::Level::High;\n"
+            "        return {\n"
+            "            \"value\": %s::Api::Value,\n"
+            "            \"answer\": %s::Answer,\n"
+            "            \"level\": level,\n"
+            "            \"class\": (new %s::Api()).className(),\n"
+            "        };\n"
+            "    }\n"
+            "}\n", name, required_path, name, api, api, api, api);
+    }
+
+    #! Writes a module file in the temporary directory and returns its path
+    private string writeModule(string name, string source) {
+        string path = tmp.path + DirSep + name + ".qm";
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(source);
+        f.close();
+        return path;
+    }
+
+    #! A Program created here, which inherits the public declarations of the modules loaded here
+    private static Program inheritingProgram() {
+        return new Program(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+    }
+
+    #! Checks that a Program created here inherits the declarations of the given module
+    private checkInherited(string api) {
+        Program probe = inheritingProgram();
+        probe.parse(sprintf("int sub value() { return %s::Api::Value; }", api), "probe");
+        assertEq(1, probe.callFunction("value"));
+    }
+
+    #! the results of userSource()'s info() function for apiSource()
+    private static hash<auto> expectedInfo() {
+        return {
+            "value": 1,
+            "answer": 42,
+            "level": 2,
+            "class": "Api",
+        };
+    }
+
+    reinjectedExports() {
+        string api = "ReinjectedExportsApi";
+        string api_path = writeModule(api, apiSource(api));
+        load_module(api_path);
+        checkInherited(api);
+
+        # the module is reinjected into a Program that inherited its declarations
+        inheritingProgram().loadApplyToUserModule(api_path, True);
+        assertTrue(get_module_hash(){api}.reinjected);
+
+        # a module that requires it afterwards gets the reinjected module, which exports its declarations
+        string user = "ReinjectedExportsUser";
+        load_module(writeModule(user, userSource(user, api_path, api)));
+        assertEq(expectedInfo(), call_function(user + "::info"));
+    }
+
+    #! The redeclaration of the API module's declarations in a Program that inherited them
+    private static string redeclaration(string api, bool fail) {
+        string rv = "%new-style\n" + apiDeclarations(api);
+        if (fail) {
+            # resolved after the declarations above have been added to the Program's namespace
+            rv += "sub broken() { reinjected_module_exports_no_such_function(); }\n";
+        }
+        return rv;
+    }
+
+    rolledBackDeclaration() {
+        string api = "ReinjectedRollbackApi";
+        string api_path = writeModule(api, apiSource(api));
+        load_module(api_path);
+        checkInherited(api);
+
+        # a parse that fails declares the inherited declarations again; the parse is rolled back
+        Program container = inheritingProgram();
+        assertThrows("PARSE-EXCEPTION", "reinjected_module_exports_no_such_function", \container.parse(),
+            (redeclaration(api, True), "redeclaration"));
+
+        # a module loaded into the Program exports the Program's declarations in the namespace that it declares
+        # public; the inherited ones are not, as the parse that declared them was rolled back
+        string host = "ReinjectedRollbackHost";
+        string host_path = writeModule(host, hostSource(host, api));
+        container.loadApplyToUserModule(host_path);
+        string user = "ReinjectedRollbackUser";
+        assertThrows("PARSE-EXCEPTION", api, \load_module(),
+            writeModule(user, userSource(user, host_path, api)));
+    }
+
+    committedDeclaration() {
+        string api = "ReinjectedCommitApi";
+        string api_path = writeModule(api, apiSource(api));
+        load_module(api_path);
+        checkInherited(api);
+
+        # a parse declares the inherited declarations again; it is committed with the module loaded into the Program
+        Program container = inheritingProgram();
+        container.parsePending(redeclaration(api, False), "redeclaration");
+
+        # a module loaded into the Program exports the Program's declarations in the namespace that it declares
+        # public, which include those that the Program declared
+        string host = "ReinjectedCommitHost";
+        string host_path = writeModule(host, hostSource(host, api));
+        container.loadApplyToUserModule(host_path);
+        string user = "ReinjectedCommitUser";
+        load_module(writeModule(user, userSource(user, host_path, api)));
+        assertEq(expectedInfo(), call_function(user + "::info"));
+    }
+}

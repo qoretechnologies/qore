@@ -552,9 +552,9 @@ class ServerSentEventClientIoCloseTest inherits QUnit::Test {
         stream.end();
         assertEq("closed", host.log.get(HangGuard));
         assertEq(0, host.completed(1), "the event thread waiting to reconnect holds the run");
+        # the request returns without waiting, and the event thread completes the run: the two are logged in either order
         host.closeAll();
-        assertEq("close returned", host.log.get(HangGuard));
-        assertEq("completed 1", host.log.get(HangGuard), "the request ends the reconnect delay");
+        assertEq(("close returned", "completed 1"), logNext(host, 2), "the request ends the reconnect delay");
         assertEq(requests, handler.requests(), "no reconnect was made");
         assertEq(0, host.log.size());
     }
@@ -577,10 +577,14 @@ class ServerSentEventClientIoCloseTest inherits QUnit::Test {
         stream.sendEvent("one");
         assertEq("event one", host.log.get(HangGuard), "the reconnected stream is part of the same run");
         assertEq(0, host.completed(1));
+        # the request returns without waiting; the event thread reports the end of the stream, then completes the run
         host.closeAll();
-        assertEq("close returned", host.log.get(HangGuard));
-        assertEq("closed", host.log.get(HangGuard));
-        assertEq("completed 1", host.log.get(HangGuard));
+        list<string> l = ();
+        while (!l.contains("completed 1") || !l.contains("close returned")) {
+            push l, host.log.get(HangGuard);
+        }
+        assertEq(("close returned", "closed", "completed 1"), sort(l));
+        assertEq(("closed", "completed 1"), (select l, $1 != "close returned"), "the end before the completion");
         assertEq(0, host.log.size(), "no other registration");
     }
 
@@ -592,18 +596,27 @@ class ServerSentEventClientIoCloseTest inherits QUnit::Test {
             ThreadCapabilityScope scope(host.caps());
             provider = new ServerSentEventClientDataProvider({"url": "sse://localhost:" + port, "data": "none"});
         }
-        provider.registerObserver(new LogObserver(host));
+        Counter release(1);
+        provider.registerObserver(new LogObserver(host, release));
+        # a failed case releases the event in progress, so that the stop does not wait for it
         on_exit provider.stopEvents();
+        on_exit ServerSentEventClientIoCloseTest::openGate(release);
         provider.observersReady();
         assertRegistered(host, 1);
         assertEq("connected", host.log.get(HangGuard));
         QueueInputStream stream = handler.streams.get(HangGuard);
         stream.sendEvent("one");
         assertEq("event one", host.log.get(HangGuard));
+        # the host closes while the event runs: its request returns at once, and the event thread reports the end of
+        # the stream only once the event returned
         host.closeAll();
         assertEq("close returned", host.log.get(HangGuard));
+        assertEq(0, host.completed(1), "the data event in progress holds the run");
+        ServerSentEventClientIoCloseTest::openGate(release);
+        assertEq("returned one", host.log.get(HangGuard));
         assertEq("closed", host.log.get(HangGuard));
         assertEq("completed 1", host.log.get(HangGuard));
+        assertEq(0, host.log.size(), "no other event");
     }
 
     #! returns a client of the given HTTP version

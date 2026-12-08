@@ -23,16 +23,16 @@
 */
 
 public namespace SqlUtil {
-#! Checks that a string given to an SQL string literal is valid in its encoding
+#! Checks that a string given to an SQL string literal is valid in its encoding and has no NUL character
 /** A string literal is made by doubling each quote character in the string; a string that is not valid in its
-    encoding cannot be processed reliably, so it is refused instead of being written into the SQL, whatever the
-    driver and however it quotes the string
+    encoding cannot be processed reliably, and a database driver reads SQL only up to a NUL character, so such a
+    string is refused instead of being written into the SQL, whatever the driver and however it quotes the string
 
     @param value the string for the literal
 
     @return \a value
 
-    @throw VALUE-ERROR \a value is not valid in its encoding
+    @throw VALUE-ERROR \a value is not valid in its encoding, or it has a NUL character
 
     @since SqlUtil 3.11
 */
@@ -40,6 +40,9 @@ public string sub sql_literal_check_encoding(string value) {
     if (!value.isEncodingValid()) {
         throw "VALUE-ERROR", sprintf("a string of %d bytes given to an SQL string literal is not valid in its encoding "
             "(%s)", value.size(), value.encoding());
+    }
+    if (value.find(chr(0)) >= 0) {
+        throw "VALUE-ERROR", "a string with a NUL character cannot be given in an SQL string literal";
     }
     return value;
 }

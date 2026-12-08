@@ -194,6 +194,10 @@ class SslPinnedCertTest inherits QUnit::Test {
         server.setCertificate(pki.localhost_cert);
         server.setPrivateKey(pki.localhost_key);
         server.bindUNIX(path);
+        # the close of the server removes its socket file, so it is closed before the socket directory is removed at the
+        # end of this scope: a server thread can hold the last reference of the server after it has ended, and a close
+        # at the release of that reference would race with the removal of the directory
+        on_exit server.close();
         server.listen();
 
         code unix_connect = hash<auto> sub (string pin) {

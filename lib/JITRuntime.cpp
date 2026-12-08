@@ -30,6 +30,7 @@
 */
 
 #include "qore/intern/QoreRuntimeDiagnostic.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/AssertStatement.h"
 #include "qore/intern/QoreJITIncludes.h"
@@ -1131,10 +1132,16 @@ extern "C" DLLEXPORT uint64_t qore_rt_add_assign_local_any(uint64_t left, uint64
     }
     // a list or a hash that the local holds alone is changed in place, as the AST interpreter changes it: the load
     // borrows the local's value, and the extra reference of qore_compound_assign_value() would make the operation
-    // change a copy, which a weak reference to the container shows (qore#7421)
+    // change a copy, which a weak reference to the container shows (qore#7421); a container added to itself (x += x)
+    // is shared by the operand, so it takes the copying path, as in the AST interpreter, where the operand's reference
+    // makes the lvalue copy it before the change (qore#8937); the left operand is a plain pointer, so the same
+    // container has the same bits (an opaque or enum value that holds the container owns a reference, so the container
+    // is not unique)
     if (value.isPlainPointer() && (value.getType() == NT_LIST || value.getType() == NT_HASH)
             && value.get<const AbstractQoreNode>()->is_unique()) {
-        return qore_rt_result_or_nothing(qore_add_assign_unique_container(value, rhs, xsink), xsink);
+        if (right != left) [[likely]] {
+            return qore_rt_result_or_nothing(qore_add_assign_unique_container(value, rhs, xsink), xsink);
+        }
     }
     return qore_rt_result_or_nothing(qore_compound_assign_value(LVCompoundOp::AddAssign, value, rhs, xsink), xsink);
 }
@@ -6052,14 +6059,15 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_constant_aot(QoreAOTContext* ctx, int
 
 // --- Closure creation helper ---
 
-extern "C" DLLEXPORT uint64_t qore_rt_create_closure(const QoreClosureParseNode* cn, ExceptionSink* xsink) {
+//! creates a closure; a closure that cannot be allocated raises MEMORY-ALLOCATION-ERROR (qore#8942)
+extern "C" DLLEXPORT uint64_t qore_rt_create_closure(const QoreClosureParseNode* cn, ExceptionSink* xsink) try {
     bool needs_deref = true;
     QoreValue result = const_cast<QoreClosureParseNode*>(cn)->eval(needs_deref, xsink);
     if (!needs_deref && result.needsRef()) {
         result = result.refSelf();
     }
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_closure_aot(QoreAOTContext* ctx, int32_t idx,
         ExceptionSink* xsink) {
@@ -6453,23 +6461,23 @@ extern "C" DLLEXPORT uint64_t qore_rt_cast_by_generic_type_path_aot(QoreAOTConte
 
 // --- Call reference creation helper ---
 
-extern "C" DLLEXPORT uint64_t qore_rt_create_call_ref(uint64_t expr_bits, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_create_call_ref(uint64_t expr_bits, ExceptionSink* xsink) try {
     QoreValue expr = fromBits(expr_bits);
     if (!expr.hasNode()) {
         return toBits(QoreValue());
     }
     bool needs_deref = true;
-    QoreValue ref_expr = expr.refSelf();
-    QoreValue result = ref_expr.getInternalNode()->eval(needs_deref, xsink);
+    // held while it is evaluated: released also if the reference cannot be created (qore#8942)
+    ValueHolder ref_expr(expr.refSelf(), xsink);
+    QoreValue result = ref_expr->getInternalNode()->eval(needs_deref, xsink);
     if (!needs_deref && result.needsRef()) {
         result = result.refSelf();
     }
-    ref_expr.discard(xsink);
     return toBits(result);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_static_method_call_ref_aot(QoreAOTContext* ctx,
-        const char* class_path, const char* method_name, ExceptionSink* xsink) {
+        const char* class_path, const char* method_name, ExceptionSink* xsink) try {
     if (!class_path || !*class_path || !method_name || !*method_name) {
         xsink->raiseException("CALL-REFERENCE-ERROR", "cannot resolve method call reference '%s::%s()'",
             class_path ? class_path : "<null>", method_name ? method_name : "<null>");
@@ -6550,10 +6558,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_static_method_call_ref_aot(QoreAOTC
         return toBits(QoreValue());
     }
     return toBits(QoreValue(new RunTimeResolvedMethodReferenceNode(&loc_builtin, obj, method, cls)));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_local_method_call_ref_aot(QoreAOTContext* ctx,
-        const char* class_path, const char* method_name, ExceptionSink* xsink) {
+        const char* class_path, const char* method_name, ExceptionSink* xsink) try {
     if (!class_path || !*class_path || !method_name || !*method_name) {
         xsink->raiseException("CALL-REFERENCE-ERROR", "cannot resolve method call reference '%s::%s()'",
             class_path ? class_path : "<null>", method_name ? method_name : "<null>");
@@ -6604,10 +6612,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_local_method_call_ref_aot(QoreAOTCo
 
     const qore_class_private* cls = rc.getClass() ? rc.getClass() : runtime_get_class();
     return toBits(QoreValue(new RunTimeResolvedMethodReferenceNode(&loc_builtin, obj, method, cls)));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_function_call_ref_aot(QoreAOTContext* ctx,
-        const char* function_name, ExceptionSink* xsink) {
+        const char* function_name, ExceptionSink* xsink) try {
     if (!function_name || !*function_name) {
         xsink->raiseException("CALL-REFERENCE-ERROR", "cannot resolve function call reference '%s()'",
             function_name ? function_name : "<null>");
@@ -6648,15 +6656,15 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_function_call_ref_aot(QoreAOTContex
     // the reference can outlive the Program of a type argument (issue #6489)
     fcr->holdExplicitTypeArgDecls();
     return toBits(QoreValue(fcr));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 // --- Method reference creation helper (delegates to call ref - identical behavior) ---
 
-extern "C" DLLEXPORT uint64_t qore_rt_create_method_ref(uint64_t expr_bits, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_create_method_ref(uint64_t expr_bits, ExceptionSink* xsink) try {
     return qore_rt_create_call_ref(expr_bits, xsink);
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
-extern "C" DLLEXPORT uint64_t qore_rt_create_self_method_ref_aot(const char* method_name, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_create_self_method_ref_aot(const char* method_name, ExceptionSink* xsink) try {
     RuntimeConfig& rc = rc_get_current_ref();
     QoreObject* obj = rc.getObject() ? rc.getObject() : runtime_get_stack_object();
     if (!obj) {
@@ -6671,10 +6679,10 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_self_method_ref_aot(const char* met
     // that makes the reference (qore#8371)
     return toBits(QoreValue(new RunTimeObjectMethodReferenceNode(&loc_builtin, obj, method_name,
         !obj->getClass()->findMethod(method_name))));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_object_method_ref_aot(uint64_t object_bits,
-        const char* method_name, ExceptionSink* xsink) {
+        const char* method_name, ExceptionSink* xsink) try {
     QoreValue obj_val = fromBits(object_bits);
     QoreObject* obj = obj_val.getType() == NT_OBJECT ? obj_val.get<QoreObject>() : nullptr;
     if (!obj) {
@@ -6817,12 +6825,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_create_object_method_ref_aot(uint64_t obje
         return toBits(QoreValue(new RunTimeResolvedMethodReferenceNode(&loc_builtin, obj, method)));
     }
     return toBits(QoreValue(new RunTimeObjectMethodReferenceNode(&loc_builtin, obj, method_name)));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 extern "C" DLLEXPORT uint64_t qore_rt_create_object_method_ref(const ParseObjectMethodReferenceNode* node,
-        uint64_t object_bits, ExceptionSink* xsink) {
+        uint64_t object_bits, ExceptionSink* xsink) try {
     return toBits(node->makeReference(fromBits(object_bits), xsink));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(toBits(QoreValue()))
 
 // --- Parse reference creation helper ---
 
@@ -21322,14 +21330,14 @@ static Var* qore_rt_resolve_global_slot_aot(QoreAOTContext* ctx, int32_t idx, Ex
     Var* var = slot.load(std::memory_order_acquire);
     if (var) {
         if (trace_slot()) {
-            fprintf(stderr, "[qore-aot-global] slot=%d name=%s cached var=%p\n",
+            qore_stderr_printf("[qore-aot-global] slot=%d name=%s cached var=%p\n",
                 idx, slot_name(), static_cast<void*>(var));
         }
         return var;
     }
     if (static_cast<size_t>(idx) >= ctx->global_names.size() || ctx->global_names[idx].empty()) {
         if (trace_slot()) {
-            fprintf(stderr, "[qore-aot-global] slot=%d has no global name\n", idx);
+            qore_stderr_printf("[qore-aot-global] slot=%d has no global name\n", idx);
         }
         return nullptr;
     }
@@ -21347,7 +21355,7 @@ static Var* qore_rt_resolve_global_slot_aot(QoreAOTContext* ctx, int32_t idx, Ex
         if (var) {
             slot.store(var, std::memory_order_release);
             if (trace_slot()) {
-                fprintf(stderr, "[qore-aot-global] slot=%d name=%s resolved var=%p\n",
+                qore_stderr_printf("[qore-aot-global] slot=%d name=%s resolved var=%p\n",
                     idx, slot_name(), static_cast<void*>(var));
             }
             return var;
@@ -21355,7 +21363,7 @@ static Var* qore_rt_resolve_global_slot_aot(QoreAOTContext* ctx, int32_t idx, Ex
     }
 
     if (trace_slot()) {
-        fprintf(stderr, "[qore-aot-global] slot=%d name=%s unresolved\n", idx, slot_name());
+        qore_stderr_printf("[qore-aot-global] slot=%d name=%s unresolved\n", idx, slot_name());
     }
 
     bool required = static_cast<size_t>(idx) < ctx->global_required_imports.size()
@@ -21381,7 +21389,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_global_aot(QoreAOTContext* ctx, int32
             ? ctx->global_names[idx].c_str() : "";
         if (!*trace || strstr(name, trace)) {
             QoreValue v = fromBits(rv);
-            fprintf(stderr, "[qore-aot-global] load slot=%d name=%s var=%p value=%s%s\n",
+            qore_stderr_printf("[qore-aot-global] load slot=%d name=%s var=%p value=%s%s\n",
                 idx, name, static_cast<void*>(var), v.getTypeName(), v.isNothing() ? " (NOTHING)" : "");
         }
     }
@@ -22129,17 +22137,18 @@ static void qore_rt_trace_aot_prelink(QoreAOTContext* ctx, int32_t slot,
     if (!qore_rt_aot_trace_link_relocs()) {
         return;
     }
-    fprintf(stderr, "[qore-aot-prelink] helper=%s slot=%d kind=%s action=%s type=%s",
+    QoreDiagnosticLine line;
+    line.printf("[qore-aot-prelink] helper=%s slot=%d kind=%s action=%s type=%s",
         helper ? helper : "<unknown>", slot, target_kind ? target_kind : "unknown",
         action ? action : "unknown", qore_rt_aot_expr_type(ctx, slot));
     const QoreProgramLocation* loc = qore_rt_aot_expr_loc(ctx, slot);
     if (loc) {
-        fprintf(stderr, " loc=%s:%d", loc->getFileValue(), loc->start_line);
+        line.printf(" loc=%s:%d", loc->getFileValue(), loc->start_line);
     }
     if (reason && *reason) {
-        fprintf(stderr, " reason=%s", reason);
+        line.printf(" reason=%s", reason);
     }
-    fputc('\n', stderr);
+    line.write();
 }
 
 static uint64_t qore_rt_raise_aot_prelink_error(QoreAOTContext* ctx, int32_t slot,
@@ -22864,6 +22873,8 @@ QoreValue qore_add_assign_unique_container(QoreValue container, const QoreValue&
     assert(container.isPlainPointer());
     assert(container.getType() == NT_LIST || container.getType() == NT_HASH);
     assert(container.get<const AbstractQoreNode>()->is_unique());
+    // a container added to itself takes the copying path (qore_rt_add_assign_local_any(), qore#8937)
+    assert(right.getInternalNode() != container.getInternalNode());
     // += takes the operand's reference when it stores the value; the holder must be declared before the
     // LValueHelper (see qore_rt_apply_lvalue_compound())
     ValueHolder rhs_holder(right.refSelf(), xsink);
@@ -26845,7 +26856,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_ref_foreach_get_entry(uint64_t state_ptr, 
     static constinit QoreEnvFlag trace_ref_foreach_env("QORE_AOT_TRACE_REF_FOREACH");
     const bool trace_ref_foreach = trace_ref_foreach_env.get();
     if (trace_ref_foreach) {
-        fprintf(stderr, "[ref-foreach] get_entry state=%p l_tlist=%p index=%ld "
+        qore_stderr_printf("[ref-foreach] get_entry state=%p l_tlist=%p index=%ld "
             "entry_type=%d\n",
             (void*)state, (const void*)(state ? state->l_tlist : nullptr),
             (long)index, (int)entry.getType());

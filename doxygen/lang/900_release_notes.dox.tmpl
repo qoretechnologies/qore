@@ -600,10 +600,10 @@
     @ref SqlUtil::sql_check_cast_type() "sql_check_cast_type()"; the type is written into the SQL (issue #6572).
 
     @par SqlUtil Writes No Caller Text Into the SQL of a Select
-    In @ref sqlutilintro "SqlUtil", a \c "comment" or \c "hint" select option that could end its SQL comment or that has
-    a \c "%" placeholder character raises \c OPTION-ERROR; a value given with @ref SqlUtil::cop_value() "cop_value()" to
-    an arithmetic column operator is an SQL literal, an alias referenced in a superquery or a window is an identifier,
-    and a string first argument of the Oracle \c in expression is bound (issue #6574).
+    In @ref sqlutilintro "SqlUtil", a \c "comment" or \c "hint" select option that could end its SQL comment, has a
+    \c "%" or an unclosed quote raises \c OPTION-ERROR; a @ref SqlUtil::cop_value() "cop_value()" value of an arithmetic
+    column operator is an SQL literal, an alias referenced in a superquery or a window is an identifier, and a string
+    first argument of the Oracle \c in expression is bound (issue #6574).
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     Every regular expression match (operators, functions and classes) raises an \c INVALID-ENCODING exception for a
@@ -1424,6 +1424,21 @@
     value raises an error, both one that was taken as @ref False "False" (\c "", \c "ture") and one that was taken
     as True (\c " 1", \c "1.0", \c "1abc", \c "enable1"); see @ref connectionprovider_bool_options (issue #8857).
 
+    @par TLS Verification Options of the HTTP Clients Accept Only Booleans, Integers and Boolean Strings
+    @parblock
+    The \c ssl_verify_cert and \c accept_all_certs options of @ref Qore::HTTPClient "HTTPClient" and the clients
+    based on it, @ref restclientiointro "RestClientIo", @ref WebSocketClient::WebSocketClient "WebSocketClient", the
+    SSE clients, the \c HttpClientIo connection managers, \c HttpConnection, \c HttpClientDataProvider and
+    @ref RestClient::rest_service_tls_options() take a \c bool, an \c int or a boolean string (issue #8875):
+    - a string that is not a boolean value (\c "", \c "ture") and a value of another type (@ref NULL, \c 0.0, a
+      number, a list, a hash, a binary or a date) raise an error; they were taken as @ref True "True" or
+      @ref False "False", and @ref NULL, \c 0.0, an empty list, hash or binary turned verification off
+    - \c "false", \c "no" and \c "off" turn verification off, as @ref False "False" does: before, \c HTTPClient
+      took every non-empty string except \c "0" as @ref True "True", so these spellings verified the server
+    - to fix a configuration, give a \c bool or a spelling listed in @ref httpclient_bool_strings, or leave the
+      option out for the process-wide mode of @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"
+    @endparblock
+
     @par Boolean File Location Options Accept Only Boolean Values, Integers and Strings
     A \c bool file location option accepts a \c bool, an \c int or a boolean string (such as \c "true", \c "no" or
     \c "1"), and raises \c LOCATION-ERROR for a value of any other type (a list, a hash, a float, a number, a binary,
@@ -1728,9 +1743,10 @@
     \c TRIGGER-WHEN-NORMALIZATION-ERROR without them (see @ref pgsql_triggers).
 
     @par File::read() Removes a Byte Order Mark Only at the Start of the Text
-    @ref Qore::ReadOnlyFile::read() "ReadOnlyFile::read()" in UTF-16 or UTF-32 (also \c "UTF-16LE" and
-    \c "UTF-16BE") keeps a U+FEFF at the start of a read after the first as a character, where it was removed from
-    every read (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>).
+    @ref Qore::ReadOnlyFile::read() "ReadOnlyFile::read()" of a number of characters in UTF-16 (also \c "UTF-16LE"
+    and \c "UTF-16BE") keeps a U+FEFF at the start of a read after the first as a character, where it was removed
+    from every such read; UTF-32 text was read a byte at a time, and no mark was removed from it (see
+    @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
@@ -3241,6 +3257,8 @@
         and logs
       - @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and the \c ServiceTls constants: the
         TLS verification policy of the cloud and AI service clients (see @ref restclient_service_tls)
+      - the \c ssl_verify_cert and \c accept_all_certs options given a value that is not a boolean value raise an
+        error (see @ref restclientv2_7; <a href="https://github.com/qoretechnologies/qore/issues/8875">issue 8875</a>)
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
       - a connection that offers OAuth2 with a key as the fallback and is configured with the key does not use the
@@ -3409,6 +3427,8 @@
         on HTTP/1.1, HTTP/2 and HTTP/3 (@ref wsc_v2_5)
       - an exception of the \c raw_callback is logged and its data frame skipped instead of closing the connection
         with code 1011 (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8735">issue 8735</a>)
+      - a \c ssl_verify_cert or \c accept_all_certs option given a value that is not a boolean value raises
+        \c WEBSOCKET-ERROR (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8875">issue 8875</a>)
       - see @ref wsc_v2_5 for all changes
 
     - @ref websockethandlerintro "WebSocketHandler" module
@@ -3781,6 +3801,19 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
+      @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a
+      value, a quoted name or a cast in the column is given as in the select list (see
+      @ref select_option_column_positions)
+
+    - an Oracle select limited with \c ROWNUM (see @ref ora_paging), an Oracle page selected with \c forupdate and a
+      SQL Server create-as-select are generated from their parts, so a value or a quoted name with an SQL keyword in
+      the select list is given as in the select list
+
+    - @ref Qore::ReadOnlyFile::getchar() "ReadOnlyFile::getchar()" returned the byte order mark at the start of a file
+      or a pipe as a character, and in \c "UTF-16" read the text after a little-endian mark in the wrong byte order
+      (see @ref utf16_byte_order) (<a href="https://github.com/qoretechnologies/qore/issues/8779">issue 8779</a>)
+
     - the builtin classes of a binary module's namespace added to Programs at another path than it was created with
       report their location in @ref Qore::Reflection::Class::getPathName() "Class::getPathName()" and
       @ref Qore::Reflection::Class::getNamespace() "Class::getNamespace()", and same-named such classes are no
@@ -3895,6 +3928,10 @@
       without synchronization, nor use it once destroyed, when the Program that owns the namespace is destroyed while
       the copies are in use: in method calls and in the C++ API's \c QoreClass::getProgram() and \c getNamespace()
       (<a href="https://github.com/qoretechnologies/qore/issues/8155">issue 8155</a>)
+    - a closure created in the code of a class no longer reads the class after it is freed when the closure outlives
+      the @ref Qore::Program "Program" that defines the class (ex: a callback that Java keeps until the JVM is
+      destroyed): releasing or calling such a closure that sandboxed code created crashed the process; the closure now
+      references the class (<a href="https://github.com/qoretechnologies/qore/issues/8894">issue 8894</a>)
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
 

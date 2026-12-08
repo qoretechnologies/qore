@@ -4847,7 +4847,7 @@ int qore_ns_private::checkPublicThreadLocalDecl(const Var& v) {
 void qore_ns_private::scanExportedThreadLocals(const qore_ns_private& mns, const std::string& path,
         std::string& list) {
     for (const auto& i : mns.var_list.vmap) {
-        if (i.second->isPublic() && i.second->isThreadLocal()) {
+        if (i.second->isUserPublic() && i.second->isThreadLocal()) {
             if (!list.empty()) {
                 list += ", ";
             }
@@ -4944,7 +4944,7 @@ bool qore_root_ns_private::parseResolveGlobalVarsAndClassHierarchiesIntern() {
         //printd(5, "qore_root_ns_private::parseResolveGlobalVarsAndClassHierarchiesIntern() resolved '%s::%s' "
         //    "('%s') %p ns\n", tns->name.c_str(), n.getIdentifier(), n.ostr, v);
         tns->var_list.parseAdd(v);
-        if (v->isPublic()) {
+        if (v->isUserPublic()) {
             tns->markMayHaveUserExports();
         }
         varmap.update(v->getName(), tns, v);
@@ -5169,6 +5169,9 @@ void qore_ns_private::parseCommit() {
     pending_enum_names.clear();
     pending_typedef_names.clear();
     pending_ns_names.clear();
+    pending_class_exports.clear();
+    pending_const_exports.clear();
+    pending_enum_exports.clear();
 }
 
 void qore_ns_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
@@ -5230,6 +5233,22 @@ void qore_ns_private::parseRollback(ExceptionSink* xsink, bool atomic_rollback) 
             enumList.parseRemove(name.c_str());
         }
         pending_enum_names.clear();
+
+        // the inherited declarations that the transaction declared too are no longer exported (qore#8948)
+        for (const auto& name : pending_class_exports) {
+            classList.setExported(name.c_str(), false);
+        }
+        pending_class_exports.clear();
+        for (const auto& name : pending_const_exports) {
+            constant.setInheritedExported(name.c_str(), false);
+        }
+        pending_const_exports.clear();
+        for (const auto& name : pending_enum_exports) {
+            if (QoreEnumDecl* ed = enumList.find(name.c_str())) {
+                qore_enum_decl_private::get(*ed)->setModuleImported(true);
+            }
+        }
+        pending_enum_exports.clear();
 
         // remove only typedefs added in this pending transaction
         for (const auto& name : pending_typedef_names) {
@@ -5305,7 +5324,7 @@ bool qore_ns_private::addGlobalVars(qore_root_ns_private& rns) {
         //printd(5, "qore_root_ns_private::addGlobalVars() resolved '%s::%s' ('%s') %p ns\n", name.c_str(),
         //  n.getIdentifier(), n.ostr, v);
         var_list.parseAdd(v);
-        if (v->isPublic()) {
+        if (v->isUserPublic()) {
             markMayHaveUserExports();
         }
         // track the new variable name for rollback support
@@ -5914,7 +5933,7 @@ void qore_ns_private::scanMergeCommittedNamespace(const qore_ns_private& mns, Qo
     // check user variables
     // NOTE: importing builtin global variables is not supported
     for (map_var_t::const_iterator i = mns.var_list.vmap.begin(), e = mns.var_list.vmap.end(); i != e; ++i) {
-        if (!i->second->isPublic()) {
+        if (!i->second->isUserPublic()) {
             continue;
         }
         if (var_list.vmap.find(i->first) != var_list.vmap.end()) {
@@ -6051,7 +6070,7 @@ bool qore_ns_private::hasUserExports() const {
         }
     }
     for (const auto& i : var_list.vmap) {
-        if (i.second->isPublic() || cancelled()) {
+        if (i.second->isUserPublic() || cancelled()) {
             return true;
         }
     }
@@ -6396,10 +6415,10 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
     if (pns->may_have_user_exports) {
         markMayHaveUserExports();
     }
-    constant.assimilate(pns->constant, "namespace", name.c_str(), &pending_const_names);
+    constant.assimilate(pns->constant, "namespace", name.c_str(), &pending_const_names, &pending_const_exports);
 
     // assimilate classes
-    classList.assimilate(pns->classList, *this, &pending_class_names);
+    classList.assimilate(pns->classList, *this, &pending_class_names, &pending_class_exports);
 
     // assimilate hashdecls
     hashDeclList.assimilate(pns->hashDeclList, *this, &pending_hashdecl_names);
@@ -6422,7 +6441,7 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
     }
 
     // assimilate enums
-    enumList.assimilate(pns->enumList, *this, &pending_enum_names);
+    enumList.assimilate(pns->enumList, *this, &pending_enum_names, &pending_enum_exports);
 
     // assimilate typedefs with duplicate checking
     for (auto i = pns->typedefMap.begin(); i != pns->typedefMap.end();) {

@@ -165,7 +165,7 @@ void EnumList::namespaceDeleted(const qore_ns_private* ns) {
 }
 
 void EnumList::assimilate(EnumList& n, qore_ns_private& ns,
-        std::vector<std::string>* pending_names) {
+        std::vector<std::string>* pending_names, std::vector<std::string>* pending_exports) {
     hm_qen_t::iterator i = n.hm.begin();
     while (i != n.hm.end()) {
         if (ns.classList.find(i->first)) {
@@ -177,10 +177,23 @@ void EnumList::assimilate(EnumList& n, qore_ns_private& ns,
                 "been defined in namespace '%s'", i->first, ns.name.c_str());
             n.remove(i);
         } else if (QoreEnumDecl* existing = ns.enumList.find(i->first)) {
-            if (!(ns.imported && qore_enum_decl_private::get(*existing)->isPublic()
+            qore_enum_decl_private* existing_priv = qore_enum_decl_private::get(*existing);
+            if (!(ns.imported && existing_priv->isPublic()
                 && qore_enum_decl_private::get(*i->second)->isPublic())) {
                 parse_error(*qore_enum_decl_private::get(*i->second)->getParseLocation(), "enum '%s' has already " \
                     "been defined in namespace '%s'", i->first, ns.name.c_str());
+            } else {
+                // the inherited enum is kept; the Program declares it, so it exports it as its own from now on: a
+                // module loaded into it exports its API (qore#8948); the copy of the enum is the Program's own.  The
+                // record for the rollback is allocated before the setting is changed, so that the change is always
+                // recorded
+                std::string export_name(i->first);
+                if (pending_exports) {
+                    pending_exports->reserve(pending_exports->size() + 1);
+                }
+                if (existing_priv->setModuleImported(false) && pending_exports) {
+                    pending_exports->push_back(std::move(export_name));
+                }
             }
             n.remove(i);
         } else if (find(i->first)) {
