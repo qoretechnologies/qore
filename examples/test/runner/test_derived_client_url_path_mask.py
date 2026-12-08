@@ -14,7 +14,8 @@ that returns them.  It fails for each method with such a creation that ALLOWED d
 an argument of the creation has the option at that point of the method (a variable that the option is set in and not
 removed from, a hash literal that sets it, or a method that returns options with it), the class of the object sets the
 option in its constructor (with the source argument given, for a class that sets it only when a source is given), or
-the object is created in a variable that inheritUrlPathMaskFrom() is called on.  It also fails if a client class has a
+the object is created in a variable that inheritUrlPathMaskFrom() is called on; the option set to NOTHING is no
+source, and takes the option away from the options that it is added to or set in.  It also fails if a client class has a
 method that gives the mask out, and if the constructor body of a subclass of RestClientIo makes a call that
 CONSTRUCTOR_CALLS does not list by the class that defines the method that it runs (a call of another method of the
 class hierarchy is followed into each method with that name), or creates a client whose options do not have the
@@ -46,6 +47,10 @@ URL_RE = re.compile(r"[\w)\]]\s*\.\s*getUrl\s*\(")
 # the mechanism; the option is a string, which strip_code() empties, so it is replaced by a token first
 OPTION_TOKEN = "URL_PATH_MASK_SOURCE_OPTION"
 MECHANISM_RE = re.compile(r"\b" + OPTION_TOKEN + r"\b|\binheritUrlPathMaskFrom\s*\(")
+# the option set to no source (NOTHING), which gives no mask: a token of its own, which is not the mechanism, and which
+# takes the option away from the options that it is added to or set in
+NO_SOURCE_TOKEN = "URL_PATH_MASK_SOURCE_NONE"
+NO_SOURCE_RE = re.compile(r"\b" + OPTION_TOKEN + r"(?=\s*(?::|=(?!=))\s*(?:NOTHING|nothing|NULL)\b)")
 # a copy of a client, which has its mask (RestClientIo::copyWithUrl(), RestClient::copyWithUrl())
 COPY_RE = re.compile(r"\bcopyWithUrl\s*\(")
 
@@ -347,6 +352,7 @@ def scan(path):
             src = path.read_text(errors="replace")
             src = re.sub(r"[\"']url_path_mask_source[\"']", OPTION_TOKEN, src)
             src = re.sub(r"\.url_path_mask_source\b", "." + OPTION_TOKEN, src)
+            src = NO_SOURCE_RE.sub(NO_SOURCE_TOKEN, src)
             src = bracket_base_arguments(strip_code(src))
             tmp.write_text(src)
             _scans[path] = lent.scan(tmp) + (src.split("\n"),)
@@ -452,13 +458,13 @@ def split_operands(expr):
     return rv
 
 
-def sets_option(operand):
+def sets_option(operand, token=OPTION_TOKEN):
     """Returns True if an operand is a hash literal (or a parenthesized expression, such as a conditional one) that
-    sets the option at its top level; a hash literal in the arguments of a base class constructor has brackets
-    (bracket_base_arguments())"""
+    sets the option (or, with NO_SOURCE_TOKEN, sets it to no source) at its top level; a hash literal in the
+    arguments of a base class constructor has brackets (bracket_base_arguments())"""
     if operand.startswith("{") or operand.startswith("["):
         depth = 0
-        for m in re.finditer(r"[{}()\[\]]|" + OPTION_TOKEN + r"\s*:", operand):
+        for m in re.finditer(r"[{}()\[\]]|" + token + r"\s*:", operand):
             t = m.group(0)
             if t in "{([":
                 depth += 1
@@ -467,13 +473,13 @@ def sets_option(operand):
             elif depth == 1:
                 return True
         return False
-    return operand.startswith("(") and re.search(OPTION_TOKEN + r"\s*:", operand) is not None
+    return operand.startswith("(") and re.search(token + r"\s*:", operand) is not None
 
 
 def expr_masked(expr, masked_vars, masked_calls):
     """Returns True if the value of an expression has the option: one of its top-level operands added with + is a
     variable that has the option, a hash literal that sets it or a call of a method that returns options with it, and
-    no later operand removes the option with -"""
+    no later operand removes the option with - or sets it to no source with +"""
     rv = False
     for op, operand in split_operands(expr):
         if op == "-":
@@ -482,6 +488,9 @@ def expr_masked(expr, masked_vars, masked_calls):
             continue
         if operand in masked_vars or sets_option(operand):
             rv = True
+            continue
+        if sets_option(operand, NO_SOURCE_TOKEN):
+            rv = False
             continue
         m = re.fullmatch(r"(?:self\s*\.\s*)?((?:\w+::)*)(\w+)\s*\(.*\)", operand, re.S)
         if m and masked_calls(m.group(1), m.group(2)):
@@ -536,6 +545,8 @@ class Scope:
             self.masked.discard(m.group(1) or m.group(2))
         for m in re.finditer(r"(\w+)\s*\.\s*" + OPTION_TOKEN + r"\s*=(?!=)", st):
             self.masked.add(m.group(1))
+        for m in re.finditer(r"(\w+)\s*\.\s*" + NO_SOURCE_TOKEN + r"\s*=(?!=)", st):
+            self.masked.discard(m.group(1))
         v = assigned_var(st, False)
         if not v:
             return
@@ -551,6 +562,8 @@ class Scope:
         if m.group(1):
             if self.has_option(rhs):
                 self.masked.add(v)
+            elif any(op == "+" and sets_option(o, NO_SOURCE_TOKEN) for op, o in split_operands(rhs)):
+                self.masked.discard(v)
         elif self.has_option(rhs):
             self.masked.add(v)
         else:
@@ -930,6 +943,110 @@ public class ZOverloadIo inherits RestClientIo {
                               "new RestClientIo(options without url_path_mask_source)",
                               "qlib/Z.qc:72: ZOverloadIo::constructor(): ZOverloadIo::setup -> .request()"],
                              find_constructor_requests(files, root, allowed=listed))
+
+    def test_detects_no_source_option(self):
+        # a fail-first check of the option set to no source (NOTHING), which gives no mask
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "N.qc").write_text("""
+public class RestClientIo {
+    constructor(hash<auto> opts) {
+    }
+}
+
+public class NClientIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+}
+
+# a class whose constructor sets the option to no source does not mask
+public class NNoSource inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts + {"url_path_mask_source": NOTHING}) {
+    }
+}
+
+public class NProvider {
+    static NClientIo badLiteral(NClientIo rest) {
+        return new NClientIo(rest.getConstructorOptions() + {"url_path_mask_source": NOTHING});
+    }
+
+    static NClientIo badAdded(NClientIo rest) {
+        return new NClientIo(rest.getConstructorOptions() + {"url_path_mask_source": rest}
+            + {"url_path_mask_source": NOTHING});
+    }
+
+    static NClientIo badSet(NClientIo rest) {
+        hash<auto> opts = rest.getConstructorOptions() + {"url_path_mask_source": rest};
+        opts.url_path_mask_source = NOTHING;
+        return new NClientIo(opts);
+    }
+
+    static NClientIo badAssignAdd(NClientIo rest) {
+        hash<auto> opts = rest.getConstructorOptions() + {"url_path_mask_source": rest};
+        opts += {"url_path_mask_source": NOTHING};
+        return new NClientIo(opts);
+    }
+
+    static NNoSource badClass(NClientIo rest) {
+        return new NNoSource(rest.getConstructorOptions());
+    }
+
+    static NClientIo good(NClientIo rest) {
+        hash<auto> opts = rest.getConstructorOptions() + {"url_path_mask_source": NOTHING};
+        opts.url_path_mask_source = rest;
+        return new NClientIo(opts);
+    }
+}
+
+# the same in the constructor scan
+public class NCtorIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+        createControl(opts + {"url_path_mask_source": self});
+    }
+
+    private:internal createControl(hash<auto> control_opts) {
+        NClientIo c(control_opts);
+        NClientIo a(control_opts + {"url_path_mask_source": NOTHING});
+    }
+}
+
+public class NCtorSetIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+        createControl(opts + {"url_path_mask_source": self});
+    }
+
+    private:internal createControl(hash<auto> control_opts) {
+        NClientIo c(control_opts);
+        hash<auto> o = control_opts;
+        o.url_path_mask_source = NOTHING;
+        NClientIo b(o);
+    }
+}
+
+public class NCtorNothingIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+        createControl(opts + {"url_path_mask_source": NOTHING});
+    }
+
+    private:internal createControl(hash<auto> control_opts) {
+        NClientIo c(control_opts);
+    }
+}
+""")
+            files = qlib_sources(root)
+            found, stale = find_unmasked(files, root, {})
+            self.assertEqual(["qlib/N.qc:19: NProvider::badLiteral()", "qlib/N.qc:23: NProvider::badAdded()",
+                              "qlib/N.qc:28: NProvider::badSet()", "qlib/N.qc:34: NProvider::badAssignAdd()",
+                              "qlib/N.qc:40: NProvider::badClass()"], found)
+            self.assertEqual([], stale)
+            self.assertNotIn("NNoSource", inheriting_classes(files))
+            self.assertEqual(["qlib/N.qc:53: NCtorIo::constructor(): NCtorIo::createControl -> "
+                              "new NClientIo(options without url_path_mask_source)",
+                              "qlib/N.qc:64: NCtorSetIo::constructor(): NCtorSetIo::createControl -> "
+                              "new NClientIo(options without url_path_mask_source)",
+                              "qlib/N.qc:77: NCtorNothingIo::constructor(): NCtorNothingIo::createControl -> "
+                              "new NClientIo(options without url_path_mask_source)"],
+                             find_constructor_requests(files, root, allowed={}))
 
     def test_mask_not_given_out(self):
         # no method copies the mask to another object, and the getter of RestClientIo is private:internal
