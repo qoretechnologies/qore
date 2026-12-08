@@ -344,6 +344,26 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
         assertEq(plain.line, masked.line);
         assertEq(plain.callstack.size(), masked.callstack.size());
 
+        # a description that does not give the location as is, such as one that gives it escaped or relative to a
+        # base directory, is masked whole; the code, type and argument are kept
+        foreach string desc in (
+                "path \"" + replace(loc, ":", "\\x3a") + "\" is not valid",
+                "cannot open '" + secret + "@" + host + "://x': no such file",
+                "error reading file: no such file",
+            ) {
+            masked = getError(sub () {
+                MaskProbe::call(loc, sub (string path) { throw "TEST-ERROR", desc, ENOENT; });
+            }, desc);
+            assertEq("TEST-ERROR", masked.err, desc);
+            assertEq("<masked>", masked.desc, desc);
+            assertEq(ENOENT, masked.arg, desc);
+        }
+        # ... and the description of an error of an ordinary path is kept
+        masked = getError(sub () {
+            MaskProbe::call("no-such-dir/f", sub (string path) { throw "TEST-ERROR", "escaped \\x2f", ENOENT; });
+        }, "plain escaped");
+        assertEq("escaped \\x2f", masked.desc);
+
         # the strings of lists and hashes are masked, hash keys included; other values are kept
         masked = getError(sub () {
             MaskProbe::call(loc, sub (string path) {

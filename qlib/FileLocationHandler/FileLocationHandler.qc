@@ -740,7 +740,9 @@ public class AbstractFileLocationHandler {
         that holds the other is masked whole.  A string in which they cannot be replaced, such as a description
         whose bytes are not valid in its encoding, or in which they can still be found after the replacement, is
         replaced with \c "<masked>" as a whole; an argument that is not a string, a list or a hash (such as the
-        error number of a file error) is kept (qore#9022).
+        error number of a file error) is kept (qore#9022).  A description in which neither is found as is is
+        replaced with \c "<masked>" as a whole, as it can give them in a form that cannot be found, such as an
+        escaped one or one relative to a base directory.
 
         A location or path that cannot be used as a file path, one with a NUL byte (as any location in UTF-16 has)
         or one that is not valid in its encoding, is refused with a \c LOCATION-ERROR exception that gives no part
@@ -796,7 +798,10 @@ public class AbstractFileLocationHandler {
             auto desc = ex.desc;
             auto arg = ex.arg;
             if (hidden) {
-                desc = AbstractFileLocationHandler::maskValue(desc, hidden);
+                # a description that does not give the location or the path as is can give it in another form, such
+                # as an escaped one or one relative to a base directory, which cannot be found: it is masked whole
+                *string masked_desc = AbstractFileLocationHandler::maskValue(desc, hidden);
+                desc = (masked_desc == desc) ? "<masked>" : masked_desc;
                 arg = AbstractFileLocationHandler::maskValue(arg, hidden);
                 if (AbstractFileLocationHandler::chainGives(ex.next, hidden)) {
                     throw ex.err, desc, arg;
