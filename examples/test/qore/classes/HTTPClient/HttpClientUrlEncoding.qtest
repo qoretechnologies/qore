@@ -1,0 +1,120 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# a URL in the url or proxy option of an HTTPClient, or given to setURL() or setProxyURL(), in an encoding whose bytes
+# are not those of its characters in UTF-8 (EBCDIC, UTF-16, UTF-32) is read as text, so that its host is found in it
+# and its password is not given as a host name; a URL that is not valid in its encoding is refused without its text
+# (qore#9022)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+
+%exec-class HttpClientUrlEncodingTest
+
+public class HttpClientUrlEncodingTest inherits QUnit::Test {
+    public {
+        # the encodings of the URLs; UTF-16 and UTF-32 have NUL bytes, the others not
+        const Encodings = ("IBM037", "IBM500", "CP1026", "IBM1047", "UTF-16", "UTF-16LE", "UTF-16BE", "UTF-32LE",
+            "UTF-7", "ISO-8859-1");
+    }
+
+    constructor() : Test("HttpClientUrlEncodingTest", "1.0") {
+        addTestCase("URLs in other encodings", \encodingTest());
+        addTestCase("URLs that are not valid in their encoding", \invalidTest());
+        addTestCase("URLs with a CR, LF or NUL character in other encodings", \lineTest());
+        set_return_value(main());
+    }
+
+    #! compares the bytes of the text, so that a string with bytes that are not valid in its encoding is shown too
+    private assertText(string expected, *string actual, string label) {
+        assertEq(binary(expected), exists actual ? binary(actual) : NOTHING, label);
+    }
+
+    #! returns True if the text gives the password in any of the encodings of the test
+    private bool hasSecret(string text, string secret) {
+        binary b = binary(text);
+        foreach string enc in (("UTF-8",) + Encodings) {
+            if (b.find(binary(convert_encoding(secret, enc))) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    encodingTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        string expected = "http://usr:<masked>@127.0.0.1:8081/dir";
+        foreach string enc in (Encodings) {
+            string url = convert_encoding("http://usr:" + secret + "@127.0.0.1:8081/dir", enc);
+            string label = enc;
+
+            HTTPClient c({"url": url});
+            assertText(expected, c.getSafeURL(), label + " url option");
+            assertText("http://usr:" + secret + "@127.0.0.1:8081/dir", c.getURL(), label + " url option");
+
+            HTTPClient p({"url": "http://127.0.0.1:8082", "proxy": url});
+            assertText(expected, p.getSafeProxyURL(), label + " proxy option");
+
+            HTTPClient s({"url": "http://127.0.0.1:8082"});
+            s.setURL(url);
+            assertText(expected, s.getSafeURL(), label + " setURL()");
+            s.setProxyURL(url);
+            assertText(expected, s.getSafeProxyURL(), label + " setProxyURL()");
+        }
+    }
+
+    invalidTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        # UTF-16 text with an odd number of bytes
+        list<string> urls = map binary_to_string(binary(convert_encoding("http://usr:" + secret + "@127.0.0.1/", $1))
+            + <41>, $1), ("UTF-16LE", "UTF-16BE");
+        foreach string url in (urls) {
+            foreach string opt in ("url", "proxy") {
+                string label = sprintf("invalid %s %s", url.encoding(), opt);
+                try {
+                    HTTPClient c({"url": "http://127.0.0.1:8082"} + {opt: url});
+                    fail(label + ": expected an exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("HTTP-CLIENT-URL-ERROR", ex.err, label);
+                    assertFalse(hasSecret(get_exception_string(ex), secret), label);
+                }
+            }
+        }
+    }
+
+    #! a CR, LF or NUL character is refused also where it is another byte than in UTF-8
+    lineTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        foreach string enc in ("IBM037", "IBM500", "CP1026", "UTF-16LE") {
+            foreach string c in ("\r", "\n", chr(0)) {
+                string url = convert_encoding("http://usr:" + secret + "@127.0.0.1:1/a" + c + "X-Test: 1", enc);
+                string label = sprintf("%s %y", enc, c);
+                list<code> calls = (
+                    sub () { HTTPClient h({"url": url}); },
+                    sub () { HTTPClient h({"url": "http://127.0.0.1:1", "proxy": url}); },
+                    sub () { HTTPClient h({"url": "http://127.0.0.1:1"}); h.setURL(url); },
+                    sub () { HTTPClient h({"url": "http://127.0.0.1:1"}); h.setProxyURL(url); },
+                    sub () { HTTPClient h({"url": "http://127.0.0.1:1"}); h.sendUrl("", "GET", url); },
+                );
+                foreach code call in (calls) {
+                    string l = sprintf("%s call %d", label, $#);
+                    try {
+                        call();
+                        fail(l + ": expected an exception");
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("HTTP-CLIENT-URL-ERROR", ex.err, l);
+                        assertFalse(hasSecret(get_exception_string(ex), secret), l);
+                    }
+                }
+            }
+        }
+    }
+}

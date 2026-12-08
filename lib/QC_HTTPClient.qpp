@@ -52,8 +52,14 @@ static int hc_check_request(const QoreStringNode* method, const QoreStringNode* 
 
 // a URL would be parsed cut at a NUL character, and its host is sent in the Host header, where a CR or LF would start
 // another header; it is not shown in the exception, as it can contain a password
-static int hc_check_url(const QoreStringNode* url, const char* what, ExceptionSink* xsink) {
-    return q_check_http_text(url->c_str(), url->size(), what, "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink);
+static int hc_check_url(const QoreString* url, const char* what, ExceptionSink* xsink) {
+    // the URL is checked as text in UTF-8: in an encoding whose bytes are not those of its characters (EBCDIC,
+    // UTF-16) a NUL, CR or LF character is another byte (qore#9022); a conversion error gives no text of it
+    TempEncodingHelper str(url, QCS_UTF8, xsink);
+    if (*xsink) {
+        return -1;
+    }
+    return q_check_http_text(str->c_str(), str->size(), what, "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink);
 }
 
 /** @defgroup http_url_codes HTTP URL Codes
@@ -3344,14 +3350,18 @@ httpclient.setURL("https://user:password@hostname:8080/path");
 
     @see HTTPClient::getURL()
 
+    @note The URL is read as text in any encoding: a URL in an encoding whose bytes are not those of its characters in
+    UTF-8 (such as an EBCDIC encoding or UTF-16) is converted first, also for the \c url and \c proxy options of the
+    constructor and for setProxyURL(), where before %Qore 3.0 the bytes of a URL in the options were read as a host
+    name, which connection errors gave with its password; a URL that is not valid in its encoding is refused
+
     @note URLs with UNIX sockets are generally supported in Qore with the following syntax: <tt><b>scheme://socket=</b></tt><i>url_encoded_path</i><tt><b>/path</b></tt>, where <i>url_encoded_path</i> is a path with URL-encoding as performed by @ref encode_url() "encode_url(string, True)"; for example: \c "http://socket=%2ftmp%socket-dir%2fsocket-file-1/url/path"; this allows a filesystem path to be used in the host portion of the URL and for the URL to include a URL path as well.
  */
 HTTPClient::setURL(string url) [flags=NAMED_ARGS] {
-    if (hc_check_url(url, "URL", xsink)) {
-        return QoreValue();
-    }
+    // the URL is checked as text in the default encoding: in an encoding whose bytes are not those of its characters
+    // (EBCDIC, UTF-16) a NUL, CR or LF character is another byte (qore#9022); a conversion error gives no text of it
     TempEncodingHelper nurl(url, QCS_DEFAULT, xsink);
-    if (*xsink) {
+    if (*xsink || hc_check_url(*nurl, "URL", xsink)) {
         return QoreValue();
     }
     client->setURL(nurl->c_str(), xsink);
@@ -3424,11 +3434,10 @@ httpclient.setProxyURL("http://user:password@proxy_host:8080/path");
     @note URLs with UNIX sockets are generally supported in Qore with the following syntax: <tt><b>scheme://socket=</b></tt><i>url_encoded_path</i><tt><b>/path</b></tt>, where <i>url_encoded_path</i> is a path with URL-encoding as performed by @ref encode_url() "encode_url(string, True)"; for example: \c "http://socket=%2ftmp%socket-dir%2fsocket-file-1/url/path"; this allows a filesystem path to be used in the host portion of the URL and for the URL to include a URL path as well.
  */
 nothing HTTPClient::setProxyURL(string url) [flags=NAMED_ARGS] {
-    if (hc_check_url(url, "proxy URL", xsink)) {
-        return QoreValue();
-    }
+    // the URL is checked as text in the default encoding: in an encoding whose bytes are not those of its characters
+    // (EBCDIC, UTF-16) a NUL, CR or LF character is another byte (qore#9022); a conversion error gives no text of it
     TempEncodingHelper nurl(url, QCS_DEFAULT, xsink);
-    if (*xsink) {
+    if (*xsink || hc_check_url(*nurl, "proxy URL", xsink)) {
         return QoreValue();
     }
     client->setProxyURL(nurl->c_str(), xsink);

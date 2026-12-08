@@ -1,0 +1,134 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# an FtpClient URL in an encoding whose bytes are not those of its characters in UTF-8 (EBCDIC, UTF-16, UTF-32) is
+# read as text, so that its host, user name and password are found in it and its password is not given as a host
+# name in errors; a URL that is not valid in its encoding is refused without its text (qore#9022)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+
+%exec-class FtpClientUrlEncodingTest
+
+public class FtpClientUrlEncodingTest inherits QUnit::Test {
+    public {
+        # the encodings of the URLs; UTF-16 and UTF-32 have NUL bytes, the others not
+        const Encodings = ("IBM037", "IBM500", "CP1026", "IBM1047", "UTF-16", "UTF-16LE", "UTF-16BE", "UTF-32LE",
+            "UTF-7", "ISO-8859-1");
+    }
+
+    constructor() : Test("FtpClientUrlEncodingTest", "1.0") {
+        addTestCase("URLs in other encodings", \encodingTest());
+        addTestCase("URLs that are not valid in their encoding", \invalidTest());
+        addTestCase("URLs with a CR, LF or NUL character in other encodings", \lineTest());
+        set_return_value(main());
+    }
+
+    #! compares the bytes of the text, so that a string with bytes that are not valid in its encoding is shown too
+    private assertText(string expected, *string actual, string label) {
+        assertEq(binary(expected), exists actual ? binary(actual) : NOTHING, label);
+    }
+
+    #! returns True if the text gives the password in any of the encodings of the test
+    private bool hasSecret(string text, string secret) {
+        binary b = binary(text);
+        foreach string enc in (("UTF-8",) + Encodings) {
+            if (b.find(binary(convert_encoding(secret, enc))) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    encodingTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        foreach string enc in (Encodings) {
+            foreach string scheme in ("ftp", "ftps") {
+                string url = convert_encoding(sprintf("%s://usr:%s@127.0.0.1:2121/dir", scheme, secret), enc);
+                string label = sprintf("%s %s", enc, scheme);
+                FtpClient c(url);
+                assertText("127.0.0.1", c.getHostName(), label);
+                assertText("usr", c.getUserName(), label);
+                assertText(secret, c.getPassword(), label);
+                assertEq(2121, c.getPort(), label);
+                assertText(sprintf("%s://usr:%s@127.0.0.1:2121", scheme, secret), c.getURL(), label);
+                assertFalse(hasSecret(c.getHostName(), secret), label + ": host");
+
+                # the same with setURL()
+                FtpClient c2();
+                c2.setURL(url);
+                assertText("127.0.0.1", c2.getHostName(), label + " setURL()");
+                assertText(secret, c2.getPassword(), label + " setURL()");
+            }
+            # a URL without a host is refused without its password
+            string label = enc + " no host";
+            try {
+                FtpClient c(convert_encoding("ftp://usr:" + secret + "@/dir", enc));
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FTP-URL-ERROR", ex.err, label);
+                assertFalse(hasSecret(get_exception_string(ex), secret), label);
+            }
+            # an unsupported scheme is given, the password not
+            label = enc + " scheme";
+            try {
+                FtpClient c(convert_encoding("http://usr:" + secret + "@127.0.0.1/dir", enc));
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("UNSUPPORTED-PROTOCOL", ex.err, label);
+                assertFalse(hasSecret(get_exception_string(ex), secret), label);
+            }
+        }
+    }
+
+    invalidTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        # UTF-16 text with an odd number of bytes
+        list<string> urls = map binary_to_string(binary(convert_encoding("ftp://usr:" + secret + "@127.0.0.1/", $1))
+            + <41>, $1), ("UTF-16LE", "UTF-16BE");
+        foreach string url in (urls) {
+            string label = sprintf("invalid %s", url.encoding());
+            try {
+                FtpClient c(url);
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FTP-URL-ERROR", ex.err, label);
+                assertFalse(hasSecret(get_exception_string(ex), secret), label);
+            }
+        }
+    }
+
+    #! a CR, LF or NUL character is refused also where it is another byte than in UTF-8
+    lineTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        foreach string enc in ("IBM037", "IBM500", "CP1026", "UTF-16LE") {
+            foreach string c in ("\r", "\n", chr(0)) {
+                string url = convert_encoding("ftp://usr:" + secret + c + "X@127.0.0.1:1/", enc);
+                string label = sprintf("%s %y", enc, c);
+                foreach bool set in (False, True) {
+                    string l = label + (set ? " setURL()" : "");
+                    try {
+                        if (set) {
+                            FtpClient f();
+                            f.setURL(url);
+                        } else {
+                            FtpClient f(url);
+                        }
+                        fail(l + ": expected an exception");
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("FTP-URL-ERROR", ex.err, l);
+                        assertFalse(hasSecret(get_exception_string(ex), secret), l);
+                    }
+                }
+            }
+        }
+    }
+}
