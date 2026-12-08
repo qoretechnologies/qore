@@ -7356,10 +7356,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # handler runs for the request: the authentication of the request, the request filter and the end of the
             # request use that value, not the member again (code of the handler or of other threads can change it while
             # the request is served)
-            *HttpRequestAuthScope request_scope;
-            if (handler) {
-                request_scope = new HttpRequestAuthScope(handler);
-            }
+            *object request_scope = handler && dispatch_capability
+                ? dispatch_capability.beginRequest(handler)
+                : NOTHING;
             on_exit delete request_scope;
 
             *string expect = handler ? http_get_list_field(hdr, "expect") : NOTHING;
@@ -9645,6 +9644,23 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         *HandlerInfo defaultHandler;
     }
 
+    private:internal {
+        #! The capability of the server's dispatch, claimed by the initialization of the module (see
+        #! HttpServer::dispatch_capability)
+        static *object inline_capability = HttpListener::claimInlineCapability();
+    }
+
+    #! Returns the capability of the server's dispatch, claimed by the initialization of the module, or @ref nothing
+    /** Fails closed: without it, the requests that are answered inline use the member \c auth, as the dispatch does
+        without a scope
+    */
+    private:internal static *object claimInlineCapability() {
+        try {
+            return AbstractHttpRequestHandler::claimServerDispatch();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
     private {
         HttpServer serv;
         #! private request-handling method from the server
@@ -10072,6 +10088,12 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         *hash<HttpServerAsyncIo::HttpRequestResultInfo> rv;
         *HttpServer server_hold = serv;
         *AbstractHttpRequestHandler handler = findHandlerForInlineCheck(hdr);
+        # the authenticator that the request starts with is read once for canHandleInline() and the request (the
+        # request is processed on this thread)
+        *object request_scope = handler && inline_capability
+            ? inline_capability.beginRequest(handler)
+            : NOTHING;
+        on_exit delete request_scope;
         if (handler && (handler.handlerCodeIsRestricted()
                 ? handler.canHandleInline(handler.withholdCredentialsForDispatch(cx, hdr).cx,
                     handler.withholdCredentialsForDispatch(cx, hdr).hdr)
