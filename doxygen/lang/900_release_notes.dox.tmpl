@@ -6072,7 +6072,10 @@
       host without brackets as a host (now errors), and the HTTP client sent the fragment, encoded, in the request
       target (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - @ref Qore::get_safe_url() "get_safe_url()" returned the password of a URL whose text before the first \c "://"
-      is not a scheme unmasked (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+      is not a scheme unmasked; it now also masks some URLs without a password whose user information could be hidden
+      after a raw \c "#" or \c "?" (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - the C++ API \c QoreURL::parse() with a \c std::string argument read memory that had been freed
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - @ref Qore::Logger::LoggerPattern::setPattern() "LoggerPattern::setPattern()" and
       @ref Qore::Logger::LoggerAppenderWithLayout::setLayout() "LoggerAppenderWithLayout::setLayout()" no longer free
       a pattern or layout that an event being formatted in this or another thread still uses, which could crash
