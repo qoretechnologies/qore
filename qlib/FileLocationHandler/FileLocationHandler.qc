@@ -822,6 +822,7 @@ public class AbstractFileLocationHandler {
             try {
                 hide = get_masked_url(text) != text;
             } catch (hash<ExceptionInfo> ex) {
+                # a fail-safe: get_masked_url() raises no error for a location that the module can reach here
                 hide = True;
             }
             if (hide) {

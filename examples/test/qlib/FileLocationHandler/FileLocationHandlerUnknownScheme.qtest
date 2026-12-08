@@ -377,6 +377,13 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
 
         # the longer text is masked first, so that one that holds the other is masked whole
         assertEq("<masked> and <masked>", MaskProbe::mask(loc + "/sub and " + loc, (loc + "/sub", loc)));
+        # a string that holds the bytes of a text in another encoding than its own, which the replacement does not
+        # find, is masked whole: here the UTF-8 bytes of a location with a non-ASCII password in an ISO-8859-1 string
+        string utf8_loc = user + ":" + secret + "é@" + host + "/f";
+        string iso_desc = force_encoding(binary_to_string(binary("x " + utf8_loc)), "ISO-8859-1");
+        assertEq("ISO-8859-1", iso_desc.encoding());
+        assertEq("<masked>", MaskProbe::mask(iso_desc, (utf8_loc,)));
+
         # a string in which the texts cannot be masked is masked whole
         string invalid = force_encoding(binary_to_string(binary(convert_encoding("ü" + loc, "ISO-8859-1"))),
             "UTF-8");
