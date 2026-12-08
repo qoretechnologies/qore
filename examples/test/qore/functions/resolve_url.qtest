@@ -422,23 +422,8 @@ public class ResolveUrlTest inherits QUnit::Test {
 
     #! Component validation stops when the thread is cancelled
     strictCancellationTest() {
-        string reference = strmul("a/", 10000000) + strmul("../", 1000);
-        Counter ready(1);
-        Queue result();
-        int tid;
-        background sub () {
-            tid = gettid();
-            ready.dec();
-            try {
-                string url = resolve_url("http://h/", reference, RESOLVE_URL_STRICT);
-                result.push(url.val() ? "completed" : "empty");
-            } catch (hash<ExceptionInfo> ex) {
-                result.push(ex.err);
-            }
-        }();
-        ready.waitForZero();
-        cancel_thread(tid);
-        assertEq("THREAD-CANCELLED", result.get());
+        # the strict checks of the components of a long reference are made with cancellation checks too
+        checkCancelledInCall(RESOLVE_URL_STRICT);
     }
 
     noFragmentTest() {
@@ -504,25 +489,42 @@ public class ResolveUrlTest inherits QUnit::Test {
     }
 
     cancellationTest() {
-        # a long reference is processed with cancellation checks, so a thread cancelled while resolving it stops
-        # inside resolve_url() instead of completing the call
-        string reference = strmul("a/", 10000000) + strmul("../", 1000);
+        checkCancelledInCall(RESOLVE_URL_ENCODE);
+    }
+
+    # a long reference is processed with cancellation checks, so a thread that is cancelled stops inside resolve_url()
+    # while it works on the reference instead of completing the call; the cancellation is requested before the call
+    # starts, while the thread waits with its cancellation deferred, so that the call cannot complete before the
+    # request reaches it
+    private checkCancelledInCall(int options) {
+        string reference = strmul("a/", 100000) + strmul("../", 1000);
         Counter ready(1);
+        Counter cancelled(1);
         Queue result();
         int tid;
         background sub () {
             tid = gettid();
-            ready.dec();
             try {
-                string url = resolve_url("http://h/", reference, RESOLVE_URL_ENCODE);
-                result.push(url.val() ? "completed" : "empty");
+                # the request is deferred, not discarded: it is delivered at the first cancellation check after the
+                # deferral ends
+                defer_thread_cancel(sub () {
+                    ready.dec();
+                    cancelled.waitForZero();
+                });
+                string url = resolve_url("http://h/", reference, options);
+                result.push({"err": url.val() ? "completed" : "empty"});
             } catch (hash<ExceptionInfo> ex) {
-                result.push(ex.err);
+                result.push({"err": ex.err, "desc": ex.desc});
             }
         }();
         ready.waitForZero();
         cancel_thread(tid);
-        assertEq("THREAD-CANCELLED", result.get());
+        cancelled.dec();
+        hash<auto> h = result.get();
+        assertEq("THREAD-CANCELLED", h.err);
+        # the operation in the message is the one of the cancellation checks of resolve_url(), so the exception was
+        # raised inside the call, not before it
+        assertRegex("^URI reference processing: thread [0-9]+ cancelled", h.desc ?? "");
     }
 
     private static *hash<ExceptionInfo> getException(code c, list<auto> args) {
