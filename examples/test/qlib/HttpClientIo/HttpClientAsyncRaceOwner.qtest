@@ -270,6 +270,8 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         addTestCase("closeAll() in another thread waits for a call in which closeAll() is called",
             \testConcurrentCloseAllWaitsForOwnCall());
         addTestCase("a call in which the manager is deleted ends its count", \testDeleteInOwnCall());
+        addTestCase("the drain of closeAll() has a positive ceiling whatever the connect timeout is",
+            \testDrainCeilingPositive());
         set_return_value(main());
     }
 
@@ -1148,6 +1150,41 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         assertEq(0, capture.countMessagesContaining(DrainTimeoutText), "no drain timed out");
         mgr.setAbandonHook();
         delete mgr;
+    }
+
+    #! The drain of closeAll() has a positive ceiling whatever the connect timeout is
+    /** A connect timeout of zero or less means no limit to a wait; the drain's ceiling (the connect timeout plus 5
+        seconds) still ends the drain, so that the destructor's retry, which the time limit of a sandbox cannot end,
+        is bounded.  The test holds a count that nothing releases until closeAll() has returned: closeAll() returns
+        after the ceiling and logs that the drain timed out.  Before the fix, a connect timeout of -5 seconds or less
+        made the drain wait without a limit (qore#8913)
+    */
+    testDrainCeilingPositive() {
+        *RaceManager mgr = newManager(-10s);
+        on_exit if (mgr) {
+            delete mgr;
+        }
+        CapturingLoggerAppender capture = captureLog(mgr);
+        object in_flight = mgr.getInFlightCounter();
+
+        Counter close_done(1);
+        # the count is released before the wait for closeAll() (on_exit blocks run in reverse order), so that the
+        # test ends also when the drain has no limit
+        on_exit close_done.waitForZero();
+        in_flight.inc();
+        on_exit in_flight.dec();
+        *hash<ExceptionInfo> close_err;
+        background sub () {
+            on_exit close_done.dec();
+            try {
+                mgr.closeAll();
+            } catch (hash<ExceptionInfo> ex) {
+                close_err = ex;
+            }
+        }();
+        assertEq(0, close_done.waitForZero(GuardMs), "closeAll() returns after the drain's ceiling");
+        assertEq(NOTHING, close_err, "closeAll() succeeds");
+        assertEq(1, capture.countMessagesContaining(DrainTimeoutText), "the drain timed out");
     }
 
     #! A call in which the manager is deleted ends its count

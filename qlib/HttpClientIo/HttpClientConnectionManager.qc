@@ -211,19 +211,13 @@ class HttpClientInFlightCalls {
         ended even if the manager is deleted in the call
     */
     HttpClientInFlightCalls enter() {
-        inc();
-        http_client_manager_thread_calls{key} = (http_client_manager_thread_calls{key} ?? 0) + 1;
+        defer_thread_cancel(\enterIntern());
         return self;
     }
 
     #! Ends a call of the current thread that enter() counted
     leave() {
-        if (http_client_manager_thread_calls{key} > 1) {
-            --http_client_manager_thread_calls{key};
-        } else {
-            remove http_client_manager_thread_calls{key};
-        }
-        dec();
+        defer_thread_cancel(\leaveIntern());
     }
 
     #! Returns the count
@@ -271,6 +265,22 @@ class HttpClientInFlightCalls {
         return --count;
     }
 
+    #! Counts a call of the current thread; called with the cancellation of the thread deferred
+    private:internal enterIntern() {
+        incIntern();
+        http_client_manager_thread_calls{key} = (http_client_manager_thread_calls{key} ?? 0) + 1;
+    }
+
+    #! Ends a call of the current thread; called with the cancellation of the thread deferred
+    private:internal leaveIntern() {
+        if (http_client_manager_thread_calls{key} > 1) {
+            --http_client_manager_thread_calls{key};
+        } else {
+            remove http_client_manager_thread_calls{key};
+        }
+        decIntern();
+    }
+
     #! Returns the count; called with the cancellation of the thread deferred
     private:internal int getCountIntern() {
         m.lock();
@@ -280,21 +290,23 @@ class HttpClientInFlightCalls {
 
     #! Waits for the count to fall to at most @p n; a cancellation point
     private:internal int waitForCountAtMost(int n, timeout timeout_ms) {
-        int deadline = timeout_ms > 0 ? clock_getmillis() + timeout_ms : 0;
+        # monotonic: a step of the wall clock does not lengthen or end the wait
+        int deadline_us = timeout_ms > 0 ? clock_get_monotonic_us() + timeout_ms * 1000 : 0;
         m.lock();
         on_exit m.unlock();
         ++waiting;
         on_exit --waiting;
         while (count > n) {
-            if (!deadline) {
+            if (!deadline_us) {
                 cond.wait(m);
                 continue;
             }
-            int left = deadline - clock_getmillis();
-            if (left <= 0) {
+            int left_us = deadline_us - clock_get_monotonic_us();
+            if (left_us <= 0) {
                 return ETIMEDOUT;
             }
-            cond.wait(m, left);
+            # rounded up to a whole millisecond, so that the wait never ends before the deadline
+            cond.wait(m, (left_us + 999) / 1000);
         }
         return 0;
     }
@@ -1009,9 +1021,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     #! Destructor - closes all connections
     /** An interruption of the thread (the time limit of a sandbox whose code deletes the manager) can end the teardown
         of closeAll() early, in its drain for example: the destructor then completes it with the cancellation of the
-        thread deferred, so that no counted caller is inside the manager and no callback of the manager runs when its
-        members are destroyed.  The completion is bounded by the drain's ceiling (the connect timeout plus 5 seconds);
-        the interruption is raised at the next cancellation point after the destructor (qore#8913).
+        thread deferred, so that, as after a closeAll(), no counted call of another thread is inside the manager
+        (unless the drain timed out) and no callback of the manager runs when its members are destroyed.  The drain of
+        the completion waits at most its ceiling (the connect timeout, if positive, plus 5 seconds), by which a time
+        limit of the sandbox can be exceeded; the interruption is raised at the next cancellation point after the
+        destructor (qore#8913).
     */
     destructor() {
         try {
@@ -3010,8 +3024,13 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # request for example, that closes or deletes the manager) cannot end while it waits here: the drain waits
         # only for the others.  They stay counted, so that a closeAll() or the destructor in another thread goes on
         # waiting for them; a call in which the manager is deleted ends its count on its own local reference to the
-        # counter (qore#8913).
-        int drain_timeout_ms = opts.connect_timeout + 5000;
+        # counter (qore#8913).  Two threads that each close the manager in a call of their own wait for each other's
+        # call until the ceiling.
+        #
+        # The ceiling is positive whatever the connect timeout is (a connect timeout of zero or less waits without a
+        # limit), so that the drain of the destructor's deferred retry, which the time limit of a sandbox cannot end,
+        # is bounded (qore#8913).
+        int drain_timeout_ms = (opts.connect_timeout > 0 ? opts.connect_timeout : 0) + 5000;
         callAsyncRaceStepHook("", "draining");
         if (in_flight.waitForOthers(drain_timeout_ms)) {
             log(LoggerLevel::WARN, "closeAll: timed out after %d ms waiting for %d "
