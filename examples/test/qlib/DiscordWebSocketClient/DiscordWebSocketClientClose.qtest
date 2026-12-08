@@ -1,0 +1,211 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - a WebSocket connection and the heartbeat thread of a gateway client, closed through a host's thread capability
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# Tests of the close contract of DiscordWebSocketClient (qore#8815): the host's close request closes the gateway
+# connection, and the run completes only after the client's heartbeat thread has ended
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires DiscordWebSocketClient
+%requires ../../TestCertificates.qm
+
+%requires json
+
+%exec-class DiscordWebSocketClientCloseTest
+
+#! A host of the close contract of producers: records registrations, requests and completions in its log
+class TestHost {
+    public {
+        #! the events, in order
+        Queue log();
+    }
+
+    private {
+        Mutex m();
+        int seq = 0;
+        hash<string, code> requests = {};
+        hash<string, int> completions = {};
+    }
+
+    #! the capability: registers a close request; returns the completion
+    code register(code<nothing()> request) {
+        int id;
+        {
+            AutoLock al(m);
+            id = ++seq;
+            requests{id} = request;
+        }
+        log.push("registered " + id);
+        TestHost host = self;
+        return sub () {
+            host.complete(id);
+        };
+    }
+
+    complete(int id) {
+        {
+            AutoLock al(m);
+            ++completions{id};
+        }
+        log.push("completed " + id);
+    }
+
+    #! calls every request
+    closeAll() {
+        hash<string, code> reqs;
+        {
+            AutoLock al(m);
+            reqs = requests;
+        }
+        map $1(), reqs.iterator();
+        log.push("close returned");
+    }
+
+    int completed(int id) {
+        AutoLock al(m);
+        return completions{id} ?? 0;
+    }
+
+    hash<auto> caps() {
+        return {"register_producer_close": \register()};
+    }
+}
+
+#! A gateway connection: sends HELLO when it is registered and logs the opcode of each message it gets
+class GatewayConnection inherits WebSocketConnection {
+    private {
+        GatewayHandler gateway;
+    }
+
+    constructor(GatewayHandler handler) : WebSocketConnection(handler) {
+        gateway = handler;
+    }
+
+    registered() {
+        # a long interval: the heartbeat thread waits for its first beat until it is stopped
+        send(make_json({
+            "op": DiscordWebSocketClient::DOP_HELLO,
+            "d": {"heartbeat_interval": 3600000},
+        }));
+    }
+
+    gotMessage(string msg) {
+        auto data = parse_json(msg);
+        gateway.server_log.push("op " + data.op);
+    }
+
+    gotMessage(binary msg) {
+        gotMessage(msg.toString("UTF-8"));
+    }
+}
+
+#! The gateway's handler
+class GatewayHandler inherits WebSocketHandler {
+    public {
+        Queue server_log();
+    }
+
+    constructor() : WebSocketHandler() {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new GatewayConnection(self);
+    }
+}
+
+#! Tests of the close contract of DiscordWebSocketClient (qore#8815)
+/** No sleeps and no polling: the cases hand off between threads with Queues; bounded waits are only hang guards.
+    The gateway runs in the process.
+*/
+class DiscordWebSocketClientCloseTest inherits QUnit::Test {
+    public {
+        #! a hang guard only, never a timing assertion: a broken close fails the case instead of hanging the test
+        const HangGuard = 30s;
+    }
+
+    constructor() : QUnit::Test("DiscordWebSocketClientClose", "1.0", \ARGV) {
+        addTestCase("a host's close request ends the run after the heartbeat thread ended", \hostCloseTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
+        ctrl.stopClear();
+    }
+
+    #! starts a thread of the client; the threads of the client are logged in the host's log when they start and end
+    static int startThread(TestHost host, code c) {
+        return background DiscordWebSocketClientCloseTest::runThread(host, c);
+    }
+
+    static runThread(TestHost host, code c) {
+        host.log.push("thread started");
+        on_exit host.log.push("thread ended");
+        c();
+    }
+
+    hostCloseTest() {
+        Logger logger("test", LoggerLevel::getLevelInfo());
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": logger,
+        });
+        on_exit server.stop();
+        GatewayHandler handler();
+        server.setDefaultHandler("ws", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "localhost",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+
+        TestHost host();
+        DiscordWebSocketClient c;
+        {
+            ThreadCapabilityScope scope(host.caps());
+            c = new DiscordWebSocketClient({
+                "url": sprintf("wss://localhost:%d/", port),
+                "token": "test-token",
+                "ssl_verify_cert": False,
+                "http_version": "1.1",
+                "start_thread": int sub (code tc) {
+                    return DiscordWebSocketClientCloseTest::startThread(host, tc);
+                },
+            });
+        }
+        on_exit c.disconnect();
+        c.connect();
+        assertEq("registered 1", host.log.get(HangGuard));
+        # the HELLO starts the heartbeat thread, then the client identifies itself
+        assertEq("thread started", host.log.get(HangGuard), "the HELLO started the heartbeat thread");
+        assertEq("op " + DiscordWebSocketClient::DOP_IDENTIFY, handler.server_log.get(HangGuard));
+
+        host.closeAll();
+        # the run completes once the heartbeat thread's code ended; the thread logs its end only after its code
+        # returned, so its log has no order with the completion, which another thread makes (qore#8815)
+        list<string> l = ();
+        while (!l.contains("completed 1") || !l.contains("thread ended")) {
+            push l, host.log.get(HangGuard);
+        }
+        assertEq(1, (select l, $1 == "thread ended").size(), sprintf("the heartbeat thread ended: %y", l));
+        assertEq(0, (select l, $1 == "thread started").size(), sprintf("no thread is started after the request: %y",
+            l));
+        assertEq(1, host.completed(1));
+        assertEq(0, host.log.size(), "nothing is logged after the completion and the end of the thread");
+        assertNothing(c.getInfo().heartbeat_tid, "the client has no heartbeat thread");
+    }
+}

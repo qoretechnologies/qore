@@ -30,6 +30,7 @@
 */
 
 #include "qore/intern/QoreJITIncludes.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 
 #include "qore/intern/QoreAOT.h"
@@ -3351,7 +3352,7 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
         return -1;
     }
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr, "IR-OPT-AOT: %s: loops=%zu hoisted=%zu scalar-loads=%zu local-value-facts=%zu dense-list-facts=%zu dense-joins=%zu native-local-loads=%zu native-local-stores=%zu scalar-cse=%zu scalar-lists=%zu scalar-hashes=%zu literal-list-queries=%zu branches=%zu unreachable=%zu borrowed-list=%zu bounded-list=%zu boxed-direct=%zu inplace-push=%zu inplace-string=%zu pure-calls=%zu pure-cse=%zu phi-elided=%zu return-checks-elided=%zu constant-loads=%zu\n",
+        qore_stderr_printf("IR-OPT-AOT: %s: loops=%zu hoisted=%zu scalar-loads=%zu local-value-facts=%zu dense-list-facts=%zu dense-joins=%zu native-local-loads=%zu native-local-stores=%zu scalar-cse=%zu scalar-lists=%zu scalar-hashes=%zu literal-list-queries=%zu branches=%zu unreachable=%zu borrowed-list=%zu bounded-list=%zu boxed-direct=%zu inplace-push=%zu inplace-string=%zu pure-calls=%zu pure-cse=%zu phi-elided=%zu return-checks-elided=%zu constant-loads=%zu\n",
             name,
             optimization_stats.loops_analyzed, optimization_stats.instructions_hoisted,
             optimization_stats.scalar_loads_forwarded,
@@ -7233,7 +7234,9 @@ static void buildConstantReverseMapImpl(qore_ns_private* ns, AOTConstantReverseM
         if (!qc) {
             continue;
         }
-        std::string class_prefix = std::string(qc->getPath() + 2) + "::";  // strip leading "::"
+        // the location of the class: the path of the namespace that holds it in the Program, as for the namespace's
+        // own constants, not the path that a builtin class was created with (qore#8665)
+        std::string class_prefix = ns_path + qc->getName() + "::";
         ConstConstantListIterator cci(qore_class_private::get(*qc)->constlist);
         while (cci.next()) {
             const ConstantEntry* ce = cci.getEntry();
@@ -7413,7 +7416,8 @@ static void buildPendingSafeConstantReverseMapImpl(qore_ns_private* ns,
         if (!qc) {
             continue;
         }
-        std::string class_prefix = std::string(qc->getPath() + 2) + "::";
+        // the location of the class, as above (qore#8665)
+        std::string class_prefix = ns_path + qc->getName() + "::";
         ConstConstantListIterator cci(qore_class_private::get(*qc)->constlist);
         while (cci.next()) {
             std::string fqn = class_prefix + cci.getName();
@@ -23865,7 +23869,7 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                 || native_specializations || exception_edges_elided
                 || post_rewrite_rounds;
         if (rewritten && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-            fprintf(stderr,
+            qore_stderr_printf(
                 "IR-OPT-AOT-EFFECTS: %s: exact-boxed-call-facts=%zu"
                 " fresh-list-size-calls=%zu"
                 " fresh-hash-key-calls=%zu aggregate-projections=%zu"
@@ -26944,7 +26948,7 @@ static bool emitObjectFile(llvm::Module& module, const std::string& path, std::s
 
     size_t pruned_calls = QoreIRToLLVM::pruneNoopDecrefs(module);
     if (pruned_calls && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr, "IR-OPT-AOT-LLVM: pruned-noop-decrefs=%zu\n",
+        qore_stderr_printf("IR-OPT-AOT-LLVM: pruned-noop-decrefs=%zu\n",
             pruned_calls);
     }
     // the float to int conversions of an x86-64 target, after the optimization passes (issue #6181)

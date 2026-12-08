@@ -1,0 +1,149 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the generic UTF-32 encoding, which is created on the fly from the platform's iconv
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+#! INVALID-ENCODING messages for text in a generic Unicode encoding without a byte order mark (qore#8779)
+/** Text in a generic Unicode encoding (\c "UTF-16", \c "UTF-32") without a byte order mark is big-endian, and text read
+    after its start is tagged with the explicit big-endian encoding (ex: \c "UTF-16BE"), so that a U+FEFF or U+FFFE at
+    its start is a character; the \c INVALID-ENCODING exception for such text names the encoding declared, as for the
+    text at the start, and with a byte order mark, the encoding of its byte order.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class GenericUnicodeInvalidMessagesTest
+
+class GenericUnicodeInvalidMessagesTest inherits QUnit::Test {
+    public {
+        #! the encoding, and two lines in it: "a", then "b" and an invalid code unit
+        const Cases = (
+            ("UTF-16", <0061000a0062dc00000a>),
+            ("UTF-32", <000000610000000a00000062001100000000000a>),
+        );
+    }
+
+    private {
+        TmpDir tmp("generic-unicode-invalid-messages-");
+        int n = 0;
+    }
+
+    constructor() : Test("INVALID-ENCODING messages for text in a generic Unicode encoding", "1.0", \ARGV) {
+        addTestCase("stream readers name the declared encoding", \streamReaders());
+        addTestCase("file reads name the declared encoding", \fileReads());
+        addTestCase("a byte order mark gives the encoding named", \withMark());
+        set_return_value(main());
+    }
+
+    #! writes a file with the given bytes and returns its path
+    private string writeFile(binary data) {
+        string path = tmp.path + DirSep + sprintf("f%d.txt", ++n);
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        f.write(data);
+        f.close();
+        return path;
+    }
+
+    #! returns the pattern of the message of the given method for the given encoding
+    private static string msg(string meth, string enc) {
+        return sprintf("^%s\\(\\): the (line|text|character) read is not valid %s: invalid byte sequence", meth, enc);
+    }
+
+    #! returns a new reader of the given data
+    private static StreamReader reader(bool buffered, string enc, binary data) {
+        return buffered
+            ? new BufferedStreamReader(new BinaryInputStream(data), enc)
+            : new StreamReader(new BinaryInputStream(data), enc);
+    }
+
+    streamReaders() {
+        foreach list<auto> c in (Cases) {
+            string enc = c[0];
+            binary data = c[1];
+            foreach bool buffered in (False, True) {
+                string cls = buffered ? "BufferedStreamReader" : "StreamReader";
+                string label = sprintf("%s %s", cls, enc);
+                # the line after the first one
+                StreamReader r = reader(buffered, enc, data);
+                assertEq("a", r.readLine(), label + " readLine()");
+                assertThrows("INVALID-ENCODING", msg(cls + "::readLine", enc), \r.readLine(), NOTHING,
+                    label + " readLine() 2");
+
+                # the rest of the text
+                r = reader(buffered, enc, data);
+                assertEq("a\n", convert_encoding(r.readString(2), "UTF-8"), label + " readString(2)");
+                assertThrows("INVALID-ENCODING", msg(cls + "::readString", enc), \r.readString(), NOTHING,
+                    label + " readString()");
+
+                # a number of characters after the start
+                r = reader(buffered, enc, data);
+                r.readString(2);
+                assertThrows("INVALID-ENCODING", msg(cls + "::readString", enc), \r.readString(), 3,
+                    label + " readString(3)");
+            }
+
+            InputStreamLineIterator it(new BinaryInputStream(data), enc);
+            assertTrue(it.next(), enc + " InputStreamLineIterator");
+            assertEq("a", it.getValue(), enc + " InputStreamLineIterator line 1");
+            assertThrows("INVALID-ENCODING", msg("InputStreamLineIterator::next", enc), \it.next(), NOTHING,
+                enc + " InputStreamLineIterator line 2");
+        }
+    }
+
+    fileReads() {
+        foreach list<auto> c in (Cases) {
+            string enc = c[0];
+            string path = writeFile(c[1]);
+
+            File f(enc);
+            f.open2(path);
+            assertEq("a\n", convert_encoding(f.read(2), "UTF-8"), enc + " read(2)");
+            assertThrows("INVALID-ENCODING", msg("ReadOnlyFile::read", enc), \f.read(), 3, enc + " read(3)");
+
+            f = new File(enc);
+            f.open2(path);
+            f.read(2);
+            assertThrows("INVALID-ENCODING", msg("ReadOnlyFile::read", enc), \f.read(), -1, enc + " read(-1)");
+
+            f = new File(enc);
+            f.open2(path);
+            assertEq("a", f.readLine(False), enc + " readLine()");
+            assertThrows("INVALID-ENCODING", msg("ReadOnlyFile::readLine", enc), \f.readLine(), NOTHING,
+                enc + " readLine() 2");
+
+            f = new File(enc);
+            f.open2(path);
+            assertEq(("a", "\n", "b"), map convert_encoding(f.getchar(), "UTF-8"), xrange(3), enc + " getchar()");
+            assertThrows("INVALID-ENCODING", msg("ReadOnlyFile::getchar", enc), \f.getchar(), NOTHING,
+                enc + " getchar() 4");
+
+            FileLineIterator it(path, enc);
+            assertTrue(it.next(), enc + " FileLineIterator");
+            assertEq("a", it.getValue(), enc + " FileLineIterator line 1");
+            assertThrows("INVALID-ENCODING", msg("FileLineIterator::next", enc), \it.next(), NOTHING,
+                enc + " FileLineIterator line 2");
+        }
+    }
+
+    withMark() {
+        # a little-endian mark: the text is in UTF-16LE, which the messages name
+        binary data = <fffe61000a006200>;
+        data += <00dc0a00>;
+        StreamReader r(new BinaryInputStream(data), "UTF-16");
+        assertEq("a", r.readLine(), "StreamReader readLine()");
+        assertThrows("INVALID-ENCODING", msg("StreamReader::readLine", "UTF-16LE"), \r.readLine(), NOTHING,
+            "StreamReader readLine() 2");
+
+        string path = writeFile(data);
+        File f("UTF-16");
+        f.open2(path);
+        assertEq("a", f.readLine(False), "File readLine()");
+        assertThrows("INVALID-ENCODING", msg("ReadOnlyFile::readLine", "UTF-16LE"), \f.readLine(), NOTHING,
+            "File readLine() 2");
+    }
+}

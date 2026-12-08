@@ -148,6 +148,11 @@ class ClosePoller inherits FtpPoller {
         run_end_hook = hook;
     }
 
+    #! true if the module calls the hook set with setRunEndHook() (its code was parsed with debugging enabled)
+    static bool runEndHookHonored() {
+        return FtpPoller::runEndHookHonored();
+    }
+
     private requestCloseUnlocked() {
         FtpPoller::requestCloseUnlocked();
         *Counter park = remove stop_park;
@@ -303,6 +308,11 @@ class FtpPollerCloseTest inherits QUnit::Test {
     #! the run ends by itself (an error of the post-transfer code stops polling); before it has ended, a new run is
     #! started, and the host's request of the first run is made: only the first run is closed
     lateRequestTest() {
+        # the AOT-compiled module of a release build is parsed without debugging, and ignores the hook that this case
+        # holds the end of the run with
+        if (!ClosePoller::runEndHookHonored()) {
+            testSkip("the run end hook needs the module's code parsed with debugging enabled");
+        }
         TmpDir dir("FtpPollerClose-");
         touch(dir.path + "/close-a");
         TestHost host();
@@ -583,10 +593,11 @@ class FtpPollerCloseTest inherits QUnit::Test {
         fp.start();
         on_exit fp.stop();
         assertRegistered(host, 1);
+        # the request returns without waiting, and the polling thread completes the run: the two are logged in either
+        # order
         host.closeAll();
-        assertEq("close returned", host.log.get(HangGuard));
         fp.waitStop();
-        assertEq("completed 1", host.log.get(HangGuard));
+        assertEq(("close returned", "completed 1"), sort((host.log.get(HangGuard), host.log.get(HangGuard))));
         touch(dir.path + "/close-a");
         assertTrue(fp.runOnce(), "the poll found the file");
         assertEq(("close-a",), fp.got);
