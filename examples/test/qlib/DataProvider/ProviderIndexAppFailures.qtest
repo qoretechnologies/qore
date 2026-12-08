@@ -12,6 +12,7 @@
 %requires DataProvider
 %requires ProviderIndex
 %requires ../../ProviderIndexTestHelper.qm
+%requires ./ProviderIndexAppFailureConstants.qm
 
 %requires yaml
 
@@ -28,27 +29,29 @@
 #! Tests that apps and actions that cannot be initialized are recorded in the index instead of failing its build
 public class ProviderIndexAppFailuresTest inherits QUnit::Test {
     public {
-        #! The apps of ProviderIndexAppFailureFixture.qm
-        const FailingApp = "QoreTestIndexFailingApp";
-        const PartialApp = "QoreTestIndexPartialApp";
-        const SchemaApp = "QoreTestIndexSchemaApp";
-        const HealthyApp = "QoreTestIndexHealthyApp";
-        const Apps = (FailingApp, PartialApp, SchemaApp, HealthyApp);
+        #! The apps of ProviderIndexAppFailureFixture.qm (imported from ProviderIndexAppFailureConstants)
+        const FailingApp = ProviderIndexAppFailureConstants::FailingApp;
+        const PartialApp = ProviderIndexAppFailureConstants::PartialApp;
+        const SchemaApp = ProviderIndexAppFailureConstants::SchemaApp;
+        const HealthyApp = ProviderIndexAppFailureConstants::HealthyApp;
+        const Apps = ProviderIndexAppFailureConstants::Apps;
 
         #! The module that registers the fixture apps
         const FixtureModule = "ProviderIndexAppFailureFixture";
 
-        #! The description of the schema app's failure, as in ProviderIndexAppFailureFixture.qm
-        const SchemaDescription = "the test app's action schemas are not available:\n" + strmul("schema ", 30);
+        #! The description of the schema app's failure (imported from ProviderIndexAppFailureConstants)
+        const SchemaDescription = ProviderIndexAppFailureConstants::SchemaDescription;
 
         #! The failures recorded for the fixture apps: app, action, kind, phase, error, module
         const ExpectedFailures = (
             {"kind": "app", "app": FailingApp, "action": NOTHING, "phase": "registration",
-                "error": "QORE-TEST-APP-INIT-ERROR", "description": "the failing test app cannot be initialized",
+                "error": "QORE-TEST-APP-INIT-ERROR",
+                "description": ProviderIndexAppFailureConstants::FailingAppDescription,
                 "module": FixtureModule},
             {"kind": "action", "app": PartialApp, "action": "broken", "phase": "registration",
                 "error": "QORE-TEST-ACTION-INIT-ERROR",
-                "description": "the broken test action cannot be initialized", "module": FixtureModule},
+                "description": ProviderIndexAppFailureConstants::BrokenActionDescription,
+                "module": FixtureModule},
             {"kind": "app", "app": SchemaApp, "action": NOTHING, "phase": "registration",
                 "error": "QORE-TEST-SCHEMAS-UNAVAILABLE",
                 "description": SchemaDescription, "module": FixtureModule},
@@ -81,6 +84,8 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         addTestCase("building and checking an index does not leave a deleted directory configured",
             \noLeftoverIndexDirTest());
         addTestCase("an unreadable failure file is reported without affecting the apps", \corruptFailureFileTest());
+        addTestCase("warn summary strips control/line-separator chars, omits empty desc, and caps names",
+            \warnSummarySanitizationTest());
 
         set_return_value(main());
     }
@@ -262,10 +267,10 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         assertRegex("2 app\\(s\\) and 1 action\\(s\\)", warnings[0]);
         # each failure is named with its error and its description (#8871)
         assertEq(-1, warnings[0].find("\n"), "the warning is one line");
-        assertNeq(-1, warnings[0].find(FailingApp + " (QORE-TEST-APP-INIT-ERROR: the failing test app cannot be "
-            "initialized)"));
-        assertNeq(-1, warnings[0].find(PartialApp + "/broken (QORE-TEST-ACTION-INIT-ERROR: the broken test action "
-            "cannot be initialized)"));
+        assertNeq(-1, warnings[0].find(FailingApp + " (QORE-TEST-APP-INIT-ERROR: "
+            + ProviderIndexAppFailureConstants::FailingAppDescription + ")"));
+        assertNeq(-1, warnings[0].find(PartialApp + "/broken (QORE-TEST-ACTION-INIT-ERROR: "
+            + ProviderIndexAppFailureConstants::BrokenActionDescription + ")"));
         # a long description is truncated to its first 200 characters, and its line breaks are logged as spaces
         assertGt(200, SchemaDescription.length());
         assertNeq(-1, SchemaDescription.find("\n"));
@@ -273,10 +278,186 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         assertNeq(-1, warnings[0].find(SchemaApp + " (QORE-TEST-SCHEMAS-UNAVAILABLE: " + logged.substr(0, 200)
             + "...)"));
         assertEq(-1, warnings[0].find(logged.substr(0, 201)), "the description is truncated");
-        assertEq(3, log.getMessages("^unavailable in the data provider index").size(),
-            "each failure is logged in full");
+        list<string> debug_msgs = log.getMessages("^unavailable in the data provider index");
+        assertEq(3, debug_msgs.size(), "each failure is logged in full");
+        assertEq(1, (select debug_msgs, $1.find(ProviderIndexAppFailureConstants::FailingAppDescription) >= 0).size(),
+            "debug log holds FailingApp's full description");
+        assertEq(1, (select debug_msgs, $1.find(ProviderIndexAppFailureConstants::BrokenActionDescription) >= 0).size(),
+            "debug log holds PartialApp/broken's full description");
+        assertEq(1, (select debug_msgs, $1.find(SchemaDescription) >= 0).size(),
+            "debug log holds SchemaApp's full untruncated description");
 
         checkFixtureIndex(dir);
+    }
+
+    warnSummarySanitizationTest() {
+        checkModules();
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        on_exit restoreEnv();
+        LogCapture log = captureLog();
+        on_exit ProviderIndexUtil::setGlobalLogger();
+
+        # C0 controls (NUL, TAB, LF, VT, FF, CR, CR+LF, ESC, US 0x1f), DEL, C1 controls (U+0080, NEL U+0085, U+009F),
+        # and Unicode line/paragraph separators (U+2028, U+2029), plus leading/trailing newlines trimmed
+        string ctrl_app = "QoreTestIndexCtrlApp";
+        string ctrl_desc = "\na"
+            + binary_to_string(<00>, "UTF-8") + "b"
+            + "\t" + "c"
+            + "\n" + "d"
+            + binary_to_string(<0b>, "UTF-8") + "e"
+            + binary_to_string(<0c>, "UTF-8") + "f"
+            + "\r" + "g"
+            + "\r\n" + "h"
+            + "\x1b[31mred\x1b[0m" + "i"
+            + binary_to_string(<1f>, "UTF-8") + "j"
+            + binary_to_string(<7f>, "UTF-8") + "k"
+            + binary_to_string(<c280>, "UTF-8") + "l"
+            + binary_to_string(<c285>, "UTF-8") + "m"
+            + binary_to_string(<c29f>, "UTF-8") + "n"
+            + binary_to_string(<e280a8>, "UTF-8") + "o"
+            + binary_to_string(<e280a9>, "UTF-8") + "p\n";
+        string expected_ctrl_desc = "a b c d e f g h [31mred [0mi j k l m n o p";
+
+        # Multibyte UTF-8 text at exact 200-character cap vs 201 characters (3-byte and 4-byte UTF-8 sequences)
+        string mb_exact_app = "QoreTestIndexMbExactApp";
+        string mb_exact_desc = "x\t\x1b" + strmul("€", 198);
+        string expected_mb_exact = "x " + strmul("€", 198);
+        assertEq(200, expected_mb_exact.length(), "exact-cap expected string is 200 characters");
+        assertGt(200, expected_mb_exact.size(), "exact-cap expected string exceeds 200 bytes");
+
+        string mb_over_app = "QoreTestIndexMbOverApp";
+        string mb_over_desc = "y" + binary_to_string(<e280a8>, "UTF-8") + strmul("€", 198) + "😀";
+        string expected_mb_over = "y " + strmul("€", 198);
+        assertEq(200, expected_mb_over.length(), "over-cap prefix is 200 characters");
+
+        # Empty, control-only, and non-UTF-8 (ISO-8859-1) descriptions
+        string empty_app = "QoreTestIndexEmptyDescApp";
+        string ctrl_only_app = "QoreTestIndexCtrlOnlyDescApp";
+        string ctrl_only_desc = "\r\n\t\x1b" + binary_to_string(<c285e280a8e280a9>, "UTF-8");
+        string iso_app = "QoreTestIndexIsoApp";
+        string iso_desc = binary_to_string(<636166e9096f6b>, "ISO-8859-1");
+
+        # Exact 100-char multibyte app name (> 100 bytes, NOT truncated) + control char in error code
+        string exact_name_app = "QoreTestExactName_" + strmul("€", 82);
+        assertEq(100, exact_name_app.length(), "exact-name app is 100 characters");
+        assertGt(100, exact_name_app.size(), "exact-name app exceeds 100 bytes");
+        string ctrl_err_code = "QORE-TEST\nERR\x1b";
+
+        # Long app name (> 100 chars, with multibyte UTF-8 and control char) and long action name (> 100 chars)
+        string long_app = "QoreTestLongApp\t" + strmul("€", 100);
+        string expected_long_app = ("QoreTestLongApp " + strmul("€", 100)).substr(0, 100);
+        string long_action_app = "QoreTestLongActionApp";
+        string long_action = "broken_" + strmul("€", 100);
+
+        list<string> test_apps = (ctrl_app, mb_exact_app, mb_over_app, empty_app, ctrl_only_app, iso_app,
+            exact_name_app, long_app, long_action_app);
+        on_exit {
+            foreach string a in (test_apps) {
+                DataProviderActionCatalog::deregisterDynamicApp(a);
+            }
+        }
+
+        DataProviderActionCatalog::registerPendingApp(ctrl_app, sub () {
+            throw "QORE-TEST-CTRL-ERR", ctrl_desc;
+        });
+        DataProviderActionCatalog::registerPendingApp(mb_exact_app, sub () {
+            throw "QORE-TEST-MB-EXACT", mb_exact_desc;
+        });
+        DataProviderActionCatalog::registerPendingApp(mb_over_app, sub () {
+            throw "QORE-TEST-MB-OVER", mb_over_desc;
+        });
+        DataProviderActionCatalog::registerPendingApp(empty_app, sub () {
+            throw "QORE-TEST-EMPTY-DESC", "";
+        });
+        DataProviderActionCatalog::registerPendingApp(ctrl_only_app, sub () {
+            throw "QORE-TEST-CTRL-ONLY", ctrl_only_desc;
+        });
+        DataProviderActionCatalog::registerPendingApp(iso_app, sub () {
+            throw "QORE-TEST-ISO", iso_desc;
+        });
+        DataProviderActionCatalog::registerPendingApp(exact_name_app, sub () {
+            throw ctrl_err_code, "ok";
+        });
+        DataProviderActionCatalog::registerPendingApp(long_app, sub () {
+            throw "QORE-TEST-LONG-APP", "short";
+        });
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": long_action_app,
+            "display_name": long_action_app,
+            "short_desc": "long action test app",
+            "desc": "long action test app",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "fixture",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "fixture.svg",
+            "dynamic": True,
+        });
+        DataProviderActionCatalog::registerPendingAppAction(long_action_app, long_action, sub () {
+            throw "QORE-TEST-LONG-ACTION", "short";
+        });
+
+        setFixtureEnv();
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
+        ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(0, test_apps));
+
+        list<string> warnings = log.getMessages("could not be initialized");
+        assertEq(1, warnings.size());
+        string warn = warnings[0];
+        assertTrue(warn.isEncodingValid(), "warn line is valid UTF-8");
+        assertFalse(regex(warn, '[\x00-\x1f\x7f-\x9f\x{2028}\x{2029}]'),
+            "warn line contains no control characters or Unicode line/paragraph separators");
+
+        # Control/separator chars collapsed to spaces and leading/trailing newlines trimmed
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-CTRL-ERR: %s)", ctrl_app, expected_ctrl_desc)),
+            "control/separator description sanitized");
+
+        # Multibyte UTF-8 cap counts characters, not bytes
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-MB-EXACT: %s)", mb_exact_app, expected_mb_exact)),
+            "200-char multibyte description is not truncated");
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-MB-OVER: %s...)", mb_over_app, expected_mb_over)),
+            "201-char multibyte description is truncated to 200 chars + ellipsis");
+        assertEq(-1, warn.find("😀"), "201st multibyte character is not in warn line");
+
+        # Empty and control-only descriptions print "(ERROR)" without ": "
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-EMPTY-DESC)", empty_app)),
+            "empty description prints (ERROR)");
+        assertEq(-1, warn.find(sprintf("%s (QORE-TEST-EMPTY-DESC:", empty_app)),
+            "empty description has no trailing colon");
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-CTRL-ONLY)", ctrl_only_app)),
+            "control-only description prints (ERROR)");
+        assertEq(-1, warn.find(sprintf("%s (QORE-TEST-CTRL-ONLY:", ctrl_only_app)),
+            "control-only description has no trailing colon");
+
+        # Non-UTF-8 (ISO-8859-1) description is converted to UTF-8 and sanitized cleanly
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST-ISO: café ok)", iso_app)),
+            "ISO-8859-1 description normalized to UTF-8 and sanitized");
+
+        # Exact 100-char multibyte app name (> 100 bytes) is not truncated; control chars in error code are sanitized
+        assertNeq(-1, warn.find(sprintf("%s (QORE-TEST ERR: ok)", exact_name_app)),
+            "100-char multibyte app name not truncated and error code sanitized");
+
+        # App and action names are sanitized and capped at 100 characters
+        assertNeq(-1, warn.find(sprintf("%s... (QORE-TEST-LONG-APP: short)", expected_long_app)),
+            "long app name is sanitized and capped at 100 characters");
+        assertEq(-1, warn.find(long_app), "untruncated long app name is not in warn line");
+        assertNeq(-1, warn.find(sprintf("%s/%s... (QORE-TEST-LONG-ACTION: short)", long_action_app,
+            long_action.substr(0, 100))), "long action name is capped at 100 characters");
+        assertEq(-1, warn.find(long_action), "untruncated long action name is not in warn line");
+
+        # Debug lines still hold full untruncated descriptions (9 registered failures + long_action_app's
+        # DATA-PROVIDER-MODULE-PATH-MISSING publication failure because it is registered outside a module)
+        list<string> debug_msgs = log.getMessages("^unavailable in the data provider index");
+        assertEq(10, debug_msgs.size(), "all failures logged at debug level");
+        assertEq(1, (select debug_msgs, $1.find(ctrl_desc) >= 0).size(),
+            "debug log holds full original control-char description");
+        assertEq(1, (select debug_msgs, $1.find(mb_exact_desc) >= 0).size(),
+            "debug log holds full original 200-char multibyte description");
+        assertEq(1, (select debug_msgs, $1.find(mb_over_desc) >= 0).size(),
+            "debug log holds full untruncated multibyte description including 201st char");
+        assertEq(1, (select debug_msgs, $1.find(ctrl_only_desc) >= 0).size(),
+            "debug log holds full original control-only description");
     }
 
     repeatTest() {
