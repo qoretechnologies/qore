@@ -1805,6 +1805,7 @@ int q_move_from_standard_descriptor_intern(int fd) {
 std::atomic<bool> qore_dbg_pipe2_fallback{false};
 std::atomic<void (*)(const int* fds)> qore_dbg_cloexec_window_hook{nullptr};
 std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait_hook{nullptr};
+std::atomic<bool> qore_dbg_sock_cloexec_fallback{false};
 #endif
 
 namespace {
@@ -1910,6 +1911,33 @@ static int q_pipe_cloexec_fallback(int (&fds)[2], bool nonblock) {
     pthread_rwlock_unlock(&qore_cloexec_window);
     errno = err;
     return rc;
+}
+
+//! makes a descriptor just created close-on-exec; returns it, or -1 with errno set and the descriptor closed
+static int q_cloexec_fallback_finish(int fd) {
+#ifdef DEBUG
+    if (void (*hook)(const int*) = qore_dbg_cloexec_window_hook.load(std::memory_order_acquire)) {
+        const int fds[2] = {fd, -1};
+        hook(fds);
+    }
+#endif
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+        int err = errno;
+        ::close(fd);
+        errno = err;
+        return -1;
+    }
+    return fd;
+}
+
+int qore_socket_cloexec_fallback(int family, int type, int protocol) {
+    int fd = ::socket(family, type, protocol);
+    return fd < 0 ? -1 : q_cloexec_fallback_finish(fd);
+}
+
+int qore_accept_cloexec_fallback(int fd, struct sockaddr* addr, socklen_t* size) {
+    int rc = ::accept(fd, addr, size);
+    return rc < 0 ? -1 : q_cloexec_fallback_finish(rc);
 }
 
 //! creates a pipe whose ends are close-on-exec (and non-blocking) when they are created, if the running system has

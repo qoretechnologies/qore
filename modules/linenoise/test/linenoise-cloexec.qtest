@@ -1,0 +1,146 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the history file opened close-on-exec (open() with O_CLOEXEC), checked on a FIFO with the descriptors of a program started while it is open
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires linenoise
+
+%exec-class LinenoiseCloexecTest
+
+#! The history file of the line editor is close-on-exec while it is open (qore#8844)
+/** The history file is a FIFO, so that history_load() and history_save() keep it open while the test starts a
+    program that lists its descriptors: the program must not inherit the history file.  The data that goes through
+    the FIFO is larger than any pipe buffer, so that the test knows that the line editor has the FIFO open (it read or
+    wrote the data) and that it is still in the call (it waits for more data, or for room to write).
+*/
+class LinenoiseCloexecTest inherits QUnit::Test {
+    public {
+        #! the number of history lines; with the line length, more than any pipe buffer holds
+        const Lines = 1000;
+        #! the length of a line without its newline
+        const LineLen = 199;
+    }
+
+    constructor() : QUnit::Test("LinenoiseCloexecTest", "1.0") {
+        addTestCase("history_load() reads the history file close-on-exec", \loadTest());
+        addTestCase("history_save() writes the history file close-on-exec", \saveTest());
+        set_return_value(main());
+    }
+
+    loadTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("POSIX only");
+        }
+        TmpDir dir();
+        string fifo = dir.path + "/history-load";
+        assertEq(0, mkfifo(fifo));
+        Linenoise::history_free();
+        Linenoise::history_set_max_len(Lines);
+        on_exit Linenoise::history_free();
+
+        list<string> before = listFds();
+        Queue loaded();
+        Counter running(1);
+        background sub () {
+            on_exit running.dec();
+            try {
+                Linenoise::history_load(fifo);
+                loaded.push("OK");
+            } catch (hash<ExceptionInfo> ex) {
+                loaded.push(ex.err);
+            }
+        }();
+        list<string> during;
+        {
+            File w();
+            # the load is released whatever happens in this thread
+            on_exit w.close();
+            # returns once the load has opened the FIFO
+            w.open2(fifo, O_WRONLY);
+            # the write completes only once the load has read most of it; the load then waits for more data, with
+            # the FIFO open
+            w.write(getLines());
+            during = listFds();
+        }
+        assertEq("OK", loaded.get(30s), "the history was loaded");
+        running.waitForZero();
+        assertEq(before, during, "the program inherited no descriptor of the history file");
+        list<string> history = Linenoise::history();
+        assertEq(Lines, history.size(), "every line was loaded");
+        assertEq(line(0), history[0], "the first line was loaded");
+        assertEq(line(Lines - 1), history[Lines - 1], "the last line was loaded");
+    }
+
+    saveTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("POSIX only");
+        }
+        TmpDir dir();
+        string fifo = dir.path + "/history-save";
+        assertEq(0, mkfifo(fifo));
+        Linenoise::history_free();
+        Linenoise::history_set_max_len(Lines);
+        on_exit Linenoise::history_free();
+        for (int i = 0; i < Lines; ++i) {
+            Linenoise::history_add(line(i));
+        }
+
+        list<string> before = listFds();
+        Queue saved();
+        Counter running(1);
+        background sub () {
+            on_exit running.dec();
+            try {
+                Linenoise::history_save(fifo);
+                saved.push("OK");
+            } catch (hash<ExceptionInfo> ex) {
+                saved.push(ex.err);
+            }
+        }();
+        list<string> during;
+        string data;
+        {
+            File r();
+            # returns once the save has opened the FIFO
+            r.open2(fifo, O_RDONLY);
+            # the save has written; the rest does not fit into the pipe, so it waits for room, with the FIFO open
+            data = r.read(1);
+            during = listFds();
+            # the save ends when everything was read
+            while (*string s = r.read(-1)) {
+                data += s;
+            }
+        }
+        assertEq("OK", saved.get(30s), "the history was saved");
+        running.waitForZero();
+        assertEq(before, during, "the program inherited no descriptor of the history file");
+        assertEq(getLines(), data, "every line was saved");
+    }
+
+    #! returns line \a i of the history
+    private static string line(int i) {
+        string l = sprintf("line-%05d-", i);
+        return l + strmul("x", LineLen - l.size());
+    }
+
+    #! returns the lines of the history, each with a newline
+    private static string getLines() {
+        string rv;
+        for (int i = 0; i < Lines; ++i) {
+            rv += line(i) + "\n";
+        }
+        return rv;
+    }
+
+    #! returns the descriptors that a command started with backquote() has
+    private list<string> listFds() {
+        return sort(select backquote("ls /dev/fd").split("\n"), $1);
+    }
+}

@@ -2140,7 +2140,23 @@ DLLLOCAL extern std::atomic<void (*)(const int* fds)> qore_dbg_cloexec_window_ho
 //! debug builds, tests: called when a thread starts waiting for the close-on-exec window exclusively (fork() or a
 //! program start of the library) and when it has it (qore#8595)
 DLLLOCAL extern std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait_hook;
+
+//! debug builds, tests: true to make the library create and accept sockets as on a system without \c SOCK_CLOEXEC
+//! and \c accept4() (macOS): with qore_socket_cloexec_fallback() and qore_accept_cloexec_fallback() (qore#8844)
+DLLLOCAL extern std::atomic<bool> qore_dbg_sock_cloexec_fallback;
 #endif
+
+//! Creates a socket and makes it close-on-exec, for a system without \c SOCK_CLOEXEC (macOS); returns the socket, or
+//! -1 with errno set and nothing open (qore#8844)
+/** The descriptor is not moved off the standard descriptor numbers; the callers do that
+*/
+DLLLOCAL int qore_socket_cloexec_fallback(int family, int type, int protocol);
+
+//! Accepts a connection and makes its socket close-on-exec, for a system without \c accept4() (macOS); returns the
+//! socket, or -1 with errno set and nothing open (qore#8844)
+/** The descriptor is not moved off the standard descriptor numbers; the callers do that
+*/
+DLLLOCAL int qore_accept_cloexec_fallback(int fd, struct sockaddr* addr, socklen_t* size);
 #endif
 
 #ifndef _Q_WINDOWS
