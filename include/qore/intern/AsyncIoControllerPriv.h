@@ -2793,6 +2793,9 @@ private:
         //! every thread's processed_seq to reach the snapshot of its submit_seq
         //! captured at call time.
         std::atomic<int> processed_seq{0};
+        //! The generation of submit_seq and processed_seq: incremented when a run of the thread ends with the counters
+        //! reset or with work that the thread did not finish (see processingDone(), qore#8962); guarded by m
+        int64 counter_gen = 0;
         //! The submit_seq value of the last submission of each application to this thread, for waitForProcessing()
         //! called by sandboxed code (qore#6750); guarded by m, cleared with the counters
         std::unordered_map<qore_program_id_t, int> app_submit_seq;
@@ -3253,6 +3256,59 @@ private:
     bool ready_flag;
     std::atomic<int> submit_seq;          //!< Incremented on each submit() call (global; per-thread tracking lives on IoThreadContext)
     QoreCondition processed_cond;         //!< Signaled when any thread's processed_seq advances
+    //! The number of times that work given to the I/O threads was abandoned: submissions that a stopping thread did
+    //! not process, or operations and timers that it canceled when it stopped (qore#8962); guarded by m
+    int64 abandoned_work = 0;
+    //! Incremented when setMaxIoThreads() replaces the I/O thread contexts (qore#8962); guarded by m
+    int64 io_threads_gen = 0;
+
+    //! The work of one I/O thread that a waitForProcessing() call waits for (qore#8962)
+    struct ProcessingTarget {
+        //! the thread; valid while io_threads_gen is that of the snapshot
+        IoThreadContext* t;
+        //! the value of the thread's submit_seq (or of its application's entry) that its processed_seq must reach
+        int target;
+        //! the thread's counter_gen when the target was taken
+        int64 gen;
+    };
+
+    //! The state that a waitForProcessing() call waits for, taken when it is called (qore#8962)
+    struct ProcessingSnapshot {
+        std::vector<ProcessingTarget> targets;
+        //! abandoned_work when the snapshot was taken
+        int64 abandoned_work = 0;
+        //! io_threads_gen when the snapshot was taken
+        int64 io_threads_gen = 0;
+    };
+
+    //! Takes the target of an I/O thread for a waitForProcessing() call; the caller holds m (qore#8962)
+    DLLLOCAL static ProcessingTarget processingTarget(IoThreadContext& t, int target) {
+        return ProcessingTarget{&t, target, t.counter_gen};
+    }
+
+    //! Returns true if the work of the snapshot has been processed; the caller holds m (qore#8962)
+    /** A thread whose generation of the counters is that of its target has processed its work once its processed_seq
+        reaches the target; one whose run ended since (its counters were reset, or it did not finish its work) processed
+        it unless work was abandoned since the snapshot was taken, as a run of a thread ends with its work processed
+        unless it abandons some (an idle thread stops only when it has none, and the submissions that a stopping thread
+        did not process are kept for its next run, which processes them with the same counters).  The I/O thread
+        contexts replaced by setMaxIoThreads() all stopped first, and are decided the same way.
+
+        @param snap the state that the call waits for
+        @param stopped set to true if the result cannot change: work that has not been processed belongs to a thread
+        that is not running, or was abandoned
+
+        @return true if all the work of the snapshot has been processed
+    */
+    DLLLOCAL bool processingDone(const ProcessingSnapshot& snap, bool& stopped) const;
+
+    //! Waits until the work of the snapshot has been processed, with m held by the caller (qore#8962)
+    /** @param snap the state to wait for
+        @param timeout_ms the maximum time to wait in ms; 0 or less waits until the result cannot change
+
+        @return true if the work of the snapshot has been processed
+    */
+    DLLLOCAL bool waitForProcessingLocked(const ProcessingSnapshot& snap, int timeout_ms);
 #ifdef DEBUG
     //! Debug-only: the lock of the parking of the I/O threads (see dbgParkIoThreads()); a leaf lock
     QoreThreadLock dbg_park_m;

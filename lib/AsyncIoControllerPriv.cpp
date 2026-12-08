@@ -8739,11 +8739,28 @@ void AsyncIoControllerPriv::stop(ExceptionSink* xsink) {
         std::vector<Command> abandoned;
         {
             AutoLocker al(m);
+            bool abandoned_submits = false;
             for (auto& tp : io_threads) {
+                if (tp->preserved_submits.empty()) {
+                    continue;
+                }
                 for (auto& pcmd : tp->preserved_submits) {
                     abandoned.push_back(std::move(pcmd));
                 }
                 tp->preserved_submits.clear();
+                abandoned_submits = true;
+                // the run that kept them for the thread ends with them abandoned; its counters, kept for them, are
+                // reset as when a run ends (see processingDone(), qore#8962)
+                ++tp->counter_gen;
+                if (!tp->tid) {
+                    tp->submit_seq.store(0, std::memory_order_relaxed);
+                    tp->processed_seq.store(0, std::memory_order_relaxed);
+                    tp->app_submit_seq.clear();
+                }
+            }
+            if (abandoned_submits) {
+                ++abandoned_work;
+                processed_cond.broadcast();
             }
         }
         for (auto& cmd : abandoned) {
@@ -8847,6 +8864,75 @@ bool AsyncIoControllerPriv::waitReady(int timeout_ms, ExceptionSink* xsink) {
     return ready_flag;
 }
 
+bool AsyncIoControllerPriv::processingDone(const ProcessingSnapshot& snap, bool& stopped) const {
+    stopped = false;
+    // the contexts of the snapshot were replaced, which setMaxIoThreads() does only when every I/O thread has stopped:
+    // their runs ended
+    if (io_threads_gen != snap.io_threads_gen) {
+        stopped = true;
+        return abandoned_work == snap.abandoned_work;
+    }
+    bool rv = true;
+    for (const ProcessingTarget& pt : snap.targets) {
+        const IoThreadContext& t = *pt.t;
+        if (t.counter_gen != pt.gen) {
+            // the run of the thread that had the work ended: with it processed, unless work was abandoned since
+            if (abandoned_work != snap.abandoned_work) {
+                stopped = true;
+                rv = false;
+            }
+            continue;
+        }
+        if (t.processed_seq.load(std::memory_order_acquire) < pt.target) {
+            rv = false;
+            // a thread that is not running does not process its work (kept for a start of the thread that failed)
+            if (!t.tid) {
+                stopped = true;
+            }
+        }
+    }
+    return rv;
+}
+
+bool AsyncIoControllerPriv::waitForProcessingLocked(const ProcessingSnapshot& snap, int timeout_ms) {
+    bool stopped;
+    if (processingDone(snap, stopped)) {
+        return true;
+    }
+    if (stopped) {
+        return false;
+    }
+    if (timeout_ms > 0) {
+        int64 deadline_us = get_epoch_us() + (int64)timeout_ms * 1000;
+        while (true) {
+            int64 remaining_us = deadline_us - get_epoch_us();
+            if (remaining_us <= 0) {
+                return false;
+            }
+            int remaining_ms = (int)((remaining_us + 999) / 1000);
+            if (processed_cond.wait2(m, remaining_ms)) {
+                return processingDone(snap, stopped);
+            }
+            if (processingDone(snap, stopped)) {
+                return true;
+            }
+            if (stopped) {
+                return false;
+            }
+        }
+    }
+    // no timeout: until the result cannot change
+    while (true) {
+        processed_cond.wait(m);
+        if (processingDone(snap, stopped)) {
+            return true;
+        }
+        if (stopped) {
+            return false;
+        }
+    }
+}
+
 bool AsyncIoControllerPriv::waitForProcessing(int timeout_ms, ExceptionSink* xsink) {
     if (checkForked("waitForProcessing", xsink)) {
         return false;
@@ -8862,61 +8948,28 @@ bool AsyncIoControllerPriv::waitForProcessing(int timeout_ms, ExceptionSink* xsi
     AioAppRestriction restrict_app = cancelRestriction(none);
 
     AutoLocker al(m);
-    if (!anyThreadRunning()) {
-        return false;
-    }
     if (none) {
         // sandboxed code that runs for no known application has submitted nothing that it can wait for
         return true;
     }
-    // Snapshot per-thread submit counters under m so each target reflects all
-    // submits visible at call time on its respective queue.  We then wait
-    // until each thread's processed_seq reaches its own target — this is the
-    // multi-thread-correct semantic, replacing the older single-counter form
-    // which could let one I/O thread advance the global processed_seq using
-    // a snapshot of global submit_seq that included pending submits on a
-    // sibling thread's cmdq.
-    std::vector<int> targets(io_threads.size());
-    for (size_t i = 0; i < io_threads.size(); ++i) {
+    // each thread's target is its submit counter at call time (or that of the application's last submission to it),
+    // so the wait covers every operation submitted to it before the call; whether a thread is running does not decide
+    // the result: a thread that stopped as it was idle processed its work (qore#8962)
+    ProcessingSnapshot snap;
+    snap.abandoned_work = abandoned_work;
+    snap.io_threads_gen = io_threads_gen;
+    snap.targets.reserve(io_threads.size());
+    for (auto& tp : io_threads) {
+        int target;
         if (restrict_app.restricted) {
-            auto it = io_threads[i]->app_submit_seq.find(restrict_app.app_id);
-            targets[i] = it == io_threads[i]->app_submit_seq.end() ? 0 : it->second;
+            auto it = tp->app_submit_seq.find(restrict_app.app_id);
+            target = it == tp->app_submit_seq.end() ? 0 : it->second;
         } else {
-            targets[i] = io_threads[i]->submit_seq.load(std::memory_order_acquire);
+            target = tp->submit_seq.load(std::memory_order_acquire);
         }
+        snap.targets.push_back(processingTarget(*tp, target));
     }
-    auto allDone = [&]() -> bool {
-        for (size_t i = 0; i < io_threads.size(); ++i) {
-            if (io_threads[i]->processed_seq.load(std::memory_order_acquire)
-                    < targets[i]) {
-                return false;
-            }
-        }
-        return true;
-    };
-    if (allDone()) {
-        return true;
-    }
-    if (timeout_ms > 0) {
-        int64 deadline_us = get_epoch_us() + (int64)timeout_ms * 1000;
-        while (!allDone() && anyThreadRunning()) {
-            int64 remaining_us = deadline_us - get_epoch_us();
-            if (remaining_us <= 0) {
-                return false;
-            }
-            int remaining_ms = (int)((remaining_us + 999) / 1000);
-            int rc = processed_cond.wait2(m, remaining_ms);
-            if (rc) {
-                return allDone();
-            }
-        }
-        return allDone();
-    }
-    // No timeout - wait indefinitely
-    while (!allDone() && anyThreadRunning()) {
-        processed_cond.wait(m);
-    }
-    return allDone();
+    return waitForProcessingLocked(snap, timeout_ms);
 }
 
 bool AsyncIoControllerPriv::waitForProcessing(const std::set<int>& thread_idxs, int timeout_ms,
@@ -8932,52 +8985,19 @@ bool AsyncIoControllerPriv::waitForProcessing(const std::set<int>& thread_idxs, 
 
     AutoLocker al(m);
     // each thread's target is its submit counter at call time, so the wait covers every operation submitted to it
-    // before the call
-    std::vector<std::pair<IoThreadContext*, int>> targets;
-    targets.reserve(thread_idxs.size());
+    // before the call (see processingDone())
+    ProcessingSnapshot snap;
+    snap.abandoned_work = abandoned_work;
+    snap.io_threads_gen = io_threads_gen;
+    snap.targets.reserve(thread_idxs.size());
     for (int idx : thread_idxs) {
         if (idx < 0 || (size_t)idx >= io_threads.size()) {
             continue;
         }
-        IoThreadContext* t = io_threads[idx].get();
-        targets.push_back({t, t->submit_seq.load(std::memory_order_acquire)});
+        IoThreadContext& t = *io_threads[idx];
+        snap.targets.push_back(processingTarget(t, t.submit_seq.load(std::memory_order_acquire)));
     }
-    // a thread that has stopped will not process its pending operations
-    auto done = [&](bool& stopped) -> bool {
-        stopped = false;
-        bool rv = true;
-        for (auto& [t, target] : targets) {
-            if (t->processed_seq.load(std::memory_order_acquire) < target) {
-                rv = false;
-                if (!t->tid) {
-                    stopped = true;
-                }
-            }
-        }
-        return rv;
-    };
-    bool stopped;
-    if (done(stopped)) {
-        return true;
-    }
-    if (timeout_ms > 0) {
-        int64 deadline_us = get_epoch_us() + (int64)timeout_ms * 1000;
-        while (!done(stopped) && !stopped) {
-            int64 remaining_us = deadline_us - get_epoch_us();
-            if (remaining_us <= 0) {
-                return false;
-            }
-            int remaining_ms = (int)((remaining_us + 999) / 1000);
-            if (processed_cond.wait2(m, remaining_ms)) {
-                return done(stopped);
-            }
-        }
-        return done(stopped);
-    }
-    while (!done(stopped) && !stopped) {
-        processed_cond.wait(m);
-    }
-    return done(stopped);
+    return waitForProcessingLocked(snap, timeout_ms);
 }
 
 bool AsyncIoControllerPriv::running() const {
@@ -9502,8 +9522,19 @@ void AsyncIoControllerPriv::setMaxIoThreads(int num_threads, ExceptionSink* xsin
         }
         new_threads.push_back(std::move(tp));
     }
+    // the replaced contexts end the runs of their threads: work kept for them is abandoned (see processingDone(),
+    // qore#8962)
+    for (auto& tp : io_threads) {
+        if (!tp->preserved_submits.empty()
+                || tp->processed_seq.load(std::memory_order_acquire) < tp->submit_seq.load(std::memory_order_acquire)) {
+            ++abandoned_work;
+            break;
+        }
+    }
+    ++io_threads_gen;
     io_threads.swap(new_threads);
     num_io_threads = num_threads;
+    processed_cond.broadcast();
     sock_to_thread.clear();
     obj_to_sock_hash.clear();
 }
@@ -11405,6 +11436,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
     std::vector<AsyncOpCompletion*> exit_completions;
     std::map<std::pair<uint64_t, int>, std::shared_ptr<void>> exit_extra_holds;
     bool restart_after_exit = false;
+    // true if this run of the thread ends with work that it did not finish: submissions that it did not process, or
+    // operations or timers that it cancels as it stops (see processingDone(), qore#8962)
+    bool exit_abandoned = false;
     {
         AutoLocker al(m);
 #ifdef DEBUG
@@ -11475,6 +11509,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
         t.socket_refcounts.clear();
 
         // Clean up any remaining timers
+        if (!timer_info_map.empty()) {
+            exit_abandoned = true;
+        }
         for (auto& [id, tinfo] : timer_info_map) {
             t.loop->cancelTimer(id);
             AsyncIoDeferredRelease refs;
@@ -11520,6 +11557,9 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             pinfo = PollInfo();
         }
         t.pending_aborts.clear();
+        if (!exit_cancel_pinfos.empty()) {
+            exit_abandoned = true;
+        }
         exit_abort_cancel_hash.swap(t.pending_abort_cancel_hash);
         for (auto& [sock_hash, pending] : t.pending_socket_cancels) {
             // a socket that waited for the barrier is closed all the same: its waiter expects it closed
@@ -11551,6 +11591,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
                 if (pending_cmd.cmd == IoCommand::SubmitOp) {
                     if (final_shutdown) {
                         abandoned_cmds.push_back(std::move(pending_cmd));
+                        exit_abandoned = true;
                         continue;
                     }
                     // kept for the next I/O thread to process, where cancelByProgram() can see it (qore#7225): this
@@ -11665,6 +11706,7 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
             if (final_shutdown) {
                 for (auto& pcmd : t.preserved_submits) {
                     abandoned_cmds.push_back(std::move(pcmd));
+                    exit_abandoned = true;
                 }
                 t.preserved_submits.clear();
             }
@@ -11803,7 +11845,17 @@ void AsyncIoControllerPriv::ioThread(IoThreadContext& t, ExceptionSink* xsink) {
 
         // the counters stay while submissions are kept for the thread, whose sequence numbers the tombstones of later
         // cancellations are compared with (qore#7225)
-        if (!restart_preserved_commands && t.preserved_submits.empty()) {
+        const bool counters_kept = restart_preserved_commands || !t.preserved_submits.empty();
+        // the run ends: a waitForProcessing() call that waits for its work decides by whether work was abandoned
+        // (see processingDone(), qore#8962); a run whose kept submissions the next run processes with the same
+        // counters does not end for it, unless it abandoned other work
+        if (exit_abandoned) {
+            ++abandoned_work;
+        }
+        if (exit_abandoned || !counters_kept) {
+            ++t.counter_gen;
+        }
+        if (!counters_kept) {
             // the counters of this thread only; another thread's counters are compared with the sequence numbers
             // of the commands pushed to it and by waitForProcessing()
             t.submit_seq.store(0, std::memory_order_relaxed);

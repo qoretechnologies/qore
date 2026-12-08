@@ -1,0 +1,83 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+    Regression test for AsyncIoController::waitForProcessing() after the I/O thread that processed the work stopped.
+
+    An idle I/O thread stops on its own (autostop), and then resets its counters of submitted and processed
+    operations.  waitForProcessing() returned False whenever no I/O thread was running, so a caller whose operations
+    had all been processed got False if the idle thread had stopped before it called.  The test processes a timer,
+    stops the idle I/O thread with the debug-only dbg_async_io_quit_io_thread() (in place of autostop, so that the
+    test does not depend on timing), and then waits: the work was processed, so the wait returns True.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class AsyncIoWaitProcessingIdleStopTest
+
+class AsyncIoWaitProcessingIdleStopTest inherits QUnit::Test {
+    constructor() : Test("AsyncIoWaitProcessingIdleStopTest", "1.0") {
+        addTestCase("waitForProcessing() returns True when the idle I/O thread stopped before the call",
+            \idleStopTest());
+        set_return_value(main());
+    }
+
+    private idleStopTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_async_io_quit_io_thread() is only registered in a library-debug build");
+        }
+
+        bool autostop = AsyncIoController::getAutostop();
+        on_exit {
+            AsyncIoController::setTimerCallback();
+            AsyncIoController::setAutostop(autostop);
+        }
+        # the I/O thread must not stop on its own while the test checks it
+        AsyncIoController::setAutostop(False);
+        # one I/O thread, so that no I/O thread runs once it has stopped; the controller has not started yet
+        AsyncIoController::setMaxIoThreads(1);
+
+        Queue q();
+        AsyncIoController::setTimerCallback(sub (hash<TimerEventInfo> info) {
+            q.push(info.udata);
+        });
+        # the timer starts the I/O thread, which processes it
+        AsyncIoController::addTimerDelay(1ms, "idle-stop");
+        assertEq("idle-stop", q.get(), "the timer fired");
+        assertTrue(AsyncIoController::running(), "the I/O thread runs after the timer");
+        assertTrue(AsyncIoController::waitForProcessing(), "the work is processed while the I/O thread runs");
+
+        # the idle I/O thread stops, as it does on its own with autostop
+        call_function("dbg_async_io_quit_io_thread", 0);
+        assertFalse(AsyncIoController::running(), "the I/O thread has stopped");
+
+        # nothing that was submitted is unprocessed: the waits succeed with no I/O thread running
+        assertTrue(AsyncIoController::waitForProcessing(), "an unbounded wait after the stop");
+        assertTrue(AsyncIoController::waitForProcessing(1000), "a bounded wait after the stop");
+        assertFalse(AsyncIoController::running(), "the wait does not start the I/O thread");
+    }
+}
