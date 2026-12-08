@@ -11429,8 +11429,16 @@ static QoreSandboxManager* find_thread_provenance_ref(bool policy,
     that the work that continues it (a thread that the code started, a closure that it created and that runs later)
     is restricted (qore#8947).  The contexts and frames are those that visit_thread_sandbox_stack() and
     visit_thread_provenance() visit, with the same module initialization, trusted build and policy barriers.
+
+    For a policy lookup, a context counts if the policy lookup of the capturing code refused it uncontrolled APIs
+    (QoreSandboxContext::policy_restricted): a context that code captured in a policy barrier or a system-policy
+    capability, where the sandboxes of its callers outside do not govern its policy, does not make the work that
+    continues it restricted for a policy lookup, which finds no manager of those callers either
 */
 static bool qore_thread_reached_context_restricted(ThreadData* td, bool policy) {
+    auto counts = [policy](const QoreSandboxContext* ctx) -> bool {
+        return policy ? ctx->policy_restricted : ctx->restricted;
+    };
     const ThreadData::ModuleInitBarrier* mib = (td->module_init_barriers.empty()
         || td->module_init_barriers.back().lift) ? nullptr : &td->module_init_barriers.back();
     // the context of an operation continued for another thread, or else the sandbox that the thread inherited, as
@@ -11441,12 +11449,12 @@ static bool qore_thread_reached_context_restricted(ThreadData* td, bool policy) 
         continued = nullptr;
     }
     if (continued) {
-        if (continued->restricted) {
+        if (counts(continued)) {
             return true;
         }
     } else if (!(policy && td->sandbox_policy_barrier)) {
         const QoreSandboxContext* inherited = td->inherited_sandbox_context;
-        if (inherited && !(mib && inherited == mib->inherited_sandbox_context) && inherited->restricted) {
+        if (inherited && !(mib && inherited == mib->inherited_sandbox_context) && counts(inherited)) {
             return true;
         }
     }
@@ -11458,7 +11466,7 @@ static bool qore_thread_reached_context_restricted(ThreadData* td, bool policy) 
         if (mib && frame == mib->provenance) {
             break;
         }
-        if (frame->getContext()->restricted) {
+        if (counts(frame->getContext())) {
             return true;
         }
     }
@@ -15617,6 +15625,10 @@ QoreSandboxContext::QoreSandboxContext(bool capture_budgets) {
                 return false;
             }())) {
         restricted = qore_caller_is_restricted();
+        // and its policy lookup: the restriction that a policy lookup of the work that continues the context keeps,
+        // which ends at a policy barrier as the lookup of the capturing code does (qore#8947); decided without
+        // allocating, before the managers are released into the context
+        policy_restricted = restricted && !qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy);
     }
     manager = current.release();
     policy_manager = policy.release();
@@ -15646,6 +15658,7 @@ void QoreSandboxContext::copyGoverning(const QoreSandboxContext* src) {
     capturer_sandboxed = src->capturer_sandboxed;
     capturer_module = src->capturer_module;
     restricted = src->restricted;
+    policy_restricted = src->policy_restricted;
     app_id = src->app_id;
     // the chain origin and the attestation tag go with the work (qore#8257)
     chain_origin = src->chain_origin;

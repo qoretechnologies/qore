@@ -74,7 +74,12 @@ closure, call reference or object that it creates) records only the trusted mana
 `QoreSandboxContext::restricted` set; the uncontrolled-API walk also refuses when a context or provenance frame that it
 reaches has the flag (`qore_thread_reached_context_restricted()`), so the work that the code continues for restricted
 code is restricted whenever it runs: also when the host runs it later, and in a policy barrier, which ends the walk of
-the callers but not the provenance frames. A helper that a service creates lazily on a tenant's first request therefore
+the callers but not the provenance frames. A policy lookup counts a context only if the policy lookup of the capturing
+code refused it uncontrolled APIs (`QoreSandboxContext::policy_restricted`): `restricted` is decided through a policy
+barrier and a system-policy capability, but the policy lookup of code that runs in one finds no manager of the callers
+outside, so a context that such code captures (an object that the host's code creates in a barrier for a sandboxed
+request) does not restrict the work that continues it for a policy lookup, which would otherwise refuse it with no
+policy manager (the record of a datasource's option setter, `qore_ds_option_setter`, requires one). A helper that a service creates lazily on a tenant's first request therefore
 stays restricted for every later caller (such helpers are created beforehand). In such a thread, the owner checks find
 no restricting manager and fail closed (the code owns only its own objects). The kept managers of a Program are released
 with its own manager when the Program is cleared, or when it is destroyed without being cleared. The Program constructor

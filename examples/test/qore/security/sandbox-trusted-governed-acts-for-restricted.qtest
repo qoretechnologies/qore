@@ -20,6 +20,16 @@ auto sub host_call(string func) {
     return g_trusted.callFunction(func);
 }
 
+#! code of the host, created by the test's constructor before any restricted code runs, that creates a closure and runs
+#! it: the result of an API of the uncontrolled-API domain in the closure
+our *code g_closure_work;
+
+#! a function of the host that runs that code in a policy barrier of its own, so that the closure is created in the
+#! barrier
+string sub host_barrier_closure() {
+    return SandboxManager::callWithSystemPolicy(g_closure_work);
+}
+
 #! Code that a trusted manager governs and that runs for restricted code is restricted (qore#8947)
 /** The code of a Program that a trusted (governed) manager governs is restricted while restricted code calls it: through
     a call reference to one of its functions, a method of an object of one of its classes and a closure that it
@@ -208,6 +218,17 @@ code sub make_uncontrolled_closure() {
     }
 
     constructor() : Test("trusted-governed code that acts for restricted code", "1.0") {
+        g_closure_work = string sub () {
+            code c = string sub () {
+                try {
+                    SandboxManager::createSystemPolicyCall(sub () {});
+                    return "ok";
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+            };
+            return c();
+        };
         foreach string shape in (("call reference", "method", "closure")) {
             addTestCase("restricted caller: " + shape, \restrictedCallerTest(), shape);
             addTestCase("trusted callers: " + shape, \trustedCallerTest(), shape);
@@ -437,6 +458,13 @@ code sub make_uncontrolled_closure() {
         # code's closure still runs as the restricted code's in it
         assertEq("INVALID-FUNCTION-ACCESS", restricted.callFunction("call_code_arg",
             \SandboxManager::callWithSystemPolicy(), closure), "the host's call reference");
+        # work that the host's code creates in its barrier for restricted code is not restricted by the policy of the
+        # callers outside the barrier: the API is not refused as such, but refuses to give a capability to restricted
+        # code (isRestricted() sees through a barrier)
+        assertEq("SANDBOX-CAPABILITY-ERROR", restricted.callFunction("call_code", \host_barrier_closure()),
+            "a closure that the host's code creates in its barrier");
+        # called by the host itself, the API gives the capability
+        assertEq("ok", host_barrier_closure(), "the host's own call");
     }
 
     #! a trusted build runs as trusted code also when restricted code calls it
