@@ -149,7 +149,9 @@ class RaceManager inherits HttpClientConnectionManager {
     }
 
     #! Returns the counter of the in-flight calls, so that a test can count work that holds no reference to the manager
-    Counter getInFlightCounter() {
+    /** The class of the counter is private to the module; it has the inc(), dec() and getCount() methods of a Counter
+    */
+    object getInFlightCounter() {
         return in_flight;
     }
 
@@ -265,6 +267,9 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
             \testDestructorInterruptedDrain());
         addTestCase("closeAll() called in a call of the manager on the same thread does not wait for that call",
             \testCloseAllInOwnCall());
+        addTestCase("closeAll() in another thread waits for a call in which closeAll() is called",
+            \testConcurrentCloseAllWaitsForOwnCall());
+        addTestCase("a call in which the manager is deleted ends its count", \testDeleteInOwnCall());
         set_return_value(main());
     }
 
@@ -932,7 +937,7 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         }
         *RaceManager mgr = newManager();
         CapturingLoggerAppender capture = captureLog(mgr);
-        Counter in_flight = mgr.getInFlightCounter();
+        object in_flight = mgr.getInFlightCounter();
 
         Mutex hm();
         int closings = 0;
@@ -957,8 +962,11 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         }
 
         SandboxManager sm();
+        # the limit is reached in the first drain: the sandboxed call reaches it in a few milliseconds (no network
+        # I/O, no wait before it), and then waits there for the count, which only the second teardown releases
         sm.setWallTimeLimit(SandboxLimitMs);
-        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL | PO_NO_FILESYSTEM
+            | PO_NO_NETWORK);
         p.setSandboxManager(sm);
         p.parse("our *object held_mgr; sub hold(object o) { held_mgr = o; } sub drop() { remove held_mgr; }",
             "sandboxed");
@@ -987,13 +995,28 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
     #! closeAll() called in a call of the manager on the same thread does not wait for that call
     /** User code that a call of the manager runs (here the hook of abandonAsyncHEByKey(); for example a callback of
         a request) calls closeAll() on the same manager.  The call cannot end while closeAll() waits for it in its
-        drain, so the drain leaves out the calls of the calling thread.  Before the fix, closeAll() waited for its own
-        call until the drain's ceiling (the connect timeout plus 5 seconds) and logged that the drain timed out
+        drain, so the drain waits only for the calls of other threads; the call stays counted in the drain (the
+        \c "draining" point of the async race step hook, in the thread of the call), so that a closeAll() or the
+        destructor in another thread still waits for it.  Before the fix, closeAll() waited for its own call until the
+        drain's ceiling (the connect timeout plus 5 seconds) and logged that the drain timed out; its first fix took
+        the call off the count while it drained
     */
     testCloseAllInOwnCall() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the async race step hook");
+        }
         RaceManager mgr = newManager(1s);
         CapturingLoggerAppender capture = captureLog(mgr);
         string key = mgr.getKey("https://localhost:1");
+
+        int tid = gettid();
+        *int in_flight_draining;
+        setStepHook(sub (string hook_key, string point) {
+            if (hook_key == "" && point == "draining" && gettid() == tid) {
+                in_flight_draining = mgr.getInFlight();
+            }
+        });
+        on_exit setStepHook();
 
         bool closed;
         *hash<ExceptionInfo> close_err;
@@ -1013,11 +1036,153 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
 
         mgr.abandonAsyncHEByKey(key);
         assertEq(1, in_flight_in_call, "the call is counted in the in-flight calls");
+        assertEq(1, in_flight_draining, "the call stays counted while closeAll() in it drains");
         assertEq(NOTHING, close_err, "closeAll() in the call succeeds");
         assertTrue(closed, "closeAll() in the call returns");
         assertEq(0, capture.countMessagesContaining(DrainTimeoutText),
             "closeAll() did not wait for the call that it runs in");
         assertEq(0, mgr.getInFlight(), "the count of the call is released when it returns");
+    }
+
+    #! closeAll() in another thread waits for a call in which closeAll() is called on the same thread
+    /** A call of abandonAsyncHEByKey() is held in its hook, and closeAll() is called in another thread, which waits in
+        its drain (the \c "draining" point of the async race step hook in that thread) for the held call.  The held call
+        is released, and its hook calls closeAll() on the same manager, which does not wait for it.  The first
+        closeAll() goes on waiting until the call has returned: when the hook's closeAll() returns, the first one
+        still waits, and it returns with nothing in flight.  Before the fix, the drain of the hook's closeAll() took
+        the call off the count, which reached zero, so the first closeAll() could complete its teardown while the call
+        was still inside the manager (qore#8913)
+    */
+    testConcurrentCloseAllWaitsForOwnCall() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the async race step hook");
+        }
+        # the drain's ceiling (the connect timeout plus 5 seconds) is longer than GuardMs: the first closeAll() must
+        # be woken when the call's count ends, not by its ceiling
+        *RaceManager mgr = newManager();
+        on_exit if (mgr) {
+            mgr.closeAll();
+        }
+        CapturingLoggerAppender capture = captureLog(mgr);
+        string key = mgr.getKey("https://localhost:1");
+
+        Mutex hm();
+        *int call_tid;
+        *int in_flight_own_draining;
+        Queue other_draining();
+        setStepHook(sub (string hook_key, string point) {
+            if (hook_key == "" && point == "draining") {
+                AutoLock al(hm);
+                if (gettid() == call_tid) {
+                    in_flight_own_draining = mgr.getInFlight();
+                } else {
+                    other_draining.push(mgr.getInFlight());
+                }
+            }
+        });
+        on_exit setStepHook();
+
+        Counter close_done(1);
+        Queue reached();
+        Queue go();
+        *hash<ExceptionInfo> own_close_err;
+        *bool other_done_in_call;
+        mgr.setAbandonHook(sub (string hook_key) {
+            if (hook_key == key) {
+                {
+                    AutoLock al(hm);
+                    call_tid = gettid();
+                }
+                reached.push(True);
+                go.get(GuardMs);
+                try {
+                    mgr.closeAll();
+                } catch (hash<ExceptionInfo> ex) {
+                    own_close_err = ex;
+                }
+                other_done_in_call = !close_done.getCount();
+            }
+        });
+        on_exit go.push(True);
+
+        Counter abandon_done(1);
+        *hash<ExceptionInfo> abandon_err;
+        background sub () {
+            on_exit abandon_done.dec();
+            try {
+                mgr.abandonAsyncHEByKey(key);
+            } catch (hash<ExceptionInfo> ex) {
+                abandon_err = ex;
+            }
+        }();
+        on_exit abandon_done.waitForZero();
+        assertTrue(reached.get(GuardMs), "the call of abandonAsyncHEByKey() is held inside the manager");
+
+        *hash<ExceptionInfo> close_err;
+        *int in_flight_after_close;
+        background sub () {
+            on_exit close_done.dec();
+            try {
+                mgr.closeAll();
+                in_flight_after_close = mgr.getInFlight();
+            } catch (hash<ExceptionInfo> ex) {
+                close_err = ex;
+            }
+        }();
+        on_exit close_done.waitForZero();
+        assertEq(1, other_draining.get(GuardMs), "closeAll() in the other thread drains with the held call counted");
+
+        go.push(True);
+        assertEq(0, abandon_done.waitForZero(GuardMs), "the call of abandonAsyncHEByKey() returns");
+        assertEq(NOTHING, abandon_err, "the call of abandonAsyncHEByKey() succeeds");
+        assertEq(NOTHING, own_close_err, "closeAll() in the call succeeds");
+        {
+            AutoLock al(hm);
+            assertEq(1, in_flight_own_draining, "the call stays counted while closeAll() in it drains");
+        }
+        assertFalse(other_done_in_call, "closeAll() in the other thread had not returned when the call's returned");
+        assertEq(0, close_done.waitForZero(GuardMs),
+            "closeAll() in the other thread returns once the call has returned");
+        assertEq(NOTHING, close_err, "closeAll() in the other thread succeeds");
+        assertEq(0, in_flight_after_close, "closeAll() in the other thread returns with nothing in flight");
+        assertEq(0, capture.countMessagesContaining(DrainTimeoutText), "no drain timed out");
+        mgr.setAbandonHook();
+        delete mgr;
+    }
+
+    #! A call in which the manager is deleted ends its count
+    /** The hook of abandonAsyncHEByKey() deletes the manager: the destructor's drain does not wait for the call that
+        it runs in, and the call, which next uses the deleted manager, ends with \c OBJECT-ALREADY-DELETED.  The count
+        of the call is ended on the call's own reference to the counter.  Before the fix, the call ended its count with
+        a method of the deleted manager, which could not run, and the count stayed (qore#8913)
+    */
+    testDeleteInOwnCall() {
+        *RaceManager mgr = newManager(1s);
+        CapturingLoggerAppender capture = captureLog(mgr);
+        object in_flight = mgr.getInFlightCounter();
+        string key = mgr.getKey("https://localhost:1");
+
+        bool deleted;
+        mgr.setAbandonHook(sub (string hook_key) {
+            if (hook_key == key) {
+                delete mgr;
+                deleted = True;
+            }
+        });
+        # the hook is dropped with the manager
+
+        *hash<ExceptionInfo> err;
+        try {
+            mgr.abandonAsyncHEByKey(key);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertTrue(deleted, "the manager was deleted in its call");
+        assertEq(NOTHING, mgr, "the manager is deleted");
+        assertEq("OBJECT-ALREADY-DELETED", err.err, "the call ends when it next uses the deleted manager");
+        assertEq(0, in_flight.getCount(), "the count of the call is ended");
+        assertEq(0, capture.countMessagesContaining(DrainTimeoutText),
+            "the destructor did not wait for the call that it runs in");
     }
 
     #! A cancellation of the callback worker in a step that the manager takes ends the race; its waiter sees an error

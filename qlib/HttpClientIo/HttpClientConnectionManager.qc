@@ -156,11 +156,149 @@ class HttpClientLogMasker inherits Logger::MaskingLoggerWrapper {
     }
 }
 
-#! The number of the counted calls of each connection manager (by its owner ID) that the current thread is inside of
-/** Kept by HttpClientConnectionManager::enterCall() and HttpClientConnectionManager::leaveCall(), so that closeAll()
-    does not wait for the calls of the manager that its own thread is inside of (qore#8913); module-private
+#! The number of the counted calls of each connection manager that the current thread is inside of
+/** Kept by HttpClientInFlightCalls::enter() and HttpClientInFlightCalls::leave() under the key of the manager's
+    counter, so that the drain of HttpClientConnectionManager::closeAll() does not wait for the calls that its own
+    thread is inside of (qore#8913); module-private
 */
 thread_local *hash<string, int> http_client_manager_thread_calls;
+
+#! The calls and other work in flight in a connection manager, which its closeAll() drains; module-private
+/** A count like a Qore::Thread::Counter's, which a thread can also wait for to fall to the number of the calls that it
+    is itself inside of (waitForOthers()): those calls cannot end while it waits, and they stay counted, so that
+    another thread that waits for the count to reach zero (a concurrent closeAll() or destructor) goes on waiting
+    until they have ended (qore#8913).
+
+    A call of the current thread is counted with enter() and ended with leave() in the same thread; work that one
+    thread starts and another ends is counted with inc() and ended with dec().  As with a Counter, these are not
+    cancellation points: their lock is taken with the cancellation of the thread deferred, so that a count is never
+    lost to a cancellation, an interrupt or a sandbox limit of the thread (a callback worker whose cancellation is
+    pending ends the count of its step); only the waits are.
+*/
+class HttpClientInFlightCalls {
+    private:internal {
+        #! The source of the keys of the counters
+        static Sequence key_seq();
+
+        #! The key of this counter in http_client_manager_thread_calls
+        string key = key_seq.next().toString();
+
+        Mutex m();
+        Condition cond();
+        int count = 0;
+        #! The number of the threads waiting for the count to fall
+        int waiting = 0;
+    }
+
+    #! Counts work that another thread may end with dec()
+    /** @return the count after the increment
+    */
+    int inc() {
+        return defer_thread_cancel(\incIntern());
+    }
+
+    #! Ends work counted with inc() or enter()
+    /** @return the count after the decrement
+
+        @throw COUNTER-ERROR the count is already zero
+    */
+    int dec() {
+        return defer_thread_cancel(\decIntern());
+    }
+
+    #! Counts a call of the current thread; paired with leave() in the same thread
+    /** @return this object: the caller keeps it in a local variable and calls leave() on it, so that the call is
+        ended even if the manager is deleted in the call
+    */
+    HttpClientInFlightCalls enter() {
+        inc();
+        http_client_manager_thread_calls{key} = (http_client_manager_thread_calls{key} ?? 0) + 1;
+        return self;
+    }
+
+    #! Ends a call of the current thread that enter() counted
+    leave() {
+        if (http_client_manager_thread_calls{key} > 1) {
+            --http_client_manager_thread_calls{key};
+        } else {
+            remove http_client_manager_thread_calls{key};
+        }
+        dec();
+    }
+
+    #! Returns the count
+    int getCount() {
+        return defer_thread_cancel(\getCountIntern());
+    }
+
+    #! Waits for the count to reach zero
+    /** @param timeout_ms the most to wait; zero or negative: no limit
+
+        @return 0 when the count is zero, or @ref Qore::ETIMEDOUT "ETIMEDOUT" if the timeout expired first
+    */
+    int waitForZero(timeout timeout_ms = 0) {
+        return waitForCountAtMost(0, timeout_ms);
+    }
+
+    #! Waits for the calls and the work that the current thread is not inside of to end
+    /** The calls of the current thread (enter()) stay counted while it waits.
+
+        @param timeout_ms the most to wait; zero or negative: no limit
+
+        @return 0 when they have ended, or @ref Qore::ETIMEDOUT "ETIMEDOUT" if the timeout expired first
+    */
+    int waitForOthers(timeout timeout_ms = 0) {
+        return waitForCountAtMost(http_client_manager_thread_calls{key} ?? 0, timeout_ms);
+    }
+
+    #! Increments the count; called with the cancellation of the thread deferred
+    private:internal int incIntern() {
+        m.lock();
+        on_exit m.unlock();
+        return ++count;
+    }
+
+    #! Decrements the count and wakes the waiting threads; called with the cancellation of the thread deferred
+    private:internal int decIntern() {
+        m.lock();
+        on_exit m.unlock();
+        if (!count) {
+            throw "COUNTER-ERROR", "the in-flight count of the connection manager is already zero";
+        }
+        if (waiting) {
+            cond.broadcast();
+        }
+        return --count;
+    }
+
+    #! Returns the count; called with the cancellation of the thread deferred
+    private:internal int getCountIntern() {
+        m.lock();
+        on_exit m.unlock();
+        return count;
+    }
+
+    #! Waits for the count to fall to at most @p n; a cancellation point
+    private:internal int waitForCountAtMost(int n, timeout timeout_ms) {
+        int deadline = timeout_ms > 0 ? clock_getmillis() + timeout_ms : 0;
+        m.lock();
+        on_exit m.unlock();
+        ++waiting;
+        on_exit --waiting;
+        while (count > n) {
+            if (!deadline) {
+                cond.wait(m);
+                continue;
+            }
+            int left = deadline - clock_getmillis();
+            if (left <= 0) {
+                return ETIMEDOUT;
+            }
+            cond.wait(m, left);
+        }
+        return 0;
+    }
+}
 
 #! Unified connection pool manager with protocol auto-selection
 /** This class manages a pool of HTTP/1.1, HTTP/2, and HTTP/3 connections, providing:
@@ -527,12 +665,16 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             The calls that the thread of @ref closeAll() is itself inside of
             (user code that a call of the manager runs, a callback of a request
             for example, that closes the manager) cannot end while it waits:
-            the drain leaves them out (enterCall(), leaveCall()).  A drain that
-            an interruption of the thread ends (the time limit of a sandbox)
-            is run again by the destructor with the cancellation of the thread
-            deferred (qore#8913).
+            the drain waits only for the others
+            (HttpClientInFlightCalls::waitForOthers()), and they stay counted,
+            so that a concurrent closeAll() or destructor in another thread
+            still waits for them.  Each call keeps the counter in a local
+            variable to end its count, so that a call in which the manager is
+            deleted still ends it.  A drain that an interruption of the thread
+            ends (the time limit of a sandbox) is run again by the destructor
+            with the cancellation of the thread deferred (qore#8913).
         */
-        Counter in_flight();
+        HttpClientInFlightCalls in_flight();
     }
 
     private:internal {
@@ -972,8 +1114,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
         # Register as an in-flight caller so the destructor drains us: see @ref in_flight_drain.
-        enterCall();
-        on_exit leaveCall();
+        HttpClientInFlightCalls in_flight_call = in_flight.enter();
+        on_exit in_flight_call.leave();
         maybeCleanupIdle();
         drainPendingAltSvc();
 
@@ -1268,8 +1410,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
         # Register as an in-flight caller so the destructor drains us: see @ref in_flight_drain.
-        enterCall();
-        on_exit leaveCall();
+        HttpClientInFlightCalls in_flight_call = in_flight.enter();
+        on_exit in_flight_call.leave();
         # Opportunistically evict idle connections on request entry so the pool
         # doesn't grow unboundedly under churn.  Throttled to at most once per
         # cleanup-interval window; see maybeCleanupIdle().
@@ -1452,8 +1594,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
         # Register as an in-flight caller so the destructor drains us: see @ref in_flight_drain.
-        enterCall();
-        on_exit leaveCall();
+        HttpClientInFlightCalls in_flight_call = in_flight.enter();
+        on_exit in_flight_call.leave();
         int retries = 0;
         int max_retries = opts.max_request_retries;
         bool timeout_retried = False;
@@ -1609,8 +1751,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
         # Register as an in-flight caller so the destructor drains us: see @ref in_flight_drain.
-        enterCall();
-        on_exit leaveCall();
+        HttpClientInFlightCalls in_flight_call = in_flight.enter();
+        on_exit in_flight_call.leave();
         # Inject cookies from jar into request headers; the response body is decoded by the Future
         headers = addDefaultHeaders(addCookieHeadersIntern(url, path, headers));
 
@@ -1820,8 +1962,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
         # Register as an in-flight caller so the destructor drains us: see @ref in_flight_drain.
-        enterCall();
-        on_exit leaveCall();
+        HttpClientInFlightCalls in_flight_call = in_flight.enter();
+        on_exit in_flight_call.leave();
 
         # a request with a limit of its own is made with a poll operation, which limits the body as it arrives
         if (exists options.max_response_body_size) {
@@ -1903,8 +2045,8 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     HttpClientResponseStream openStream(string url, *hash<auto> headers, *hash<HttpClientOpenStreamOptions> stream_opts) {
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
-        enterCall();
-        on_exit leaveCall();
+        HttpClientInFlightCalls in_flight_call = in_flight.enter();
+        on_exit in_flight_call.leave();
 
         hash<HttpClientOpenStreamOptions> o = stream_opts ?? <HttpClientOpenStreamOptions>{};
         checkRequestBody(o.method, headers, o.body);
@@ -2628,8 +2770,8 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
         # Register as an in-flight caller so the destructor drains us: see @ref in_flight_drain.
-        enterCall();
-        on_exit leaveCall();
+        HttpClientInFlightCalls in_flight_call = in_flight.enter();
+        on_exit in_flight_call.leave();
         AutoReadLock al(pool_lock);
 
         int total_connections = 0;
@@ -2722,8 +2864,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     */
     list<hash<HttpClientConnectionInfo>> getConnectionInfo(*string url) {
         # Register as an in-flight caller so the destructor drains us: see @ref in_flight_drain.
-        enterCall();
-        on_exit leaveCall();
+        HttpClientInFlightCalls in_flight_call = in_flight.enter();
+        on_exit in_flight_call.leave();
         *string filter_key;
         if (exists url) {
             filter_key = getPoolKey(parseRequestUrl(url));
@@ -2756,7 +2898,9 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     #! Closes all connections
     /** Waits for the calls of other threads that are inside the manager to end (at most the connect timeout plus 5
         seconds).  Called by user code that a call of the manager runs on the same thread (a callback of a request,
-        for example), it does not wait for that call, which goes on with the manager shut down (qore#8913).
+        for example), it does not wait for that call, which goes on with the manager shut down; a closeAll() or
+        destructor in another thread still waits for it.  If that user code deletes the manager, the call that runs
+        it ends with an \c OBJECT-ALREADY-DELETED exception when it next uses the manager (qore#8913).
 
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager (qore#7828):
         the manager's connections serve the requests of all of its callers
@@ -2848,8 +2992,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # async race that a waiting caller submits after cancelByOwner() above completes on a callback, whose step
         # releases the watch's count in in_flight.  Before the barrier, the step runs; in the barrier, it would be
         # discarded, and the count never released (qore#8913).  Every call counted in in_flight has ended when the
-        # barrier begins, unless the drain timed out (see below), so the callbacks that it waits for or discards are no
-        # counted call's.
+        # barrier begins, except the calls of the calling thread (see below) and unless the drain timed out, so the
+        # callbacks that it waits for or discards are no other counted call's.
         #
         # The timeout is only a safety ceiling: the drain is guaranteed to
         # complete because every blocked caller was cancelled and every retry
@@ -2863,24 +3007,16 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # way at once, with the cancellation of the thread deferred (see destructor()).
         #
         # The calls of the manager that the calling thread is inside of (user code that a call runs, a callback of a
-        # request for example, that closes or deletes the manager) cannot end while it waits here: they are left out of
-        # the drain, and are counted again after it (qore#8913).
+        # request for example, that closes or deletes the manager) cannot end while it waits here: the drain waits
+        # only for the others.  They stay counted, so that a closeAll() or the destructor in another thread goes on
+        # waiting for them; a call in which the manager is deleted ends its count on its own local reference to the
+        # counter (qore#8913).
         int drain_timeout_ms = opts.connect_timeout + 5000;
-        {
-            int own_calls = http_client_manager_thread_calls{owner_id} ?? 0;
-            for (int i = 0; i < own_calls; ++i) {
-                in_flight.dec();
-            }
-            on_exit {
-                for (int i = 0; i < own_calls; ++i) {
-                    in_flight.inc();
-                }
-            }
-            if (in_flight.waitForZero(drain_timeout_ms)) {
-                log(LoggerLevel::WARN, "closeAll: timed out after %d ms waiting for %d "
-                    "in-flight caller(s) to drain; proceeding with teardown",
-                    drain_timeout_ms, in_flight.getCount());
-            }
+        callAsyncRaceStepHook("", "draining");
+        if (in_flight.waitForOthers(drain_timeout_ms)) {
+            log(LoggerLevel::WARN, "closeAll: timed out after %d ms waiting for %d "
+                "in-flight caller(s) to drain; proceeding with teardown",
+                drain_timeout_ms, in_flight.getCount());
         }
 
         # Barrier: wait for every dispatcher worker running a callback tagged
@@ -3103,24 +3239,6 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         }
     }
 
-    #! Counts a call of the current thread in the in-flight calls; paired with leaveCall() in the same thread
-    /** The thread's own count lets closeAll() leave out the calls that its own thread is inside of (qore#8913)
-    */
-    private:internal enterCall() {
-        in_flight.inc();
-        http_client_manager_thread_calls{owner_id} = (http_client_manager_thread_calls{owner_id} ?? 0) + 1;
-    }
-
-    #! Ends a call of the current thread that enterCall() counted
-    private:internal leaveCall() {
-        if (http_client_manager_thread_calls{owner_id} > 1) {
-            --http_client_manager_thread_calls{owner_id};
-        } else {
-            remove http_client_manager_thread_calls{owner_id};
-        }
-        in_flight.dec();
-    }
-
     #! Calls the async race step test hook, if any (a debug build of the library only; qore#8891)
     /** A cancellation of the thread in the hook stays pending and is raised by the next cancellation point of the
         step, as one delivered there would be; any other exception of the hook fails the step at the point (at
@@ -3273,8 +3391,8 @@ printf("%d connection(s) migrated\n", migrated);
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
         # Register as an in-flight caller so the destructor drains us: see @ref in_flight_drain.
-        enterCall();
-        on_exit leaveCall();
+        HttpClientInFlightCalls in_flight_call = in_flight.enter();
+        on_exit in_flight_call.leave();
         list<hash<auto>> to_migrate = ();
         {
             AutoReadLock al(pool_lock);
@@ -5128,8 +5246,8 @@ printf("%d connection(s) migrated\n", migrated);
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
         # Register as an in-flight caller so the destructor drains us: see @ref in_flight_drain.
-        enterCall();
-        on_exit leaveCall();
+        HttpClientInFlightCalls in_flight_call = in_flight.enter();
+        on_exit in_flight_call.leave();
         maybeCleanupIdle();
         drainPendingAltSvc();
 
@@ -5228,8 +5346,8 @@ printf("%d connection(s) migrated\n", migrated);
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
         # Register as an in-flight caller so the destructor drains us: see @ref in_flight_drain.
-        enterCall();
-        on_exit leaveCall();
+        HttpClientInFlightCalls in_flight_call = in_flight.enter();
+        on_exit in_flight_call.leave();
         hash<UrlInfo> url_info;
         try {
             url_info = parseRequestUrl(url);
@@ -5257,8 +5375,8 @@ printf("%d connection(s) migrated\n", migrated);
         # Register as an in-flight caller, so that closeAll() and the destructor wait for this call, which takes
         # async_race_lock and can end a race (dropping the race's own count) before it returns: see
         # @ref in_flight_drain.
-        enterCall();
-        on_exit leaveCall();
+        HttpClientInFlightCalls in_flight_call = in_flight.enter();
+        on_exit in_flight_call.leave();
         # a cleanup: it completes with a pending cancellation of the thread deferred, as its lock is a cancellation
         # point, so that the race's candidates are closed and its claim of the creation is released (qore#8891)
         defer_thread_cancel(\abandonAsyncHEByKeyIntern(), key);
