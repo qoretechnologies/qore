@@ -947,7 +947,15 @@ public hashdecl FileLocationRedirect {
     string scheme;
 
     #! The location string for the target scheme, without the scheme prefix
-    /** @note This value may contain password information; never include it in error messages or log output; use
+    /** The \c conn:// location handler parses \c "<scheme>://<location>" with @ref Qore::parse_url() "parse_url()"
+        and refuses the location with \c LOCATION-ERROR unless it names the host, port, user name and password that
+        the connection's redirect for a plain path names, so that the path of a location cannot change the target
+        of the connection; a connection whose target handler reads user information from the location must
+        therefore give a path in which a \c "\@" cannot be taken for the end of user information (an HTTP connection
+        percent-encodes it, and an FTP connection refuses it;
+        <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
+
+        @note This value may contain password information; never include it in error messages or log output; use
         @ref ConnectionProvider::AbstractConnection::getSafeUrl() "AbstractConnection::getSafeUrl()" instead
     */
     string location;
@@ -961,13 +969,37 @@ public hashdecl FileLocationRedirect {
         without a value is accepted), as the default that applies without it is the connection's setting as well.
         The \c conn:// location handler raises \c LOCATION-ERROR for any other value.
 
-        @ref ConnectionProvider::FtpConnection "FtpConnection" fixes \c ssl_verify_cert in this way, so that a
-        location cannot turn off the TLS verification of the connection
-        (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+        A connection names here every option of \c opts, and every option of the target scheme's handler, that
+        decides where its requests and credentials go, the identity that its client presents, or how the server is
+        authenticated: its proxy, its credentials, its client certificate and key, a pinned server certificate, its
+        TLS verification and similar options.  @ref ConnectionProvider::FtpConnection "FtpConnection" fixes
+        \c ssl_verify_cert (its credentials are part of \c location, which no location option can change), and
+        @ref ConnectionProvider::HttpConnection "HttpConnection" fixes the options of
+        @ref ConnectionProvider::HttpConnection::HttpFileLocationFixedOptions
+        "HttpConnection::HttpFileLocationFixedOptions" (\c proxy, \c ssl_cert_data, \c ssl_cert_path,
+        \c ssl_key_data, \c ssl_key_password, \c ssl_key_path, \c ssl_pinned_cert and \c ssl_verify_cert)
+        (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/8893">issue 8893</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
 
         @since ConnectionProvider 3.1
     */
     *list<string> fixed_opts;
+
+    #! Options of \c fixed_opts whose value the connection keeps secret
+    /** A location option with one of these names that has a value is refused whatever its value, also the
+        connection's own, so that a location cannot be used to test a guess of the connection's value; one without
+        a value is accepted only if \c opts gives no value for it either.  The \c conn:// location handler raises
+        \c LOCATION-ERROR with the same message in either case.
+
+        @ref ConnectionProvider::HttpConnection "HttpConnection" keeps the options of
+        @ref ConnectionProvider::HttpConnection::HttpFileLocationSecretOptions
+        "HttpConnection::HttpFileLocationSecretOptions" secret in this way
+        (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
+
+        @since ConnectionProvider 3.1
+    */
+    *list<string> secret_opts;
 }
 
 #! config informaton

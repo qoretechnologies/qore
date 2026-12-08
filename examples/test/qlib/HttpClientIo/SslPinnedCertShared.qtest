@@ -185,12 +185,14 @@ class SslPinnedCertSharedTest inherits QUnit::Test {
                     pin.type());
                 RestClientIo rest = restClient({"url": url("other"), "ssl_pinned_cert": pin}, mgr, pool);
                 assertEq(200, rest.restDoRequest("GET", "/").status_code, what + ": the pinned server is accepted");
-                # a copy shares the manager and has the same pin (RestClientIoPool cannot be copied with
-                # copyWithUrl(): its constructor takes the manager as its third argument)
-                if (!pool) {
-                    RestClientIo copy = cast<RestClientIo>(rest.copyWithUrl(url("other", "127.0.0.1")));
-                    assertEq(200, copy.restDoRequest("GET", "/").status_code, what + ": a copy");
-                }
+                # a copy shares the manager and has the same pin (a RestClientIoPool copy too: qore#8876)
+                RestClientIo copy = cast<RestClientIo>(rest.copyWithUrl(url("other", "127.0.0.1")));
+                assertEq(pool, copy instanceof RestClientIoPool, what + ": the class of the copy");
+                assertEq(200, copy.restDoRequest("GET", "/").status_code, what + ": a copy");
+                # a copy for another server keeps the pin, so it fails closed
+                RestClientIo other_copy = cast<RestClientIo>(rest.copyWithUrl(url("trusted")));
+                assertRegex("pinned certificate", errorOf(sub () { other_copy.restDoRequest("GET", "/"); }) ?? "",
+                    what + ": a copy for another server is refused");
                 RestClientIo bad = restClient({"url": url("trusted"), "ssl_pinned_cert": pin, "ssl_ca_file":
                     pki.ca_file}, mgr, pool);
                 assertRegex("pinned certificate", errorOf(sub () { bad.restDoRequest("GET", "/"); }) ?? "",

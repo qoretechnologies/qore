@@ -19,10 +19,176 @@
 %requires FileLocationLentReader
 %requires FsUtil
 %requires Util
+%requires HttpServer
+%requires ../../TestCertificates.qm
 %requires ../../TestInterpreter.qm
 %requires QUnit
 
 %exec-class FileLocationHandlerConnectionTest
+
+#! Serves the file of the https-* test connections and records the requests that reach it
+class TlsFileServer inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        #! the method and path of each request
+        list<string> requests;
+        #! the bodies of the write requests
+        list<string> writes;
+        #! the Authorization header of each request, if any
+        list<string> auths;
+        string contents;
+    }
+
+    constructor(string contents) {
+        self.contents = contents;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        m.lock();
+        on_exit m.unlock();
+        push requests, sprintf("%s %s", hdr.method, cx.raw_path);
+        push auths, hdr.authorization ?? "";
+        if (hdr.method == "GET") {
+            return makeResponse(200, contents, {"Content-Type": "text/plain"});
+        }
+        push writes, exists body ? body.toString() : "";
+        return makeResponse(200, "", {"Content-Type": "text/plain"});
+    }
+
+    list<string> getRequests() {
+        m.lock();
+        on_exit m.unlock();
+        return requests ?? ();
+    }
+
+    list<string> getWrites() {
+        m.lock();
+        on_exit m.unlock();
+        return writes ?? ();
+    }
+
+    list<string> getAuths() {
+        m.lock();
+        on_exit m.unlock();
+        return auths ?? ();
+    }
+}
+
+#! Accepts connections on a port of its own and counts them, closing each at once (qore#8931)
+/** It stands for another host than a connection's; a connection is counted before it is closed, so a client that
+    reached it has been counted when its request fails
+*/
+class CaptureListener {
+    private {
+        Socket listener();
+        Counter done(1);
+        Mutex m();
+        int count = 0;
+        bool stopping;
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        background run();
+    }
+
+    int getPort() {
+        return listener.getPort();
+    }
+
+    #! the number of connections accepted
+    int getCount() {
+        m.lock();
+        on_exit m.unlock();
+        return count;
+    }
+
+    #! ends the accept loop
+    stop() {
+        stopping = True;
+        Socket s();
+        s.connectINET("127.0.0.1", getPort());
+        done.waitForZero();
+    }
+
+    private run() {
+        on_exit done.dec();
+        while (True) {
+            Socket s = listener.accept();
+            if (stopping) {
+                break;
+            }
+            {
+                m.lock();
+                on_exit m.unlock();
+                ++count;
+            }
+            s.close();
+        }
+    }
+}
+
+#! A proxy that records the target of each request and answers it with 502 (qore#8931)
+class ProxyRecorder {
+    private {
+        Socket listener();
+        Counter done(1);
+        Queue targets();
+        bool stopping;
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        background run();
+    }
+
+    int getPort() {
+        return listener.getPort();
+    }
+
+    #! returns the host and port of the next request: the target of a CONNECT request, or the authority of the URL
+    #! of another request
+    string getTarget() {
+        return targets.get(30s);
+    }
+
+    #! returns the number of requests whose target was not taken
+    int size() {
+        return targets.size();
+    }
+
+    stop() {
+        stopping = True;
+        Socket s();
+        s.connectINET("127.0.0.1", getPort());
+        done.waitForZero();
+    }
+
+    private run() {
+        on_exit done.dec();
+        while (True) {
+            Socket s = listener.accept();
+            if (stopping) {
+                break;
+            }
+            try {
+                hash<auto> hdr = s.readHTTPHeader(10s);
+                string target = hdr.method == "CONNECT"
+                    ? hdr.path
+                    : ((hdr.path =~ x/^[a-zA-Z]+:\/\/([^\/]*)/)[0] ?? "");
+                # the user information is not part of the target
+                target =~ s/^.*@//;
+                targets.push(target);
+                s.send("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            } catch (hash<ExceptionInfo> ex) {
+                targets.push("error: " + ex.err);
+            }
+            s.close();
+        }
+    }
+}
 
 public class FileLocationHandlerConnectionTest inherits QUnit::Test {
     private {
@@ -34,6 +200,12 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
 
         #! Set to the password embedded in the "ftp-secret" test connection URL
         const PasswordMarker = "sup3rs3cr3tpw";
+
+        #! the options of an HttpConnection that a location cannot give at all (qore#8931)
+        const SecretOptions = ("proxy", "ssl_key_data", "ssl_key_password");
+
+        #! paths that a location parser could read as user information, a host and a port; %d is the port
+        const TargetPaths = ("x@127.0.0.1:%d/f.txt", "a:b@127.0.0.1:%d/f.txt", "x?y@127.0.0.1:%d/f.txt");
 
         const FileContents = "line one\nline two\n";
 
@@ -55,6 +227,18 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         addTestCase("redirect construction", \redirectConstructionTest());
         addTestCase("options fixed by the connection", \fixedOptionTest());
         addTestCase("bool options of other types", \boolOptionTypeTest());
+        addTestCase("options fixed by an https connection", \httpsFixedOptionTest());
+        addTestCase("security options fixed by an http connection", \httpSecurityFixedOptionTest());
+        addTestCase("options of an ftp or file connection's locations", \ftpFileFixedOptionTest());
+        addTestCase("a location path cannot change the target of an http connection", \httpTargetTest());
+        addTestCase("a location path cannot change the target of an ftp connection", \ftpTargetTest());
+        addTestCase("the target of every redirect is checked", \redirectTargetTest());
+        addTestCase("a location cannot give the secret options of a connection", \secretOptionTest());
+        addTestCase("a read with a method that can change data needs a writable connection", \readMethodTest());
+        addTestCase("the response size limit of an http connection applies to its locations",
+            \responseLimitTest());
+        addTestCase("the credential options of an http connection apply to its locations",
+            \httpOptionCredentialsTest());
         addTestCase("tier 2 data provider read", \tier2ReadTest());
         addTestCase("tier 2 data provider write", \tier2WriteTest());
         addTestCase("tier 2 url poller", \tier2UrlPollerTest());
@@ -291,10 +475,24 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertNeq(conn_refused, plain, "the connection's https location, network-restricted caller");
         assertRegex("^PERMISSION-DENIED: .*HTTP client", plain,
             "the connection's https location, network-restricted caller: refused by the HTTP client");
-        assertEq(conn_refused, np.callFunction("read", "conn://web/x{proxy=http://localhost:1}"),
+        assertEq(conn_refused, np.callFunction("read", "conn://web/x{proxy=http://127.0.0.1:1}"),
             "a proxy that the caller adds");
-        assertEq(conn_refused, np.callFunction("lent", lr, "conn://web/x{proxy=http://localhost:1}"),
+        assertEq(conn_refused, np.callFunction("lent", lr, "conn://web/x{proxy=http://127.0.0.1:1}"),
             "lent, a proxy that the caller adds");
+
+        # the path of a location cannot use the connection's policy to reach another host: the location is refused
+        # before the caller is exempted (qore#8931)
+        {
+            CaptureListener other();
+            on_exit other.stop();
+            foreach string conn in ("raw-ftp", "raw-http") {
+                string loc = sprintf("conn://%s/x@127.0.0.1:%d/f.txt", conn, other.getPort());
+                assertEq("LOCATION-ERROR", rp.callFunction("read", loc), loc + " (no file system)");
+                assertRegex("^LOCATION-ERROR: .*cannot change the host", np.callFunction("read", loc),
+                    loc + " (no network)");
+            }
+            assertEq(0, other.getCount(), "another host was reached");
+        }
 
         # the URL that an application's file API returns is read with the caller's own restrictions
         TestStore::read_url = "file://" + f;
@@ -530,8 +728,99 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertEq("www.example.com/api/docs/file.txt", r.location);
         assertEq(True, r.opts.ssl_verify_cert);
         assertTrue(exists r.opts.timeout);
+        # the TLS verification, the proxy, the client certificate and key and the pinned certificate are the
+        # connection's (qore#8893, qore#8931)
+        assertEq(("max_response_body_size", "proxy", "ssl_cert_data", "ssl_cert_path", "ssl_key_data",
+            "ssl_key_password", "ssl_key_path", "ssl_pinned_cert", "ssl_verify_cert"), r.fixed_opts);
+        # ... and a location cannot give the secret ones at all (qore#8931)
+        assertEq(SecretOptions, r.secret_opts);
         # options that are not set must not be forwarded as no-value keys
         assertFalse(r.opts.hasKey("proxy"));
+
+        # a "@" in the path of an HTTP location is percent-encoded, so that it cannot be taken for user information,
+        # and an FTP location refuses it, as it cannot be encoded there (qore#8931)
+        r = p.callFunction("redirect", "ConnectionProvider::HttpConnection", {
+            "name": "http3", "desc": "d", "url": "https://u:p@www.example.com/api",
+        }, "a@b:c/d.txt", False);
+        assertEq("u:p@www.example.com/api/a%40b:c/d.txt", r.location);
+        assertThrows("LOCATION-ERROR", "cannot contain a \"@\"", \p.callFunction(),
+            ("redirect", "ConnectionProvider::FtpConnection", {
+                "name": "ftp5", "desc": "d", "url": "ftp://u:p@ftp.example.com/base",
+            }, "a@b.txt", False));
+        # ... a ":" alone cannot change the target, and is kept
+        r = p.callFunction("redirect", "ConnectionProvider::FtpConnection", {
+            "name": "ftp7", "desc": "d", "url": "ftp://u:p@ftp.example.com/base",
+        }, "a:b.txt", False);
+        assertEq("u:p@ftp.example.com/base/a:b.txt", r.location);
+
+        # the username and password options of an HTTP connection are given in the location when its URL has no
+        # credentials, as its own clients use them (qore#8931)
+        r = p.callFunction("redirect", "ConnectionProvider::HttpConnection", {
+            "name": "http4", "desc": "d", "url": "https://www.example.com/api",
+            "opts": {"username": "u2", "password": "p2"},
+        }, "f.txt", False);
+        assertEq("u2:p2@www.example.com/api/f.txt", r.location);
+        r = p.callFunction("redirect", "ConnectionProvider::HttpConnection", {
+            "name": "http5", "desc": "d", "url": "https://u:p@www.example.com/api",
+            "opts": {"username": "u2", "password": "p2"},
+        }, "f.txt", False);
+        assertEq("u:p@www.example.com/api/f.txt", r.location);
+        # credentials that the user information of a location cannot carry are refused, for both connection types,
+        # whether they are given in options or in the URL, without giving them (qore#8931)
+        foreach list<auto> c in (
+                ("username", {"username": "u:SECRETMARK", "password": "p2"}),
+                ("username", {"username": "u@SECRETMARK", "password": "p2"}),
+                ("username", {"username": "u/SECRETMARK", "password": "p2"}),
+                ("username", {"username": "u?SECRETMARK", "password": "p2"}),
+                ("username", {"username": "u#SECRETMARK", "password": "p2"}),
+                ("password", {"username": "u2", "password": "p@SECRETMARK"}),
+                ("password", {"username": "u2", "password": "p/SECRETMARK"}),
+                ("password", {"username": "u2", "password": "p?SECRETMARK"}),
+                ("password", {"username": "u2", "password": "p#SECRETMARK"})) {
+            foreach list<auto> t in (("ConnectionProvider::HttpConnection", "https://www.example.com/api"),
+                    ("ConnectionProvider::FtpConnection", "ftp://ftp.example.com/base")) {
+                string label = sprintf("%s %y", t[0], c[1]);
+                hash<ExceptionInfo> ex = getError(\p.callFunction(), ("redirect", t[0], {
+                    "name": "creds", "desc": "d", "url": t[1], "opts": c[1],
+                }, "f.txt", False));
+                assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
+                assertRegex("^connection \"creds\" cannot be used in file locations: its " + (c[0] == "username"
+                    ? "user name" : "password") + " contains a character", ex.desc, label);
+                assertEq(-1, get_exception_string(ex).find("SECRETMARK"), label);
+            }
+        }
+        foreach string cls in ("ConnectionProvider::HttpConnection", "ConnectionProvider::FtpConnection") {
+            string scheme = cls =~ /Http/ ? "https" : "ftp";
+            hash<ExceptionInfo> ex = getError(\p.callFunction(), ("redirect", cls, {
+                "name": "creds", "desc": "d", "url": scheme + "://u:p@x/SECRETMARK@www.example.com:2121/base",
+            }, "f.txt", False));
+            assertEq("LOCATION-ERROR", ex.err, cls + " URL: " + ex.desc);
+            assertRegex("its password contains a character", ex.desc, cls + " URL");
+            assertEq(-1, get_exception_string(ex).find("SECRETMARK"), cls + " URL");
+        }
+        # a ":" in the password can be carried
+        r = p.callFunction("redirect", "ConnectionProvider::FtpConnection", {
+            "name": "ftp8", "desc": "d", "url": "ftp://ftp.example.com/base",
+            "opts": {"username": "u2", "password": "p:2"},
+        }, "f.txt", False);
+        assertEq("u2:p:2@ftp.example.com/base/f.txt", r.location);
+
+        # a filesystem connection gives no options, so it fixes none: its read-only setting is checked before the
+        # redirect is returned (qore#8931)
+        r = p.callFunction("redirect", "ConnectionProvider::FilesystemConnection", {
+            "name": "fs1",
+            "desc": "d",
+            "url": "file:///base",
+            "opts": {"readonly": True},
+        }, "f.txt", False);
+        assertEq("file", r.scheme);
+        assertEq("/base/f.txt", r.location);
+        assertFalse(exists r.opts);
+        assertFalse(exists r.fixed_opts);
+        assertThrows("CONNECTION-ERROR", "read-only", \p.callFunction(),
+            ("redirect", "ConnectionProvider::FilesystemConnection", {
+                "name": "fs2", "desc": "d", "url": "file:///base", "opts": {"readonly": True},
+            }, "f.txt", True));
 
         # path confinement applies to every connection type, not just the filesystem
         assertThrows("LOCATION-ERROR", "outside the connection", \p.callFunction(),
@@ -862,7 +1151,7 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
     boundHandlerTest() {
         # a bound handler is what a connection returns from getFileLocationHandler(); binding a client here
         # directly is the same thing without needing a server to authenticate against
-        HTTPClient hc({"url": "http://localhost:1"});
+        HTTPClient hc({"url": "http://127.0.0.1:1"});
         AbstractFileLocationHandler http_handler = FileLocationHandler::getHttpHandlerForClient(hc);
         assertTrue(http_handler.isBound(), "the handler reports that it is bound");
 
@@ -878,7 +1167,7 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         assertTrue(unbound.getReadOptions().hasKey("ssl_verify_cert"), "an unbound handler builds its own client");
 
         load_module("RestClient");
-        object rc = create_object("RestClient", {"url": "http://localhost:1", "data": "json"}, True);
+        object rc = create_object("RestClient", {"url": "http://127.0.0.1:1", "data": "json"}, True);
         AbstractFileLocationHandler rest_handler = FileLocationHandler::getRestHandlerForClient(rc);
         assertTrue(rest_handler.isBound());
         assertEq(("encoding", "encoding_errors", "headers", "method"), sort(keys rest_handler.getReadOptions()));
@@ -887,7 +1176,7 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         # an unbound rest:// location cannot write to an output stream, but a bound one can, since it has a
         # client to send the buffered data to
         assertThrows("STREAM-WRITE-ERROR", "do not support writing with an output stream",
-            \FileLocationHandler::getOutputStreamForLocation(), "rest://localhost:1/x");
+            \FileLocationHandler::getOutputStreamForLocation(), "rest://127.0.0.1:1/x");
 
         OutputStreamWrapper bound_os = rest_handler.getOutputStream("rest", "/x", {});
         assertTrue(bound_os instanceof OutputStreamWrapper, "a bound REST handler supports output streams");
@@ -1091,21 +1380,533 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             }
         }
 
-        # an int is a boolean value: the read fails only when the client connects to the port, on which nothing
-        # listens
-        foreach list<auto> l in (("web", 0), ("web", 1), ("ftps-verify", 1)) {
+        # an int is a boolean value: as the connection's own setting, the read fails only when the client connects
+        # to the port, on which nothing listens (the https-* connections go to port 1 when the test's HTTPS server
+        # is not running)
+        foreach list<auto> l in (("https-verify", 1), ("https-noverify", 0), ("ftps-verify", 1),
+                ("ftps-noverify", 0)) {
             string label = sprintf("%s: %y", l[0], l[1]);
             hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
                 (sprintf("conn://%s/f.txt", l[0]), {"ssl_verify_cert": l[1]}));
             assertEq(-1, ex.desc.find("ssl_verify_cert"), label + ": " + ex.err + ": " + ex.desc);
             assertRegex("connect", ex.err + ": " + ex.desc, label);
         }
-        # ... and 0 is another setting than that of a connection that verifies
-        hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
-            ("conn://ftps-verify/f.txt", {"ssl_verify_cert": 0}));
-        assertEq("LOCATION-ERROR", ex.err, "ftps-verify: 0: " + ex.desc);
-        assertRegex("connection \"ftps-verify\" sets the \"ssl_verify_cert\" option of its locations", ex.desc,
-            "ftps-verify: 0");
+        # ... and as another setting than the connection's, also any setting where the connection has none, it is
+        # refused (qore#8744, qore#8893)
+        foreach list<auto> l in (("https-verify", 0), ("https-noverify", 1), ("web", 0), ("web", 1),
+                ("ftps-verify", 0), ("ftps-noverify", 1), ("ftps-default", 0)) {
+            string label = sprintf("%s: %y", l[0], l[1]);
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                (sprintf("conn://%s/f.txt", l[0]), {"ssl_verify_cert": l[1]}));
+            assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
+            assertRegex(sprintf("^location \"conn://%s/f.txt\": connection \"%s\" sets the \"ssl_verify_cert\" "
+                "option of its locations", l[0], l[0]), ex.desc, label);
+        }
+    }
+
+    #! The options of a location cannot set another TLS verification than that of an https connection (qore#8893)
+    /** The connections go to a local HTTPS server with a self-signed certificate, so that a location that turned
+        off the verification of a connection that verifies the server would read the file
+    */
+    httpsFixedOptionTest() {
+        TlsFileServer files(FileContents);
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("files", files);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+        setenv("FLH_TEST_HTTPS_PORT", port.toString());
+        on_exit unsetenv("FLH_TEST_HTTPS_PORT");
+
+        # the spellings of another setting than the connection's, which is the default when it has none
+        hash<string, list<string>> refused = {
+            "https-verify": ("false", "0", "no"),
+            "https-noverify": ("true", "1", "yes"),
+            "https-default": ("true", "false"),
+        };
+        foreach hash<auto> i in (refused.pairIterator()) {
+            foreach string v in (i.value) {
+                string loc = sprintf("conn://%s/f.txt{ssl_verify_cert=%s}", i.key, v);
+                hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+                assertEq("LOCATION-ERROR", ex.err, loc + ": " + ex.desc);
+                assertEq(sprintf("location \"conn://%s/f.txt\": connection %y sets the \"ssl_verify_cert\" option of "
+                    "its locations; the location's \"ssl_verify_cert\" option cannot set another value; use a "
+                    "connection with that setting instead", i.key, i.key), ex.desc, loc);
+                # the connection's password is not given
+                assertEq(-1, get_exception_string(ex).find("webpass"), loc);
+            }
+        }
+
+        # options given as a hash: another value, also no value where the connection has one, is refused
+        foreach list<auto> c in (("https-verify", {"ssl_verify_cert": False}),
+                ("https-verify", {"ssl_verify_cert": NOTHING}),
+                ("https-noverify", {"ssl_verify_cert": True}),
+                ("https-noverify", {"ssl_verify_cert": NOTHING}),
+                ("https-default", {"ssl_verify_cert": False})) {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                (sprintf("conn://%s/f.txt", c[0]), c[1]));
+            assertEq("LOCATION-ERROR", ex.err, sprintf("%s %y: %s", c[0], c[1], ex.desc));
+            assertRegex(sprintf("^location \"conn://%s/f.txt\": connection \"%s\" sets the \"ssl_verify_cert\" "
+                "option of its locations", c[0], c[0]), ex.desc, sprintf("%s %y", c[0], c[1]));
+        }
+
+        # the write path
+        string fixed_err = "^location \"conn://https-verify/f.txt\": connection \"https-verify\" sets the "
+            "\"ssl_verify_cert\" option of its locations";
+        {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::writeFileToLocation(),
+                ("conn://https-verify/f.txt{ssl_verify_cert=false}", "data"));
+            assertEq("LOCATION-ERROR", ex.err, "write: " + ex.desc);
+            assertRegex(fixed_err, ex.desc, "write");
+        }
+
+        # pollers: the location is refused when the poller is created, before any I/O
+        {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourcePollerForLocation(),
+                ("conn://https-verify/f.txt{ssl_verify_cert=false}",));
+            assertEq("LOCATION-ERROR", ex.err, "resource poller: " + ex.desc);
+            assertRegex(fixed_err, ex.desc, "resource poller");
+            ex = getError(\FileLocationHandler::getIoPollerForLocation(),
+                ("conn://https-verify/f.txt{ssl_verify_cert=false}",));
+            assertEq("LOCATION-ERROR", ex.err, "I/O poller: " + ex.desc);
+            assertRegex(fixed_err, ex.desc, "I/O poller");
+        }
+
+        # no refused location reached the server
+        assertEq((), files.getRequests());
+
+        # the connection's own setting is accepted: a connection that verifies the server refuses its self-signed
+        # certificate, and one that does not reads the file
+        foreach string loc in ("conn://https-verify/f.txt{ssl_verify_cert=yes}", "conn://https-verify/f.txt") {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+            assertEq(-1, ex.desc.find("ssl_verify_cert"), loc + ": " + ex.err + ": " + ex.desc);
+            assertVerifyError(ex, loc);
+        }
+        foreach string loc in ("conn://https-noverify/f.txt{ssl_verify_cert=false}", "conn://https-noverify/f.txt") {
+            assertEq(FileContents, FileLocationHandler::getTextFileFromLocation(loc), loc);
+        }
+        assertVerifyError(getError(\FileLocationHandler::getResourceFromLocation(),
+            ("conn://https-verify/f.txt", {"ssl_verify_cert": True})), "hash True");
+        assertEq(binary(FileContents), FileLocationHandler::getResourceFromLocation("conn://https-noverify/f.txt",
+            {"ssl_verify_cert": False}).data, "hash False");
+
+        # no value where the connection has none is its own setting: the process-wide TLS verification mode applies
+        foreach list<auto> c in (("conn://https-default/f.txt", NOTHING),
+                ("conn://https-default/f.txt", {"ssl_verify_cert": NOTHING})) {
+            if (get_global_tls_verify_mode() == TlsVerifyMode::Strict) {
+                assertVerifyError(getError(\FileLocationHandler::getResourceFromLocation(), c), sprintf("%y", c));
+            } else {
+                assertEq(binary(FileContents), FileLocationHandler::getResourceFromLocation(c[0], c[1]).data,
+                    sprintf("%y", c));
+            }
+        }
+
+        # the accepted setting on the write path and in pollers
+        FileLocationHandler::writeFileToLocation("conn://https-noverify/f.txt{ssl_verify_cert=false}", "data");
+        assertEq(("data",), files.getWrites());
+        hash<FileResourceResult> r = runPoller(FileLocationHandler::getResourcePollerForLocation(
+            "conn://https-noverify/f.txt{ssl_verify_cert=false}"));
+        assertEq(binary(FileContents), r.data, "resource poller");
+        assertEq(binary(FileContents), runPoller(FileLocationHandler::getIoPollerForLocation(
+            "conn://https-noverify/f.txt{ssl_verify_cert=false}")), "I/O poller");
+        assertVerifyError(getError(sub (string loc) {
+            runPoller(FileLocationHandler::getResourcePollerForLocation(loc));
+        }, ("conn://https-verify/f.txt{ssl_verify_cert=true}",)), "verifying resource poller");
+    }
+
+    #! The options of a location cannot change the security options of an HTTP connection (qore#8931)
+    /** The "web-sec" connection gives a value for each option that an HttpConnection fixes, and "web" gives none;
+        its proxy goes to a port on which nothing listens, so that a location that is accepted fails only when the
+        client connects to the proxy
+    */
+    httpSecurityFixedOptionTest() {
+        hash<auto> sec = flh_test_web_sec_opts();
+        makeFile("sec-cert.pem", TestCertificates::CertPem);
+        makeFile("sec-key.pem", TestCertificates::KeyPem);
+
+        # another value for each option; the markers must not appear in an error
+        string other_pem = TestCertificates::CertPem.substr(0, -40) + "OTHERMARKER\n-----END CERTIFICATE-----\n";
+        hash<auto> other = {
+            "max_response_body_size": 5,
+            "proxy": "http://otheruser:OTHERMARKER@127.0.0.1:2",
+            "ssl_cert_data": other_pem,
+            "ssl_cert_path": tmp.path + "/OTHERMARKER-cert.pem",
+            "ssl_key_data": binary("OTHERMARKER"),
+            "ssl_key_password": "OTHERMARKER",
+            "ssl_key_path": tmp.path + "/OTHERMARKER-key.pem",
+            "ssl_pinned_cert": other_pem,
+            "ssl_verify_cert": False,
+        };
+        assertEq(sort(keys sec), sort(keys other));
+
+        # the secrets of the connections and the values of the locations must not appear in a refusal
+        code check_refused = sub (hash<ExceptionInfo> ex, string conn, string key, string label) {
+            assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
+            assertEq(sprintf("location \"conn://%s/f.txt\": connection %y sets the %y option of its locations; the "
+                "location's %y option cannot set another value; use a connection with that setting instead", conn,
+                conn, key, key), ex.desc, label);
+            string str = get_exception_string(ex);
+            foreach string marker in ("OTHERMARKER", "proxypass", "keypass", "webpass", "BEGIN") {
+                assertEq(-1, str.find(marker), label + ": " + marker);
+            }
+        };
+
+        # a location that changes an option of the connection, or that gives one where the connection has none
+        foreach string key in (keys sec) {
+            foreach list<auto> c in (("web-sec", other{key}), ("web-sec", NOTHING), ("web", sec{key}),
+                    ("web", other{key})) {
+                string label = sprintf("%s %s %s", c[0], key, exists c[1] ? c[1].type() : "NOTHING");
+                check_refused(getError(\FileLocationHandler::getResourceFromLocation(),
+                    (sprintf("conn://%s/f.txt", c[0]), {key: c[1]})), c[0], key, label);
+            }
+        }
+        # ... also in the location string
+        foreach list<auto> c in (("proxy", "http://127.0.0.1:2"), ("ssl_cert_path", "/OTHERMARKER-cert.pem"),
+                ("ssl_key_path", "/OTHERMARKER-key.pem"), ("ssl_key_password", "OTHERMARKER"),
+                ("ssl_verify_cert", "false")) {
+            string loc = sprintf("conn://web-sec/f.txt{%s=%s}", c[0], c[1]);
+            check_refused(getError(\FileLocationHandler::getTextFileFromLocation(), (loc,)), "web-sec", c[0], loc);
+            loc = sprintf("conn://web/f.txt{%s=%s}", c[0], c[1]);
+            check_refused(getError(\FileLocationHandler::getTextFileFromLocation(), (loc,)), "web", c[0], loc);
+        }
+        # ... on the write path and in pollers, before any I/O
+        string proxy_loc = "conn://web-sec/f.txt{proxy=http://127.0.0.1:2}";
+        check_refused(getError(\FileLocationHandler::writeFileToLocation(), (proxy_loc, "data")), "web-sec",
+            "proxy", "write");
+        check_refused(getError(\FileLocationHandler::getResourcePollerForLocation(), (proxy_loc,)), "web-sec",
+            "proxy", "resource poller");
+        check_refused(getError(\FileLocationHandler::getIoPollerForLocation(), (proxy_loc,)), "web-sec", "proxy",
+            "I/O poller");
+        check_refused(getError(\FileLocationHandler::getStreamReaderFromLocation(), (proxy_loc,)), "web-sec",
+            "proxy", "stream");
+
+        # the connection's own values are accepted, given or left out: the read fails only when the client connects
+        # to the connection's proxy, on which nothing listens
+        code check_accepted = sub (hash<ExceptionInfo> ex, string label) {
+            assertNeq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
+            assertRegex("connect", ex.err + ": " + ex.desc, label);
+        };
+        # (the secret options cannot be given even with the connection's value; see secretOptionTest())
+        hash<auto> public_sec = sec - SecretOptions;
+        check_accepted(getError(\FileLocationHandler::getResourceFromLocation(), ("conn://web-sec/f.txt",
+            public_sec)), "all equal");
+        foreach string key in (keys public_sec) {
+            check_accepted(getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://web-sec/f.txt", {key: sec{key}})), "equal " + key);
+        }
+        check_accepted(getError(\FileLocationHandler::getTextFileFromLocation(), ("conn://web-sec/f.txt",)),
+            "left out");
+        check_accepted(getError(\FileLocationHandler::getTextFileFromLocation(),
+            (sprintf("conn://web-sec/f.txt{ssl_cert_path=%s,ssl_verify_cert=true}", sec.ssl_cert_path),)),
+            "equal in the location string");
+        check_accepted(getError(\FileLocationHandler::writeFileToLocation(),
+            ("conn://web-sec/f.txt{ssl_verify_cert=true}", "data")), "equal, write");
+        # no value where the connection has none is its own setting
+        check_accepted(getError(\FileLocationHandler::getResourceFromLocation(),
+            ("conn://web/f.txt", (map {$1: NOTHING}, keys sec))), "no values where the connection has none");
+        check_accepted(getError(\FileLocationHandler::getTextFileFromLocation(), ("conn://web/f.txt",)),
+            "web, left out");
+
+        # options that the connection does not fix can still be given
+        check_accepted(getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://web-sec/f.txt{timeout=5000,connect_timeout=5000}",)), "options that are not fixed");
+    }
+
+    #! An ftp connection fixes ssl_verify_cert, and its credentials and a file connection's options cannot be given
+    #! by a location (qore#8931)
+    ftpFileFixedOptionTest() {
+        # the credentials of an FTP connection are part of the location that it gives, which no option changes
+        foreach string key in ("username", "password", "proxy", "ssl_pinned_cert", "ssl_cert_path") {
+            string loc = sprintf("conn://ftps-verify/f.txt{%s=OTHERMARKER}", key);
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+            assertEq("LOCATION-ERROR", ex.err, loc + ": " + ex.desc);
+            assertRegex(key, ex.desc, loc);
+            assertEq(-1, get_exception_string(ex).find("ftppass"), loc);
+        }
+        # ... and the readonly setting of a file connection is not a location option
+        makeFile("fixed-ro.txt");
+        hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://files-ro/fixed-ro.txt{readonly=false}",));
+        assertEq("LOCATION-ERROR", ex.err, ex.desc);
+        assertRegex("readonly", ex.desc);
+        ex = getError(\FileLocationHandler::writeFileToLocation(), ("conn://files-ro/fixed-ro.txt", "data"));
+        assertEq("CONNECTION-ERROR", ex.err, ex.desc);
+    }
+
+    #! Starts the test's HTTPS server for the https-* connections, which serves the file with \a files
+    private HttpServer startTlsServer(TlsFileServer files) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("files", files);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+        setenv("FLH_TEST_HTTPS_PORT", port.toString());
+        return server;
+    }
+
+    #! The path of a location cannot make an HTTP connection send a request to another host (qore#8931)
+    /** A "@" in the path is percent-encoded, so the request goes to the connection's server with the path as given
+    */
+    httpTargetTest() {
+        TlsFileServer files(FileContents);
+        HttpServer server = startTlsServer(files);
+        on_exit {
+            server.stop();
+            unsetenv("FLH_TEST_HTTPS_PORT");
+        }
+        CaptureListener other();
+        on_exit other.stop();
+        ProxyRecorder proxy();
+        on_exit proxy.stop();
+        setenv("FLH_TEST_PROXY_PORT", proxy.getPort().toString());
+        on_exit unsetenv("FLH_TEST_PROXY_PORT");
+
+        list<string> expected = ();
+        foreach string conn in ("https-noverify", "https-nocreds") {
+            foreach string fmt in (TargetPaths) {
+                string path = sprintf(fmt, other.getPort());
+                string loc = sprintf("conn://%s/%s{timeout=5000,connect_timeout=5000}", conn, path);
+                assertEq(FileContents, FileLocationHandler::getTextFileFromLocation(loc), loc);
+                push expected, "GET /base/" + replace(path, "@", "%40");
+            }
+            # a path with a "@" or a ":" names a file of the connection's server
+            foreach string path in ("a@b.txt", "a:b.txt") {
+                assertEq(FileContents, FileLocationHandler::getTextFileFromLocation(sprintf("conn://%s/%s", conn,
+                    path)), conn + " " + path);
+                push expected, "GET /base/" + replace(path, "@", "%40");
+            }
+        }
+        assertEq(0, other.getCount(), "another host was reached");
+        assertEq(expected, files.getRequests());
+        # the requests of the connection with credentials carry them, those of the other carry none
+        list<string> auths = files.getAuths();
+        assertEq(10, auths.size());
+        string basic = "Basic " + make_base64_string("webuser:webpass");
+        assertEq((map basic, xrange(5)) + (map "", xrange(5)), auths);
+
+        # through the connection's proxy, the request goes to the connection's host
+        foreach string fmt in (TargetPaths) {
+            string loc = sprintf("conn://https-proxy/%s", sprintf(fmt, other.getPort()));
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+            assertNeq("LOCATION-ERROR", ex.err, loc + ": " + ex.desc);
+            assertEq("127.0.0.1:1", proxy.getTarget(), loc);
+        }
+        # the client can try the request more than once; every try goes to the connection's host
+        while (proxy.size()) {
+            assertEq("127.0.0.1:1", proxy.getTarget(), "another try");
+        }
+        assertEq(0, other.getCount(), "another host was reached through the proxy");
+    }
+
+    #! The path of a location cannot make an FTP connection connect to another host (qore#8931)
+    /** The FTP location handler does not decode percent-encoding, so a path with a "@" is refused
+    */
+    ftpTargetTest() {
+        CaptureListener other();
+        on_exit other.stop();
+        foreach string conn in ("ftp-secret", "ftps-verify", "ftps-default") {
+            foreach string fmt in (TargetPaths) {
+                string loc = sprintf("conn://%s/%s", conn, sprintf(fmt, other.getPort()));
+                foreach code call in (\FileLocationHandler::getTextFileFromLocation(),
+                        \FileLocationHandler::getResourcePollerForLocation()) {
+                    hash<ExceptionInfo> ex = getError(call, (loc,));
+                    assertEq("LOCATION-ERROR", ex.err, loc + ": " + ex.desc);
+                    assertEq(sprintf("the path of a file location of FTP connection %y cannot contain a \"@\" "
+                        "character", conn), ex.desc, loc);
+                    assertEq(-1, get_exception_string(ex).find("ftppass"), loc);
+                    assertEq(-1, get_exception_string(ex).find(PasswordMarker), loc);
+                }
+                hash<ExceptionInfo> ex = getError(\FileLocationHandler::writeFileToLocation(), (loc, "data"));
+                assertEq("LOCATION-ERROR", ex.err, loc + " write: " + ex.desc);
+            }
+            # a ":" alone names a file on the connection's host: the read fails only when the client connects to the
+            # port, on which nothing listens
+            string loc = sprintf("conn://%s/a:b.txt", conn);
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+            assertNeq("LOCATION-ERROR", ex.err, loc + ": " + ex.desc);
+            assertRegex("connect", ex.err + ": " + ex.desc, loc);
+        }
+        assertEq(0, other.getCount(), "another host was reached");
+    }
+
+    #! A redirect whose location names another target than the connection's is refused for any connection type
+    #! (qore#8931)
+    /** The raw-* test connections give their paths as given, as a connection type that does not protect its path
+        would; callers restricted from the file system or the network are refused before the connection's policy
+        exempts them
+    */
+    redirectTargetTest() {
+        TlsFileServer files(FileContents);
+        HttpServer server = startTlsServer(files);
+        on_exit {
+            server.stop();
+            unsetenv("FLH_TEST_HTTPS_PORT");
+        }
+        CaptureListener other();
+        on_exit other.stop();
+
+        foreach string conn in ("raw-http", "raw-ftp") {
+            foreach string fmt in (TargetPaths) {
+                string path = sprintf(fmt, other.getPort());
+                string loc = sprintf("conn://%s/%s{timeout=5000,connect_timeout=5000}", conn, path);
+                if (conn == "raw-ftp") {
+                    loc = sprintf("conn://%s/%s", conn, path);
+                }
+                string msg = sprintf("location \"conn://%s/%s\": the path of a location of connection %y cannot "
+                    "change the host, port or user information of the connection", conn, path, conn);
+                hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+                assertEq("LOCATION-ERROR", ex.err, loc + ": " + ex.desc);
+                assertEq(msg, ex.desc, loc);
+                string str = get_exception_string(ex);
+                foreach string marker in ("webpass", "ftppass") {
+                    assertEq(-1, str.find(marker), loc + ": " + marker);
+                }
+                ex = getError(\FileLocationHandler::getIoPollerForLocation(), (loc,));
+                assertEq("LOCATION-ERROR", ex.err, loc + " poller: " + ex.desc);
+                ex = getError(\FileLocationHandler::writeFileToLocation(), (loc, "data"));
+                assertEq("LOCATION-ERROR", ex.err, loc + " write: " + ex.desc);
+            }
+        }
+        assertEq(0, other.getCount(), "another host was reached");
+        assertEq((), files.getRequests());
+
+        # a path that names the connection's own target is accepted
+        assertEq(FileContents, FileLocationHandler::getTextFileFromLocation("conn://raw-http/a@b.txt"));
+        assertEq(("GET /base/a@b.txt",), files.getRequests());
+        hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://raw-ftp/a:b.txt",));
+        assertNeq("LOCATION-ERROR", ex.err, ex.desc);
+        assertRegex("connect", ex.err + ": " + ex.desc);
+    }
+
+    #! A location cannot give the secret options of a connection, not even with the connection's value (qore#8931)
+    /** The error is the same whatever the value, so a location cannot test a guess
+    */
+    secretOptionTest() {
+        hash<auto> sec = flh_test_web_sec_opts();
+        hash<auto> wrong = {
+            "proxy": "http://proxyuser:wrongguess@127.0.0.1:1",
+            "ssl_key_data": TestCertificates::CertPem,
+            "ssl_key_password": "wrongguess",
+        };
+        foreach string key in (SecretOptions) {
+            string label = "web-sec " + key;
+            hash<ExceptionInfo> right_ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://web-sec/f.txt", {key: sec{key}}));
+            hash<ExceptionInfo> wrong_ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://web-sec/f.txt", {key: wrong{key}}));
+            assertEq("LOCATION-ERROR", right_ex.err, label + ": " + right_ex.desc);
+            assertEq("LOCATION-ERROR", wrong_ex.err, label + ": " + wrong_ex.desc);
+            assertEq(wrong_ex.desc, right_ex.desc, label);
+            assertEq(sprintf("location \"conn://web-sec/f.txt\": connection \"web-sec\" sets the %y option of its "
+                "locations; the location's %y option cannot set another value; use a connection with that setting "
+                "instead", key, key), right_ex.desc, label);
+            foreach string marker in ("proxypass", "keypass", "wrongguess", "BEGIN") {
+                assertEq(-1, get_exception_string(right_ex).find(marker), label + ": " + marker);
+            }
+        }
+        # ... also in the location string
+        foreach list<auto> c in (("proxy", sec.proxy), ("ssl_key_password", sec.ssl_key_password)) {
+            string loc = sprintf("conn://web-sec/f.txt{%s=%s}", c[0], c[1]);
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+            assertEq("LOCATION-ERROR", ex.err, c[0] + ": " + ex.desc);
+            assertRegex("sets the \"" + c[0] + "\" option", ex.desc, c[0]);
+        }
+        # leaving them out, or giving no value where the connection has none, is accepted
+        foreach list<auto> c in (("conn://web-sec/f.txt", NOTHING), ("conn://web/f.txt", (map {$1: NOTHING},
+                SecretOptions))) {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(), c);
+            assertNeq("LOCATION-ERROR", ex.err, c[0] + ": " + ex.desc);
+            assertRegex("connect", ex.err + ": " + ex.desc, c[0]);
+        }
+    }
+
+    #! A read with a method that can change data is allowed only for a connection that may be written to
+    #! (qore#8931)
+    readMethodTest() {
+        TlsFileServer files(FileContents);
+        HttpServer server = startTlsServer(files);
+        on_exit {
+            server.stop();
+            unsetenv("FLH_TEST_HTTPS_PORT");
+        }
+        on_exit FileLocationHandler::setConnectionFilter();
+        # reads only
+        FileLocationHandler::setConnectionFilter(bool sub (string name, bool write) { return !write; });
+        foreach string method in ("DELETE", "post", "PUT", "PATCH") {
+            string loc = sprintf("conn://https-noverify/f.txt{method=%s}", method);
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+            assertEq("LOCATION-ERROR", ex.err, loc + ": " + ex.desc);
+            assertEq("connection \"https-noverify\" may not be used in file locations with a request method other "
+                "than GET or HEAD, as it may not be written to", ex.desc, loc);
+            ex = getError(\FileLocationHandler::getResourcePollerForLocation(), (loc,));
+            assertEq("LOCATION-ERROR", ex.err, loc + " poller: " + ex.desc);
+        }
+        assertEq((), files.getRequests());
+        foreach string method in ("GET", "get") {
+            assertEq(FileContents, FileLocationHandler::getTextFileFromLocation(
+                sprintf("conn://https-noverify/f.txt{method=%s}", method)), method);
+        }
+        assertEq(("GET /base/f.txt", "GET /base/f.txt"), files.getRequests());
+
+        # a connection that may be written to takes any method
+        FileLocationHandler::setConnectionFilter(bool sub (string name, bool write) { return True; });
+        FileLocationHandler::getTextFileFromLocation("conn://https-noverify/f.txt{method=DELETE}");
+        assertEq("DELETE /base/f.txt", files.getRequests().last());
+    }
+
+    #! The response body size limit of an HTTP connection applies to its locations, which cannot change it
+    #! (qore#8931)
+    responseLimitTest() {
+        TlsFileServer files(FileContents);
+        HttpServer server = startTlsServer(files);
+        on_exit {
+            server.stop();
+            unsetenv("FLH_TEST_HTTPS_PORT");
+        }
+        hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://https-limit/f.txt",));
+        assertEq("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", ex.err, ex.desc);
+        foreach string v in ("0", "1000") {
+            string loc = sprintf("conn://https-limit/f.txt{max_response_body_size=%s}", v);
+            ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+            assertEq("LOCATION-ERROR", ex.err, loc + ": " + ex.desc);
+            assertRegex("sets the \"max_response_body_size\" option", ex.desc, loc);
+        }
+        # the connection's own value is accepted
+        ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://https-limit/f.txt{max_response_body_size=5}",));
+        assertEq("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", ex.err, ex.desc);
+        # a connection without a limit reads the file
+        assertEq(FileContents, FileLocationHandler::getTextFileFromLocation("conn://https-noverify/f.txt"));
+    }
+
+    #! The requests of the locations of an HTTP connection with credentials in its username and password options
+    #! are sent with them, as the connection's own requests are (qore#8931)
+    httpOptionCredentialsTest() {
+        TlsFileServer files(FileContents);
+        HttpServer server = startTlsServer(files);
+        on_exit {
+            server.stop();
+            unsetenv("FLH_TEST_HTTPS_PORT");
+        }
+        assertEq(FileContents, FileLocationHandler::getTextFileFromLocation("conn://https-optcreds/f.txt"));
+        assertEq(("Basic " + make_base64_string("optuser:optpass"),), files.getAuths());
+    }
+
+    #! Asserts that the given exception is the refusal of the self-signed certificate of the test's HTTPS server
+    private assertVerifyError(hash<ExceptionInfo> ex, string label) {
+        assertEq("SOCKET-SSL-ERROR", ex.err, label + ": " + ex.desc);
+        assertRegex("certificate verify failed", ex.desc, label);
     }
 
     #! Runs the given call and returns the exception it raises

@@ -47,6 +47,11 @@ public namespace ConnectionProvider {
     \c "ftppoller" data provider (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>);
     neither a data provider option nor a \c ssl_verify_cert option of a \c conn:// file location can set another
     verification than the connection's
+
+    The path of a \c conn:// file location of this connection cannot contain a \c "\@" character: the FTP location
+    handler does not decode percent-encoding, so it could not be escaped, and it could be taken for the end of user
+    information; such a location raises \c LOCATION-ERROR
+    (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
 */
 public class FtpConnection inherits AbstractConnectionWithInfo {
     #! The connection's clients connect to a network host (qore#6981)
@@ -462,7 +467,10 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         \c ssl_verify_cert, so that the options of a \c conn:// location cannot set another TLS verification than the
         connection's
 
-        @throw LOCATION-ERROR empty path; path resolves outside the connection's base path
+        @throw LOCATION-ERROR empty path; path resolves outside the connection's base path; the path contains a
+        \c "\@", which could be taken for the end of user information and change the target of the location (an FTP
+        location has no percent-encoding to escape it); the user name or the password has a character that the user
+        information of a location cannot carry (see @ref AbstractConnection::checkFileLocationUserInfo())
 
         @note The returned location carries credentials; it must never appear in error messages or log output
 
@@ -470,6 +478,12 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
     */
     private *hash<FileLocationRedirect> getFileLocationRedirectImpl(string path, bool write) {
         string file_path = AbstractConnection::getConfinedFileLocationPath(name, urlh.path ?? "/", path);
+        # the FTP location handler does not decode percent-encoding, so a "@" cannot be escaped in the path; one
+        # could be taken for the end of user information and change the target of the location (qore#8931)
+        if (file_path =~ /@/) {
+            throw "LOCATION-ERROR", sprintf("the path of a file location of FTP connection %y cannot contain a "
+                "\"@\" character", name);
+        }
 
         # build the authority, merging in credentials from options when the URL does not carry them; this mirrors
         # the URL handling in getImpl()
@@ -477,8 +491,10 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         string host = format_url_host(urlh.host);
         string authority;
         if (opts.username.val() && opts.password.val() && (!urlh.username.val() || !urlh.password.val())) {
+            AbstractConnection::checkFileLocationUserInfo(name, opts.username, opts.password);
             authority = sprintf("%s:%s@%s", opts.username, opts.password, host);
         } else if (urlh.username.val() && urlh.password.val()) {
+            AbstractConnection::checkFileLocationUserInfo(name, urlh.username, urlh.password);
             authority = sprintf("%s:%s@%s", urlh.username, urlh.password, host);
         } else {
             authority = host;
