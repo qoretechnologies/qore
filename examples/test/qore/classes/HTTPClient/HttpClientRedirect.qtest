@@ -773,6 +773,16 @@ public class HttpClientRedirectTest inherits QUnit::Test {
         assertThrows("SENSITIVE-HEADER-ERROR", sub () {
             HTTPClient bad({"url": url_a, "sensitive_headers": (1,)});
         });
+        # a header name never contains a control character
+        foreach string name in (("X-A\r\nB", "X-A\rB", "X-A\nB", "X-A\tB", "X-A" + chr(0x7f), "\n")) {
+            assertThrows("SENSITIVE-HEADER-ERROR", "control characters", \shc.addSensitiveHeaders(), (name,), name);
+            assertThrows("SENSITIVE-HEADER-ERROR", "control characters", sub () {
+                HTTPClient bad({"url": url_a, "sensitive_headers": ("X-Valid", name)});
+            }, NOTHING, name);
+        }
+        # a rejected list declares none of its names
+        assertThrows("SENSITIVE-HEADER-ERROR", \shc.addSensitiveHeaders(), (("X-Valid-First", "X-A\r\nB"),));
+        assertEq(("x-api-key", "x-custom-cred"), sort(shc.getSensitiveHeaders()));
         # dynamically produced short strings (<= 6 bytes) work cleanly in all execution modes
         HTTPClient short_hc({
             "url": url_a,

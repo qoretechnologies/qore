@@ -1956,7 +1956,8 @@ struct qore_httpclient_priv {
         return sensitive_headers;
     }
 
-    //! Validates and normalizes sensitive header names (a non-empty string or list of non-empty strings)
+    //! Validates and normalizes sensitive header names (a non-empty string or list of non-empty strings with no
+    //! control characters)
     DLLLOCAL static int parseSensitiveHeaders(const QoreValue n, std::vector<std::string>& out,
             ExceptionSink* xsink) {
         auto add_one = [&](const QoreValue v) -> int {
@@ -1967,10 +1968,20 @@ struct qore_httpclient_priv {
             }
             // QoreStringDataHelper safely handles both heap QoreStringNode and inline short strings
             QoreStringDataHelper s(v);
-            if (s.empty() || memchr(s.c_str(), '\0', s.size()) != nullptr) {
+            if (s.empty()) {
                 xsink->raiseException("SENSITIVE-HEADER-ERROR",
                     "a sensitive header name must be a non-empty string");
                 return -1;
+            }
+            // a header name never contains a control character such as NUL, CR, or LF (RFC 9110 section 5.1)
+            for (size_t i = 0, e = s.size(); i < e; ++i) {
+                unsigned char c = static_cast<unsigned char>(s.c_str()[i]);
+                if (c < 0x20 || c == 0x7f) {
+                    xsink->raiseException("SENSITIVE-HEADER-ERROR",
+                        "a sensitive header name must not contain control characters; found character code %d "
+                        "at offset %d", static_cast<int>(c), static_cast<int>(i));
+                    return -1;
+                }
             }
             out.push_back(lower_header_name(s.c_str(), s.size()));
             return 0;

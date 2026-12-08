@@ -3981,7 +3981,7 @@ hash<auto> HTTPClient::getDefaultHeaders() [flags=CONSTANT] {
 
     @param names one or more header names, compared case-insensitively
 
-    @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string
+    @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string or contains a control character
 
     @see getSensitiveHeaders()
 
