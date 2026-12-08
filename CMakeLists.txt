@@ -2896,6 +2896,16 @@ endif (WIN32 OR MINGW OR MSYS)
 # Include CMAKE_BINARY_DIR first so QPP-generated files take precedence over autotools-generated ones
 target_include_directories(libqore PUBLIC ${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR}/include ${BZIP2_INCLUDE_DIR} ${ICONV_INCLUDE_DIR} ${MPFR_INCLUDE_DIRS} ${GMP_INCLUDE_DIRS} ${LIBQORE_OPTIONAL_INCLUDE_DIRS} ${OPENSSL_INCLUDE_DIR} ${PCRE2_INCLUDE_DIRS} ${ZLIB_INCLUDE_DIRS} ${LLVM_INCLUDE_DIRS})
 
+# gives an in-tree module that is not linked with libqore (its libqore symbols are resolved when it is loaded) the
+# include directories of libqore's public headers, which a target inherits only by linking libqore: the directories of
+# the libraries that Qore found, wherever they are (<qore/QoreSocket.h> includes <openssl/ssl.h>, for example, which is
+# not in a default include path with a MacPorts or Homebrew OpenSSL; qore#8642); only the include directories, not
+# libqore's other usage requirements, such as its compile definitions; the target's own include directories, set
+# before, come first
+function(qore_add_libqore_include_dirs _target)
+    target_include_directories(${_target} PRIVATE $<TARGET_PROPERTY:libqore,INTERFACE_INCLUDE_DIRECTORIES>)
+endfunction()
+
 # the scan of the executable for copy relocations (lib/QoreModuleIsolation.cpp) declines isolation on an architecture
 # whose copy relocation type it does not know; that case is compiled here as well on Linux, so that it keeps building
 # where it cannot be built natively (qore#8402)
