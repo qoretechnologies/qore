@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -101,9 +101,17 @@ protected:
     SimpleRefHolder<SimpleValueQoreNode> data;
     File* file;
     bool to_string;
+    //! encoding of text read at the position where the read started (resolved before the first read; qore#9025)
+    const QoreEncoding* text_enc = nullptr;
+    //! declared encoding to name in INVALID-ENCODING exceptions when text_enc is an explicit byte-order fragment encoding
+    const QoreEncoding* name_enc = nullptr;
     //! the maximum number of bytes read, or -1 to read all of the file
     ssize_t max_bytes = -1;
     bool set_non_block = false;
+    //! true if the read started at the start of the text and the file's encoding can start with a BOM
+    bool at_text_start = false;
+    //! true once text_enc has been resolved before the first read
+    bool text_enc_resolved = false;
     int state = FPS_NONE;
 
     DLLLOCAL int initIntern(ExceptionSink* xsink);
