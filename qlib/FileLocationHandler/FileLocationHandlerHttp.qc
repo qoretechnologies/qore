@@ -730,7 +730,8 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             string default_method, *data body) {
         hash<HttpIoRequestInfo> info;
         if (bound_info) {
-            # the client already targets the right host; the location is a URI path on it
+            # the client already targets the right host; the location is a URI path on it, and its headers cannot
+            # change the target, the credentials, the framing or the method of the client's requests (qore#8931)
             info = bound_info;
             info.path = HttpIoSupport::encodeRequestTarget(AbstractFileLocationHandler::getUriPath(location));
             HttpIoSupport::checkBoundHeaders(scheme, opts.headers);
@@ -819,9 +820,11 @@ hashdecl HttpIoRequestInfo {
 class HttpIoSupport {
     public {
         #! The lower-case names of the headers that a location of a bound handler cannot give (qore#8931)
-        /** Headers that name the target or carry credentials, headers that frame the message or apply to the
-            connection (the client frames the request and manages the connection itself), and headers that override
-            the request method (a read with one could change data on the server)
+        /** Headers that name the target or carry credentials, headers that name the client's address, headers that
+            frame the message, apply to the connection or route the request through proxies (the client frames the
+            request, manages the connection and chooses the proxy itself), and headers that override the request
+            method (a read with one could change data on the server); the names that start with \c proxy- (and
+            \c proxy itself), \c x-forwarded or \c x-original- are refused by checkBoundHeaders() as well
         */
         const BoundRefusedHeaders = {
             # the target and the credentials
@@ -829,16 +832,38 @@ class HttpIoSupport {
             "cookie": True,
             "forwarded": True,
             "host": True,
+            "x-host": True,
+            "x-http-host-override": True,
+            "x-rewrite-url": True,
+            # the client's address
+            "client-ip": True,
+            "true-client-ip": True,
+            "x-client-ip": True,
+            "x-cluster-client-ip": True,
+            "x-originating-ip": True,
+            "x-proxyuser-ip": True,
             "x-real-ip": True,
-            # message framing and hop-by-hop headers
+            "x-remote-addr": True,
+            "cf-connecting-ip": True,
+            "fastly-client-ip": True,
+            "x-azure-clientip": True,
+            "x-envoy-external-address": True,
+            # the path and the scheme of the request
+            "x-envoy-original-path": True,
+            "front-end-https": True,
+            "x-url-scheme": True,
+            "x-scheme": True,
+            # message framing, hop-by-hop and proxy routing headers
             "connection": True,
             "content-length": True,
             "expect": True,
             "keep-alive": True,
+            "max-forwards": True,
             "te": True,
             "trailer": True,
             "transfer-encoding": True,
             "upgrade": True,
+            "via": True,
             # method overrides
             "x-http-method": True,
             "x-http-method-override": True,
@@ -1057,14 +1082,23 @@ class HttpIoSupport {
         return info;
     }
 
-    #! Refuses the request headers of a location of a bound handler that could change where its credentials go
+    #! Refuses the request headers of a location of a bound handler that could change the target, the credentials,
+    #! the framing or the method of the client's requests
     /** A handler bound to a client sends its requests with the client's target and credentials; a location's
         \c headers option cannot give a header that names the target or carries credentials (\c Host,
-        \c Authorization, \c Cookie, \c Forwarded, \c X-Real-IP, any \c Proxy-*, \c X-Forwarded-* or
-        <tt>:</tt>-prefixed header), a header that frames the message or applies to the connection
-        (\c Transfer-Encoding, \c Content-Length, \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive,
-        \c Trailer), a header that overrides the request method (\c X-HTTP-Method-Override, \c X-HTTP-Method,
-        \c X-Method-Override), nor a header name that is not an HTTP token (qore#8931)
+        \c Authorization, \c Cookie, \c Forwarded, \c X-Host, \c X-HTTP-Host-Override, \c X-Rewrite-URL,
+        \c Proxy, any \c Proxy-*, \c X-Forwarded*, \c X-Original-* or <tt>:</tt>-prefixed header), a header that
+        names the client's address (\c X-Real-IP, \c True-Client-IP, \c X-Client-IP, \c X-Cluster-Client-IP,
+        \c Client-IP, \c X-Originating-IP, \c X-Remote-Addr, \c X-ProxyUser-Ip, \c CF-Connecting-IP,
+        \c Fastly-Client-IP, \c X-Azure-ClientIP, \c X-Envoy-External-Address), a header that names the path or the
+        scheme of the request (\c X-Envoy-Original-Path, \c Front-End-Https, \c X-Url-Scheme, \c X-Scheme), a
+        header that frames the message,
+        applies to the connection or routes it through proxies (\c Transfer-Encoding, \c Content-Length, \c TE,
+        \c Connection, \c Upgrade, \c Expect, \c Keep-Alive, \c Trailer, \c Via, \c Max-Forwards), a header that
+        overrides the request method (\c X-HTTP-Method-Override, \c X-HTTP-Method, \c X-Method-Override), nor a
+        header name that is not an HTTP token (checked before it is lower-cased).  Names are compared without case,
+        and with \c "_" taken as \c "-", as servers that map header names to variables do; a \c "." is part of a
+        name, so \c X.Forwarded.For is another header than \c X-Forwarded-For (qore#8931)
 
         @param scheme the scheme of the location, for the error message
         @param hdr the headers of the location's options
@@ -1073,9 +1107,16 @@ class HttpIoSupport {
     */
     static checkBoundHeaders(string scheme, *hash<auto> hdr) {
         foreach string name in (keys hdr) {
-            string lname = name.lwr();
-            if (lname !~ /^[!#$%&'*+.^_`|~0-9a-z-]+$/ || BoundRefusedHeaders{lname}
-                || lname =~ /^(proxy-|x-forwarded-)/) {
+            # the name is checked before it is lower-cased, as lwr() maps some non-ASCII characters (such as the
+            # Kelvin sign) to ASCII letters (qore#8931)
+            string lname;
+            # "\z" and not "$", which also matches before a final newline
+            if (name =~ /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
+                # a server can map "_" in a header name to "-" (qore#8931); a "." is a character of the name, not a
+                # separator, so "X.Forwarded.For" is another header than "X-Forwarded-For" and is not refused
+                lname = replace(name.lwr(), "_", "-");
+            }
+            if (!lname.val() || BoundRefusedHeaders{lname} || lname =~ /^(proxy(-|$)|x-forwarded|x-original-)/) {
                 throw "LOCATION-ERROR", sprintf("%s location of a handler bound to a client: the %y header cannot be "
                     "given in the location's headers option, as it would change the target, the credentials, the "
                     "framing or the method of the client's requests", scheme, name);

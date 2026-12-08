@@ -84,10 +84,10 @@ public namespace ConnectionProvider {
     \c max_response_body_size, \c proxy, \c ssl_cert_data, \c ssl_cert_path, \c ssl_key_data, \c ssl_key_password,
     \c ssl_key_path, \c ssl_pinned_cert or \c ssl_verify_cert option (see @ref HttpFileLocationFixedOptions): such a
     location option is accepted only if it repeats the connection's value, or if it gives no value where the
-    connection has none, and the secret options \c proxy, \c ssl_key_data and \c ssl_key_password (see
-    @ref HttpFileLocationSecretOptions) cannot be given with any value; otherwise the location raises
-    \c LOCATION-ERROR.  The path of such a location cannot change the target host, port or credentials of the
-    connection (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
+    connection has none, and the secret options \c proxy, \c ssl_cert_path, \c ssl_key_data, \c ssl_key_password
+    and \c ssl_key_path (see @ref HttpFileLocationSecretOptions) cannot be given with any value; otherwise the
+    location raises \c LOCATION-ERROR.  The path of such a location cannot change the target host, port or
+    credentials of the connection (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
 */
 public class HttpConnection inherits AbstractConnectionWithInfo {
     #! The connection's clients connect to a network host (qore#6981)
@@ -214,16 +214,19 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         );
 
         #! Options of @ref HttpFileLocationFixedOptions whose value is secret
-        /** A proxy URL can carry credentials; @ref getFileLocationRedirect() returns these options as the
-            \c secret_opts of its redirect, so a \c "conn://" location cannot give them with any value, not even the
-            connection's own
+        /** A proxy URL can carry credentials, the private key and its password are secret, and the paths of the
+            client certificate and key name local files that a location must not be able to confirm by a guess;
+            @ref getFileLocationRedirect() returns these options as the \c secret_opts of its redirect, so a
+            \c "conn://" location cannot give them with any value, not even the connection's own
 
             @since ConnectionProvider 3.1
         */
         const list<string> HttpFileLocationSecretOptions = (
             "proxy",
+            "ssl_cert_path",
             "ssl_key_data",
             "ssl_key_password",
+            "ssl_key_path",
         );
 
         #! Connection entry info

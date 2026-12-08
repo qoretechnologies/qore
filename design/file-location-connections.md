@@ -160,7 +160,7 @@ authenticated and how much of a response is received into memory:
 |---|---|---|---|
 |`FilesystemConnection`|none (the redirect gives no options; `readonly` is enforced before the redirect)|none|`encoding`, `max_file_len`, stream options, `append`, `file_permissions`|
 |`FtpConnection`|`ssl_verify_cert`; credentials and host are in the redirect's location, which the path check protects|none|`encoding`, `encoding_errors`|
-|`HttpConnection`|`HttpFileLocationFixedOptions`: `max_response_body_size`, `proxy`, `ssl_cert_data`, `ssl_cert_path`, `ssl_key_data`, `ssl_key_password`, `ssl_key_path`, `ssl_pinned_cert`, `ssl_verify_cert`|`HttpFileLocationSecretOptions`: `proxy`, `ssl_key_data`, `ssl_key_password`|`connect_timeout`, `timeout`, `encoding`, `method`, `http_version` and the pass-through flags|
+|`HttpConnection`|`HttpFileLocationFixedOptions`: `max_response_body_size`, `proxy`, `ssl_cert_data`, `ssl_cert_path`, `ssl_key_data`, `ssl_key_password`, `ssl_key_path`, `ssl_pinned_cert`, `ssl_verify_cert`|`HttpFileLocationSecretOptions`: `proxy`, `ssl_cert_path`, `ssl_key_data`, `ssl_key_password`, `ssl_key_path` (the paths name local files that an equality check would let a location confirm)|`connect_timeout`, `timeout`, `encoding`, `method`, `http_version` and the pass-through flags|
 
 `HttpConnection` gives the credentials of its URL, or else those of its `username` and `password`
 options, in the location's user information, as its own clients use them. `HttpConnection` and
@@ -176,13 +176,24 @@ allows it only if the connection filter allows the connection for writing (it is
 A handler bound to a client (`getHttpHandlerForClient()`, `getRestHandlerForClient()`, used by REST
 connections as their native tier 1b handler) refuses location `headers` that name the target or carry
 credentials (`HttpIoSupport::checkBoundHeaders()`: `Host`, `Authorization`, `Cookie`, `Forwarded`,
-`X-Real-IP`, `Proxy-*`, `X-Forwarded-*`, pseudo-headers and names that are not HTTP tokens), that frame
-the message or apply to the connection (`Transfer-Encoding`, `Content-Length`, `TE`, `Connection`,
-`Upgrade`, `Expect`, `Keep-Alive`, `Trailer`: the client frames requests on a shared connection), or that
+`X-Host`, `X-HTTP-Host-Override`, `X-Rewrite-URL`, `Proxy` (httpoxy), `Proxy-*`, `X-Forwarded*`,
+`X-Original-*`, pseudo-headers, the client-address family `X-Real-IP`, `True-Client-IP`, `X-Client-IP`,
+`X-Cluster-Client-IP`, `Client-IP`, `X-Originating-IP`, `X-Remote-Addr`, `X-ProxyUser-Ip`,
+`CF-Connecting-IP`, `Fastly-Client-IP`, `X-Azure-ClientIP`, `X-Envoy-External-Address`, the path and scheme
+headers `X-Envoy-Original-Path`, `Front-End-Https`, `X-Url-Scheme`, `X-Scheme`, and names that are not HTTP
+tokens, checked before lower-casing as `lwr()` folds some non-ASCII letters and anchored with `\z` (a `$`
+also matches before a final newline); names are
+compared case-insensitively with `_` taken as `-`, as CGI/WSGI-style servers fold them; `.` is part of a
+name, so `X.Forwarded.For` is another header), that frame the message, apply to the connection or route
+it (`Transfer-Encoding`, `Content-Length`, `TE`, `Connection`, `Upgrade`, `Expect`, `Keep-Alive`,
+`Trailer`, `Via`, `Max-Forwards`: the client frames requests on a shared connection and chooses the
+proxy), or that
 override the request method (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`: refused
 rather than treated as a write method, as a server may honor them on any request). A deny-list
 is used rather than an allow-list, as locations legitimately send application headers (`Accept`,
-`Content-Type`, `If-Match`, API-specific headers) that no fixed list can enumerate.
+`Content-Type`, `If-Match`, API-specific headers) that no fixed list can enumerate. The list is
+best-effort: it covers the common framing, routing, override and client-address headers; a server that
+trusts other custom headers for routing or authentication must not rely on it.
 
 A new connection type with a redirect, or a new option of a target handler, must be checked against these
 rules.

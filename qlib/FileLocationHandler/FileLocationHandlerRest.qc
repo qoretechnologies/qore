@@ -469,7 +469,7 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
                     bound_client.className());
             }
             # the client already targets the right host; the location is a URI path on it, and its headers cannot
-            # change the target or the credentials of the client's requests (qore#8931)
+            # change the target, the credentials, the framing or the method of the client's requests (qore#8931)
             HttpIoSupport::checkBoundHeaders(scheme, opts.headers);
             string path = HttpIoSupport::encodeRequestTarget(AbstractFileLocationHandler::getUriPath(location));
             # the client follows redirects with its own options

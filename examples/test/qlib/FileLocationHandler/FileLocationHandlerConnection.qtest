@@ -202,7 +202,7 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         const PasswordMarker = "sup3rs3cr3tpw";
 
         #! the options of an HttpConnection that a location cannot give at all (qore#8931)
-        const SecretOptions = ("proxy", "ssl_key_data", "ssl_key_password");
+        const SecretOptions = ("proxy", "ssl_cert_path", "ssl_key_data", "ssl_key_password", "ssl_key_path");
 
         #! paths that a location parser could read as user information, a host and a port; %d is the port
         const TargetPaths = ("x@127.0.0.1:%d/f.txt", "a:b@127.0.0.1:%d/f.txt", "x?y@127.0.0.1:%d/f.txt");
@@ -1602,7 +1602,7 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         check_accepted(getError(\FileLocationHandler::getTextFileFromLocation(), ("conn://web-sec/f.txt",)),
             "left out");
         check_accepted(getError(\FileLocationHandler::getTextFileFromLocation(),
-            (sprintf("conn://web-sec/f.txt{ssl_cert_path=%s,ssl_verify_cert=true}", sec.ssl_cert_path),)),
+            ("conn://web-sec/f.txt{max_response_body_size=1000000,ssl_verify_cert=true}",)),
             "equal in the location string");
         check_accepted(getError(\FileLocationHandler::writeFileToLocation(),
             ("conn://web-sec/f.txt{ssl_verify_cert=true}", "data")), "equal, write");
@@ -1797,6 +1797,8 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             "proxy": "http://proxyuser:wrongguess@127.0.0.1:1",
             "ssl_key_data": TestCertificates::CertPem,
             "ssl_key_password": "wrongguess",
+            "ssl_cert_path": tmp.path + "/wrongguess-cert.pem",
+            "ssl_key_path": tmp.path + "/wrongguess-key.pem",
         };
         foreach string key in (SecretOptions) {
             string label = "web-sec " + key;
@@ -1815,7 +1817,8 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             }
         }
         # ... also in the location string
-        foreach list<auto> c in (("proxy", sec.proxy), ("ssl_key_password", sec.ssl_key_password)) {
+        foreach list<auto> c in (("proxy", sec.proxy), ("ssl_key_password", sec.ssl_key_password),
+                ("ssl_cert_path", sec.ssl_cert_path), ("ssl_key_path", sec.ssl_key_path)) {
             string loc = sprintf("conn://web-sec/f.txt{%s=%s}", c[0], c[1]);
             hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
             assertEq("LOCATION-ERROR", ex.err, c[0] + ": " + ex.desc);
@@ -1850,6 +1853,14 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
                 "than GET or HEAD, as it may not be written to", ex.desc, loc);
             ex = getError(\FileLocationHandler::getResourcePollerForLocation(), (loc,));
             assertEq("LOCATION-ERROR", ex.err, loc + " poller: " + ex.desc);
+        }
+        # a method that ends in a newline is not GET (qore#8931)
+        foreach string method in ("GET\n", "HEAD\n") {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://https-noverify/f.txt", {"method": method}));
+            assertEq("LOCATION-ERROR", ex.err, sprintf("%y: %s", method, ex.desc));
+            assertRegex("may not be used in file locations with a request method other than GET or HEAD", ex.desc,
+                sprintf("%y", method));
         }
         assertEq((), files.getRequests());
         foreach string method in ("GET", "get") {

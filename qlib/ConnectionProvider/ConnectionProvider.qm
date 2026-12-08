@@ -448,7 +448,13 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       - @ref ConnectionProvider::FtpConnection::getAsync() "FtpConnection::getAsync()" returns a
         @ref FtpClientIo::FtpClientPollOperation "FtpClientPollOperation"
     - added support for named-connection file locations (\c "conn://" in the \c FileLocationHandler module):
-      - @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect"
+      - @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect", whose \c fixed_opts and
+        \c secret_opts members name the options that a location cannot change or give
+        (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
+      - @ref ConnectionProvider::HttpConnection::HttpFileLocationFixedOptions
+        "HttpConnection::HttpFileLocationFixedOptions" and
+        @ref ConnectionProvider::HttpConnection::HttpFileLocationSecretOptions
+        "HttpConnection::HttpFileLocationSecretOptions"
       - @ref ConnectionProvider::AbstractConnection::getFileLocationRedirect() "AbstractConnection::getFileLocationRedirect()"
       - @ref ConnectionProvider::AbstractConnection::supportsFileLocations() "AbstractConnection::supportsFileLocations()"
       - @ref ConnectionProvider::AbstractConnection::getFileLocationHandler() "AbstractConnection::getFileLocationHandler()"
@@ -976,8 +982,9 @@ public hashdecl FileLocationRedirect {
         \c ssl_verify_cert (its credentials are part of \c location, which no location option can change), and
         @ref ConnectionProvider::HttpConnection "HttpConnection" fixes the options of
         @ref ConnectionProvider::HttpConnection::HttpFileLocationFixedOptions
-        "HttpConnection::HttpFileLocationFixedOptions" (\c proxy, \c ssl_cert_data, \c ssl_cert_path,
-        \c ssl_key_data, \c ssl_key_password, \c ssl_key_path, \c ssl_pinned_cert and \c ssl_verify_cert)
+        "HttpConnection::HttpFileLocationFixedOptions" (\c max_response_body_size, \c proxy, \c ssl_cert_data,
+        \c ssl_cert_path, \c ssl_key_data, \c ssl_key_password, \c ssl_key_path, \c ssl_pinned_cert and
+        \c ssl_verify_cert)
         (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/8893">issue 8893</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
