@@ -73,6 +73,8 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
     private {
         #! the original value of the index directory environment variable
         *string saved_dir;
+        #! per-test restore closures registered by useIndexDir()/useIndex()
+        list<code<nothing()>> active_restores = ();
     }
 
     constructor() : Test("ProviderIndexUtilSandboxedFirstReadTest", "1.0", \ARGV) {
@@ -96,7 +98,20 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
             \linkedDirTest());
         addTestCase("an index file replaced before it is opened is not read for a sandboxed reader",
             \replacedFileTest());
+        addTestCase("no leftover index dir after sandboxed first-read tests", \noLeftoverIndexDirTest());
         set_return_value(main());
+    }
+
+    tearDown() {
+        while (active_restores.val()) {
+            code<nothing()> fn = pop active_restores;
+            fn();
+        }
+    }
+
+    noLeftoverIndexDirTest() {
+        assertEq(saved_dir, ProviderIndexTestHelper::save_provider_index_dir(),
+            "ProviderIndexUtil index dir restored after sandboxed first-read tests");
     }
 
     globalTearDown() {
@@ -292,8 +307,7 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
 
     #! Makes the given directory the index directory of the process, not read yet
     private useIndexDir(string dir) {
-        ProviderIndexUtil::setEnvironmentVariable(dir);
-        ProviderIndexUtilSandboxedFirstReadTest::resetIndexState();
+        push active_restores, ProviderIndexTestHelper::use_provider_index_dir(dir, True);
     }
 
     private checkFirstRead(bool canonical) {
@@ -324,7 +338,7 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
 
     #! Publishes a test index in the given directory and makes it the index of the process, not read yet
     private useIndex(string dir, bool canonical) {
-        ProviderIndexUtil::setEnvironmentVariable(dir);
+        push active_restores, ProviderIndexTestHelper::use_provider_index_dir(dir, True);
         hash<auto> actions = {
             App: {
                 "create-order": {"app": App, "action": "create-order", "desc": "creates an order"},
