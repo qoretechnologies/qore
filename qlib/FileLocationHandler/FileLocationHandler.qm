@@ -256,8 +256,10 @@ string csv = FileLocationHandler::getTextFileFromLocation("conn://prod-sftp/orde
     - headers that name the path or the scheme of the request, or that control a proxy: \c Front-End-Https,
       \c X-Url-Scheme, \c X-Scheme, and any \c X-Envoy-* header
     - headers that assert the client's identity or ask the server to act as another user: \c Remote-User,
-      \c Sudo, \c X-Middleware-Subrequest, the client certificate headers \c SSL-Client-Cert, \c X-Client-Cert,
-      \c X-ARR-ClientCert and any \c X-SSL-Client-*, and any \c Impersonate-*, \c X-Auth-Request-*,
+      \c Sudo, \c X-Middleware-Subrequest, the client certificate headers \c X-Client-Cert, \c X-SSL-Cert,
+      \c X-ARR-ClientCert and any \c SSL-Client-* or \c X-SSL-Client-*, the cloud identity proxy headers
+      \c X-Goog-IAP-JWT-Assertion and any \c X-Amzn-OIDC-*, \c X-Goog-Authenticated-User-*,
+      \c X-MS-Client-Principal* or \c Cf-Access-*, and any \c Impersonate-*, \c X-Auth-Request-*,
       \c X-WEBAUTH-* or \c X-Authenticated-* header
     - headers that frame the message, apply to the connection or route it through proxies: \c Transfer-Encoding,
       \c Content-Length, \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive, \c Trailer, \c Via,

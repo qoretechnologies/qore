@@ -182,8 +182,10 @@ credentials (`HttpIoSupport::checkBoundHeaders()`: `Host`, `Authorization`, `Coo
 `Fastly-Client-IP`, `X-Azure-ClientIP`, `X-Remote-*`, the path, scheme and proxy-control headers
 `Front-End-Https`, `X-Url-Scheme`, `X-Scheme`, `X-Envoy-*` (Envoy trusts them from internal callers, and
 some choose the upstream host), the identity family `Remote-User`, `Sudo`, `X-Middleware-Subrequest`,
-`Impersonate-*`, `X-Auth-Request-*`, `X-WEBAUTH-*`, `X-Authenticated-*` and the mTLS client-certificate
-headers `SSL-Client-Cert`, `X-Client-Cert`, `X-ARR-ClientCert`, `X-SSL-Client-*` (they ride on the
+`Impersonate-*`, `X-Auth-Request-*`, `X-WEBAUTH-*`, `X-Authenticated-*`, the cloud identity proxy headers
+`X-Amzn-OIDC-*`, `X-Goog-Authenticated-User-*`, `X-Goog-IAP-JWT-Assertion`, `X-MS-Client-Principal*`,
+`Cf-Access-*` and the mTLS client-certificate headers `SSL-Client-*`, `X-SSL-Client-*`, `X-SSL-Cert`,
+`X-Client-Cert`, `X-ARR-ClientCert` (they ride on the
 connection's credentials, so they could change the identity a request acts as, not just swap in credentials
 the caller has), and names that are not HTTP tokens, checked before lower-casing as `lwr()` folds some
 non-ASCII letters and anchored with `\z` (a `$` also matches before a final newline); names are compared
