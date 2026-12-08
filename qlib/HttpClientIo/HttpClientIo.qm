@@ -1187,7 +1187,8 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         return proxy;
     }
 
-    #! Returns a proxy URL without its user name and password, or @ref NOTHING if it cannot be parsed (qore#6844)
+    #! Returns a proxy URL without its user name and password, or @ref NOTHING if it cannot be parsed or its scheme is
+    #! not valid (qore#6844, qore#8912)
     *string sub http_proxy_url_without_credentials(string proxy) {
         hash<UrlInfo> info;
         try {
@@ -1196,6 +1197,11 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             return;
         }
         if (!info.host.val()) {
+            return;
+        }
+        # the URL is rebuilt only from a valid scheme: a protocol that is not one could hold user information
+        # (qore#8912)
+        if (exists info.protocol && get_masked_url_scheme(info.protocol) != info.protocol) {
             return;
         }
         string host = info.host.find(":") >= 0 ? "[" + info.host + "]" : info.host;
