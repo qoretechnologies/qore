@@ -127,47 +127,65 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
         }
     }
 
+    private assertIndexDirRestored(string ctx) {
+        assertEq(saved_dir, ProviderIndexTestHelper::save_provider_index_dir(),
+            ctx + ": process index dir env var restored");
+        if (!saved_dir.val()) {
+            # Use hasConfiguredIndexDir() (no filesystem access) so a failure path never creates a deleted temp dir
+            assertFalse(ProviderIndexUtil::hasConfiguredIndexDir(),
+                ctx + ": ProviderIndexUtil has no configured index dir");
+        } else {
+            assertEq(saved_index_dir, ProviderIndexUtil::tryGetIndexDir(),
+                ctx + ": ProviderIndexUtil::tryGetIndexDir() restored");
+        }
+    }
+
     useIndexDirRestoreTest() {
         TmpDir tmp("provider-index-sandboxed-dir-");
         # Verify useIndexDir() standalone (without a preceding useIndex()) registers a restore closure
         useIndexDir(tmp.path);
         assertEq(tmp.path, ProviderIndexUtil::tryGetIndexDir(), "useIndexDir() activated the temp directory");
         tearDown();
-        assertEq(saved_dir, ProviderIndexTestHelper::save_provider_index_dir(),
-            "useIndexDir() restored process index dir env var on tearDown()");
-        assertEq(saved_index_dir, ProviderIndexUtil::tryGetIndexDir(),
-            "useIndexDir() restored ProviderIndexUtil::tryGetIndexDir() on tearDown()");
+        assertIndexDirRestored("useIndexDir()");
 
-        # Verify tearDown() runs remaining restores even when an earlier restore throws
+        # Verify tearDown() runs all remaining restores even when multiple restores throw,
+        # re-raises the FIRST exception, and preserves its exact throw line
         useIndexDir(tmp.path);
         assertEq(tmp.path, ProviderIndexUtil::tryGetIndexDir(),
-            "useIndexDir() activated the temp directory before throwing restore");
+            "useIndexDir() activated the temp directory before throwing restores");
+        bool second_ran = False;
         push active_restores, nothing sub () {
-            throw "TEARDOWN-TEST-ERROR", "simulated restore failure";
+            second_ran = True;
+            throw "SECOND-TEARDOWN-ERROR", "second simulated restore failure";
+        };
+        int expected_throw_line = 0;
+        push active_restores, nothing sub () {
+            try {
+                throw "TEARDOWN-TEST-ERROR", "first simulated restore failure";
+            } catch (hash<ExceptionInfo> inner_ex) {
+                expected_throw_line = inner_ex.line;
+                rethrow;
+            }
         };
         bool threw = False;
-        int throw_line = 0;
+        int actual_throw_line = 0;
         try {
             tearDown();
         } catch (hash<ExceptionInfo> ex) {
             threw = True;
             assertEq("TEARDOWN-TEST-ERROR", ex.err);
-            throw_line = ex.line;
+            actual_throw_line = ex.line;
         }
         assertTrue(threw, "tearDown() rethrows the first restore exception");
-        assertTrue(throw_line > 125, "tearDown() preserves the original throw location");
+        assertTrue(expected_throw_line > 0, "premise: captured exact throw line inside first throwing restore");
+        assertEq(expected_throw_line, actual_throw_line, "tearDown() preserves the exact original throw line");
+        assertTrue(second_ran, "tearDown() still ran the second throwing restore");
         assertEq(0, active_restores.size(), "tearDown() drained all restore closures");
-        assertEq(saved_dir, ProviderIndexTestHelper::save_provider_index_dir(),
-            "tearDown() restored process index dir env var despite throwing restore");
-        assertEq(saved_index_dir, ProviderIndexUtil::tryGetIndexDir(),
-            "tearDown() restored ProviderIndexUtil::tryGetIndexDir() despite throwing restore");
+        assertIndexDirRestored("tearDown() after throwing restores");
     }
 
     noLeftoverIndexDirTest() {
-        assertEq(saved_dir, ProviderIndexTestHelper::save_provider_index_dir(),
-            "ProviderIndexUtil index dir restored after sandboxed first-read tests");
-        assertEq(saved_index_dir, ProviderIndexUtil::tryGetIndexDir(),
-            "ProviderIndexUtil::tryGetIndexDir() restored after sandboxed first-read tests");
+        assertIndexDirRestored("after sandboxed first-read tests");
     }
 
     globalTearDown() {
