@@ -6230,6 +6230,13 @@ public class AbstractHttpRequestHandler {
         #! the optional AbstractAuthenticator for requests to this handler
         /** @ref nothing: no authentication is required; a request to a handler whose authenticator was deleted fails
             closed (see authenticateRequest())
+
+            @warning Trusted code that attaches an authenticator to a handler after the handler was created, a handler
+            that code under a sandbox restriction can reach, <b>must</b> use setAuthenticator() (or give it to the
+            constructor): assigning this member directly skips the recording of the credential header fields that
+            the authenticator declares (AbstractAuthenticator::getPlatformCredentialHeaders()).  A directly assigned
+            authenticator is recorded only when the handler is registered with the server or serves a request, so
+            restricted code that clears the member in between makes the handler forget the declaration
         */
         *AbstractAuthenticator auth;
 
@@ -6362,15 +6369,18 @@ public class AbstractHttpRequestHandler {
         assigns the member before the handler serves a request cannot make the handler forget it.  The declaration of
         an authenticator that was assigned to the member is recorded when the handler is registered with the server
         or serves its first request; restricted code that assigns the member in between is not prevented from
-        dropping it.  A declaration that cannot be read now makes the handler refuse requests until it can be.
+        dropping it.  A declaration that cannot be read now makes the handler refuse requests until it can be; the
+        obligation is not cancelled by setting another authenticator (or none), so the handler refuses requests
+        until the declaration of that authenticator can be read.
 
         @param n_auth the authenticator, or @ref nothing for none
 
         @since HttpServerUtil 1.6
     */
     final setAuthenticator(*AbstractAuthenticator n_auth) {
-        auth = n_auth;
+        # the declaration is recorded before the member is set: no request can see the authenticator without it
         recordPlatformDeclaration(n_auth);
+        auth = n_auth;
     }
 
     #! Makes the handler's code get the socket of its HTTP/1.x request instead of the connection's socket (qore#7305)
