@@ -2,6 +2,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../EncodingCapability.qm
 
 %modern
 %enable-all-warnings
@@ -52,6 +53,7 @@ public class BasenameTest inherits QUnit::Test {
 
     constructor() : Test ("BasenameTest", "1.0") {
         addTestCase ("Basename test", \test_basename());
+        addTestCase("UTF-16 and UTF-32 basename/dirname (qore#9026)", \test_wide_encodings());
         set_return_value(main());
     }
 
@@ -64,5 +66,67 @@ public class BasenameTest inherits QUnit::Test {
 
         foreach list res in (results)
             assertEq(res[2], basename(res[0]));
+    }
+
+    test_wide_encodings() {
+        # U+012F ('į') encodes as 0x01 0x2f in UTF-16BE and 0x2f 0x01 in UTF-16LE (contains '/' byte 0x2f)
+        list<hash<auto>> cases = (
+            {"path": "/path/to/file.txt", "dir": "/path/to", "base": "file.txt"},
+            {"path": "path/to/file.txt", "dir": "path/to", "base": "file.txt"},
+            {"path": "/file.txt", "dir": "/", "base": "file.txt"},
+            {"path": "/path/to/", "dir": "/path/to", "base": ""},
+            {"path": "/", "dir": "/", "base": ""},
+            {"path": "file.txt", "dir": ".", "base": "file.txt"},
+            {"path": "", "dir": ".", "base": ""},
+            {"path": "aįb", "dir": ".", "base": "aįb"},
+            {"path": "įb", "dir": ".", "base": "įb"},
+            {"path": "/dir/aįb.txt", "dir": "/dir", "base": "aįb.txt"},
+            {"path": "/į/file", "dir": "/į", "base": "file"},
+            {"path": "/dir/😀/file.txt", "dir": "/dir/😀", "base": "file.txt"},
+            {"path": "/dir/a\0b", "dir": "/dir", "base": "a\0b"},
+        );
+
+        foreach string enc in (("UTF-16", "UTF-16BE", "UTF-16LE", "UTF-32", "UTF-32BE", "UTF-32LE")) {
+            *string reason = encoding_cannot_convert(enc, "/dir/aįb/😀");
+            if (reason) {
+                continue;
+            }
+            foreach hash<auto> tc in (cases) {
+                string p = convert_encoding(tc.path, enc);
+                string expected_base = convert_encoding(tc.base, enc);
+                string expected_dir = convert_encoding(tc.dir, enc);
+
+                string b = basename(p);
+                string d = dirname(p);
+                assertEq(p.encoding(), b.encoding(), sprintf("%s basename(%y) encoding", enc, tc.path));
+                assertEq(p.encoding(), d.encoding(), sprintf("%s dirname(%y) encoding", enc, tc.path));
+                assertEq(binary(expected_base), binary(b), sprintf("%s basename(%y) bytes", enc, tc.path));
+                assertEq(binary(expected_dir), binary(d), sprintf("%s dirname(%y) bytes", enc, tc.path));
+                assertEq(tc.base, convert_encoding(b, "UTF-8"), sprintf("%s basename(%y) text", enc, tc.path));
+                assertEq(tc.dir, convert_encoding(d, "UTF-8"), sprintf("%s dirname(%y) text", enc, tc.path));
+            }
+        }
+
+        # Generic UTF-16 / UTF-32 with little-endian BOM
+        foreach hash<auto> g in ((
+            {"enc": "UTF-16", "le": "UTF-16LE", "bom": <fffe>},
+            {"enc": "UTF-32", "le": "UTF-32LE", "bom": <fffe0000>},
+        )) {
+            if (encoding_cannot_convert(g.enc, "/dir/aįb")) {
+                continue;
+            }
+            string le_path = force_encoding((g.bom + binary(convert_encoding("/dir/aįb", g.le))).toString(), g.enc);
+            assertEq("aįb", convert_encoding(basename(le_path), "UTF-8"), g.enc + " LE BOM basename");
+            assertEq("/dir", convert_encoding(dirname(le_path), "UTF-8"), g.enc + " LE BOM dirname");
+
+            string le_bare = force_encoding((g.bom + binary(convert_encoding("aįb", g.le))).toString(), g.enc);
+            assertEq("aįb", convert_encoding(basename(le_bare), "UTF-8"), g.enc + " LE BOM bare basename");
+            assertEq(".", convert_encoding(dirname(le_bare), "UTF-8"), g.enc + " LE BOM bare dirname");
+        }
+
+        # Invalid UTF-16 raises ENCODING-CONVERSION-ERROR rather than returning corrupt bytes
+        string bad_utf16 = force_encoding(<004100>.toString(), "UTF-16BE");
+        assertThrows("ENCODING-CONVERSION-ERROR", \basename(), (bad_utf16,));
+        assertThrows("ENCODING-CONVERSION-ERROR", \dirname(), (bad_utf16,));
     }
 }
