@@ -791,12 +791,42 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         }
         foreach string cls in ("ConnectionProvider::HttpConnection", "ConnectionProvider::FtpConnection") {
             string scheme = cls =~ /Http/ ? "https" : "ftp";
+            # a raw "@" in the password of the URL is carried by the URL's own user information, which ends at the
+            # last "@" of the authority, but not by the user information of a location
+            string url = scheme + "://u:p@SECRETMARK@www.example.com:2121/base";
+            assertEq("p@SECRETMARK", parse_url(url).password, cls + " URL");
             hash<ExceptionInfo> ex = getError(\p.callFunction(), ("redirect", cls, {
-                "name": "creds", "desc": "d", "url": scheme + "://u:p@x/SECRETMARK@www.example.com:2121/base",
+                "name": "creds", "desc": "d", "url": url,
             }, "f.txt", False));
             assertEq("LOCATION-ERROR", ex.err, cls + " URL: " + ex.desc);
             assertRegex("its password contains a character", ex.desc, cls + " URL");
             assertEq(-1, get_exception_string(ex).find("SECRETMARK"), cls + " URL");
+
+            # a URL whose user information release 2.2.1 read up to an "@" after a raw "/" is refused by
+            # parse_url() as having an ambiguous authority (qore#8827), and then the connection cannot be created;
+            # a core without that rule reads the password "p@x/SECRETMARK", which a location cannot carry; neither
+            # error gives the text of the URL
+            url = scheme + "://u:p@x/SECRETMARK@www.example.com:2121/base";
+            *hash<ExceptionInfo> pex;
+            try {
+                parse_url(url);
+            } catch (hash<ExceptionInfo> ex0) {
+                pex = ex0;
+            }
+            ex = getError(\p.callFunction(), ("redirect", cls, {
+                "name": "creds", "desc": "d", "url": url,
+            }, "f.txt", False));
+            if (pex) {
+                assertEq("PARSE-URL-ERROR", pex.err, cls + " ambiguous URL: " + pex.desc);
+                assertRegex("ambiguous authority", pex.desc, cls + " ambiguous URL");
+                assertEq(pex.err, ex.err, cls + " ambiguous URL: " + ex.desc);
+                assertEq(pex.desc, ex.desc, cls + " ambiguous URL");
+            } else {
+                assertEq("p@x/SECRETMARK", parse_url(url).password, cls + " ambiguous URL");
+                assertEq("LOCATION-ERROR", ex.err, cls + " ambiguous URL: " + ex.desc);
+                assertRegex("its password contains a character", ex.desc, cls + " ambiguous URL");
+            }
+            assertEq(-1, get_exception_string(ex).find("SECRETMARK"), cls + " ambiguous URL");
         }
         # a ":" in the password can be carried
         r = p.callFunction("redirect", "ConnectionProvider::FtpConnection", {
