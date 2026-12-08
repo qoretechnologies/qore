@@ -228,15 +228,47 @@ hand-written and event actions of its module) with one publication walk for the 
   with the cancellation of the thread deferred (`defer_thread_cancel()`), so that an interrupt cannot stop them
   halfway. A store can drop the catalog's last reference to a value (an action that a stopped run of the same deferred
   initialization registered and that the list replaces, the pending registration of an action, a retained failure),
-  whose destructors would then run code in the middle of the stores: the stores keep these values in a local list,
-  which is released after the list has been registered and the lock released; an exception that such a destructor
-  raises is raised to the caller then, with the list registered. A refusal in (1) or (2) leaves nothing of the list
+  whose destructors would then run code in the middle of the stores: the stores keep these values until the lock is
+  released (see "Values released after the catalog lock" below); an exception that such a destructor raises is raised
+  to the caller then, with the list registered. A refusal in (1) or (2) leaves nothing of the list
   registered for any app. A walk refused after it started to mark leaves marked values that nothing stores, as a
   refused output-type batch does: a busy lock, a stop (cancellation, interrupt or limit) or the node limit met by the
   marking walk, or a change made meanwhile that the last check walk finds.
 - `waitForPublications()` waits until no publication reserves any app of the list before (1), and checks the list
-  again from its start after each wait (each wait releases the lock); a list is reserved only as a whole, under the
-  lock, so that two registrations of lists that share apps cannot wait for each other.
+  again from its start after each wait (each wait releases the lock, and an app before or after the one waited for
+  can be reserved meanwhile); a list is reserved only as a whole, under the lock, so that two registrations of lists
+  that share apps cannot wait for each other.
+
+#### Values released after the catalog lock
+
+The catalog can hold the last reference to a value that code of a caller created: a pending registration's closure,
+the exception argument of a retained initialization failure, an action with its types and callbacks, a lazy value's
+builder.  A destructor of an object that such a value holds runs the code of its class; while the catalog lock is
+held, it could not use the catalog (the lock is not recursive: it would get `LOCK-ERROR`), and an exception that it
+raised would stop a change halfway (`registerAction()` lost an action that way: the pending registration was removed
+and the action not stored).  So a change made under the lock that removes or replaces such a value passes it to
+`DataProviderActionCatalog::keepUntilUnlocked()`, which keeps it in a thread-local list (`Priv::_catalog_released`);
+the section that releases the lock (the `DataProviderCatalogLock` guard, or `unlockCatalog()`) releases the list after
+it has released the lock and delivered its changes.  A section entered with the lock already held leaves the values
+to the section that holds it.  An exception that such a destructor raises is raised to the caller of the section,
+with the change made.  The values kept:
+
+- `recordActionRegistration()`: the pending registration of the action; `clearSuccessfulInitializationState()`: the
+  retained failure; `replaceAction()`: the replaced action, its scheme list and resolved callback (so
+  `registerAction()` and `registerActions()` both);
+- `reportInitializationFailure()` and `recordOutputTypeFailure()`: the failure that a new one replaces;
+- `registerApp()`: the pending registration of the app and the generic API call action that an opt-out removes;
+- `deregisterDynamicApp()` and `deregisterAppIntern()`: everything of the app that holds such values (its pending
+  registrations, deferred initializations, actions, failures, resolved callbacks, scheme list);
+- `checkAppActionOptions()` and `publishOutputType()`: the action that the resolved one replaces, a callback resolved
+  before and the scheme list.
+
+Two other locks follow the same rule with a local declared before the lock (a local is released after the ones
+declared after it): `removeLazyValue()` (the lazy value, under `lazy_worker_lck`) and `endListenerCall()` (a listener
+failure dropped from the retained ones, under `listener_lck`).  The other removals under the catalog locks remove
+flags, counters, names or weak references, or take the value into a local that outlives the lock (`runGated()` runs
+the pending registrations that it removes outside the catalog lock; `runOnWorker()` reads its result before it
+removes it).
 
 `resolveOutputTypes()` calls the callbacks of the pending output types without the catalog lock, then publishes the
 results of each app in one walk:
@@ -261,7 +293,9 @@ results of each app in one walk:
 Tests: `examples/test/qlib/DataProvider/ActionPublicationBatch.qtest` (with the multi-app cases: a conflicting
 action, a refused publication, direct and deferred; writers in other threads during the walk of a list, and a list
 that waits for two reservations, ordered with the debug hooks `DataProviderActionCatalog::dbgSetPublicationHooks()`
-and `dbg_registration_check_hook()`; a replaced value whose destructor uses the catalog and raises),
+and `dbg_registration_check_hook()`; values released after the catalog lock: a replaced action, a pending
+registration and a retained failure whose destructors use the catalog and raise, in `registerAction()`,
+`registerActions()`, a deregistration and a replaced failure),
 `examples/test/qlib/RestSchemaActions/PublishedObjectsFu3.qtest` (walk counts).
 
 ### REST schema type builds

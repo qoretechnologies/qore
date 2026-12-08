@@ -1389,10 +1389,14 @@ class DataProviderCatalogLock {
         self.after_unlock = after_unlock;
     }
 
-    #! Releases the lock, then delivers: both happen here, when the guard goes out of scope
+    #! Releases the lock, then delivers, then releases the values kept while the lock was held
+    /** See DataProviderActionCatalog::keepUntilUnlocked(): a destructor of one of these values runs here, without the
+        lock, and an exception that it raises is raised to the caller of the section
+    */
     destructor() {
         lck.unlock();
         call_function(after_unlock);
+        remove Priv::_catalog_released;
     }
 }
 
@@ -2254,8 +2258,10 @@ class MyProvider {
     /** A build running for a reader ends into the value removed, which no other reader reaches any more
     */
     private:internal static removeLazyValue(string key) {
+        # declared before the lock, so that the value (its builder, and the value built) is released after it
+        *hash<auto> removed;
         AutoLock al(lazy_worker_lck);
-        remove lazy_values{key};
+        removed = remove lazy_values{key};
     }
 
     # process-wide registry getter (qore#8245)
@@ -2351,6 +2357,7 @@ class MyProvider {
             DataProviderActionCatalog::unlockCatalog();
         }
 
+        DataProviderActionCatalog::keepUntilUnlocked(initialization_failure_map{app}{action ?? ""});
         initialization_failure_map{app}{action ?? ""} = <DataProviderInitializationFailureInfo>{
             "kind": kind,
             "app": app,
@@ -2545,6 +2552,27 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     private:internal static unlockCatalog() {
         lck.unlock();
         DataProviderActionCatalog::deliverCatalogChanges();
+        # the values kept while the lock was held are released after it (see keepUntilUnlocked())
+        remove Priv::_catalog_released;
+    }
+
+    #! Keeps a value that the catalog removes or replaces while this thread holds lck until the section releases it
+    /** The catalog can hold the last reference to a value that code of a caller created (a pending registration's
+        closure, a retained failure's exception argument, an action and its types and callbacks), and a destructor of
+        an object that the value holds would run the code of its class while lck is held, in the middle of a change:
+        there it could not use the catalog (lck is not recursive), and an exception that it raised would stop the
+        change halfway.  The section that releases lck (a DataProviderCatalogLock, or unlockCatalog()) releases the
+        kept values after it has released lck and delivered its changes.
+    */
+    private:internal static keepUntilUnlocked(auto v) {
+        if (!exists v) {
+            return;
+        }
+        # a list of any values: a list built from the first value would take its type
+        # (taken from the thread-local variable, so that it is not copied)
+        list<auto> kept = (remove Priv::_catalog_released) ?? ();
+        push kept, v;
+        Priv::_catalog_released = kept;
     }
 
     #! Calls the catalog change listeners if the revision advanced since the last delivery; never throws
@@ -2699,6 +2727,8 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
 
     #! Records the end of a listener call, and its failure; never throws
     private:internal static endListenerCall(string id, int tid, int revision, *hash<ExceptionInfo> failure) {
+        # declared before the lock, so that a failure dropped from the retained ones is released after it
+        *hash<DataProviderCatalogChangeListenerFailureInfo> dropped;
         AutoLock al(listener_lck);
         if (failure && failure.err != "OBJECT-ALREADY-DELETED") {
             listener_failures += <DataProviderCatalogChangeListenerFailureInfo>{
@@ -2708,7 +2738,7 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
                 "error": failure,
             };
             if (listener_failures.size() > MaxListenerFailures) {
-                shift listener_failures;
+                dropped = shift listener_failures;
             }
         }
         if (!--listeners{id}.tids{tid}) {
@@ -3642,10 +3672,12 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         string mac_name = AbstractDataProvider::GenericApiCallActionName;
                         if (app_actionmap{app.name}{mac_name}) {
                             int removed_code = app_actionmap{app.name}{mac_name}.action_code;
-                            remove app_actionmap{app.name}{mac_name};
-                            remove top_actionmap{app.name + "/" + mac_name};
+                            DataProviderActionCatalog::keepUntilUnlocked(remove app_actionmap{app.name}{mac_name});
+                            DataProviderActionCatalog::keepUntilUnlocked(
+                                remove top_actionmap{app.name + "/" + mac_name});
                             remove actionmodmap{app.name}{mac_name};
                             if (existing_app.scheme && smap{existing_app.scheme}) {
+                                DataProviderActionCatalog::keepUntilUnlocked(smap{existing_app.scheme});
                                 smap{existing_app.scheme} = map $1, smap{existing_app.scheme},
                                     $1.action != mac_name;
                             }
@@ -3680,7 +3712,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             # the previous `remove initmap{app}` was a silent no-op (Qore even warns about it
             # at parse time: "cannot be converted to a string, will always evaluate to an empty
             # string at runtime"), leaking pending init entries.
-            remove initmap{app.name};
+            DataProviderActionCatalog::keepUntilUnlocked(remove initmap{app.name});
 
             # add to cache
             appcache{app.name} = app;
@@ -4151,22 +4183,26 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             || exists resolve_output_types{name} || exists appmodmap{name}
             || exists actionmodmap{name}
             || exists pending_generic_api_call_apps{name};
-        remove initmap{name};
+        # what is removed is released when lck is released (see keepUntilUnlocked())
+        DataProviderActionCatalog::keepUntilUnlocked(remove initmap{name});
         DataProviderSandboxState::clearAppPending(name);
-        remove initialization_failure_map{name};
+        DataProviderActionCatalog::keepUntilUnlocked(remove initialization_failure_map{name});
         remove expected_initialization_map{name};
         remove unregistered_init_map{name};
         # remove the app's actions from both maps together; removing app_actionmap{name} on its
         # own here (and leaving the top_actionmap cleanup to deregisterAppIntern below) left the
         # top_actionmap entries - and their option/data-type graphs - leaked in the static map
         *hash<string, hash<DataProviderActionInfo>> dactions = remove app_actionmap{name};
-        map remove top_actionmap{name + "/" + $1.action}, dactions.values();
-        remove initactionmap{name};
-        remove lazyactionmap{name};
+        DataProviderActionCatalog::keepUntilUnlocked(dactions);
+        foreach hash<DataProviderActionInfo> daction in (dactions.values()) {
+            DataProviderActionCatalog::keepUntilUnlocked(remove top_actionmap{name + "/" + daction.action});
+        }
+        DataProviderActionCatalog::keepUntilUnlocked(remove initactionmap{name});
+        DataProviderActionCatalog::keepUntilUnlocked(remove lazyactionmap{name});
         remove lazy_action_regs{name};
         remove app_serials{name};
         remove resolve_output_types{name};
-        remove resolved_output_type_callbacks{name};
+        DataProviderActionCatalog::keepUntilUnlocked(remove resolved_output_type_callbacks{name});
         DataProviderActionCatalog::removeExternalIoModuleApp(name);
         remove app_sandbox_state{name};
         remove appmodmap{name};
@@ -4274,6 +4310,12 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         Qore::SandboxManager::callDetached(); since %DataProvider 3.12)
 
         The \c app and \c action attributes must be unique for every action registered
+
+        The values that the action replaces or removes from the catalog (the action that a stopped run of the same
+        deferred initialization registered, the pending registration of the action with its closure, and the
+        initialization failure retained for it) are released after the action has been registered and the catalog
+        lock released: an exception that a destructor of one of them raises is raised then, with the action
+        registered.
     */
     static registerAction(hash<DataProviderActionInfo> action) [dom=PROCESS_CONTROL] {
         # an action registered by restricted code would be decided by the declarations of an app it does not own
@@ -4382,9 +4424,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         every application (a missing application, a conflict with a registered action) are made before anything of
         the list is published, and its actions are stored only after all of it has been published, so that an
         exception raised by any of these steps leaves nothing of the list registered.  The values that the list
-        replaces (the actions that a stopped run of the same deferred initialization registered) are released after
-        the list has been registered: an exception that a destructor of one of them raises is raised then, with the
-        list registered.
+        replaces or removes from the catalog (the actions that a stopped run of the same deferred initialization
+        registered, the pending registrations of its actions with their closures, and the initialization failures
+        retained for them) are released after the list has been registered and the catalog lock released: an
+        exception that a destructor of one of them raises is raised then, with the list registered.
 
         @param actions the list of action definitions to register
 
@@ -4514,13 +4557,12 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         # (3) the stores: hash and list assignments under lck, with no callback or other code of a caller, so that
         # they cannot fail; a cancellation or interrupt of the thread is deferred until all of them are made.  A value
         # that a store replaces or removes (a replaced action, the pending registration of an action, a retained
-        # failure) is kept in released, so that no destructor of a value that it holds runs during the stores
-        list<auto> released = ();
+        # failure) is kept until al releases lck (see keepUntilUnlocked()), so that no destructor of a value that it
+        # holds runs during the stores
         defer_thread_cancel(sub () {
             foreach string app_name in (app_order) {
                 foreach hash<auto> entry in (duplicates{app_name}) {
                     hash<DataProviderActionInfo> action = entry.action;
-                    DataProviderActionCatalog::keepReleased(\released, action.app, action.action);
                     DataProviderActionCatalog::recordActionRegistration(action);
                     if (module_path) {
                         bool new_owner = !actionmodmap{action.app}{action.action}{module_path};
@@ -4534,15 +4576,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
 
                 foreach hash<auto> entry in (to_publish{app_name}) {
                     hash<DataProviderActionInfo> action = entry.action;
-                    DataProviderActionCatalog::keepReleased(\released, action.app, action.action);
                     DataProviderActionCatalog::recordActionRegistration(action);
                     if (entry.replace) {
-                        push released, top_actionmap{entry.key};
-                        push released, app_actionmap{action.app}{action.action};
-                        push released, resolved_output_type_callbacks{action.app}{action.action};
-                        if (apps{app_name}.scheme) {
-                            push released, smap{apps{app_name}.scheme};
-                        }
                         DataProviderActionCatalog::replaceAction(apps{app_name}, entry.key, action,
                         entry.has_get_output_type);
                         continue;
@@ -4569,24 +4604,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 }
             }
         });
-        # the values that the stores replaced or removed are released after the list has been registered and lck
-        # released (and its changes delivered): an exception that a destructor of one of them raises is raised to the
-        # caller then, with the list registered, and a destructor that uses the catalog can take lck
-        delete al;
-        remove released;
-    }
-
-    #! Keeps the values that the stores of an action remove from the catalog in a list; lck is held
-    /** The pending registration of the action and its retained initialization failure: the catalog may hold their
-        last references (the registration's closure, an exception argument)
-    */
-    private:internal static keepReleased(reference<list<auto>> released, string app, string action) {
-        if (exists initactionmap{app}{action}) {
-            push released, initactionmap{app}{action};
-        }
-        if (exists initialization_failure_map{app}{action}) {
-            push released, initialization_failure_map{app}{action};
-        }
+        # al releases lck, delivers the changes and then releases the values that the stores replaced or removed: an
+        # exception that a destructor of one of them raises is raised to the caller then, with the list registered,
+        # and a destructor that uses the catalog can take lck
     }
 
     #! Validates and normalizes one action definition before destination checks and publication
@@ -4730,9 +4750,11 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     }
 
     #! Removes a pending action entry from initactionmap and drops the app entry if empty; lck is held
+    /** The pending registration removed is released when lck is released (see keepUntilUnlocked())
+    */
     private:internal static removePendingAction(string app, string action) {
         if (exists initactionmap{app}{action}) {
-            remove initactionmap{app}{action};
+            DataProviderActionCatalog::keepUntilUnlocked(remove initactionmap{app}{action});
             if (!initactionmap{app}) {
                 remove initactionmap{app};
             }
@@ -4751,11 +4773,19 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             }
             # Release lck while waiting. The counter also covers completion just before the waiter starts.
             {
+%ifdef QoreDebug
+                # read with lck held, as it is set
+                *code wait_hook = dbg_publication_wait_hook;
+%endif
                 lck.unlock();
                 on_exit defer_thread_cancel(sub () { lck.lock(); });
 %ifdef QoreDebug
-                if (dbg_publication_wait_hook) {
-                    call_function(dbg_publication_wait_hook, app);
+                if (wait_hook) {
+                    # a test hook's exception cannot stop the wait
+                    try {
+                        call_function(wait_hook, app);
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
                 }
 %endif
                 pending.done.waitForZero();
@@ -4782,13 +4812,17 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         Counter done(1);
         *bool prior = Priv::_publishing_catalog_entry;
         bool unlocked = False;
+%ifdef QoreDebug
+        # read with lck held, as it is set
+        *code end_hook = dbg_publication_end_hook;
+%endif
         on_exit defer_thread_cancel(sub () {
             if (unlocked) {
 %ifdef QoreDebug
-                if (dbg_publication_end_hook) {
+                if (end_hook) {
                     # a test hook's exception cannot leave the catalog unlocked or the apps reserved
                     try {
-                        call_function(dbg_publication_end_hook, apps, select apps, exists publishing{$1});
+                        call_function(end_hook, apps, select apps, exists publishing{$1});
                     } catch (hash<ExceptionInfo> ex) {
                     }
                 }
@@ -4839,13 +4873,16 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     #! Replaces an action that a stopped run of the lazy registration running now registered; lck is held
     private:internal static replaceAction(hash<DataProviderAppInfo> app, string key, hash<DataProviderActionInfo> action,
             bool has_get_output_type) {
+        DataProviderActionCatalog::keepUntilUnlocked(top_actionmap{key});
+        DataProviderActionCatalog::keepUntilUnlocked(app_actionmap{action.app}{action.action});
         top_actionmap{key} = action;
         app_actionmap{action.app}{action.action} = action;
         if (app.scheme && smap{app.scheme}) {
+            DataProviderActionCatalog::keepUntilUnlocked(smap{app.scheme});
             smap{app.scheme} = map ($1.app == action.app && $1.action == action.action) ? action : $1,
                 smap{app.scheme};
         }
-        remove resolved_output_type_callbacks{action.app}{action.action};
+        DataProviderActionCatalog::keepUntilUnlocked(remove resolved_output_type_callbacks{action.app}{action.action});
         if (has_get_output_type) {
             resolve_output_types{action.app}{action.action} = True;
         } else {
@@ -6884,6 +6921,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         app_action.output_type = output_type;
         remove top_action.get_output_type;
         remove app_action.get_output_type;
+        DataProviderActionCatalog::keepUntilUnlocked(top_actionmap{key});
+        DataProviderActionCatalog::keepUntilUnlocked(app_actionmap{app}{action});
+        DataProviderActionCatalog::keepUntilUnlocked(resolved_output_type_callbacks{app}{action});
         top_actionmap{key} = top_action;
         app_actionmap{app}{action} = app_action;
         remove resolve_output_types{app}{action};
@@ -6915,6 +6955,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # allowed values, ...) is then shared by every caller of the process (qore#6947); the application stays
         # reserved while the catalog lock is released for the walk, so the action cannot change meanwhile
         DataProviderActionCatalog::publishForCatalog(app, info);
+        # the action replaced is released when lck is released (see keepUntilUnlocked())
+        DataProviderActionCatalog::keepUntilUnlocked(top_actionmap{key});
+        DataProviderActionCatalog::keepUntilUnlocked(app_actionmap{app}{action});
         top_actionmap{key} = info;
         app_actionmap{app}{action} = info;
         ++catalog_revision;
@@ -6931,6 +6974,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         for (int idx = 0; idx < actions.size(); ++idx) {
             if (actions[idx].app == action.app && actions[idx].action == action.action) {
                 actions[idx] = action;
+                # the list replaced is released when lck is released (see keepUntilUnlocked())
+                DataProviderActionCatalog::keepUntilUnlocked(smap{scheme});
                 smap{scheme} = actions;
                 break;
             }
@@ -6960,6 +7005,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         resolve_output_types{app}{action} = False;
         # a retry that fails the same way changes nothing a discovery generation can observe
         if (initialization_failure_map{app}{action} != failure) {
+            DataProviderActionCatalog::keepUntilUnlocked(initialization_failure_map{app}{action});
             initialization_failure_map{app}{action} = failure;
             ++catalog_revision;
         }
@@ -6983,29 +7029,34 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             || exists resolve_output_types{name} || exists appmodmap{name}
             || exists actionmodmap{name}
             || exists pending_generic_api_call_apps{name};
+        # what is removed is released when lck is released (see keepUntilUnlocked())
         *hash<DataProviderAppInfo> app = remove appcache{name};
+        DataProviderActionCatalog::keepUntilUnlocked(app);
         # capture the app's actions BEFORE dropping the map entry; the top_actionmap cleanup must
         # iterate the captured actions. Previously app_actionmap{name} was removed first and then
         # iterated (now empty) to clean top_actionmap, so every action - and the entire option /
         # data-type graph it holds - was leaked permanently in the static top_actionmap on each
         # deregistration (unbounded growth under app/connection churn)
         *hash<string, hash<DataProviderActionInfo>> actions = remove app_actionmap{name};
-        remove initactionmap{name};
-        remove lazyactionmap{name};
+        DataProviderActionCatalog::keepUntilUnlocked(actions);
+        DataProviderActionCatalog::keepUntilUnlocked(remove initactionmap{name});
+        DataProviderActionCatalog::keepUntilUnlocked(remove lazyactionmap{name});
         remove lazy_action_regs{name};
         remove app_serials{name};
-        remove initialization_failure_map{name};
+        DataProviderActionCatalog::keepUntilUnlocked(remove initialization_failure_map{name});
         remove expected_initialization_map{name};
         remove unregistered_init_map{name};
         remove resolve_output_types{name};
-        remove resolved_output_type_callbacks{name};
+        DataProviderActionCatalog::keepUntilUnlocked(remove resolved_output_type_callbacks{name});
         DataProviderActionCatalog::removeExternalIoModuleApp(name);
         remove app_sandbox_state{name};
         remove appmodmap{name};
         remove actionmodmap{name};
         remove pending_generic_api_call_apps{name};
         if (actions) {
-            map remove top_actionmap{name + "/" + $1.action}, actions.values();
+            foreach hash<DataProviderActionInfo> daction in (actions.values()) {
+                DataProviderActionCatalog::keepUntilUnlocked(remove top_actionmap{name + "/" + daction.action});
+            }
         }
         if (had_state) {
             ++catalog_revision;
@@ -7015,7 +7066,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
 
         if (app.scheme) {
-            remove smap{app.scheme};
+            DataProviderActionCatalog::keepUntilUnlocked(remove smap{app.scheme});
         }
 
         return True;
@@ -7106,7 +7157,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             changed = True;
         }
         if (exists initialization_failure_map{app}{failure_key}) {
-            remove initialization_failure_map{app}{failure_key};
+            DataProviderActionCatalog::keepUntilUnlocked(remove initialization_failure_map{app}{failure_key});
             if (!initialization_failure_map{app}) {
                 remove initialization_failure_map{app};
             }
@@ -7709,14 +7760,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Test hooks of the reservations of a publication; pass @ref nothing to remove them (DEBUG builds only; qore#6947)
     /** @param wait_hook called with the app by a thread that waits for the reservation of the app, after it released
-        the catalog lock and before it waits; it runs in that thread
+        the catalog lock and before it waits; it runs in that thread, and an exception that it raises is ignored
         @param end_hook called by a thread that published for a registration, after its walk and before it takes the
         catalog lock again and ends its reservations, with the apps that it reserved and those of them that are still
         reserved; it runs in that thread, and an exception that it raises is ignored
 
-        For tests that order a writer in another thread against a publication without waiting for a time
+        A thread reads the hooks with the catalog lock held, when it starts to wait or to publish.  For tests that
+        order a writer in another thread against a publication without waiting for a time
     */
     static dbgSetPublicationHooks(*code wait_hook, *code end_hook) [dom=PROCESS_CONTROL] {
+        # set with lck held, as they are read
+        DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         dbg_publication_wait_hook = wait_hook;
         dbg_publication_end_hook = end_hook;
     }
@@ -8323,4 +8377,8 @@ thread_local *list<string> _lazy_frames;
 
 #! True while this thread publishes a catalog value outside the catalog mutex
 thread_local *bool _publishing_catalog_entry;
+
+#! The values that the catalog removed or replaced while this thread held its lock, released when it releases it
+#! (see DataProviderActionCatalog::keepUntilUnlocked())
+thread_local *list<auto> _catalog_released;
 }
