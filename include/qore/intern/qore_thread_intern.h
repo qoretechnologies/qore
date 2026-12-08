@@ -2601,10 +2601,15 @@ DLLLOCAL bool qore_caller_no_external_info(const QoreProgram* pgm = nullptr);
 //! (qore_caller_no_external_info())
 DLLLOCAL std::string qore_caller_msg_path(const char* path, const QoreProgram* pgm = nullptr);
 
-//! Returns \a path for a message: its file name only for code restricted from external information
+//! Returns \a path for a message: its file name only for code restricted from external information,
+//! and guaranteed valid UTF-8 (invalid UTF-8 bytes escaped as \c \xNN)
 /** @see QoreRestrictedMessageScopeHelper
 */
 DLLLOCAL std::string qore_msg_path(const char* path);
+
+//! Returns \a path for a message, converting from its encoding to QCS_DEFAULT when possible and
+//! guaranteeing valid UTF-8
+DLLLOCAL std::string qore_msg_path(const QoreString& path);
 
 //! Returns a new string with \a path for a message, as qore_msg_path() gives it
 DLLLOCAL QoreStringNode* qore_msg_path_node(const char* path);
