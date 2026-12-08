@@ -660,9 +660,9 @@
     were honored in WebSocketClient 2.3; @ref WebSocketClient::WebSocketClient::constructor(); issue #8795).
 
     @par The WebSocketClient Raw Callback Is Called Once for a Fragmented Message
-    The \c raw_callback of @ref websocketclientintro "WebSocketClient" is called once for a fragmented message, with
-    its frames joined and \c fin set, where WebSocketClient 2.3 called it for each frame, so
-    @ref WebSocketClient::WSC_Continue "WSC_Continue" skips the whole message
+    The \c raw_callback of @ref websocketclientintro "WebSocketClient" is called once for a fragmented message (frames
+    joined, \c fin set), where 2.3 called it for each frame, so @ref WebSocketClient::WSC_Continue "WSC_Continue" skips
+    the whole message, and for a close frame after the close was processed, where 2.3 called it before
     (@ref WebSocketClient::WebSocketClient::constructor(); issue #8795).
 
     @par Error Responses Give No Exception Location Unless Debugging Is Enabled
