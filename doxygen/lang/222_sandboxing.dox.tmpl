@@ -3660,9 +3660,14 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     closure of that %Program) is refused them as well, except the sandbox introspection and barrier methods described
     below, while its own sandbox still applies its I/O policies, limits and interrupts; such code owns, for the owner
     checks (see @ref sandbox_object_ownership), what its own sandbox owns and what the restricted code that it runs
-    for owns.  Library module code that runs for
-    sandboxed code is refused as well: a module that makes such calls for its callers refuses them itself first with
-    an error of its own (for example the data provider apps that declare
+    for owns.  The same holds for the work that it continues for restricted code: a thread that it starts and a
+    closure that it creates while it runs for restricted code are restricted when they run.  So while such code runs
+    for restricted code, it is refused what restricted code is refused, also where the host trusts it otherwise: the
+    loading of native modules, the datasource options that only trusted code may set, the use of the connection
+    socket of a server and process control, for example; a host that loads such modules or prepares such resources
+    for the requests of restricted code does so beforehand, or in code that does not run for it.  Library module code
+    that runs for sandboxed code is refused as well: a module that makes such calls for its callers refuses them
+    itself first with an error of its own (for example the data provider apps that declare
     @ref DataProvider::DataProviderAppInfo::external_io "external_io").
 
     A sandbox that allows uncontrolled APIs trusts the code with the whole process: the runtimes that they give access

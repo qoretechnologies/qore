@@ -24,8 +24,9 @@ auto sub host_call(string func) {
 /** The code of a Program that a trusted (governed) manager governs is restricted while restricted code calls it: through
     a call reference to one of its functions, a method of an object of one of its classes and a closure that it
     created; called by trusted code (code without a manager, or code that a trusted manager governs), the same code is
-    not restricted.  The Program's own manager governs its code alone for its interrupts, limits and I/O policies, but
-    it does not hide the restricted code that it runs for (see sandbox_manager_classes).
+    not restricted.  A thread that the code starts and a closure that it creates while it runs for restricted code
+    are restricted when they run.  The Program's own manager governs its code alone for its interrupts, limits and
+    I/O policies, but it does not hide the restricted code that it runs for (see sandbox_manager_classes).
 */
 class SandboxTrustedGovernedActsForRestrictedTest inherits QUnit::Test {
     public {
@@ -85,6 +86,18 @@ string sub uncontrolled_in_barrier() {
         return ex.err;
     }
 }
+# the same API, in a policy barrier of the code's own, by a call reference that the code created for trusted code
+our *code g_uncontrolled;
+sub keep_uncontrolled() {
+    g_uncontrolled = \\uncontrolled();
+}
+string sub uncontrolled_in_barrier_kept() {
+    try {
+        return SandboxManager::callWithSystemPolicy(g_uncontrolled);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
 # runs the code that it is given in a policy barrier
 string sub barrier_run(code c) {
     try {
@@ -124,6 +137,33 @@ hash<auto> sub build() {
         \"allowed\": SandboxManager::isUncontrolledApiAllowed(),
         \"f\": p.callFunction(\"f\"),
     };
+}
+# what the code may do where it runs
+hash<auto> sub state() {
+    return {
+        \"restricted\": SandboxManager::isRestricted(),
+        \"uncontrolled\": uncontrolled(),
+    };
+}
+# work that the code continues in a thread that it starts, as a service does for its callers
+hash<auto> sub thread_work() {
+    Queue q();
+    background q.push(state());
+    return q.get();
+}
+# a closure that the code creates and keeps, which runs later
+our *code g_deferred;
+sub defer() {
+    g_deferred = hash<auto> sub () { return state(); };
+}
+hash<auto> sub run_deferred() {
+    return g_deferred();
+}
+# the kept closure, run in a thread that the code starts
+hash<auto> sub run_deferred_in_thread() {
+    Queue q();
+    background q.push(g_deferred());
+    return q.get();
 }
 ";
 
@@ -180,6 +220,8 @@ code sub make_uncontrolled_closure() {
         addTestCase("the host calls a service for restricted code", \hostServiceTest());
         addTestCase("the caller-judged APIs and policy barriers", \barrierTest());
         addTestCase("a trusted build called by restricted code", \trustedBuildTest());
+        addTestCase("threads and closures of the code for restricted code", \continuedWorkRestrictedTest());
+        addTestCase("threads and closures of the code for trusted callers", \continuedWorkTrustedTest());
         set_return_value(main());
     }
 
@@ -310,8 +352,8 @@ code sub make_uncontrolled_closure() {
         assertEq("host data", restricted.callFunction("call_code_arg", cap, path));
     }
 
-    #! code that a trusted manager governs and that runs for restricted code owns what the restricted code owns: it may
-    #! act on the restricted code's own objects, but not on those of its own Program, of the host or of other tenants
+    #! code that a trusted manager governs and that runs for restricted code owns what its own Program owns and what the
+    #! restricted code owns: it may act on those objects, but not on those of the host or of other tenants
     ownershipTest() {
         Program trusted = program(TrustedSource, "trusted", trustedManager());
         Program restricted = program(CallerSource, "restricted", new SandboxManager());
@@ -326,9 +368,9 @@ code sub make_uncontrolled_closure() {
         # the restricted code itself owns it as well
         assertTrue(restricted.callFunction("call_code_arg", \SandboxManager::isObjectOwnedByCaller(), own),
             "own object, restricted code");
-        # not an object of the trusted-governed Program, of the host or of another tenant
         # the service's own object: the code acts for the restricted code, and still owns what its own Program owns
         assertTrue(restricted.callFunction("call_code_arg", owns, trusted_obj), "the service's own object");
+        # not an object of the host or of another tenant
         assertFalse(restricted.callFunction("call_code_arg", owns, host), "the host's object");
         assertFalse(restricted.callFunction("call_code_arg", owns, others), "another tenant's object");
         # called by trusted code, the trusted-governed code owns its own objects, and not those of a tenant
@@ -374,8 +416,14 @@ code sub make_uncontrolled_closure() {
         # the code's own work in its barrier: the barrier lifts the policy of the restricted caller, so the uncontrolled
         # API is not refused as such, but the code is still restricted (isRestricted() sees through a barrier), so the
         # API refuses to give a capability to it
+        trusted.callFunction("keep_uncontrolled");
         assertEq("SANDBOX-CAPABILITY-ERROR", restricted.callFunction("call_code",
-            trusted.getCallReference("uncontrolled_in_barrier")), "its own code");
+            trusted.getCallReference("uncontrolled_in_barrier_kept")), "its own code");
+        # a call reference that the code creates while it runs for restricted code is work that it continues for
+        # restricted code: the API refuses it in the barrier as well
+        assertEq("INVALID-FUNCTION-ACCESS", restricted.callFunction("call_code",
+            trusted.getCallReference("uncontrolled_in_barrier")), "its own code, by a call reference created for "
+            "restricted code");
         # called by trusted code, it may create the capability in its barrier
         assertEq("ok", trusted.callFunction("uncontrolled_in_barrier"), "its own code, called by trusted code");
         # the restricted code's closure in the barrier
@@ -412,5 +460,51 @@ code sub make_uncontrolled_closure() {
         assertEq(trusted_result, build(), "the trusted-governed Program's build, called by the host");
         assertEq(trusted_result, restricted.callFunction("call_code", build),
             "the trusted-governed Program's build, called by restricted code");
+    }
+
+    #! a thread that the trusted-governed code starts and a closure that it creates while it runs for restricted code
+    #! are restricted when they run: the work that it continues for restricted code is not trusted
+    continuedWorkRestrictedTest() {
+        hash<auto> restricted_state = {"restricted": True, "uncontrolled": "INVALID-FUNCTION-ACCESS"};
+        Program trusted = program(TrustedSource, "trusted", trustedManager());
+        Program restricted = program(CallerSource, "restricted", new SandboxManager());
+        # the code itself, for comparison
+        assertEq(restricted_state, restricted.callFunction("call_code", trusted.getCallReference("state")), "itself");
+        # a thread that it starts
+        assertEq(restricted_state, restricted.callFunction("call_code", trusted.getCallReference("thread_work")),
+            "a thread");
+        # a closure that it creates for restricted code and keeps: it is restricted when the host runs it later, also
+        # in a thread that the trusted-governed code starts for the host
+        restricted.callFunction("call_code", trusted.getCallReference("defer"));
+        assertEq(restricted_state, trusted.callFunction("run_deferred"), "a closure, run later");
+        assertEq(restricted_state, trusted.callFunction("run_deferred_in_thread"), "a closure, run later in a thread");
+        # through the host
+        g_trusted = trusted;
+        on_exit remove g_trusted;
+        Program restricted_host = program(CallerSource, "restricted", new SandboxManager(), "host_call");
+        assertEq(restricted_state, restricted_host.callFunction("host_call", "thread_work"), "a thread, via the host");
+        # the code's own work is not restricted afterwards
+        assertEq({"restricted": False, "uncontrolled": "ok"}, trusted.callFunction("thread_work"), "afterwards");
+    }
+
+    #! the threads and closures of the trusted-governed code for trusted callers are not restricted
+    continuedWorkTrustedTest() {
+        hash<auto> trusted_state = {"restricted": False, "uncontrolled": "ok"};
+        Program trusted = program(TrustedSource, "trusted", trustedManager());
+        assertEq(trusted_state, trusted.callFunction("thread_work"), "the host");
+        assertEq(trusted_state, program(CallerSource, "unrestricted").callFunction("call_code",
+            trusted.getCallReference("thread_work")), "no manager");
+        assertEq(trusted_state, program(CallerSource, "trusted-caller", trustedManager()).callFunction("call_code",
+            trusted.getCallReference("thread_work")), "trusted manager");
+        trusted.callFunction("defer");
+        assertEq(trusted_state, trusted.callFunction("run_deferred"), "a closure of the host's call");
+        assertEq(trusted_state, trusted.callFunction("run_deferred_in_thread"),
+            "a closure of the host's call in a thread");
+        program(CallerSource, "unrestricted").callFunction("call_code", trusted.getCallReference("defer"));
+        assertEq(trusted_state, trusted.callFunction("run_deferred"), "a closure created for unrestricted code");
+        # the restricted code still runs as restricted code in the threads of the trusted-governed code
+        Program restricted = program(CallerSource, "restricted", new SandboxManager());
+        assertEq("INVALID-FUNCTION-ACCESS", trusted.callFunction("barrier_run",
+            restricted.callFunction("make_uncontrolled_closure")), "a restricted closure in a barrier");
     }
 }
