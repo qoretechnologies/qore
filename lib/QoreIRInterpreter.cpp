@@ -16271,11 +16271,15 @@ dispatch_folded_step_host:
                 }
                 QoreStringNode* result = new QoreStringNode(enc);
                 // Concatenate all operands
-                for (const auto& operand : inst->operands) {
-                    QoreValue v = getIRValue(values, operand);
+                for (size_t i = 0; i < inst->operands.size(); ++i) {
+                    QoreValue v = getIRValue(values, inst->operands[i]);
                     if (v.getType() == NT_STRING) {
                         QoreStringValueHelper s(v);
-                        result->concat(*s, xsink);
+                        if (i == 0 && s->getEncoding() == enc) {
+                            result->concat(s->c_str(), s->size());
+                        } else {
+                            result->concat(*s, xsink);
+                        }
                         if (xsink && *xsink) {
                             result->deref();
                             break;

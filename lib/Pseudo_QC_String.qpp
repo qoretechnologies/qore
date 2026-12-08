@@ -540,12 +540,15 @@ list<string> t = "a/b/".split("/", False, True); # returns ("a", "b", "")
     - %Qore 3.0 added the \c keep_trailing_empty parameter
  */
 list<string> <string>::split(string separator, bool with_separator = False, bool keep_trailing_empty = False) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    const qore_string_private* sp = qore_string_private::get(*str);
+    const QoreEncoding* eff_enc = sp->getEffectiveEncoding();
+    const QoreEncoding* out_enc = sp->hasSwappedBom() ? eff_enc : str->getEncoding();
     // convert pattern encoding to string if necessary
-    TempEncodingHelper temp(separator, str->getEncoding(), xsink);
+    TempEncodingHelper temp(separator, eff_enc, xsink);
     if (*xsink)
         return QoreValue();
 
-    return split_intern(temp->c_str(), temp->strlen(), str->c_str(), str->strlen(), str->getEncoding(),
+    return split_intern(temp->c_str(), temp->strlen(), str->c_str(), str->strlen(), out_enc,
         with_separator, keep_trailing_empty, xsink);
 }
 
@@ -1397,7 +1400,9 @@ int <string>::comparePartial(string other_string) [const;flags=RET_VALUE_ONLY,NA
     TempEncodingHelper utf8_other;
     const QoreString* cmp_str = str;
     const QoreString* cmp_other = *temp;
-    if (qore_string_private::get(*str)->isStateful()) {
+    if (qore_string_private::get(*str)->isStateful()
+            || qore_string_private::get(*str)->hasSwappedBom()
+            || qore_string_private::get(**temp)->hasSwappedBom()) {
         if (!utf8_str.set(str, QCS_UTF8, xsink) || !utf8_other.set(*temp, QCS_UTF8, xsink)) {
             return QoreValue();
         }
@@ -1544,7 +1549,7 @@ bool <string>::sizep() [const;flags=CONSTANT] {
 */
 bool <string>::startsWith(string prefix) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
     // convert pattern encoding to string if necessary
-    TempEncodingHelper temp(prefix, str->getEncoding(), xsink);
+    TempEncodingHelper temp(prefix, qore_string_private::get(*str)->getEffectiveEncoding(), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -1560,7 +1565,7 @@ bool <string>::startsWith(string prefix) [const;flags=RET_VALUE_ONLY,NAMED_ARGS]
 */
 bool <string>::endsWith(string suffix) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
     // convert pattern encoding to string if necessary
-    TempEncodingHelper temp(suffix, str->getEncoding(), xsink);
+    TempEncodingHelper temp(suffix, qore_string_private::get(*str)->getEffectiveEncoding(), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -1579,7 +1584,7 @@ bool <string>::endsWith(string suffix) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
 */
 bool <string>::contains(string substring) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
     // convert pattern encoding to string if necessary
-    TempEncodingHelper temp(substring, str->getEncoding(), xsink);
+    TempEncodingHelper temp(substring, qore_string_private::get(*str)->getEffectiveEncoding(), xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -1623,9 +1628,11 @@ bool <string>::contains(string substring) [const;flags=RET_VALUE_ONLY,NAMED_ARGS
     } else if (offset >= (int64)str->size())
         return QoreValue();
 
+    const qore_string_private* sp = qore_string_private::get(*str);
+    const QoreEncoding* eff_enc = sp->getEffectiveEncoding();
     TempEncodingHelper eolstr;
     if (line_separator) {
-        eolstr.set(line_separator, str->getEncoding(), xsink);
+        eolstr.set(line_separator, eff_enc, xsink);
         if (*xsink)
             return QoreValue();
         // the bytes that iconv writes at the start of text in a stateful encoding are not in the middle of the text
@@ -1670,9 +1677,9 @@ bool <string>::contains(string substring) [const;flags=RET_VALUE_ONLY,NAMED_ARGS
         // detect the end of line sequence automatically; the characters have to be encoded in the
         // string's encoding, since they are not single bytes in encodings that are not
         // ASCII-compatible (UTF-16*)
-        QoreString cr(str->getEncoding());
-        QoreString lf(str->getEncoding());
-        if (str->getEncoding()->isAsciiCompat()) {
+        QoreString cr(eff_enc);
+        QoreString lf(eff_enc);
+        if (eff_enc->isAsciiCompat()) {
             cr.concat('\r');
             lf.concat('\n');
         } else if (cr.concatUnicode('\r') || lf.concatUnicode('\n')) {
@@ -1724,6 +1731,9 @@ bool <string>::contains(string substring) [const;flags=RET_VALUE_ONLY,NAMED_ARGS
             return QoreValue();
     }
 
+    if (rv->size()) {
+        qore_string_private::get(*rv)->encoding = sp->getSliceEncoding(offset, rv->size());
+    }
     return rv.release();
 }
 
