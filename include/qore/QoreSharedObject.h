@@ -410,7 +410,13 @@ DLLEXPORT void qore_mark_process_constant_object(QoreObject* obj);
       that the value reaches, through lists, hashes and the members of any object at every access level (also
       \c private:internal members), gets the shared mark (qore_share_object()): restricted code then cannot change,
       delete, copy or serialize it.  An object of any other class is registered, but not marked as shared.
-      References, and weak references to lists and hashes, are not followed
+      For code that a sandbox governs, references and weak references to lists and hashes are refused.  For code
+      that no sandbox governs, a weak reference to a list or a hash is not followed, and a reference (an element, a
+      member, or one that a closure captured, also nested) is followed to the local variable or object member that
+      it designates (also through other references; a cycle of references ends the chain); it refuses the
+      publication if it designates any other storage (for example a global, thread-local or static class
+      variable) or if its chain is too long to be followed, and a variable whose lock another thread holds refuses
+      it with \c SANDBOX-REGISTRATION-BUSY: the walk fails closed
 
     Before anything is marked, every object that the walk reaches is checked: an object that records the provenance of
     a sandbox (also an object of a library class that restricted code created), an object of a class that sandboxed

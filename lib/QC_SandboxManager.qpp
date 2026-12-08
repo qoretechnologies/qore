@@ -3254,9 +3254,10 @@ static nothing SandboxManager::freezePublishedObjects(auto value, list<string> c
     - an object that records the provenance of a sandbox, an object of a class that sandboxed code declared, and code
       or a callback with origin restrictions are refused, through lists, hashes, the members of objects at every
       access level, what closures captured and the private data that the visitors of builtin classes read, as by the
-      publication; references, and weak references to lists and hashes, are not followed (for code that a sandbox
-      governs they are refused, as by the publication), except a reference (an element, a member, or one that a
-      closure captured), which is followed as by the publication
+      publication; references and weak references to lists and hashes are refused for code that a sandbox governs;
+      for code that no sandbox governs, a weak reference to a list or a hash is not followed, and a reference (an
+      element, a member, or one that a closure captured) is followed as by the publication (to the local variable or
+      object member that it designates; any other storage refuses the value)
     - it waits for no lock that other code can hold: a lock that another thread holds refuses the value with
       \c SANDBOX-REGISTRATION-BUSY, and the check can be made again (the reader of the private data of some builtin
       classes, such as a @ref Qore::Thread::Queue "Queue", takes their internal lock, which is held only briefly, as in
