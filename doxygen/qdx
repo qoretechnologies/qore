@@ -13,6 +13,7 @@
 const Opts = {
     "dox":        "d,dox",
     "define":     "D,define=s@",
+    "dot_batch":  "B,dot-batch-size=i",
     "extra_pfx":  "X,extra-prefix=s",
     "extra":      "E,extra-files=s@",
     "help":       "h,help",
@@ -84,6 +85,8 @@ class qdx {
     static usage() {
       printf("usage: %s [options] <infile> <outfile>
   -d,--dox            process doxygen files
+  -B,--dot-batch-size=ARG  with -M: replace the {dot_batch_size} template line with
+                      a DOT_BATCH_SIZE setting (removed without this option)
   -D,--define=ARG     define symbol for conditional parsing (repeatable)
   -M,--module-dx=ARG  prepare doxyfile module template; ARG=<src>:<trg>
   -N,--no-mainpage    change @mainpage to @page
@@ -184,7 +187,12 @@ class qdx {
             if (line =~ /{qore_src_dir}/) {
                 line = replace(line, "{qore_src_dir}", o.src_root);
             }
-            if (line =~ /{module}/)
+            if (line =~ /{dot_batch_size}/) {
+                # the setting is only known to doxygen 1.17+; the caller decides (qore#9010)
+                line = replace(line, "{dot_batch_size}", exists o.dot_batch
+                    ? sprintf("DOT_BATCH_SIZE         = %d", o.dot_batch)
+                    : "");
+            } else if (line =~ /{module}/)
                 line = replace(line, "{module}", name);
             else if (line =~ /{input}/)
                 line = replace(line, "{input}", trg);
