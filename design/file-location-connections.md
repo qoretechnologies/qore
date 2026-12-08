@@ -176,11 +176,15 @@ allows it only if the connection filter allows the connection for writing (it is
 A handler bound to a client (`getHttpHandlerForClient()`, `getRestHandlerForClient()`, used by REST
 connections as their native tier 1b handler) refuses location `headers` that name the target or carry
 credentials (`HttpIoSupport::checkBoundHeaders()`: `Host`, `Authorization`, `Cookie`, `Forwarded`,
-`X-Real-IP`, `X-Host`, `X-Original-Host`, `X-Original-URL`, `X-Rewrite-URL`, `Proxy-*`, `X-Forwarded*`,
-pseudo-headers and names that are not HTTP tokens; names are compared case-insensitively with `_` taken
-as `-`, as CGI/WSGI-style servers fold them), that frame
-the message or apply to the connection (`Transfer-Encoding`, `Content-Length`, `TE`, `Connection`,
-`Upgrade`, `Expect`, `Keep-Alive`, `Trailer`: the client frames requests on a shared connection), or that
+`X-Host`, `X-HTTP-Host-Override`, `X-Rewrite-URL`, `Proxy` (httpoxy), `Proxy-*`, `X-Forwarded*`,
+`X-Original-*`, pseudo-headers, the client-address family `X-Real-IP`, `True-Client-IP`, `X-Client-IP`,
+`X-Cluster-Client-IP`, `Client-IP`, `X-Originating-IP`, `X-Remote-Addr`, `X-ProxyUser-Ip`, and names that
+are not HTTP tokens, checked before lower-casing as `lwr()` folds some non-ASCII letters; names are
+compared case-insensitively with `_` taken as `-`, as CGI/WSGI-style servers fold them; `.` is part of a
+name, so `X.Forwarded.For` is another header), that frame the message, apply to the connection or route
+it (`Transfer-Encoding`, `Content-Length`, `TE`, `Connection`, `Upgrade`, `Expect`, `Keep-Alive`,
+`Trailer`, `Via`, `Max-Forwards`: the client frames requests on a shared connection and chooses the
+proxy), or that
 override the request method (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`: refused
 rather than treated as a write method, as a server may honor them on any request). A deny-list
 is used rather than an allow-list, as locations legitimately send application headers (`Accept`,

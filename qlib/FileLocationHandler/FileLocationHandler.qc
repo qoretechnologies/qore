@@ -1557,15 +1557,11 @@ getHandlerNames
         @note
         - The client is shared with everything else using the connection, so the handler sends any request headers
           per request rather than changing the client's own defaults
-        - The \c headers option of a location cannot give a header that names the target or carries credentials
-          (\c Host, \c Authorization, \c Cookie, \c Forwarded, \c X-Real-IP, \c X-Host, \c X-Original-Host,
-          \c X-Original-URL, \c X-Rewrite-URL, or any \c Proxy-*, \c X-Forwarded* or <tt>:</tt>-prefixed
-          header), a header that frames the message or applies to the connection (\c Transfer-Encoding,
-          \c Content-Length, \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive, \c Trailer), a header
-          that overrides the request method (\c X-HTTP-Method-Override, \c X-HTTP-Method, \c X-Method-Override),
-          nor a header name that is not an HTTP token; names are compared without case and with \c "_" taken as
-          \c "-"; such a location raises \c LOCATION-ERROR
-          (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
+        - The \c headers option of a location cannot give a header that names the target, carries credentials,
+          names the client's address, frames the message, applies to the connection, routes it through proxies
+          or overrides the request method, nor a header name that is not an HTTP token; such a location raises
+          \c LOCATION-ERROR (see @ref filelocationhandler_conn_fixed for the headers;
+          <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
 
         @since FileLocationHandler 3.0
     */

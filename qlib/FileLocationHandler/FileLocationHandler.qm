@@ -245,13 +245,20 @@ string csv = FileLocationHandler::getTextFileFromLocation("conn://prod-sftp/orde
 
     A read with a \c method option other than \c GET or \c HEAD can change data on the server, so it is allowed
     only if the connection may be written to (see @ref filelocationhandler_conn_filter).  A connection that serves
-    its locations with a handler bound to its own client (such as a REST connection) does not take a header that
-    names the target or carries credentials (\c Host, \c Authorization, \c Cookie, \c Forwarded, \c X-Real-IP,
-    \c X-Host, \c X-Original-Host, \c X-Original-URL, \c X-Rewrite-URL, or any \c Proxy-* or \c X-Forwarded*
-    header), that frames the message or applies to the connection (\c Transfer-Encoding, \c Content-Length,
-    \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive, \c Trailer), or that overrides the request method
-    (\c X-HTTP-Method-Override, \c X-HTTP-Method, \c X-Method-Override) in the \c headers option of a location;
-    header names are compared without case and with \c "_" taken as \c "-".
+    its locations with a handler bound to its own client (such as a REST connection), and a handler bound to a
+    client in general, does not take these headers in the \c headers option of a location:
+    - headers that name the target or carry credentials: \c Host, \c Authorization, \c Cookie, \c Forwarded,
+      \c X-Host, \c X-HTTP-Host-Override, \c X-Rewrite-URL, \c Proxy, and any \c Proxy-*, \c X-Forwarded*,
+      \c X-Original-* or <tt>:</tt>-prefixed header
+    - headers that name the client's address: \c X-Real-IP, \c True-Client-IP, \c X-Client-IP,
+      \c X-Cluster-Client-IP, \c Client-IP, \c X-Originating-IP, \c X-Remote-Addr, \c X-ProxyUser-Ip
+    - headers that frame the message, apply to the connection or route it through proxies: \c Transfer-Encoding,
+      \c Content-Length, \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive, \c Trailer, \c Via,
+      \c Max-Forwards
+    - headers that override the request method: \c X-HTTP-Method-Override, \c X-HTTP-Method, \c X-Method-Override
+
+    Header names are compared without case and with \c "_" taken as \c "-"; a name that is not an HTTP token is
+    refused too.
 
     @par Example: a location that repeats or leaves out a fixed option
     @code{.py}
