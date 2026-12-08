@@ -40,10 +40,9 @@ public namespace ReinjectedNoOriginEnumNs {
     classes and constants.
 
     A declaration that the parent Program's own code made (not in a module) is kept as well, and the redeclaration
-    adds no export: an inherited class is not exported, while inherited constants and enums are exported anyway, as
-    the copies of the parent's own constants and enums are not marked as imported (pre-existing, qore#8994).  A
-    declaration of another module, or a module's declaration that code outside a module makes again, is a duplicate,
-    and the parse fails.
+    adds no export.  A Program does not export the classes, constants and enums that it inherited, also when a module
+    loaded into it declares their namespace public (qore#8994).  A declaration of another module, or a module's
+    declaration that code outside a module makes again, is a duplicate, and the parse fails.
 
     Every case uses modules of its own, and the cases do not depend on their order.
 */
@@ -55,22 +54,35 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
     constructor() : QUnit::Test("ReinjectedModuleExportsTest", "1.0") {
         addTestCase("a reinjected module exports the declarations that its Program inherited", \reinjectedExports());
         addTestCase("a failed reinjection does not keep a later one from exporting", \failedReinjection());
-        addTestCase("a parse that fails does not export the inherited class it declared again",
-            \rolledBackRedeclaration());
+        addTestCase("a parse that fails does not export the inherited class it declared again", sub () {
+            rolledBackRedeclaration("Class", "Api::Value", 1);
+        });
+        addTestCase("a parse that fails does not export the inherited constant it declared again", sub () {
+            rolledBackRedeclaration("Constant", "Answer", 42);
+        });
+        addTestCase("a parse that fails does not export the inherited enum it declared again", sub () {
+            rolledBackRedeclaration("Enum", "Level::High", 2);
+        });
         addTestCase("a class that the parent Program's own code declared is kept and not exported", sub () {
             noOriginRedeclaration("Class", "public class Api {\n    public {\n        const Value = 1;\n    }\n}\n",
                 "Api::Value", 1, NOTHING, "'ReinjectedNoOriginClassNs::Api::Value'");
         });
-        addTestCase("a constant that the parent Program's own code declared is kept", sub () {
-            # exported, as inherited constants are today (pre-existing, qore#8994): this assertion is to be flipped
-            # when that is fixed
-            noOriginRedeclaration("Constant", "public const Answer = 42;\n", "Answer", 42, 42);
+        addTestCase("a constant that the parent Program's own code declared is kept and not exported", sub () {
+            noOriginRedeclaration("Constant", "public const Answer = 42;\n", "Answer", 42, NOTHING,
+                "ReinjectedNoOriginConstantNs::Answer");
         });
-        addTestCase("an enum that the parent Program's own code declared is kept", sub () {
-            # exported, as inherited enums are today (pre-existing, qore#8994): this assertion is to be flipped when
-            # that is fixed
+        addTestCase("an enum that the parent Program's own code declared is kept and not exported", sub () {
             noOriginRedeclaration("Enum", "public enum Level : int {\n    Low = 1,\n    High = 2,\n}\n",
-                "Level::High", 2, 2);
+                "Level::High", 2, NOTHING, "ReinjectedNoOriginEnumNs::Level::High");
+        });
+        addTestCase("an inherited class is not exported by a module that declares its namespace", sub () {
+            inheritedNotExported("Class", "Api::Value", 1, "'ReinjectedNoOriginClassNs::Api::Value'");
+        });
+        addTestCase("an inherited constant is not exported by a module that declares its namespace", sub () {
+            inheritedNotExported("Constant", "Answer", 42, "ReinjectedNoOriginConstantNs::Answer");
+        });
+        addTestCase("an inherited enum is not exported by a module that declares its namespace", sub () {
+            inheritedNotExported("Enum", "Level::High", 2, "ReinjectedNoOriginEnumNs::Level::High");
         });
         addTestCase("another module that declares an inherited class is refused", sub () {
             otherModuleDuplicate("Class", "public class C {\n    public {\n        const Origin = \"%s\";\n    }\n}\n",
@@ -151,15 +163,19 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             "}\n", required_path, name, api, api, api, api);
     }
 
-    #! A module that requires the given module and returns the value of the class constant of the API module
-    private static string classUserSource(string name, string required_path, string api) {
+    #! A module that requires the given module and returns the value of an expression
+    /** @param name the name of the module
+        @param required_path the path of the module that it requires
+        @param expr the expression whose value its \c value() function returns
+    */
+    private static string valueUserSource(string name, string required_path, string expr) {
         return moduleHeader(name) + sprintf("%%requires %s\n"
             "\n"
             "public namespace %s {\n"
-            "    public int sub value() {\n"
-            "        return %s::Api::Value;\n"
+            "    public auto sub value() {\n"
+            "        return %s;\n"
             "    }\n"
-            "}\n", required_path, name, api);
+            "}\n", required_path, name, expr);
     }
 
     #! A module that declares a constant of its own and declares the given namespace public
@@ -280,10 +296,10 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
 
     #! The API module of rolledBackRedeclaration(), whose initialization makes the parses of the case
     /** The initialization of a module runs in the module's context: a Program created there inherits the module's
-        class as a copy that it does not export, and a parse in it declares the class as the module's, so it is kept
-        in place of the parsed one and exported as the Program's own (qore#8948); a parse that fails is rolled back,
-        and the class is not exported then.  The Programs are handed to the test, which loads a module into each of
-        them, and tells by a module loaded afterwards whether the class is exported.
+        class, constant and enum, which it does not export (qore#8994), and a parse in it declares them as the
+        module's, so they are kept in place of the parsed ones and exported as the Program's own (qore#8948); a parse
+        that fails is rolled back, and they are not exported then.  The Programs are handed to the test, which loads a
+        module into each of them, and tells by a module loaded afterwards whether a declaration is exported.
     */
     private static string rollbackApiSource(string name) {
         string redeclaration = "%new-style\n" + apiDeclarations(name);
@@ -320,27 +336,69 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             "}\n", name, broken, redeclaration, name, apiDeclarations(name), name);
     }
 
-    rolledBackRedeclaration() {
-        string api = "ReinjectedRollbackApi";
+    #! A parse that declares an inherited declaration of its module again exports it only when it is committed
+    /** @param kind the kind of the declaration, which names the modules of the case
+        @param expr the expression in the API module's namespace that reads the declaration's value
+        @param value the value of \a expr
+    */
+    private rolledBackRedeclaration(string kind, string expr, auto value) {
+        string api = "ReinjectedRollback" + kind + "Api";
         load_module(writeModule(api, rollbackApiSource(api)));
         hash<auto> result = call_function(api + "Result::result_value");
         assertEq("PARSE-EXCEPTION", result.failed_parse);
+        string ref = api + "::" + expr;
 
-        # a module loaded into the Program whose parse failed: the class is not exported, as the parse was rolled back
-        string failed_host = "RollbackFailedHost";
+        # a module loaded into the Program whose parse failed: the declaration is not exported, as the parse was rolled
+        # back
+        string failed_host = "RollbackFailed" + kind + "Host";
         string failed_host_path = writeModule(failed_host, hostSource(failed_host, api));
         result.failed.loadApplyToUserModule(failed_host_path);
-        string failed_user = "RollbackFailedUser";
+        string failed_user = "RollbackFailed" + kind + "User";
         assertThrows("PARSE-EXCEPTION", api, \load_module(),
-            writeModule(failed_user, classUserSource(failed_user, failed_host_path, api)));
+            writeModule(failed_user, valueUserSource(failed_user, failed_host_path, ref)));
 
-        # a module loaded into the Program whose parse is committed with it: the class is exported
-        string committed_host = "RollbackCommittedHost";
+        # a module loaded into the Program whose parse is committed with it: the declaration is exported
+        string committed_host = "RollbackCommitted" + kind + "Host";
         string committed_host_path = writeModule(committed_host, hostSource(committed_host, api));
         result.committed.loadApplyToUserModule(committed_host_path);
-        string committed_user = "RollbackCommittedUser";
-        load_module(writeModule(committed_user, classUserSource(committed_user, committed_host_path, api)));
-        assertEq(1, call_function(committed_user + "::value"));
+        string committed_user = "RollbackCommitted" + kind + "User";
+        load_module(writeModule(committed_user, valueUserSource(committed_user, committed_host_path, ref)));
+        assertEq(value, call_function(committed_user + "::value"));
+    }
+
+    #! A module that declares the namespace of a declaration that this Program's own code made does not export it
+    /** A Program created here inherits the declaration; the module loaded into it declares the namespace public, but
+        not the declaration, which the Program does not export (qore#8994)
+
+        @param kind the kind of the declaration, which names the namespace and the modules of the case
+        @param expr the expression in the namespace that reads the declaration's value
+        @param inherited the value of \a expr in a Program created here
+        @param missing the reference in the parse error of a module that requires the module
+    */
+    private inheritedNotExported(string kind, string expr, auto inherited, string missing) {
+        string ns = "ReinjectedNoOrigin" + kind + "Ns";
+        string ref = ns + "::" + expr;
+        Program pgm = inheritingProgram();
+        {
+            Program probe = inheritingProgram();
+            probe.parse(sprintf("auto sub value() { return %s; }", ref), "probe");
+            assertEq(inherited, probe.callFunction("value"), "inherited");
+        }
+
+        string host = "InheritedNotExported" + kind + "Host";
+        string host_path = writeModule(host, hostSource(host, ns));
+        pgm.loadApplyToUserModule(host_path);
+        assertEq(host, get_module_hash(){host}.name);
+
+        # a module that requires the module does not get the inherited declaration
+        string user = "InheritedNotExported" + kind + "User";
+        assertThrows("PARSE-EXCEPTION", missing, \load_module(),
+            writeModule(user, valueUserSource(user, host_path, ref)));
+
+        # the module's own declaration is exported
+        string own_user = "InheritedNotExported" + kind + "OwnUser";
+        load_module(writeModule(own_user, valueUserSource(own_user, host_path, host + "::Loaded")));
+        assertTrue(call_function(own_user + "::value"));
     }
 
     #! A module redeclares a declaration that this Program's own code made, which a Program created here inherits
