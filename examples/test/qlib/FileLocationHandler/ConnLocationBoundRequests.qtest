@@ -177,6 +177,29 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
             "Front-End-Https": "zqvscheme1",
             "X-Url-Scheme": "zqvscheme2",
             "X-Scheme": "zqvscheme3",
+            "X-Envoy-Original-Dst-Host": "zqvenvoy",
+            # the identity of the client, or another user that the request acts as
+            "Impersonate-User": "zqvid1",
+            "Impersonate-Group": "zqvid2",
+            "Sudo": "zqvid3",
+            "X-Remote-User": "zqvid4",
+            "X-Remote-Group": "zqvid5",
+            "Remote-User": "zqvid6",
+            "X-Auth-Request-User": "zqvid7",
+            "X-Auth-Request-Email": "zqvid8",
+            "X-WEBAUTH-USER": "zqvid9",
+            "X-Authenticated-User": "zqvid10",
+            "X-Middleware-Subrequest": "zqvid11",
+            "X-SSL-Client-Cert": "zqvcert1",
+            "X-SSL-Client-Verify": "zqvcert2",
+            "SSL-Client-Cert": "zqvcert3",
+            "X-Client-Cert": "zqvcert4",
+            "X-ARR-ClientCert": "zqvcert5",
+            # every character other than a letter or a digit is taken as "-"
+            "X.Forwarded.For": "zqvfold1",
+            "X+Forwarded+For": "zqvfold2",
+            "X~Forwarded~For": "zqvfold3",
+            "Remote.User": "zqvfold4",
             # a name that lwr() maps to an ASCII token (with a Kelvin sign) is not a token
             "X-Key": "zqvkelvin",
         };
@@ -230,8 +253,19 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
         }
         assertEq(start, handler.getRequests().size(), "a request reached the server");
 
-        # a "." is part of a header name: X.Forwarded.For is another header than X-Forwarded-For, and is sent
-        assertEq("data", h.getTextFile("http", "/f.txt", {"headers": {"X.Forwarded.For": "1"}}));
+        # a headers option that is not a hash (qore#8931)
+        foreach auto hdr in ("Host: evil", ("Host", "evil"), 1) {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://rest-rec/f.txt", {"headers": hdr}));
+            assertEq("LOCATION-ERROR", ex.err, sprintf("%y (rest): %s", hdr, ex.desc));
+            assertRegex("the headers option must be a hash", ex.desc, sprintf("%y (rest)", hdr));
+            ex = getError(\h.getTextFile(), ("http", "/f.txt", {"headers": hdr}));
+            assertEq("LOCATION-ERROR", ex.err, sprintf("%y (http): %s", hdr, ex.desc));
+        }
+        assertEq(start, handler.getRequests().size(), "a request reached the server");
+
+        # other headers are sent, with any token characters
+        assertEq("data", h.getTextFile("http", "/f.txt", {"headers": {"X-Request.Id": "1", "Accept": "*/*"}}));
         assertEq(start + 1, handler.getRequests().size());
     }
 
