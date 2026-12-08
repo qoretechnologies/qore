@@ -154,7 +154,7 @@ public class UrlSchemeRefuseTest inherits QUnit::Test {
         assertEq(<UrlInfo>{"host": "host", "port": 8080, "path": "/p"}, parse_url("host:8080/p"));
         assertEq(<UrlInfo>{"username": "user", "password": "pw", "host": "host", "port": 8080, "path": "/p"},
             parse_url("user:pw@host:8080/p"));
-        assertEq(<UrlInfo>{"path": "/tmp/file"}, parse_url("/tmp/file"));
+        assertEq(<UrlInfo>{"path": "/var/data/file"}, parse_url("/var/data/file"));
         assertEq(<UrlInfo>{"path": "some/path"}, parse_url("some/path"));
         assertEq(<UrlInfo>{"path": "host/p?q=1"}, parse_url("host/p?q=1"));
         assertEq(<UrlInfo>{"host": "hostname"}, parseURL("hostname"));
