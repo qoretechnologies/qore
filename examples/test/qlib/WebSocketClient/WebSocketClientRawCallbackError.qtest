@@ -10,9 +10,9 @@
 # never gets.  The server writes the frames in one piece, so that the client's decoder queues them all for one
 # notification of the data's arrival.
 #
-# The raw callback is called for a ping and a pong on every protocol (qore#8795), after the frame is delivered; its
-# return value is ignored for them, so the automatic pong that the frame state sends for a ping is sent whatever the
-# callback returns or raises.
+# The raw callback is called for a ping, a pong and a close frame on every protocol (qore#8795), after the frame is
+# delivered; its return value is ignored for them, so the automatic pong that the frame state sends for a ping is sent,
+# and the close is processed, whatever the callback returns or raises.
 
 %modern
 
@@ -41,7 +41,8 @@ const HeartbeatInterval = 3600;
 #! the message for which the raw frame callback raises an exception
 const FailingMessage = "fail";
 
-#! the error that the raw callback raises for a control frame (a ping or a pong), apart from FailingMessage's
+#! the error that the raw callback raises for a control frame (a ping, a pong or a close frame), apart from
+#! FailingMessage's
 const ControlError = "TEST-RAW-CONTROL-ERROR";
 
 #! what the raw callback does for a control frame: returns no value, returns WSC_Continue, or raises an exception
@@ -53,7 +54,10 @@ class BatchConnection inherits WebSocketConnection {
     }
 
     gotMessage(string msg) {
-        if (msg =~ /^ping /) {
+        if (msg == "close") {
+            # the server starts the close handshake: its close frame has the code WSCC_GoingAway
+            stop();
+        } else if (msg =~ /^ping /) {
             # a ping of the server, whose automatic pong the client sends
             sendFrames(ws_encode_message(msg.substr(5), WSOP_Ping));
         } else if (msg =~ /^batch /) {
@@ -145,6 +149,10 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
                 ver), \testControlFrameReturn(), ver);
             addTestCase(sprintf("HTTP/%s: the raw callback is called for a ping, and its return value is ignored",
                 ver), \testPingRawCallback(), ver);
+        }
+        foreach string ver in (("1.1", "2.0", "3.0")) {
+            addTestCase(sprintf("HTTP/%s: the raw callback is called for a close frame, and its return value is ignored",
+                ver), \testCloseRawCallback(), ver);
         }
         addTestCase("HTTP/1.1: the automatic pong reaches the server whatever the raw callback does",
             \testAutomaticPong());
@@ -240,6 +248,8 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
             assertEq("hello", evt.msg.toString(), "the raw callback got the payload of the ping: " + mode);
             assertTrue(evt.fin, "the ping is a final frame: " + mode);
             assertFalse(evt.masked, "the ping is not masked in the event: " + mode);
+            # the ping is delivered to the consumer whatever the raw callback returns or raises
+            assertEq("hello", c.pings.get(HangGuard), "the ping is delivered to the client: " + mode);
             # a message after the ping shows that the frames that follow it are delivered
             c.wsc.send("batch after");
             c.waitFor(1);
@@ -247,6 +257,28 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
             assertEq(("ping",), c.getControl(), "the control frames that the raw callback saw: " + mode);
             checkControlLogged(c, mode);
             assertTrue(c.wsc.isOpen(), "the connection is open: " + mode);
+        }
+    }
+
+    #! The raw callback is called for the close frame of the server on every protocol; whatever it returns, or raises,
+    #! the close is processed: the connection ends with the code of the frame, and the end of the connection (not a
+    #! frame) is not passed to the callback
+    testCloseRawCallback(string ver) {
+        foreach string mode in (ControlModes) {
+            Client c = connect(ver, mode);
+            on_exit c.disconnect();
+
+            c.wsc.send("close");
+            hash<auto> evt = c.getControlEvent();
+            assertEq(WSOP_Close, evt.op, "the raw callback got a close frame: " + mode);
+            assertEq(WSCC_GoingAway, evt.close, "the raw callback got the close code: " + mode);
+            assertTrue(evt.fin, "the close frame is a final frame: " + mode);
+            assertFalse(evt.masked, "the close frame is not masked in the event: " + mode);
+            assertEq(NOTHING, evt.msg, "the close frame has no reason: " + mode);
+            assertEq(WSCC_GoingAway, c.closed.get(HangGuard), "the close is processed: " + mode);
+            assertFalse(c.wsc.isOpen(), "the connection is closed: " + mode);
+            assertEq(("close",), c.getControl(), "the raw callback saw the close frame only: " + mode);
+            checkControlLogged(c, mode);
         }
     }
 
@@ -266,6 +298,12 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
             hash<auto> evt = c.getControlEvent();
             assertEq(WSOP_Ping, evt.op, "the raw callback got the ping: " + mode);
             assertEq(RawPeer::Payload, evt.msg.toString(), "the raw callback got the payload: " + mode);
+            assertEq(RawPeer::Payload, c.pings.get(HangGuard), "the ping is delivered to the client: " + mode);
+            # the next frame that the server reads is the text that the client sends now: the ping was answered once
+            c.wsc.send(RawPeer::Text);
+            got = peer.getResult();
+            assertEq(WSOP_Text, got.op, "the frame after the pong is the text, no second pong: " + mode);
+            assertEq(RawPeer::Text, got.msg, "the text that the server got: " + mode);
             checkControlLogged(c, mode);
         }
     }
@@ -306,6 +344,29 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
     }
 }
 
+#! A WebSocketClient that records the pings that it is given and the end of its connections
+class TestWebSocketClient inherits WebSocketClient {
+    private {
+        Queue pings;
+        Queue closed;
+    }
+
+    constructor(Queue pings, Queue closed, code msg_callback, hash<auto> opts) : WebSocketClient(msg_callback, opts) {
+        self.pings = pings;
+        self.closed = closed;
+    }
+
+    private handlePing(hash<auto> h) {
+        pings.push(h.msg.typeCode() == NT_BINARY ? h.msg.toString() : h.msg);
+        WebSocketClient::handlePing(h);
+    }
+
+    private closingConnection() {
+        closed.push(getCloseCode());
+        WebSocketClient::closingConnection();
+    }
+}
+
 #! A client that records the messages and the raw frames that it receives
 class Client {
     public {
@@ -328,13 +389,17 @@ class Client {
         Queue pongs();
         #! the control frames that the raw callback saw, with their payloads
         Queue control_events();
+        #! the payloads of the pings delivered to the client
+        Queue pings();
+        #! the close codes of the connections that were closed, as the client's closing callback saw them
+        Queue closed();
     }
 
     constructor(int port, string ver, string control_mode = "none", string scheme = "wss", string host = "localhost") {
         self.control_mode = control_mode;
         Logger logger("raw-callback-client", LoggerLevel::getLevelError());
         logger.addAppender(log);
-        wsc = new WebSocketClient(\gotMessage(), {
+        wsc = new TestWebSocketClient(pings, closed, \gotMessage(), {
             "url": sprintf("%s://%s:%d", scheme, host, port),
             "http_version": ver,
             "ssl_verify_cert": False,
@@ -406,12 +471,13 @@ class Client {
     #! the raw frame callback: for a control frame it returns no value, WSC_Continue or raises an exception, as the
     #! control mode says; its return value is ignored
     private auto rawFrame(hash<WsMsgInfo> event) {
-        if (event.op == WSOP_Ping || event.op == WSOP_Pong) {
+        if (event.op == WSOP_Ping || event.op == WSOP_Pong || event.op == WSOP_Close) {
             {
                 AutoLock al(m);
-                control += event.op == WSOP_Ping ? "ping" : "pong";
+                control += tolower(WSOPMap{event.op} ?? "");
             }
-            control_events.push({"op": event.op, "fin": event.fin, "masked": event.masked, "msg": event.msg});
+            control_events.push({"op": event.op, "fin": event.fin, "masked": event.masked, "close": event.close,
+                "msg": event.msg});
             if (control_mode == "throw") {
                 throw ControlError, "the raw frame callback fails for a control frame";
             }
@@ -438,6 +504,8 @@ class RawPeer {
         int port;
         #! the payload of the ping
         const Payload = "raw-ping";
+        #! the text that the client sends after the pong
+        const Text = "after-the-pong";
     }
 
     private {
@@ -460,7 +528,7 @@ class RawPeer {
         listener.close();
     }
 
-    #! Returns the first frame that the client sent after the handshake, which is its pong
+    #! Returns the next frame that the client sent after the handshake: first its pong, then its text
     hash<auto> getResult() {
         auto r = result.get(HangGuard);
         if (r.typeCode() == NT_STRING) {
@@ -479,6 +547,9 @@ class RawPeer {
                 "Sec-WebSocket-Accept: %s\r\n\r\n", ws_get_response_key(h."sec-websocket-key")));
             s.send(ws_encode_message(Payload, WSOP_Ping));
             hash<WsMsgInfo> f = ws_read_message(s, HangGuard);
+            result.push({"op": f.op, "msg": f.msg.toString()});
+            # the next frame is the client's text: the ping was answered once
+            f = ws_read_message(s, HangGuard);
             result.push({"op": f.op, "msg": f.msg.toString()});
         } catch (hash<ExceptionInfo> ex) {
             result.push(sprintf("%s: %s", ex.err, ex.desc));
