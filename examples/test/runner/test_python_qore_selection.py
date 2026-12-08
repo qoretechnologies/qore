@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Python tests that start Qore start the Qore under test, never the qore first on PATH (qore#8820).
 
-qore_executable.py selects it: QORE_BINARY, else QORE_TEST_BUILD_DIR, else the build of the source tree, else the test
+qore_executable.py selects it: QORE_TEST_BUILD_DIR, else QORE_BINARY, else the build of the source tree, else the test
 is skipped; an explicit selection without an executable fails and names its path.  The cases here put a decoy qore
 first on PATH, which records that it ran, and check the selection and each test that starts Qore (the HTTPClient
 tests and the Qore A2aClient case of the A2A SDK interop test, which runs here against stubs of its SDK packages).
@@ -88,7 +88,8 @@ class Fixture:
 
     def environment(self, **variables):
         environ = {name: value for name, value in os.environ.items()
-                   if name not in ("QORE_BINARY", "QORE_TEST_BUILD_DIR", "QORE_TEST_VALGRIND_DIR")}
+                   if name not in ("QORE_BINARY", "QORE_TEST_BUILD_DIR", "QORE_TEST_VALGRIND_DIR",
+                                   "QORE_QCC_EXECUTABLE", "QORE_QPP_EXECUTABLE")}
         environ["PATH"] = os.pathsep.join((str(self.decoy.parent), environ.get("PATH", "")))
         environ.update(variables)
         return environ
@@ -191,6 +192,16 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(complete / "qcc", tools["qcc"])
         self.assertEqual(complete / "qore", tools["qore"])
         self.assertNotEqual(partial / "qore", tools["qore"])
+
+    def test_partial_explicit_tool_skips_when_companion_missing(self):
+        # with only QORE_BINARY set and no qcc next to it, a qcc+qore test skips rather than failing (qore#8820 fu3 N1)
+        qore_only = build(self.fixture.root / "qore-only", self.fixture.log)
+        with self.assertRaises(unittest.SkipTest):
+            QORE_EXECUTABLE.select_build_tools(
+                (("qcc", "QORE_QCC_EXECUTABLE"), ("qore", "QORE_BINARY")),
+                source_root=self.tree,
+                environ=self.fixture.environment(QORE_BINARY=str(qore_only / "qore")),
+            )
 
     def test_build_tools_shares_selection_rules(self):
         spec = importlib.util.spec_from_file_location("build_tools", BUILD_TOOLS_PATH)

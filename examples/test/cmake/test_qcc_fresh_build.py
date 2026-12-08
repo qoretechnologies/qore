@@ -17,7 +17,8 @@ its whole mangled path, and the build failed with "File name too long" (qore#813
 so qcc names the objects of the shared parse itself (qcc -c --output-dir), and its names must be the ones that
 QORE_QCC_SOURCE_ID() gave CMake.
 
-The test uses qcc and qore from QORE_TEST_BUILD_DIR. Without it, explicit tool paths or the checkout's build/ are used.
+The test uses qcc and qore from QORE_TEST_BUILD_DIR. Without it, explicit tool paths (QORE_QCC_EXECUTABLE / QORE_BINARY;
+missing companion tools skip) or the first complete checkout build (build/, then other top-level dirs) are used.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """

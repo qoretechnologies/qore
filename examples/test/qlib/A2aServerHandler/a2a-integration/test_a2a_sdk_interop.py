@@ -26,9 +26,9 @@ This requires: pip install 'a2a-sdk[sqlite,http-server]' uvicorn
 Usage:
     python test_a2a_sdk_interop.py <qore_server_url> --sdk-port <port>
 
-The Qore A2aClient case runs the Qore of QORE_BINARY (run_integration_test.sh sets it to the Qore of its servers), or
-else of the build of the source tree, never the qore on PATH (examples/test/runner/qore_executable.py); with neither,
-it is skipped.
+The Qore A2aClient case runs the Qore of QORE_TEST_BUILD_DIR, else QORE_BINARY (run_integration_test.sh sets it to
+the Qore of its servers), else the build of the source tree, never the qore on PATH
+(examples/test/runner/qore_executable.py); with none, it is skipped.
 """
 
 import importlib.util

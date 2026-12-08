@@ -17,9 +17,11 @@ The unified selection rule:
   mixes a build's tool with an installed Qore: an empty value or any missing/non-executable tool in that directory
   raises QoreExecutableError (which subclasses AssertionError) and never falls back;
 - Otherwise an explicit per-tool path variable (e.g. QORE_BINARY or QORE_QCC_EXECUTABLE), when present in the
-  environment, selects that tool (and any sibling tools in the same request from that tool's directory): an empty
-  value, a bare command name without a directory component, or a non-executable/missing path raises
-  QoreExecutableError and never falls back;
+  environment, selects that tool (when multiple per-tool variables are set to different directories, each explicit
+  variable is honored as given; if only a subset of tools has an explicit variable set, any remaining companion tool
+  is looked up in that tool's directory and raises unittest.SkipTest if absent): an empty value, a bare command name
+  without a directory component, or a non-executable/missing explicit path raises QoreExecutableError and never falls
+  back;
 - Otherwise the build of the source tree: `build/` first, then the other directories at the top of the source tree in
   name order, the first complete build (CMakeCache.txt, libqore, and every requested tool executable); a build that
   lacks any requested tool is skipped as a whole;
@@ -124,8 +126,8 @@ def select_build_tools(tools, source_root=None, environ=None):
                 continue
             path = inferred_dir / _exe_name(name)
             if not _is_executable(path):
-                raise QoreExecutableError(f"there is no executable {name} at {path} next to the selected tool; "
-                                          "build it, or set QORE_TEST_BUILD_DIR to a complete build")
+                raise unittest.SkipTest(f"there is no executable {name} at {path} next to the selected tool; "
+                                        "build it, or set QORE_TEST_BUILD_DIR to a complete build")
             selected[name] = path
         return selected
 
