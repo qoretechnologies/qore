@@ -68,10 +68,19 @@ def _is_allowed_redefinition(node):
 def _references_name(expr, name, in_class=False):
     """True if ``expr`` eagerly reads the old binding of ``name`` at assignment time.
 
-    Skips deferred reads inside ``lambda`` bodies and generator expressions, names shadowed by
-    comprehension targets, reads after a walrus store of ``name``, and class-body comprehension
-    bodies/filters (where Python's comprehension scope cannot see class attributes; only the
-    outermost generator's iterable is evaluated eagerly in the enclosing scope).
+    Skips deferred reads inside ``lambda`` bodies and generator expressions, names bound by any
+    target of a comprehension (which shadow ``name`` throughout that comprehension's filters,
+    inner iterables, and element expressions), reads after a walrus store of ``name``, and
+    class-body comprehension bodies/filters (where Python's comprehension scope cannot see class
+    attributes; only the outermost generator's iterable is evaluated eagerly in the enclosing
+    scope).
+
+    Known static-analysis limits:
+    - an immediately consumed generator expression (e.g. ``tuple(X for _ in items)``) or an
+      immediately called ``lambda`` (e.g. ``(lambda: X)()``) is still treated as deferred;
+    - a walrus inside a comprehension rebinding the outer ``name`` does not propagate its
+      shadowing past the comprehension (the iterable may be empty, so the store may not run);
+    - ``global`` statements inside a class body are not tracked.
     """
     def visit(node, shadowed):
         if node is None:
@@ -104,29 +113,27 @@ def _references_name(expr, name, in_class=False):
                 return True, shadowed
             if isinstance(node, ast.GeneratorExp) or in_class:
                 return False, shadowed
+            if any(name in _target_names(gen.target) for gen in node.generators):
+                return False, shadowed
             comp_shadowed = shadowed
             for idx, gen in enumerate(node.generators):
                 if idx > 0:
                     reads, comp_shadowed = visit(gen.iter, comp_shadowed)
                     if reads:
                         return True, shadowed
-                if name in _target_names(gen.target):
-                    comp_shadowed = True
-                    break
                 for cond in gen.ifs:
                     reads, comp_shadowed = visit(cond, comp_shadowed)
                     if reads:
                         return True, shadowed
-            if not comp_shadowed:
-                if isinstance(node, ast.DictComp):
-                    for part in (node.key, node.value):
-                        reads, comp_shadowed = visit(part, comp_shadowed)
-                        if reads:
-                            return True, shadowed
-                else:
-                    reads, comp_shadowed = visit(node.elt, comp_shadowed)
+            if isinstance(node, ast.DictComp):
+                for part in (node.key, node.value):
+                    reads, comp_shadowed = visit(part, comp_shadowed)
                     if reads:
                         return True, shadowed
+            else:
+                reads, comp_shadowed = visit(node.elt, comp_shadowed)
+                if reads:
+                    return True, shadowed
             return False, shadowed
         if isinstance(node, ast.IfExp):
             reads, shadowed = visit(node.test, shadowed)
@@ -588,6 +595,10 @@ class DuplicateDefinitionsTest(unittest.TestCase):
             "LAM_PARAM = lambda LAM_PARAM: LAM_PARAM\n"
             "COMP_SHADOW = 1\n"
             "COMP_SHADOW = [COMP_SHADOW for COMP_SHADOW in range(3)]\n"
+            "COMP_LATER_FILTER = 1\n"
+            "COMP_LATER_FILTER = [a for a in [1] if a == COMP_LATER_FILTER for COMP_LATER_FILTER in [2]]\n"
+            "COMP_LATER_ITER = 1\n"
+            "COMP_LATER_ITER = [a for a in [1] for b in [COMP_LATER_ITER] for COMP_LATER_ITER in [2]]\n"
             "GEN_LAZY = 1\n"
             "GEN_LAZY = (GEN_LAZY for _ in range(3))\n"
             "WAL_AFTER = 1\n"
@@ -595,6 +606,11 @@ class DuplicateDefinitionsTest(unittest.TestCase):
             "class CompCfg:\n"
             "    Y = 1\n"
             "    Y = [Y for _ in range(2)]\n"
+            "    Y_ANN: list = [1]\n"
+            "    Y_ANN: list = [Y_ANN for _ in range(2)]\n"
+            "    if True:\n"
+            "        SUB_Y = 1\n"
+            "        SUB_Y = [SUB_Y for _ in range(2)]\n"
         )
         problems = find_duplicate_definitions(src, "assigns.py")
         self.assertEqual(
@@ -623,9 +639,13 @@ class DuplicateDefinitionsTest(unittest.TestCase):
                 "assigns.py:54: duplicate AnnAssign 'LAM_ANN' (first defined at line 53)",
                 "assigns.py:56: duplicate Assign 'LAM_PARAM' (first defined at line 55)",
                 "assigns.py:58: duplicate Assign 'COMP_SHADOW' (first defined at line 57)",
-                "assigns.py:60: duplicate Assign 'GEN_LAZY' (first defined at line 59)",
-                "assigns.py:62: duplicate Assign 'WAL_AFTER' (first defined at line 61)",
-                "assigns.py:65: duplicate Assign 'CompCfg.Y' (first defined at line 64)",
+                "assigns.py:60: duplicate Assign 'COMP_LATER_FILTER' (first defined at line 59)",
+                "assigns.py:62: duplicate Assign 'COMP_LATER_ITER' (first defined at line 61)",
+                "assigns.py:64: duplicate Assign 'GEN_LAZY' (first defined at line 63)",
+                "assigns.py:66: duplicate Assign 'WAL_AFTER' (first defined at line 65)",
+                "assigns.py:69: duplicate Assign 'CompCfg.Y' (first defined at line 68)",
+                "assigns.py:71: duplicate AnnAssign 'CompCfg.Y_ANN' (first defined at line 70)",
+                "assigns.py:74: duplicate Assign 'CompCfg.SUB_Y' (first defined at line 73)",
             ],
             problems,
         )
@@ -654,6 +674,8 @@ class DuplicateDefinitionsTest(unittest.TestCase):
             "LAM_DEFAULT = lambda x=LAM_DEFAULT: x\n"
             "COMP_ITER = (1, 2)\n"
             "COMP_ITER = [y for y in COMP_ITER]\n"
+            "COMP_OUTER_ITER = [1]\n"
+            "COMP_OUTER_ITER = [a for a in COMP_OUTER_ITER for COMP_OUTER_ITER in [2]]\n"
             "GEN_ITER = (1, 2)\n"
             "GEN_ITER = (y for y in GEN_ITER)\n"
             "WAL_SELF = 1\n"
