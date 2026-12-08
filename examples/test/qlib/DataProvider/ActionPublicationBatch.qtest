@@ -13,6 +13,8 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires DataProvider
+# the code that LazyAppActionsFailedLoad.qm runs while it is loaded
+%requires ./LazyAppActionsHooks.qm
 
 %exec-class ActionPublicationBatchTest
 
@@ -84,6 +86,13 @@ class Slot {
 
         #! The results of the registrations of the destructors of ReleaseProbe objects, by name: "OK" or the error
         static hash<string, string> rel_reg = {};
+
+        #! The results of the reads of the catalog workers by the destructors of LazyReleaseProbe objects, by name:
+        #! "OK" or the error
+        static hash<string, string> lazy_read = {};
+
+        #! The calls of the output-type callback of the replaced-failure test
+        static int otf_calls = 0;
     }
 
     #! Builds a value in a callback and defers it with a commit that stores it, as a shared schema object does
@@ -163,6 +172,28 @@ class ReleaseProbe {
     }
 }
 
+#! A ReleaseProbe whose destructor also reads the catalog workers, which takes the lock of the lazy values
+/** The catalog holds it in the builder of a lazy value (qore#6947)
+*/
+class LazyReleaseProbe inherits ReleaseProbe {
+    private {
+        string lazy_name;
+    }
+
+    constructor(string name, string app) : ReleaseProbe(name, app) {
+        lazy_name = name;
+    }
+
+    destructor() {
+        try {
+            DataProviderActionCatalog::getLazyWorkers();
+            Slot::lazy_read{lazy_name} = "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            Slot::lazy_read{lazy_name} = ex.err;
+        }
+    }
+}
+
 # the sandboxed values are kept in statics, not in the test object, which the test's closures are bound to
 class ActionPublicationBatchTest inherits QUnit::Test {
     constructor() : Test("ActionPublicationBatchTest", "1.0") {
@@ -225,6 +256,12 @@ sub run(code reg, string app, bool batch, bool dup) {
             \deregisterReleaseTest());
         addTestCase("a retained failure that another one replaces is released after the catalog lock",
             \failureReplaceTest());
+        addTestCase("the pending registration of an app that registerApp() registers is released after the lock",
+            \appPendingReleaseTest());
+        addTestCase("an output-type failure that another one replaces is released after the catalog lock",
+            \outputTypeFailureReplaceTest());
+        addTestCase("a lazy value that a failed module load removes is released after its lock",
+            \lazyValueRollbackTest());
         addTestCase("a refused batch of deferred output types falls back to one at a time", \refusedBatchTest());
         addTestCase("the deferred values of a callback are published with the batch", \deferredValueTest());
         addTestCase("an action resolved while its callback ran commits nothing", \resolvedDuringCallbackTest());
@@ -970,6 +1007,116 @@ sub run(code reg, string app, bool batch, bool dup) {
         assertEq(("PUB-BATCH-RETAINED-2",), map $1.error,
             DataProviderActionCatalog::getInitializationFailures((a_app,)));
         assertEq(("fail-replaced-d",), registered(b_app));
+    }
+
+    #! Registers a pending app whose closure holds a ReleaseProbe
+    /** The probe is created here, so that only the closure holds it
+    */
+    private static pendingAppProbe(string app, string name, string probe_app) {
+        ReleaseProbe probe(name, probe_app);
+        DataProviderActionCatalog::registerPendingApp(app, sub () { probe.touch(); });
+    }
+
+    #! SF1 of the fu8 review: the pending registration of an app that registerApp() registers instead is released
+    #! after the catalog lock
+    appPendingReleaseTest() {
+        string b_app = registerTempApp("PubBatchAppPendB");
+        string a_app = sprintf("PubBatchAppPendA_%d_%d", getpid(), clock_getnanos());
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(a_app);
+        pendingAppProbe(a_app, "app-pending", b_app);
+        assertFalse(Slot::rel_saw.hasKey("app-pending"), "the premise: the catalog holds the probe");
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": a_app,
+            "display_name": a_app,
+            "short_desc": a_app,
+            "desc": a_app,
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_file_name": "test.svg",
+            "logo_mime_type": MimeTypeSvg,
+            "dynamic": True,
+        });
+        assertEq(a_app, DataProviderActionCatalog::getApp(a_app).name, "the app is registered");
+        assertEq((), Slot::rel_saw{"app-pending"}, "the probe is released after the app is stored");
+        assertEq("OK", Slot::rel_reg{"app-pending"}, "the destructor runs without the catalog lock");
+        assertEq(("app-pending-d",), registered(b_app));
+    }
+
+    #! SF1 of the fu8 review: the failure of an output-type callback that a later failure of the callback replaces is
+    #! released after the catalog lock
+    outputTypeFailureReplaceTest() {
+        string a_app = registerTempApp("PubBatchOtfReplA");
+        string b_app = registerTempApp("PubBatchOtfReplB");
+        Slot::otf_calls = 0;
+        DataProviderActionCatalog::registerAction(action(a_app, "o1", {
+            "get_output_type": *AbstractDataProviderType sub () {
+                if (++Slot::otf_calls == 1) {
+                    throw "PUB-BATCH-OTF-1", "the first failure", new ReleaseProbe("otf-replaced", b_app);
+                }
+                throw "PUB-BATCH-OTF-2", "the second failure";
+            },
+        }));
+        # the exceptions raised to the reader are not kept, so that only the retained failure holds the probe
+        readActionError(a_app, "o1");
+        assertFalse(Slot::rel_saw.hasKey("otf-replaced"), "the premise: the retained failure holds the probe");
+        assertEq(("PUB-BATCH-OTF-1",), map $1.error, DataProviderActionCatalog::getInitializationFailures((a_app,)),
+            "the premise: the first failure is retained");
+        readActionError(a_app, "o1");
+        assertEq(2, Slot::otf_calls, "the premise: the callback ran again");
+        assertEq((), Slot::rel_saw{"otf-replaced"}, "the probe is released");
+        assertEq("OK", Slot::rel_reg{"otf-replaced"}, "the destructor runs without the catalog lock");
+        assertEq(("PUB-BATCH-OTF-2",), map $1.error, DataProviderActionCatalog::getInitializationFailures((a_app,)),
+            "the second failure is retained");
+        assertEq(("otf-replaced-d",), registered(b_app));
+    }
+
+    #! Reads an action whose output-type callback fails; asserts that the read raised an error, which it drops
+    private readActionError(string app, string action) {
+        bool raised;
+        try {
+            DataProviderActionCatalog::getAppActionEx(app, action);
+        } catch (hash<ExceptionInfo> ex) {
+            raised = True;
+        }
+        assertTrue(raised, "the premise: the read of the action raised the callback's failure");
+    }
+
+    #! Registers a lazy value whose builder holds a LazyReleaseProbe; called by a module's initialization
+    /** The probe is created here, so that only the builder holds it
+    */
+    static int lazyValueProbe(string name, string probe_app) {
+        LazyReleaseProbe probe(name, probe_app);
+        return DataProviderActionCatalog::registerLazyValue(string sub () { probe.touch(); return "never"; });
+    }
+
+    #! SF1 of the fu8 review: the lazy value of a module whose load fails is released after the lock of the lazy
+    #! values when the load is rolled back
+    lazyValueRollbackTest() {
+        string b_app = registerTempApp("PubBatchLazyRollB");
+        *int id;
+        LazyAppActionsHooks::Hooks::set("LazyAppActionsFailedLoad", sub () {
+            id = ActionPublicationBatchTest::lazyValueProbe("lazy-rollback", b_app);
+            throw "PUB-BATCH-LOAD-ERROR", "the module fails to load";
+        });
+        on_exit LazyAppActionsHooks::Hooks::set("LazyAppActionsFailedLoad");
+        int sp = ImplicitModuleTransaction::savepoint();
+        *hash<ExceptionInfo> error;
+        try {
+            load_module(normalize_dir(get_script_dir()) + "/LazyAppActionsFailedLoad.qm");
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+            assertFalse(Slot::rel_saw.hasKey("lazy-rollback"), "the premise: the catalog holds the probe");
+            ImplicitModuleTransaction::rollback(sp);
+        }
+        assertEq("PUB-BATCH-LOAD-ERROR", error.err, sprintf("the premise: the module failed to load: %y", error));
+        assertTrue(exists id, "the premise: the module registered a value");
+        assertThrows("DATA-PROVIDER-LAZY-VALUE-ERROR", "no lazy value is registered",
+            \DataProviderActionCatalog::getLazyValue(), id);
+        assertEq("OK", Slot::lazy_read{"lazy-rollback"},
+            "the destructor runs without the lock of the lazy values: it can read the catalog workers");
+        assertEq((), Slot::rel_saw{"lazy-rollback"}, "the probe is released");
+        assertEq("OK", Slot::rel_reg{"lazy-rollback"}, "the destructor can register");
+        assertEq(("lazy-rollback-d",), registered(b_app));
     }
 
     #! B2: a batch that one output type refuses publishes the others alone, and commits no deferred value

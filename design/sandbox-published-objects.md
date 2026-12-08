@@ -295,9 +295,11 @@ results of each app in one walk:
 Tests: `examples/test/qlib/DataProvider/ActionPublicationBatch.qtest` (with the multi-app cases: a conflicting
 action, a refused publication, direct and deferred; writers in other threads during the walk of a list, and a list
 that waits for two reservations, ordered with the debug hooks `DataProviderActionCatalog::dbgSetPublicationHooks()`
-and `dbg_registration_check_hook()`; values released after the catalog lock: a replaced action, a pending
-registration and a retained failure whose destructors use the catalog and raise, in `registerAction()`,
-`registerActions()`, a deregistration and a replaced failure),
+and `dbg_registration_check_hook()`; values
+released after the catalog lock: a replaced action, a pending registration and a retained failure whose destructors
+use the catalog and raise, in `registerAction()`, `registerActions()`, a deregistration, a replaced failure, a
+replaced output-type failure and an app registered over its pending registration; a lazy value removed by the
+rollback of a failed module load, released after the lock of the lazy values),
 `examples/test/qlib/RestSchemaActions/PublishedObjectsFu3.qtest` (walk counts).
 
 ### REST schema type builds
