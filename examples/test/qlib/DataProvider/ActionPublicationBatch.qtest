@@ -262,6 +262,7 @@ sub run(code reg, string app, bool batch, bool dup) {
             \outputTypeFailureReplaceTest());
         addTestCase("a lazy value that a failed module load removes is released after its lock",
             \lazyValueRollbackTest());
+        addTestCase("code that a sandbox governs cannot set the catalog's test hooks", \governedTestHookTest());
         addTestCase("a refused batch of deferred output types falls back to one at a time", \refusedBatchTest());
         addTestCase("the deferred values of a callback are published with the batch", \deferredValueTest());
         addTestCase("an action resolved while its callback ran commits nothing", \resolvedDuringCallbackTest());
@@ -1117,6 +1118,48 @@ sub run(code reg, string app, bool batch, bool dup) {
         assertEq((), Slot::rel_saw{"lazy-rollback"}, "the probe is released");
         assertEq("OK", Slot::rel_reg{"lazy-rollback"}, "the destructor can register");
         assertEq(("lazy-rollback-d",), registered(b_app));
+    }
+
+    #! N2 of the fu8 review: the catalog's test hooks refuse code that a sandbox governs, as runWithCatalogLock() does
+    /** A hook runs on the threads of every caller of the process
+    */
+    governedTestHookTest() {
+%ifdef QoreDebug
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program tenant(PO_NEW_STYLE);
+        tenant.setSandboxManager(sm);
+        tenant.parse("
+%modern
+%requires DataProvider
+# returns \"OK\" or the error
+string sub call(code c) {
+    try {
+        c();
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s: %s\", ex.err, ex.desc);
+    }
+}
+string sub set_publication_hooks() {
+    return call(sub () { DataProviderActionCatalog::dbgSetPublicationHooks(sub (string app) {}); });
+}
+string sub set_host_start() {
+    return call(sub () { DataProviderActionCatalog::dbgSetTrustedDeferredHostStart(sub () {}); });
+}
+string sub run_with_lock() {
+    return call(sub () { DataProviderActionCatalog::runWithCatalogLock(sub () {}); });
+}
+", "pub-batch-governed-hooks");
+        string refused = "PERMISSION-DENIED: code that a sandbox governs cannot use the catalog's test hooks";
+        assertEq(refused, tenant.callFunction("set_publication_hooks"), "dbgSetPublicationHooks()");
+        assertEq(refused, tenant.callFunction("set_host_start"), "dbgSetTrustedDeferredHostStart()");
+        assertEq(refused, tenant.callFunction("run_with_lock"), "runWithCatalogLock(), the sibling");
+%else
+        testSkip("requires a debug build (the catalog's test hooks)");
+%endif
     }
 
     #! B2: a batch that one output type refuses publishes the others alone, and commits no deferred value

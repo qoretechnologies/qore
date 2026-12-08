@@ -2502,20 +2502,30 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     #! Runs code while this thread holds the catalog lock (debug builds only)
     /** For tests: catalog code that the catalog runs under its lock can register (see checkNotPending())
 
-        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL, or is code that a
+        sandbox governs
     */
     static auto runWithCatalogLock(code c) {
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot hold the catalog lock from a context with restricted process control";
         }
-        # test hooks are for trusted test code only
-        if (SandboxManager::isSandboxed()) {
-            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
-        }
+        DataProviderActionCatalog::checkTestHookCaller();
         lck.lock();
         on_exit DataProviderActionCatalog::unlockCatalog();
         return c();
+    }
+
+    #! Refuses code that a sandbox governs: the catalog's test hooks are for trusted test code only (debug builds only)
+    /** A hook that a test sets runs on the threads of every caller of the process, and runWithCatalogLock() holds the
+        lock that every caller needs
+
+        @throw PERMISSION-DENIED the caller is code that a sandbox governs
+    */
+    private:internal static checkTestHookCaller() {
+        if (SandboxManager::isSandboxed()) {
+            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
+        }
     }
 %endif
 
@@ -7753,7 +7763,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 %ifdef QoreDebug
     #! Test hook: overrides the host-thread starter used when a lazy worker re-enters initPending() through a
     #! sandboxed closure; pass @ref nothing to restore (DEBUG builds only; qore#6947)
+    /** @throw PERMISSION-DENIED the caller is code that a sandbox governs
+    */
     static dbgSetTrustedDeferredHostStart(*code c) [dom=PROCESS_CONTROL] {
+        DataProviderActionCatalog::checkTestHookCaller();
         AutoLock al(trusted_deferred_host_lck);
         dbg_trusted_deferred_host_start_override = c;
     }
@@ -7767,8 +7780,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         A thread reads the hooks with the catalog lock held, when it starts to wait or to publish.  For tests that
         order a writer in another thread against a publication without waiting for a time
+
+        @throw PERMISSION-DENIED the caller is code that a sandbox governs
     */
     static dbgSetPublicationHooks(*code wait_hook, *code end_hook) [dom=PROCESS_CONTROL] {
+        DataProviderActionCatalog::checkTestHookCaller();
         # set with lck held, as they are read
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         dbg_publication_wait_hook = wait_hook;

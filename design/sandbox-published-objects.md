@@ -295,7 +295,8 @@ results of each app in one walk:
 Tests: `examples/test/qlib/DataProvider/ActionPublicationBatch.qtest` (with the multi-app cases: a conflicting
 action, a refused publication, direct and deferred; writers in other threads during the walk of a list, and a list
 that waits for two reservations, ordered with the debug hooks `DataProviderActionCatalog::dbgSetPublicationHooks()`
-and `dbg_registration_check_hook()`; values
+and `dbg_registration_check_hook()`; the catalog's test hooks (`dbgSetPublicationHooks()`,
+`dbgSetTrustedDeferredHostStart()`, `runWithCatalogLock()`) refuse code that a sandbox governs; values
 released after the catalog lock: a replaced action, a pending registration and a retained failure whose destructors
 use the catalog and raise, in `registerAction()`, `registerActions()`, a deregistration, a replaced failure, a
 replaced output-type failure and an app registered over its pending registration; a lazy value removed by the
