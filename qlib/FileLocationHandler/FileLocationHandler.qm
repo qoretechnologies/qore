@@ -126,8 +126,10 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
     as the location can hold user information.
 
     Any other location string is a local file path for the \c "file://" handler, also one that has a \c "://"
-    after another character, such as a \c "/" or a space; a Windows path such as \c "c:\\dir\\file" or
-    \c "c:/dir/file" has no \c "://" and is a file path as well.
+    after another character, such as a \c "/" or a space.  A Windows path such as \c "c:\\dir\\file" or
+    \c "c:/dir/file" is a file path as well, but a drive letter followed by a doubled slash, as in
+    \c "c://dir/file", is a scheme-shaped prefix and is refused as the unknown scheme \c "c" (as in earlier
+    releases); write such a path with a single slash or with a \c "file://" prefix.
 
     @section filelocationhandler_env FileLocationHandler Environment variable
 
@@ -508,8 +510,8 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
     - fixed reading text from \c rest:// and \c rests:// locations with options whose values all have the same type,
       such as a literal <tt>{"encoding": "utf-8"}</tt>; adding the \c Accept header raised \c RUNTIME-TYPE-ERROR
     - a location with a scheme that has no handler, also one with a \c "+", \c "-" or \c "." in it, is refused
-      and not opened as a local file, and the errors for an unknown scheme and for a malformed \c conn:// location
-      give no user information of the location (see @ref filelocationhandler_schemes;
+      and not opened as a local file, and the error for an unknown scheme gives no user information of the
+      location (see @ref filelocationhandler_schemes;
       <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
 
     @section filelocationhandler_v2_3 FileLocationHandler v2.3

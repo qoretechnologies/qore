@@ -332,8 +332,8 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
             object obj = conn.getFileLocationHandler();
             if (!(obj instanceof AbstractFileLocationHandler)) {
                 throw "LOCATION-ERROR", sprintf("connection %y (type %y) returned a file location handler of class "
-                    "%y, which does not inherit AbstractFileLocationHandler", conn_name, conn.getType(),
-                    obj.className());
+                    "%y, which does not inherit AbstractFileLocationHandler", get_masked_url(conn_name),
+                    conn.getType(), obj.className());
             }
             AbstractFileLocationHandler handler = cast<AbstractFileLocationHandler>(obj);
             return <ResolvedLocation>{
@@ -361,7 +361,8 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         }
 
         throw "LOCATION-ERROR", sprintf("connection %y (type %y%s) does not support file locations; the connection "
-            "provides no location redirect, no native file location handler, and %s", conn_name, conn.getType(),
+            "provides no location redirect, no native file location handler, and %s", get_masked_url(conn_name),
+            conn.getType(),
             app.val() ? sprintf(", app %y", app) : "",
             app.val()
                 ? sprintf("application %y has not registered a data provider file API", app)

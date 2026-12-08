@@ -225,6 +225,25 @@ hash<string, hash<auto>> sub ConnectionMap() {
                 "url": "nativefiles://localhost",
             },
         },
+        # the connections above with user information in their names: a connection name is the text of a conn://
+        # location before its path, and the errors that name it must give no password
+        "nfuser:" + PasswordMarker + "@no-files": {
+            "class_name": "FileLocationTestConnectionProvider::NoFileConnection",
+            "config": {
+                "name": "nfuser-no-files",
+                "desc": "connection with no file location support and a password in its name",
+                "url": "nofiles://localhost",
+            },
+        },
+        "nfuser:" + PasswordMarker + "@bad-native": {
+            "class_name": "FileLocationTestConnectionProvider::BadNativeFileConnection",
+            "config": {
+                "name": "nfuser-bad-native",
+                "desc": "connection returning an object that is not a file location handler, with a password in "
+                    "its name",
+                "url": "nativefiles://localhost",
+            },
+        },
     };
 }
 

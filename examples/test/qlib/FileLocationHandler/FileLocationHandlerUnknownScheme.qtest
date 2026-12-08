@@ -123,6 +123,26 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
             assertEq(text, FileLocationHandler::getTextFileFromLocation("file://" + path), "file://" + path);
             assertEq(binary(text), FileLocationHandler::getResourceFromLocation(path).data, path);
         }
+
+        # relative paths and drive-letter paths whose first character can start a scheme, or with a "://" after a
+        # character that is not in a scheme, are local files too: before they exist they are refused only because
+        # they do not exist
+        string cwd = getcwd();
+        on_exit chdir(cwd);
+        chdir(tmp.path);
+        foreach string path in ("a b://f", "./a+b://x", "-x://y", ".x://y", "c:/d/f", "c:\\d\\f") {
+            hash<ExceptionInfo> ex = getError(sub () { FileLocationHandler::getTextFileFromLocation(path); }, path);
+            assertEq("FILE-OPEN2-ERROR", ex.err, path + ": " + ex.desc);
+            # the parent directories of the path are created in the current directory
+            string parent = dirname(path);
+            if (parent != ".") {
+                mkdir(parent, 0755, True);
+            }
+            FileLocationHandler::writeFileToLocation(path, text);
+            assertTrue(is_file(tmp.path + "/" + path), path + ": written below the current directory");
+            assertEq(text, FileLocationHandler::getTextFileFromLocation(path), path);
+            assertEq(binary(text), FileLocationHandler::getResourceFromLocation(path).data, path);
+        }
     }
 
     #! Returns locations with the given scheme: with a password, with a user name only, and with options
