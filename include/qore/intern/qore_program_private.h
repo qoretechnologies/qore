@@ -8607,13 +8607,12 @@ public:
         store of the domains publishes, so the acquire of getModuleTrustedDomains() would order nothing, while it keeps
         the compiler from reusing the Program's private data that the options of the call load next.
 
-        The decision and the relief that follows it (qore_relieve_module_declared_domains()) are separate loads of the
-        same variable, which only grows (setModuleOwnDomainsIntern()); they observe the same value unless the domains
-        are applied between them.  A module's own Program gets them while its header is parsed, before any of its
-        code, or code of another Program, can run in it, so the two loads cannot differ there.  A Program container
-        that trusted code loads a library module into (Program::loadApplyToUserModule()) can already run code: a call
-        made by code of another Program in it whose options are taken before the domains are applied and checked
-        after it is relieved by them; the container's own code gets them from then on in any case
+        The relief that follows the decision (qore_relieve_module_declared_domains()) lifts the value read here, which
+        the capture returns (QoreCallerCode::dom), and does not load the variable again (qore#8778): the variable only
+        grows (setModuleOwnDomainsIntern()), and the domains can be applied between the decision and the relief to a
+        Program container that trusted code loads a library module into (Program::loadApplyToUserModule()), which can
+        already run code; a call made by code of another Program in it whose options are taken before the domains are
+        applied is then not relieved by them (fail closed).  The container's own code gets them from its next decision
     */
     DLLLOCAL static QORE_INTERN_ALWAYS_INLINE int64 getModuleTrustedDomainsForDecision(const QoreProgram& pgm) {
         return pgm.priv->module_trusted_dom.load(std::memory_order_relaxed);

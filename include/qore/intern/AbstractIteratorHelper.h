@@ -169,11 +169,13 @@ public:
     DLLLOCAL static const QoreExternalMethodVariant* getCheckVariant(ExceptionSink* xsink, const char* op,
             const QoreMethod* m) {
         const qore_class_private* class_ctx = runtime_get_class();
-        // the calling code's Program is both the Program whose declared domains are checked and the caller (qore#8523)
-        const QoreProgram* pgm = ::getProgram();
+        // the calling code is both the code whose declared domains are checked and the caller (qore#8523), decided
+        // as for a variant found by argument types: the domains that the module of its Program declares relieve only
+        // the module's own code, with the domains that the decision read (qore#8634, qore#8778)
+        const QoreCallerCode code = runtime_caller_code_program(::getProgram());
         const MethodVariantBase* variant = reinterpret_cast<const MethodVariantBase*>(
             qore_method_private::get(*m)->getFunction()->runtimeFindVariant(xsink, (QoreListNode*)nullptr, false,
-                class_ctx, nullptr, nullptr, nullptr, nullptr, nullptr, pgm, pgm)
+                class_ctx, nullptr, nullptr, nullptr, nullptr, nullptr, &code, &code)
         );
         // this could throw an exception if the variant is builtin and has functional flags not allowed in the current
         // pgm, for example
