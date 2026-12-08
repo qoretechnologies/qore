@@ -183,6 +183,28 @@ class TestLlamaParseConnection inherits LlamaParseRestClient::LlamaParseRestConn
     }
 }
 
+#! Stub client whose restGet() simulates a 401 API-key rejection from the configured region
+class RejectingLlamaParseClient inherits LlamaParseRestClient::LlamaParseRestClientIo {
+    constructor(hash<auto> opts) : LlamaParseRestClientIo(opts) {
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        throw "REST-RESPONSE-ERROR", "401 Unauthorized", {"status_code": 401};
+    }
+}
+
+#! Real LlamaParseRestConnection using the default KnownApiUrls list, with a 401-rejecting initial client
+class DefaultKnownUrlsLlamaParseConnection inherits LlamaParseRestClient::LlamaParseRestConnection {
+    constructor(string url, hash<auto> options)
+            : LlamaParseRestClient::LlamaParseRestConnection("test-default-regions",
+                "LlamaParse default-region fallback test", url, {"monitor": False}, options) {
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return new RejectingLlamaParseClient(getConnectionOptions(rtopts));
+    }
+}
+
 public class LlamaParseRestClientTest inherits QUnit::Test {
     constructor() : Test("LlamaParseRestClient Test", "1.0") {
         addTestCase("connection scheme registered",       \connectionSchemeTest());
@@ -200,6 +222,8 @@ public class LlamaParseRestClientTest inherits QUnit::Test {
             \pingSelfHostedDoesNotProbeOtherRegionsTest());
         addTestCase("ping adopts working region when configured region is known",
             \pingAdoptsWorkingRegionTest());
+        addTestCase("ping probes the other hosted region using default KnownApiUrls",
+            \pingDefaultKnownUrlsProbesOtherRegionTest());
         addTestCase("normalizeEndpointUrl handles schemes, legacy paths, ports, userinfo, and IPv6",
             \normalizeEndpointUrlTest());
         set_return_value(main());
@@ -402,6 +426,36 @@ public class LlamaParseRestClientTest inherits QUnit::Test {
         assertEq(1, wreqs.size());
         assertEq("Bearer llama-region-key", wreqs[0].authorization);
         assertEq(working.getUrl(), conn.getAsync().getSafeUrl());
+    }
+
+    #! Positive test with the default KnownApiUrls list: hosted region 401 probes the other region via HTTPS
+    private pingDefaultKnownUrlsProbesOtherRegionTest() {
+        foreach hash<auto> tc in ((
+            {"url": LlamaParseRestClient::LlamaParseRestConnection::DefaultUrl,
+                "expected_connect": "api.cloud.eu.llamaindex.ai:443"},
+            {"url": "llamaparse://api.cloud.eu.llamaindex.ai",
+                "expected_connect": "api.cloud.llamaindex.ai:443"},
+            {"url": "llamaparse://api.cloud.llamaindex.ai/api/parsing",
+                "expected_connect": "api.cloud.eu.llamaindex.ai:443"},
+        )) {
+            LlamaProxyRecorder proxy("401 Unauthorized");
+            on_exit proxy.stop();
+            DefaultKnownUrlsLlamaParseConnection conn(tc.url, {
+                "apikey": "llama-hosted-key",
+                "http_version": "1.1",
+                "proxy": proxy.getUrl(),
+            });
+            hash<auto> ping = conn.ping();
+            list<hash<auto>> reqs = proxy.stop();
+
+            assertEq(NOTHING, proxy.error, tc.url);
+            assertFalse(ping.ok, tc.url);
+            assertTrue(reqs.size() >= 1, tc.url);
+            foreach hash<auto> req in (reqs) {
+                assertEq("CONNECT", req.method, tc.url);
+                assertEq(tc.expected_connect, req.path, tc.url);
+            }
+        }
     }
 
     #! Table test of normalizeEndpointUrl() covering schemes, legacy paths, ports, userinfo, and IPv6
