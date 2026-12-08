@@ -64,6 +64,19 @@ list<auto> sub host_weak_pair() {
     return (get, set, setelem, keep);
 }
 
+#! a pair of closures of the host over a variable that holds a hash with a weak reference to a list that the caller
+#! keeps; the setter changes the list through the reference in the hash
+list<auto> sub host_nested_weak() {
+    list<auto> strong = ('a', 2);
+    hash<auto> h = {};
+    h.w := strong;
+    auto v = h;
+    code get = auto sub () { return v; };
+    code setnested = sub (auto x) { v.w[0] = x; };
+    code keep = auto sub () { return strong; };
+    return (get, setnested, keep);
+}
+
 #! a closure over a variable u that the host keeps, and a setter of u; a registration marks the variable u only if the
 #! closure is stored in a registered variable
 list<code> sub host_probe() {
@@ -287,6 +300,8 @@ string sub own_object() {
         addTestCase("host writes mark what they store", \hostMarkingTest());
         addTestCase("a host write over a weak reference", \weakReferenceTest());
         addTestCase("a closure that captured the variable written by the host", \selfCapturingTest());
+        addTestCase("a weak reference inside the value of a captured variable", \nestedWeakTest());
+        addTestCase("code under an isolation domain changes no captured variable", \isolationDomainTest());
         set_return_value(main());
     }
 
@@ -296,20 +311,23 @@ string sub own_object() {
         }
     }
 
-    private static SandboxManager manager() {
+    private static SandboxManager manager(*string domain) {
         SandboxManager sm();
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
         sm.setUncontrolledApiPolicy(True);
         return sm;
     }
 
-    private static Program tenant() {
+    private static Program tenant(*string domain) {
         Program p(PO_NEW_STYLE);
         foreach string f in (("host_register", "host_registry_get", "host_new", "host_pair")) {
             p.importFunction(f);
         }
-        p.setSandboxManager(manager());
+        p.setSandboxManager(manager(domain));
         p.parse(TenantSource, "tenant");
         return p;
     }
@@ -504,6 +522,40 @@ string sub own_object() {
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("callit", probe2[1], sub () {}), "through the reference");
         # governed code is refused a write over the weak reference
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("callit", pair2[1], 5), "governed code");
+    }
+
+    nestedWeakTest() {
+        Program p = tenant();
+        # governed code: refused before the container that the weak reference designates is changed
+        list<auto> t = host_nested_weak();
+        set_app_registry(key("nested"), t[0]);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("callit", t[1], sub () {}), "governed");
+        assertEq(('a', 2), t[2](), "the list keeps its value");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("callit", t[1], 5), "plain data too");
+        assertEq(('a', 2), t[2](), "the list keeps its value");
+        # host code: the container that it changes is walked with the new value, so the closure stored in it is marked
+        list<auto> th = host_nested_weak();
+        set_app_registry(key("nestedh"), th[0]);
+        list<code> probe = host_probe();
+        th[1](probe[0]);
+        assertEq(probe[0], th[2]()[0], "the host changed the list");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("callit", probe[1], sub () {}), "marked");
+    }
+
+    isolationDomainTest() {
+        Program p = tenant("domain-7937");
+        string k = key("domain");
+        list<code> l = p.callFunction("make_ops", k);
+        set_app_registry(k, l[0]);
+        # an integer change is a write of the variable like any other: no change under an isolation domain
+        foreach string what in ("inc", "addn", "elem", "remove") {
+            if (what == "remove") {
+                assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", k, "pop", 7), "pop");
+                continue;
+            }
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", k, what, 7), what);
+        }
+        assertEq(OpsValue, sprintf("%y", get_app_registry(k)()), "nothing changed");
     }
 
     selfCapturingTest() {

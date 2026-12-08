@@ -1161,8 +1161,12 @@ Further rules of the generic path:
   `examples/test/runner/test_closure_var_value_writes.py` fails on any other write of a cell's value outside the primitives
   (`LocalVar.cpp`, `Variable.cpp`).  The lifecycle (`clearValue()`, `finalize()`, destruction) is not a write of
   attacker data and is not checked.  A write of host code over a weak reference is written like any other value: the
-  new value is marked, and the container that a weak list or hash reference designates is walked as a value of its
-  own; governed code is refused a write over a weak reference.  The walk of the new value does not read the variable
+  new value is marked, and the containers that the write changed in place through weak list or hash references
+  (`LValueHelper::recordCellWeakTarget()`) are walked with it (such a change cannot be undone if the walk then
+  fails: the write fails closed with an exception, and the container keeps the change, unmarked); governed code is
+  refused a write over a weak reference, and a write through a weak list or hash reference in the value of the
+  variable, before anything is written (`LValueHelper::refuseRegisteredWeakWrite()`, as for the members of a
+  registered object).  The walk of the new value does not read the variable
   that is being written (its thread holds the lock; `ClosureVarValue::writeWalkCell()`), so host code can store a
   closure that captured the variable in it.  The refusal of a write is raised when the lvalue helper ends, so an
   operation that holds several helpers (a list assignment) tests the exception sink after each helper has ended

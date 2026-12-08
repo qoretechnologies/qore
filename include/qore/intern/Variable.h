@@ -1728,6 +1728,9 @@ public:
         bool governed;
         //! true if the exception of the write was raised
         bool raised = false;
+        //! the containers that the write changed in place through weak container references (code that no sandbox
+        //! governs), referenced; the walk marks them with the new value
+        std::vector<QoreValue> weak_targets;
 
         DLLLOCAL RegisteredCellWrite(ClosureVarValue* cell, bool governed);
         DLLLOCAL ~RegisteredCellWrite();
@@ -2485,6 +2488,11 @@ public:
     //! Raises SANDBOX-REGISTRATION-ERROR and returns -1 if the lvalue is a governed write of a member of a registered
     //! object whose path would write through a weak container reference (qore#7882)
     DLLLOCAL __attribute__((cold)) int refuseRegisteredWeakWrite();
+
+    //! Keeps a reference to the container that a write of code that no sandbox governs changes in place through a weak
+    //! container reference of a variable that a registered closure captured, so that its walk marks it (qore#7937);
+    //! returns -1 and raises an exception if the reference cannot be kept
+    DLLLOCAL __attribute__((cold)) int recordCellWeakTarget(AbstractQoreNode* container);
 
     //! Returns the list of the weak reference that the lvalue holds, with a reference that the helper holds until it
     //! is destroyed, or a new empty list that cannot be changed if the list was freed (qore#7198), or nullptr if the

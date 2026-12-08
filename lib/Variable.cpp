@@ -2624,6 +2624,10 @@ void LValueHelper::keepCreatedNode(QoreValue rv) const {
     }
 }
 
+namespace {
+void qore_raise_registered_cell_error(ExceptionSink* xsink, const char* name, const char* desc) noexcept;
+}
+
 int LValueHelper::refuseRegisteredWeakWrite() {
     // a weak list or hash reference that a member of a registered object holds leads to a container that the change
     // would write in place, before the check of the member's new value runs: trusted (governed) code is refused before
@@ -2636,6 +2640,31 @@ int LValueHelper::refuseRegisteredWeakWrite() {
         registered_write->governed_raised = true;
         return -1;
     }
+    // the same for a variable that a registered closure captured (qore#7937): a weak container reference in its value
+    // (a member of a hash, an element of a list) leads to a container that the change would write in place, which the
+    // copy of the value does not protect
+    if ((cold_flags & ColdRegisteredCell) && registered_cell->governed
+            && (!robj || robj == static_cast<RObject*>(registered_cell->cell))) [[unlikely]] {
+        qore_raise_registered_cell_error(vl.xsink, registered_cell->cell->id, "a weak list or hash reference");
+        registered_cell->raised = true;
+        return -1;
+    }
+    return 0;
+}
+
+int LValueHelper::recordCellWeakTarget(AbstractQoreNode* container) {
+    if (!(cold_flags & ColdRegisteredCell) || registered_cell->governed
+            || (robj && robj != static_cast<RObject*>(registered_cell->cell))) {
+        return 0;
+    }
+    QoreValue v(container->refSelf());
+    try {
+        registered_cell->weak_targets.push_back(v);
+    } catch (...) {
+        v.discard(vl.xsink);
+        vl.xsink->outOfMemory();
+        return -1;
+    }
     return 0;
 }
 
@@ -2645,6 +2674,9 @@ QoreListNode* LValueHelper::lockWeakList() {
     }
     QoreListNode* l = getValue().get<WeakListReferenceNode>()->lock();
     holdWeakLock(l);
+    if (recordCellWeakTarget(l)) {
+        return nullptr;
+    }
     return l;
 }
 
@@ -2726,6 +2758,9 @@ QoreHashNode* LValueHelper::lockWeakHash() {
     }
     QoreHashNode* h = getValue().get<WeakHashReferenceNode>()->lock();
     holdWeakLock(h);
+    if (recordCellWeakTarget(h)) {
+        return nullptr;
+    }
     return h;
 }
 
@@ -4236,6 +4271,11 @@ LValueHelper::RegisteredCellWrite::RegisteredCellWrite(ClosureVarValue* cell, bo
 
 LValueHelper::RegisteredCellWrite::~RegisteredCellWrite() {
     // released with no lock held in releaseRegisteredCellWrite(); here only if the write ends otherwise
+    for (QoreValue& t : weak_targets) {
+        ExceptionSink txs;
+        t.discard(&txs);
+        txs.clear();
+    }
     if (walk) {
         ExceptionSink xs;
         walk->release(&xs);
@@ -4375,7 +4415,10 @@ void LValueHelper::finishRegisteredCellWrite() {
     std::string desc;
     bool ok;
     try {
-        if (rw.governed) {
+        if (rw.governed && rw.raised) {
+            // refused before anything was written (a weak container reference in the value)
+            ok = false;
+        } else if (rw.governed) {
             int rc = qore_registered_changes_check(&rw.orig, &rw.temp, 1, &desc, *vl.xsink ? nullptr : vl.xsink);
             ok = !rc;
             // -2: a limit of the caller's sandbox or a cancellation stopped the check (raised)
@@ -4425,15 +4468,10 @@ int LValueHelper::markRegisteredCellWrite(RegisteredCellWrite& rw) {
     if (!rw.walk) {
         rw.walk = qore_registered_mark_walk_new(false, false, what.c_str(), nullptr);
         rw.walk->addValue(rw.temp);
-        // the walk does not follow a weak reference to a list or hash: the container that it designates, which a
-        // write through the reference changed, is walked as a value of its own
-        qore_type_t tt = rw.temp.getType();
-        if (tt == NT_WEAKREF_HASH || tt == NT_WEAKREF_LIST) {
-            QoreValue target = tt == NT_WEAKREF_HASH
-                ? QoreValue(rw.temp.get<WeakHashReferenceNode>()->lock())
-                : QoreValue(rw.temp.get<WeakListReferenceNode>()->lock());
-            rw.walk->addValue(target);
-            target.discard(vl.xsink);
+        // the walk does not follow a weak reference to a list or hash: the containers that the write changed through
+        // such references are walked as values of their own
+        for (const QoreValue& t : rw.weak_targets) {
+            rw.walk->addValue(t);
         }
     }
     for (;;) {
@@ -4496,6 +4534,10 @@ void LValueHelper::releaseRegisteredCellWrite() {
     rw->temp = QoreValue();
     rw->orig.discard(vl.xsink);
     rw->orig = QoreValue();
+    for (QoreValue& t : rw->weak_targets) {
+        t.discard(vl.xsink);
+    }
+    rw->weak_targets.clear();
 }
 
 bool LValueHelper::checkRegisteredGateWrite() {
