@@ -126,14 +126,19 @@ module HttpClientIo {
     names the field but not its value (qore#9020):
     |!Field|!Allowed
     |\c Content-Length|the length of the body that is sent (\c 0 without a body), if the body is not streamed
-    |\c Transfer-Encoding|\c chunked for a streamed body over HTTP/1.1
+    |\c Transfer-Encoding|\c chunked for a streamed body
     |\c TE|\c trailers
-    |\c Upgrade|over HTTP/1.1, to ask for a protocol upgrade
-    |\c Connection|over HTTP/1.1: \c close, and \c upgrade or \c te for an \c Upgrade or \c TE field of the request
-    |\c Keep-Alive, \c Proxy-Connection, \c Expect|never
-    A field name that is not an HTTP token (or a <tt>:</tt>-prefixed pseudo-header), and a field above that is given
-    more than once (in another case), are refused too.
-    HTTP/2 and HTTP/3 do not allow connection-specific fields (RFC 9113 section 8.2.2, RFC 9114 section 4.2).
+    |\c Upgrade|over HTTP/1.1, with a value, to ask for a protocol upgrade
+    |\c Connection|\c close, \c keep-alive, and over HTTP/1.1 \c upgrade or \c te with that field
+    |\c Proxy-Connection|\c close and \c keep-alive
+    |\c Keep-Alive|any value
+    |\c Expect|never
+    HTTP/2 and HTTP/3 do not allow connection-specific fields (RFC 9113 section 8.2.2, RFC 9114 section 4.2): over
+    them, an allowed \c Connection, \c Proxy-Connection, \c Keep-Alive or \c Transfer-Encoding field, which says
+    only what the client does anyway, is left out of the request, and \c Upgrade is refused.  A field name that is
+    not an HTTP token (or a <tt>:</tt>-prefixed pseudo-header) is refused without giving the name (a field given as
+    <tt>"name: value"</tt> would give its value), and a field above that is given more than once (in another case) is
+    refused too.
     @ref Qore::HTTPClient "HTTPClient" replaces a caller's \c Content-Length with its own; this client refuses one
     that differs instead, as a silent replacement would hide a request whose declared framing does not match its
     body.  \c Host (sent as \c :authority over HTTP/2 and HTTP/3) and \c Trailer are end-to-end fields and are sent
@@ -1308,8 +1313,11 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         foreach string key in (keys headers) {
             # a name that is not a token (or a pseudo-header) would be sent with characters that a server may trim
             if (key !~ /^:?[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
-                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field name %y is not an HTTP token",
-                    key);
+                # the name is not given, as a field given as "name: value" would give its value: only the token
+                # characters before the first other character, up to 32 of them
+                *string prefix = (key =~ x/^(:?[!#$%&'*+.^_`|~0-9A-Za-z-]{0,32})/)[0];
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("a request header field name is not an HTTP token "
+                    "(it starts with %y)", prefix ?? "");
             }
             string lkey = key.lwr();
             if (exists present{lkey} && FramingFields{lkey}) {
@@ -1330,8 +1338,9 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
                         && trim(v) =~ /^[0-9]+\z/)) && int(v) == (body ? body.size() : 0);
                     break;
                 case "transfer-encoding":
-                    # only the chunked coding with which the client streams a body over HTTP/1.1
-                    ok = http1 && body_streaming && v.typeCode() == NT_STRING && trim(v).lwr() == "chunked";
+                    # only the chunked coding with which the client streams a body over HTTP/1.1 (HTTP/2 and HTTP/3
+                    # stream it in frames, and the field is left out)
+                    ok = body_streaming && v.typeCode() == NT_STRING && trim(v).lwr() == "chunked";
                     break;
                 case "te":
                     # the only value allowed by HTTP/2 and HTTP/3
@@ -1341,12 +1350,15 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
                     ok = http1 && present.upgrade;
                     break;
                 case "connection":
-                    # over HTTP/1.1: close, and the options for the Upgrade and TE fields that the request has
-                    if (http1 && v.typeCode() == NT_STRING) {
+                case "proxy-connection":
+                    # close and keep-alive, which change nothing in the framing (over HTTP/2 and HTTP/3 the field is
+                    # left out), and over HTTP/1.1 the options for the Upgrade and TE fields that the request has
+                    if (v.typeCode() == NT_STRING) {
                         ok = True;
                         foreach string opt in (v.split(",")) {
                             opt = trim(opt).lwr();
-                            if (opt != "close" && ((opt != "upgrade" && opt != "te") || !present{opt})) {
+                            if (opt != "close" && opt != "keep-alive" && (!http1 || i.key.lwr() != "connection"
+                                    || (opt != "upgrade" && opt != "te") || !present{opt})) {
                                 ok = False;
                                 break;
                             }
@@ -1354,7 +1366,10 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
                     }
                     break;
                 case "keep-alive":
-                case "proxy-connection":
+                    # parameters of a persistent connection, which change nothing in the framing (over HTTP/2 and
+                    # HTTP/3 the field is left out)
+                    ok = True;
+                    break;
                 case "expect":
                     break;
                 default:
