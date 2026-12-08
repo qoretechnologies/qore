@@ -49,6 +49,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -1055,7 +1056,7 @@ ConstantList::ConstantList(const ConstantList& old, const QoreParseOptions& po, 
             // shared with the source list, is not changed.  The list holds the entry here, so clearIntern() releases
             // it if the name cannot be added
             if (p.isNs() && ce->isUserPublic()) {
-                inherited.push_back(ce->getName());
+                inherited.push_back(ce);
             }
         } catch (...) {
             clearIntern(nullptr);
@@ -1064,8 +1065,8 @@ ConstantList::ConstantList(const ConstantList& old, const QoreParseOptions& po, 
         //printd(5, "ConstantList::ConstantList(old=%p) this=%p copying %s (%p)\n", &old, this, i->first,
         //  i->second->node);
     }
-    // sorted for isInherited(); the names of a list are unique
-    std::sort(inherited.begin(), inherited.end());
+    // sorted for findInherited()
+    std::sort(inherited.begin(), inherited.end(), std::less<const ConstantEntry*>());
 }
 
 ConstantList::~ConstantList() {
@@ -1366,20 +1367,22 @@ void ConstantList::assimilate(ConstantList& n) {
             ++k;
             continue;
         }
-        // a constant that the list merged copied from another Program's list keeps the marking (qore#8994); the name
-        // and the room for it are allocated before the entry is moved, so that the marking cannot be lost
-        std::string inherited_name;
-        bool is_inherited = !n.inherited.empty() && n.isInherited(i->first);
+        // a constant that the list merged copied from another Program's list keeps the marking, which moves with the
+        // entry (qore#8994); the room for it is allocated before the entry is moved, so that the marking cannot be
+        // lost, and nothing below throws then
+        const ConstantEntry* ce = i->second;
+        std::vector<const ConstantEntry*>::const_iterator ni = n.findInherited(ce);
+        bool is_inherited = ni != n.inherited.end();
         if (is_inherited) {
-            inherited_name = i->first;
             inherited.reserve(inherited.size() + 1);
         }
         // "move" data to new list
         cnemap.append(cnemap_t::value_type(i->first, i->second));
         if (is_inherited) {
-            // does not throw: the room is reserved, and the names are moved
-            inherited.insert(std::lower_bound(inherited.begin(), inherited.end(), inherited_name),
-                std::move(inherited_name));
+            inherited.insert(std::lower_bound(inherited.begin(), inherited.end(), ce,
+                std::less<const ConstantEntry*>()), ce);
+            // the list merged no longer has the entry
+            n.inherited.erase(ni);
         }
         n.cnemap.erase(i);
     }
@@ -1394,12 +1397,10 @@ bool ConstantList::isInheritedExported(const char* name) const {
     return false;
 }
 
-bool ConstantList::isInherited(const char* name) const {
-    std::vector<std::string>::const_iterator i = std::lower_bound(inherited.begin(), inherited.end(), name,
-        [](const std::string& a, const char* b) -> bool {
-            return strcmp(a.c_str(), b) < 0;
-        });
-    return i != inherited.end() && *i == name;
+std::vector<const ConstantEntry*>::const_iterator ConstantList::findInherited(const ConstantEntry* ce) const {
+    std::vector<const ConstantEntry*>::const_iterator i = std::lower_bound(inherited.begin(), inherited.end(), ce,
+        std::less<const ConstantEntry*>());
+    return (i != inherited.end() && *i == ce) ? i : inherited.end();
 }
 
 bool ConstantList::setInheritedExported(const char* name, bool exported) {
@@ -1545,12 +1546,9 @@ QoreHashNode* ConstantList::getInfo() {
 void ConstantList::parseRemove(const char* name, ExceptionSink* xsink) {
     cnemap_t::iterator i = cnemap.find(name);
     if (i != cnemap.end()) {
-        // the name no longer refers to the entry that it marked; removed first, as \a name can be the entry's own
-        std::vector<std::string>::iterator ii = std::lower_bound(inherited.begin(), inherited.end(), name,
-            [](const std::string& a, const char* b) -> bool {
-                return strcmp(a.c_str(), b) < 0;
-            });
-        if (ii != inherited.end() && *ii == name) {
+        // the marking is removed with the entry, before the entry can be freed
+        std::vector<const ConstantEntry*>::const_iterator ii = findInherited(i->second);
+        if (ii != inherited.end()) {
             inherited.erase(ii);
         }
         i->second->deref(xsink);

@@ -700,12 +700,15 @@ private:
     */
     std::vector<std::string> exported_inherited;
 
-    //! The names of the public user constants that the list copied from the list of another Program's namespace
-    /** Sorted.  A Program that inherited them from its parent does not export them, as it does not export the classes
-        that it inherited, unless its own source declares them too (\c exported_inherited, qore#8994).  The entries
-        themselves are not changed, as they are shared with the Program that they were inherited from.
+    //! The public user constants that the list copied from the list of another Program's namespace, sorted
+    /** A Program that inherited them from its parent does not export them, as it does not export the classes that it
+        inherited, unless its own source declares them too (\c exported_inherited, qore#8994).  The entries themselves
+        are not changed, as they are shared with the Program that they were inherited from.  The list holds a reference
+        to each entry, so a pointer stays valid while the entry is in the list; it is removed with the entry
+        (clear(), clearIntern(), parseRemove(), and assimilate(ConstantList&), which moves an entry with its marking),
+        so that it never refers to another entry allocated at the same address.
     */
-    std::vector<std::string> inherited;
+    std::vector<const ConstantEntry*> inherited;
 
 protected:
     // the object that owns the list (either a class or a namespace)
@@ -797,7 +800,7 @@ public:
     /** An inherited constant is exported only when the Program's own source declares it too (qore#8948, qore#8994)
     */
     DLLLOCAL bool isUserPublic(const ConstantEntry& ce) const {
-        if (ce.isUserPublic() && (inherited.empty() || !isInherited(ce.getName()))) {
+        if (ce.isUserPublic() && (inherited.empty() || findInherited(&ce) == inherited.end())) {
             return true;
         }
         return !exported_inherited.empty() && ce.isPublic() && !ce.isSystem() && isInheritedExported(ce.getName());
@@ -850,8 +853,14 @@ private:
     //! Returns true if the inherited constant with the given name is exported as the Program's own declaration
     DLLLOCAL bool isInheritedExported(const char* name) const;
 
-    //! Returns true if the list copied the public user constant with the given name from another Program's list
-    DLLLOCAL bool isInherited(const char* name) const;
+    //! Returns the position of the given entry in \c inherited, or its end if the list did not inherit the entry
+    DLLLOCAL std::vector<const ConstantEntry*>::const_iterator findInherited(const ConstantEntry* ce) const;
+
+public:
+    //! Returns the number of the inherited constants of the list that it does not export (for tests, qore#8994)
+    DLLLOCAL size_t getInheritedCount() const {
+        return inherited.size();
+    }
 };
 
 class ConstantListIterator {
