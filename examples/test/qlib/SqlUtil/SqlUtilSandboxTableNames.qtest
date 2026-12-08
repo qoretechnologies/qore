@@ -2,12 +2,13 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# Code that a sandbox governs or that may not access a database (PO_NO_DATABASE, also without a sandbox) gets no table
-# of a connection that it does not own from a table name: sub-selects, joins, set operations and the members of
-# recursive queries refuse other names, through SqlUtil and through a DbDataProvider (also in updates and deletes,
-# which raise TABLE-ACCESS-DENIED); the table's own name, table objects and, for sandboxed code, the names of tables of
-# a connection that its sandbox created still work.  Trusted code and code that other parse options restrict (thread
-# or process control, for example) are unchanged (qore#8947).
+# Restricted code (that a restricting sandbox governs, also trusted code that acts for it) and code that may not
+# access a database (PO_NO_DATABASE, also without a sandbox) get no table of a connection that they do not own from a
+# table name: sub-selects, joins, set operations and the members of recursive queries refuse other names, through
+# SqlUtil and through a DbDataProvider (also in updates and deletes, which raise TABLE-ACCESS-DENIED); the table's own
+# name, table objects and, for restricted code, the names of tables of a connection that its sandbox created still
+# work.  Trusted code, also code that only a trusted (governed) sandbox governs, and code that other parse options
+# restrict (thread or process control, for example) resolve names as before (qore#8947).
 
 %modern
 
@@ -70,6 +71,16 @@ string sub subtable_with_code(AbstractTable t, string name) {
     });
 }
 
+# whether the code gets the application's table resolver
+bool sub has_resolver() {
+    return exists sqlutil_get_table_resolver();
+}
+
+# calls the given code, as code that acts for this code
+auto sub call_code(code c, auto a, auto b) {
+    return c(a, b);
+}
+
 # the code's own connection: a sub-select by name of another table of it
 list<auto> sub own_connection(string connstr) {
     Datasource ds(connstr);
@@ -106,6 +117,10 @@ list<auto> sub own_connection(string connstr) {
         addTestCase("code restricted from thread and process control is not confined", \threadProcessControlTest());
         addTestCase("parse options of other domains do not confine the code", \otherDomainOptionsTest());
         addTestCase("parse options of no functional domain do not confine the code", \nonDomainOptionsTest());
+        addTestCase("code that a trusted sandbox governs is not confined", \trustedGovernedTest());
+        addTestCase("code that a trusted sandbox governs without database access is confined",
+            \trustedGovernedNoDatabaseTest());
+        addTestCase("trusted code that acts for restricted code is confined", \actsForRestrictedTest());
         set_return_value(main());
     }
 
@@ -120,6 +135,10 @@ list<auto> sub own_connection(string connstr) {
         ds.exec("insert into pub_t values (3, 2, 'c')");
         ds.exec("create table secret_t (id integer, val varchar(20))");
         ds.exec("insert into secret_t values (2, 'x')");
+        ds.exec("create table tree_t (id integer, parent_id integer)");
+        ds.exec("insert into tree_t values (1, null)");
+        ds.exec("insert into tree_t values (2, 1)");
+        ds.exec("insert into tree_t values (3, 2)");
         ds.commit();
         dp = new DbDataProvider(ds);
         pub = (new Table(ds, "pub_t")).getTable();
@@ -148,6 +167,27 @@ list<auto> sub own_connection(string connstr) {
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
         p.parse(TenantSource, "tenant");
         p.setSandboxManager(sm ?? new SandboxManager());
+        return p;
+    }
+
+    #! a SandboxManager as a host attaches to trusted code only to interrupt it: it restricts nothing and trusts
+    #! uncontrolled APIs (as a Qorus server does for its trusted interfaces)
+    private static SandboxManager trustedManager() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        return sm;
+    }
+
+    #! a Program that a trusted sandbox governs, with the given parse options in addition to those of a Qorus
+    #! interface
+    private static Program trustedGoverned(int po = 0) {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_OUR | PO_NO_TOP_LEVEL_STATEMENTS | PO_NO_THREAD_CONTROL
+            | PO_NO_PROCESS_CONTROL | PO_NO_INHERIT_USER_FUNC_VARIANTS | PO_NO_INHERIT_GLOBAL_VARS
+            | PO_ALLOW_WEAK_REFERENCES | PO_NO_CHILD_PO_RESTRICTIONS | po, True);
+        p.parse(TenantSource, "trusted-governed");
+        p.setSandboxManager(trustedManager());
         return p;
     }
 
@@ -409,5 +449,81 @@ list<auto> sub select(object t, hash<auto> sh) {
         AbstractDataProvider t = dp.getChildProviderEx("pub_t");
         assertEq((2,), p.callFunction("dp_search", t, inSelect("secret_t")));
         assertEq("secret_t", p.callFunction("subtable", pub, "secret_t"));
+    }
+
+    trustedGovernedTest() {
+        skipNoDb();
+        # the application's resolver, which code that any sandbox governs does not get
+        sqlutil_register_table_resolver(AbstractTable sub (AbstractDatasource rds, string name) {
+            return (new Table(rds, name)).getTable();
+        });
+        on_exit sqlutil_register_table_resolver();
+        Program p = trustedGoverned();
+        AbstractDataProvider t = dp.getChildProviderEx("pub_t");
+        # the names of other tables of a connection that the host created resolve as in trusted code
+        assertEq((2,), p.callFunction("dp_search", t, inSelect("secret_t")));
+        assertEq((2,), p.callFunction("dp_search", t, inSelectExp("secret_t")));
+        assertEq((1, 2, 3), sort(p.callFunction("dp_search", t, {}, {"recursive": recursive("tree_t")})));
+        assertEq((2,), p.callFunction("select", pub, {"where": inSelect("secret_t")}));
+        assertEq((2,), p.callFunction("select", pub, {"columns": "id",
+            "join": join_inner("secret_t", "s", {"id": "id"})}));
+        assertRegex("secret_t", p.callFunction("select_sql", pub, {"columns": "id",
+            "union": {"table": "secret_t", "select": {"columns": "id"}}}));
+        assertEq("secret_t", p.callFunction("subtable", pub, "secret_t"));
+        # updates and deletes with a sub-select of another table change what the host's code would
+        assertEq(1, p.callFunction("dp_update", t, {"name": "z"}, inSelect("secret_t")));
+        assertEq(("a", "z", "c"), map $1.name, pub.selectRows({"orderby": "id"}));
+        assertEq(1, pub.update({"name": "b"}, {"id": 2}));
+        ds.commit();
+        # it still does not get the application's resolver (a process-wide registry, qore#8800)
+        assertFalse(p.callFunction("has_resolver"));
+        assertTrue(exists sqlutil_get_table_resolver());
+    }
+
+    trustedGovernedNoDatabaseTest() {
+        skipNoDb();
+        Program p = restrictedProgram(PO_REQUIRE_OUR | PO_NO_TOP_LEVEL_STATEMENTS | PO_NO_THREAD_CONTROL
+            | PO_NO_PROCESS_CONTROL | PO_NO_DATABASE);
+        p.setSandboxManager(trustedManager());
+        # under a sandbox, the database calls that the host's table makes for such code are refused as well, also
+        # those of the message of the denial: either way the name gives no table
+        foreach list<auto> call in (("subtable", pub, "secret_t"),
+                ("select", pub, {"columns": "id", "join": join_inner("secret_t", "s", {"id": "id"})})) {
+            *string err;
+            try {
+                call_function_args(\p.callFunction(), call);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertTrue(err == "TABLE-ACCESS-DENIED" || err == "INVALID-FUNCTION-ACCESS", sprintf("%s: %y", call[0],
+                err));
+        }
+        # its own table still works
+        assertEq("pub_t", p.callFunction("subtable", pub, "pub_t"));
+    }
+
+    actsForRestrictedTest() {
+        skipNoDb();
+        Program restricted = tenant();
+        # the host's own code, called by restricted code
+        code host_subtable = string sub (AbstractTable tab, string name) {
+            return tab.getSubtableFromString(name).getName();
+        };
+        code host_join = list<auto> sub (AbstractTable tab, string name) {
+            return map $1.id.toInt(), tab.selectRows({"columns": "id",
+                "join": join_inner(name, "s", {"id": "id"})});
+        };
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \restricted.callFunction(),
+            ("call_code", host_subtable, pub, "secret_t"));
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \restricted.callFunction(),
+            ("call_code", host_join, pub, "secret_t"));
+        # the methods of a table and a data provider that the host lent it (also in the other cases of this test)
+        AbstractDataProvider t = dp.getChildProviderEx("pub_t");
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \restricted.callFunction(), ("subtable", pub, "secret_t"));
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \restricted.callFunction(),
+            ("dp_search", t, inSelect("secret_t")));
+        # the same code resolves the name when restricted code does not call it
+        assertEq("secret_t", host_subtable(pub, "secret_t"));
+        assertEq((2,), host_join(pub, "secret_t"));
     }
 }

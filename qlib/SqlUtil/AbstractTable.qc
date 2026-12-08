@@ -7820,16 +7820,17 @@ string sql = table.getSelectSql(sh, \args);
         @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()" to use the cache provided by this module instead.
 
         Code that has no access of its own to the application's data gets no table from the name of a table of a
-        connection that it does not own (see @ref sqlutil_sandbox_table_names): code that a sandbox governs (also a
-        trusted sandbox), code that is restricted or acts for restricted code, and code restricted from database
-        access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also without a sandbox; other parse options, such as
-        those of thread or process control, do not limit which tables a name reaches.  Such code can be given a table,
+        connection that it does not own (see @ref sqlutil_sandbox_table_names): code that is restricted or acts for
+        restricted code (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), and code
+        restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also without a sandbox; a
+        trusted (governed) sandbox and other parse options, such as those of thread or process control, do not limit
+        which tables a name reaches.  Such code can be given a table,
         for example through a @ref dbdataproviderintro "DbDataProvider", whose connection it has no access to, and a
         name would give it any other table of that connection.  For such code:
         - this table's own name gives this table: a name that the database resolves to this table as the table's own
           driver resolves names, without a query of another table (see isOwnTableName())
         - on a connection that its sandbox created (not one that the host created and lent it, such as a datasource
-          or a data provider of the host), for sandboxed code that is not restricted from database access (see
+          or a data provider of the host), for restricted code that is not restricted from database access (see
           @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"), a name is
           resolved with the \c "tablecode" option, if present, or with a new table object, never with the resolver
           that the application registered, which such code does not get either (see
@@ -7843,9 +7844,9 @@ string sql = table.getSelectSql(sh, \args);
 
         @return the table for the given name
 
-        @throw TABLE-ACCESS-DENIED the caller is code that a sandbox governs, that is restricted or acts for
-        restricted code, or that is restricted from database access, the name is not this table's own name, and the
-        table's connection was not created by the caller's sandbox
+        @throw TABLE-ACCESS-DENIED the caller is code that is restricted or acts for restricted code, or that is
+        restricted from database access, the name is not this table's own name, and the table's connection was not
+        created by the caller's sandbox
 
         @note No table object is retained by this object; whoever resolves the name owns the object's lifecycle,
         so a table whose definition changes is discarded by the same code that cached it
@@ -7861,11 +7862,11 @@ string sql = table.getSelectSql(sh, \args);
             if (isOwnTableName(table)) {
                 return self;
             }
-            # code that may not access a database has no connection of its own; otherwise the code is sandboxed, and
+            # code that may not access a database has no connection of its own; otherwise the code is restricted, and
             # its sandbox tells the connections that it created from those that it was given
             if (SandboxManager::isCallerRestricted(DOM_DATABASE) || !SandboxManager::isObjectOwnedByCaller(ds)) {
-                throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is sandboxed or restricted, so it cannot "
-                    "resolve the table name %y on a connection that it did not create; give a table object instead",
+                throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is restricted or may not access a "
+                    "database, so it cannot resolve the table name %y on this connection; give a table object instead",
                     getDesc(), table);
             }
             # its own connection: the name is resolved as the code could resolve it itself, not by the application's

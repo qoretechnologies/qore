@@ -214,13 +214,15 @@ module SqlUtil {
     the source's native type under its driver key. Reading a table after inserting rows preserves the declared
     start. PostgreSQL recognizes the owned sequence that supplies a serial default. A default referencing an
     independent sequence keeps its expression. See @ref SqlUtil::AbstractDatabase::getSequence() "getSequence()".
-    @section sqlutil_sandbox_table_names Table Names in Sandboxed Code and Code Without Database Access
+    @section sqlutil_sandbox_table_names Table Names in Restricted Code and Code Without Database Access
 
     A table name in a sub-select (\c in_select), a join, a set operation or a member of a recursive query is resolved
     to a table on the connection of the table that generates the SQL
     (@ref SqlUtil::AbstractTable::getSubtableFromString() "AbstractTable::getSubtableFromString()").  Code that has
     no access of its own to the application's data gets only the tables that it was given from such a name:
-    - code that a sandbox governs (also a trusted sandbox), and code that is restricted or acts for restricted code
+    - code that is restricted or acts for restricted code: code that a restricting sandbox governs
+      (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), also trusted code that such code
+      calls and the methods of a table or data provider that the host lent it
     - code restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also without a sandbox
 
     The application can give such code a table, for example through a @ref dbdataproviderintro "DbDataProvider",
@@ -228,13 +230,15 @@ module SqlUtil {
     code a name gives:
     - the table itself, for a name that the database resolves to the table
       (@ref SqlUtil::AbstractTable::isOwnTableName() "AbstractTable::isOwnTableName()")
-    - for sandboxed code, a table of a connection that its sandbox created (not one that the host created and lent
+    - for restricted code, a table of a connection that its sandbox created (not one that the host created and lent
       it), resolved without the application's table resolver, which such code does not get either
       (@ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()")
     - otherwise nothing: the name raises \c TABLE-ACCESS-DENIED, and the code gives table objects instead
 
-    Other @ref parse_options "parse options", such as \c PO_NO_THREAD_CONTROL or \c PO_NO_PROCESS_CONTROL, do not
-    limit which tables a name reaches: such code resolves names as other code does.
+    Code that only a trusted (governed) sandbox governs (one that allows uncontrolled APIs, which a host attaches to
+    trusted code to interrupt it and limit its resources), and code that other @ref parse_options "parse options"
+    restrict, such as \c PO_NO_THREAD_CONTROL or \c PO_NO_PROCESS_CONTROL, resolves names as other code does; code
+    that any sandbox governs still does not get the application's table resolver.
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
@@ -306,11 +310,11 @@ module SqlUtil {
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option is
       the expression of the column without its alias, generated as SQL, so a value, a quoted name or a cast in the
       column is given as in the select list (see @ref select_option_column_positions)
-    - code that a sandbox governs or that may not access a database (\c PO_NO_DATABASE) gets from a table name (in a
+    - restricted code and code that may not access a database (\c PO_NO_DATABASE) get from a table name (in a
       sub-select, join, set operation or the member of a recursive query, also through a data provider) only its own
       table (a name that the database resolves to it, also with its schema; see
-      @ref SqlUtil::AbstractTable::isOwnTableName() "AbstractTable::isOwnTableName()") or, for sandboxed code, a table
-      of a connection that its sandbox created; any other name raises \c TABLE-ACCESS-DENIED (see
+      @ref SqlUtil::AbstractTable::isOwnTableName() "AbstractTable::isOwnTableName()") or, for restricted code, a
+      table of a connection that its sandbox created; any other name raises \c TABLE-ACCESS-DENIED (see
       @ref sqlutil_sandbox_table_names;
       <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - added @ref SqlUtil::AbstractSqlUtilBase::getSqlStringLiteral() "AbstractSqlUtilBase::getSqlStringLiteral()" and
@@ -9107,9 +9111,9 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
 
     # process-wide registry getter (qore#8245)
     #! Returns the table resolver registered with sqlutil_register_table_resolver(), if any
-    /** @return the registered resolver, or @ref nothing if none has been registered or if the caller is code that
-        has no access of its own to the application's data (see @ref sqlutil_sandbox_table_names): code that a sandbox
-        governs, also a trusted (governed) sandbox, code that is restricted or acts for restricted code, or code
+    /** @return the registered resolver, or @ref nothing if none has been registered or if the caller is code that a
+        sandbox governs, also a trusted (governed) sandbox, or code that has no access of its own to the application's
+        data (see @ref sqlutil_sandbox_table_names): code that is restricted or acts for restricted code, or code
         restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"): the resolver is code of the
         application that registered it, which runs with that code's access and returns tables that access the database
 
@@ -9118,30 +9122,29 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         @since %SqlUtil 3.2.0
     */
     public *code sub sqlutil_get_table_resolver() {
-        # the resolver is host code that runs with its own Program's access: code without access of its own to the
-        # application's data does not get it (qore#8800, qore#8947)
-        if (sqlutil_caller_lacks_host_data_access()) {
+        # the resolver is host code that runs with its own Program's access: it is not handed out to code that any
+        # sandbox governs, also a trusted one (qore#8800), nor to code without access of its own to the application's
+        # data (qore#8947)
+        if (!SandboxManager::isProcessWideRegistrationAllowed() || sqlutil_caller_lacks_host_data_access()) {
             return;
         }
         return table_resolve;
     }
 
-    # returns True if the calling code is sandboxed: a sandbox governs it (also a trusted one), or it is restricted or
-    # acts for restricted code; only for such code does SandboxManager::isObjectOwnedByCaller() tell the objects that
-    # it created from those that it was given (code without a sandbox owns every object)
-    bool sub sqlutil_is_caller_sandboxed() {
-        return !SandboxManager::isProcessWideRegistrationAllowed() || SandboxManager::isRestricted();
-    }
-
     # returns True if the calling code has no access of its own to the application's data, so that it gets from a
-    # table name only the tables that it was given (qore#8800, qore#8947; see sqlutil_sandbox_table_names): it is
-    # sandboxed (sqlutil_is_caller_sandboxed()), or it may not access a database (PO_NO_DATABASE); other parse options,
-    # such as those of thread or process control, do not limit which tables the code may reach.  The database domain
-    # is never lent: a method of a table or data provider that the host created and lent lends only the file system,
-    # network and external information domains, so isCallerRestricted(DOM_DATABASE) answers for the borrower, as
-    # isLentToRestricted(DOM_DATABASE) would
+    # table name only the tables that it was given (qore#8947; see sqlutil_sandbox_table_names):
+    # - it is restricted (SandboxManager::isRestricted()): a restricting sandbox governs it, also when it acts for
+    #   restricted code (trusted code that restricted code calls, the code of an object or callback that restricted
+    #   code created, the methods of a table that the host lent it), also through a policy barrier.  A trusted
+    #   (governed) sandbox, which a host attaches to trusted code only to interrupt it and limit its resources, does
+    #   not confine the code: its code keeps the rights of trusted code
+    # - or it may not access a database (PO_NO_DATABASE): isCallerRestricted(DOM_DATABASE) answers the parse option of
+    #   the calling code, also without a sandbox.  The database domain is never lent: a method of a table or data
+    #   provider that the host created and lent lends only the file system, network and external information domains,
+    #   so it answers for the borrower, as isLentToRestricted(DOM_DATABASE) would
+    # Other parse options, such as those of thread or process control, say nothing about which tables a name may reach
     bool sub sqlutil_caller_lacks_host_data_access() {
-        return sqlutil_is_caller_sandboxed() || SandboxManager::isCallerRestricted(DOM_DATABASE);
+        return SandboxManager::isRestricted() || SandboxManager::isCallerRestricted(DOM_DATABASE);
     }
 
     # process-wide registry getter (qore#8245)
