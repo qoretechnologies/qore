@@ -134,7 +134,9 @@ class AOTLazyContextConstantReleaseTest inherits QUnit::Test {
     #! Second module whose member, static member, and parameter defaults read the first module's constant
     /** Because the first module is already loaded and its constants already have their values when this
         module's AOT image is loaded (has=1), reading these defaults exercises the wrap=true path in
-        read_expr_runtime_const_ref() (qore#8972).
+        read_expr_runtime_const_ref() (qore#8972). Cross-module defaults have no back-edge cycle, so
+        testCrossModuleAot() asserts the QORE_AOT_CONST_TRACE output directly to verify wrap=1 on every
+        has=1 read (catching a revert of wrap=true).
     */
     private string consumerModuleSource() {
         return "%modern\n"
@@ -155,6 +157,8 @@ class AOTLazyContextConstantReleaseTest inherits QUnit::Test {
             "        static hash<string, code> staticHandlers = " + ModuleName + "::Codec::Serializers;\n"
             "    }\n"
             "\n"
+            "    # A plain constant parameter default is encoded as VT_CONST_REF (readValue());\n"
+            "    # a non-constant conditional forces VT_EXPR_NATIVE -> read_expr_runtime_const_ref().\n"
             "    string withDefault(string ct, auto v,\n"
             "            hash<string, code> h = (now() ? " + ModuleName + "::Codec::Serializers : {})) {\n"
             "        return h{ct}(v);\n"
@@ -210,16 +214,26 @@ class AOTLazyContextConstantReleaseTest inherits QUnit::Test {
         f.write(body);
     }
 
+    #! Compiles a probe module to an AOT .qmod and fails the test if qcc does not produce it
+    private compileQmod(string qcc, string dir, string src, string qmod, string label) {
+        string mdir = ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "";
+        string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s%s "
+            "%s --module --strip-source -o %s %s 2>&1",
+            libqore_dir, libqore_dir, dir, mdir, qcc, qmod, src));
+        assertTrue(is_file(qmod), label + ": qcc must compile the probe module: " + compile_out);
+    }
+
     #! Runs the probe in its own process and returns its output
-    private string runProbe(string dir, string module_path, *string call) {
+    private string runProbe(string dir, string module_path, *string call, *string const_trace) {
         string probe = dir + "/probe.q";
         write(probe, probeSource(module_path, call));
         string mdir = dir;
         if (ENV.QORE_MODULE_DIR) {
             mdir += ":" + ENV.QORE_MODULE_DIR;
         }
-        return backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s QORE_TEARDOWN_REPORT=1 %s %s "
-            "2>&1", libqore_dir, libqore_dir, mdir, qore_bin, probe));
+        string trace_env = const_trace ? sprintf("QORE_AOT_CONST_TRACE=%s ", const_trace) : "";
+        return backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s QORE_TEARDOWN_REPORT=1 "
+            "%s%s %s 2>&1", libqore_dir, libqore_dir, mdir, trace_env, qore_bin, probe));
     }
 
     #! Checks that the probe made its call and that no declarations were left after its cleanup
@@ -264,13 +278,7 @@ class AOTLazyContextConstantReleaseTest inherits QUnit::Test {
         string qmod = tmp.path + "/" + ModuleName + ".qmod";
         write(src, moduleSource());
 
-        string mdir = ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "";
-        string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s%s "
-            "%s --module --strip-source -o %s %s 2>&1",
-            libqore_dir, libqore_dir, tmp.path, mdir, TestInterpreter::require_qcc_compiler(), qmod, src));
-        if (!is_file(qmod)) {
-            testSkip("qcc could not compile the probe module: " + compile_out);
-        }
+        compileQmod(TestInterpreter::require_qcc_compiler(), tmp.path, src, qmod, "AOT module");
         # remove the source so that only the AOT image can satisfy the module requirement
         unlink(src);
         assertEq(False, is_file(src));
@@ -301,23 +309,37 @@ class AOTLazyContextConstantReleaseTest inherits QUnit::Test {
         write(consumer_src, consumerModuleSource());
 
         string qcc = TestInterpreter::require_qcc_compiler();
-        string mdir = ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "";
-        string base_out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s%s "
-            "%s --module --strip-source -o %s %s 2>&1",
-            libqore_dir, libqore_dir, tmp.path, mdir, qcc, base_qmod, base_src));
-        if (!is_file(base_qmod)) {
-            testSkip("qcc could not compile the base probe module: " + base_out);
-        }
-        string consumer_out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s%s "
-            "%s --module --strip-source -o %s %s 2>&1",
-            libqore_dir, libqore_dir, tmp.path, mdir, qcc, consumer_qmod, consumer_src));
-        if (!is_file(consumer_qmod)) {
-            testSkip("qcc could not compile the consumer probe module: " + consumer_out);
-        }
+        compileQmod(qcc, tmp.path, base_src, base_qmod, "base probe module");
+        compileQmod(qcc, tmp.path, consumer_src, consumer_qmod, "consumer probe module");
         unlink(base_src);
         unlink(consumer_src);
         assertEq(False, is_file(base_src));
         assertEq(False, is_file(consumer_src));
-        checkProbe("AOT: " + call, runProbe(tmp.path, consumer_qmod, call), CrossModuleCalls{call}[2]);
+        string out = runProbe(tmp.path, consumer_qmod, call, "Serializers");
+        checkProbe("AOT: " + call, out, CrossModuleCalls{call}[2]);
+        # Verify that every already-initialized (has=1) Serializers constant read used wrap=1
+        int wrap1_has1 = 0;
+        int wrap0_has1 = 0;
+        *int last_wrap;
+        foreach string line in (out.split("\n")) {
+            *list<string> pm = (line =~ x/\[aot-init\] resolve constant path .*path=.*Serializers .*wrap=([01])/);
+            if (pm) {
+                last_wrap = int(pm[0]);
+                continue;
+            }
+            *list<string> sm = (line =~ x/\[aot-init\] resolve constant simple path=.*Serializers .*has=([01])/);
+            if (sm && exists last_wrap) {
+                if (sm[0] == "1") {
+                    if (last_wrap == 1) {
+                        ++wrap1_has1;
+                    } else {
+                        ++wrap0_has1;
+                    }
+                }
+                remove last_wrap;
+            }
+        }
+        assertGe(3, wrap1_has1, "AOT: " + call + ": premise: cross-module defaults resolved has=1 with wrap=1");
+        assertEq(0, wrap0_has1, "AOT: " + call + ": no has=1 Serializers read may use wrap=0");
     }
 }
