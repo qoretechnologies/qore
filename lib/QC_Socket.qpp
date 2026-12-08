@@ -4939,13 +4939,13 @@ string data = sock.recv(-1); # read currently available data (up to ~2 MiB)
 
     @param size the amount of data to read in bytes; any value <= 0 (including \c 0 and \c -1) returns as soon as any
     data is available (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any data already in the
-    socket buffer) and never waits for the remote end to close the connection; if no data is available yet, waits up to
-    \a timeout_ms for data to arrive (\c SOCKET-TIMEOUT); when the remote end has closed the connection and no data
-    remains, returns an empty string and closes the socket (if the last data and the peer's close arrive in the same
-    read, returns the data and closes the socket, so a subsequent call throws \c SOCKET-NOT-OPEN rather than returning
-    an empty string).  To read until the remote end closes the connection, loop while Socket::isOpen() is @ref True
-    and stop on an empty string (handling \c SOCKET-NOT-OPEN / \c SOCKET-CLOSED if the socket may close concurrently),
-    or use Socket::recvToOutputStream() with \a size \c -1:
+    Socket's internal read-ahead buffer) and never waits for the remote end to close the connection; if no data is
+    available yet, waits up to \a timeout_ms for data to arrive (\c SOCKET-TIMEOUT); when the remote end has closed
+    the connection and no data remains, returns an empty string and closes the socket (if the last data and the peer's
+    close arrive in the same read, returns the data and closes the socket, so a subsequent call throws
+    \c SOCKET-NOT-OPEN rather than returning an empty string).  To read until the remote end closes the connection,
+    loop while Socket::isOpen() is @ref True and stop on an empty string (handling \c SOCKET-NOT-OPEN /
+    \c SOCKET-CLOSED if the socket may close concurrently), or use Socket::recvToOutputStream() with \a size \c -1:
     @code{.py}
 string data = "";
 while (sock.isOpen()) {
@@ -5001,13 +5001,13 @@ binary data = sock.recvBinary(-1); # read currently available data (up to ~2 MiB
 
     @param size the amount of data to read in bytes; any value <= 0 (including \c 0 and \c -1) returns as soon as any
     data is available (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any data already in the
-    socket buffer) and never waits for the remote end to close the connection; if no data is available yet, waits up to
-    \a timeout_ms for data to arrive (\c SOCKET-TIMEOUT); when the remote end has closed the connection and no data
-    remains, returns an empty binary and closes the socket (if the last data and the peer's close arrive in the same
-    read, returns the data and closes the socket, so a subsequent call throws \c SOCKET-NOT-OPEN rather than returning
-    an empty binary).  To read until the remote end closes the connection, loop while Socket::isOpen() is @ref True
-    and stop on an empty binary (handling \c SOCKET-NOT-OPEN / \c SOCKET-CLOSED if the socket may close concurrently),
-    or use Socket::recvToOutputStream() with \a size \c -1:
+    Socket's internal read-ahead buffer) and never waits for the remote end to close the connection; if no data is
+    available yet, waits up to \a timeout_ms for data to arrive (\c SOCKET-TIMEOUT); when the remote end has closed
+    the connection and no data remains, returns an empty binary and closes the socket (if the last data and the peer's
+    close arrive in the same read, returns the data and closes the socket, so a subsequent call throws
+    \c SOCKET-NOT-OPEN rather than returning an empty binary).  To read until the remote end closes the connection,
+    loop while Socket::isOpen() is @ref True and stop on an empty binary (handling \c SOCKET-NOT-OPEN /
+    \c SOCKET-CLOSED if the socket may close concurrently), or use Socket::recvToOutputStream() with \a size \c -1:
     @code{.py}
 binary data = binary();
 while (sock.isOpen()) {
