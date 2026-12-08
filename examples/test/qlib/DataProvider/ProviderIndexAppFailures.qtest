@@ -86,17 +86,16 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
     }
 
     tearDown() {
-        # Note: tryGetIndexDir() only checks ProviderIndexUtil's module-local ENV; on a failure path where a
-        # deleted temp dir leaked, tryGetIndexDir() would re-create it, so we check the process env var first
-        # and only call tryGetIndexDir() if the process env is already restored (or clean up if it diverges).
         assertEq(saved_index_env, ProviderIndexTestHelper::save_provider_index_dir(),
             "QORE_PROVIDER_INDEX_DIR restored after test case");
-        *string actual_dir = ProviderIndexUtil::tryGetIndexDir();
-        if (actual_dir != saved_index_dir && actual_dir.val() && is_dir(actual_dir)) {
-            remove_tree(actual_dir);
+        if (!saved_index_env.val()) {
+            # Use hasConfiguredIndexDir() (no filesystem access) so a failure path never creates or deletes any dir
+            assertFalse(ProviderIndexUtil::hasConfiguredIndexDir(),
+                "ProviderIndexUtil has no configured index dir after test case");
+        } else {
+            assertEq(saved_index_dir, ProviderIndexUtil::tryGetIndexDir(),
+                "ProviderIndexUtil::tryGetIndexDir() restored after test case");
         }
-        assertEq(saved_index_dir, actual_dir,
-            "ProviderIndexUtil::tryGetIndexDir() restored after test case");
     }
 
     #! packs test data with MessagePack, as the index files are written
