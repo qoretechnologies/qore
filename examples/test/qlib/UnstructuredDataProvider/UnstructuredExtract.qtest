@@ -163,6 +163,9 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
                         + "\r\nX-Injected: 1"});
                 case "scheme_relative": return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING,
                     "poll_url": "//fake-user:" + LocPass + "@127.0.0.1:9/api/v2/jobs/j?sig=" + LocSig});
+                # an absolute location on the origin of the mock with user information
+                case "userinfo_location": return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING},
+                    {"Location": replace(origin, "://", "://fake-user:" + LocPass + "@") + JobPath});
                 default: return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING},
                     {"Location": JobPath});
             }
@@ -312,6 +315,7 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         addTestCase("202 with an unsafe or no location", \unsafeLocationTest());
         addTestCase("the URLs in exceptions have their credentials masked", \maskedUrlTest());
         addTestCase("a Transform API URL with user information polls an absolute location", \userInfoUrlTest());
+        addTestCase("a job location with user information is refused", \userInfoLocationTest());
         addTestCase("completed_with_warnings and several documents", \warningsTest());
         addTestCase("HTTP error mapping", \errorMappingTest());
         addTestCase("failed job", \failedJobTest());
@@ -687,6 +691,29 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         list<hash<auto>> reqs = handler.getRequests();
         assertEq(3, reqs.size());
         assertEq((MockTransformHandler::JobPath, MockTransformHandler::JobPath), map $1.path, reqs[1..]);
+    }
+
+    #! A job location with user information is refused, whether the Transform API URL has user information or not:
+    #! it is not polled, and the message does not give its password
+    userInfoLocationTest() {
+        hash<string, UnstructuredRestClient::UnstructuredRestClientIo> clients = {
+            "plain URL": getClient(),
+            "URL with user information": new UnstructuredRestClient::UnstructuredRestClientIo({
+                "url": replace(url, "http://", "http://fake-user:fake-pass-9001@"),
+                "apikey": MockTransformHandler::ApiKey,
+            }),
+        };
+        foreach hash<auto> i in (clients.pairIterator()) {
+            i.value.setSleeper(nothing sub (timeout delay) {});
+            handler.configure("userinfo_location");
+            hash<ExceptionInfo> ex = getException(sub () {
+                getProvider(i.value).doRequest({"schema": Schema, "file_data": Pdf});
+            });
+            checkMasked(i.key, "UNSTRUCTURED-EXTRACT-ERROR", "job location with credentials", ex,
+                (MockTransformHandler::LocPass,), ());
+            # the submission only: the location is not polled
+            assertEq(1, handler.getRequests().size(), i.key);
+        }
     }
 
     #! Returns the exception that a call throws

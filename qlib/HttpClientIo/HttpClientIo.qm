@@ -26,6 +26,7 @@
 
 %requires Logger
 %requires AsyncSocketIo
+%requires HttpServerUtil >= 1.6
 %requires HttpUtil
 %requires Mime
 %requires Util
@@ -1446,6 +1447,17 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
     */
     bool sub http_is_terminal_connection_error(*hash<auto> err) {
         return http_is_sandbox_denial(err) || http_is_certificate_refusal(err);
+    }
+
+    #! Returns a request target or URL for a log message or an exception, with sensitive query values masked
+    /** The values of the query parameters with sensitive names are masked as with
+        @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()" (the default
+        @ref HttpServer::HttpQueryLogMasking::NameMasked "NameMasked" mode); the log masks of a connection manager
+        (see @ref HttpClientIo::HttpClientConnectionManager::addLogMask() "addLogMask()") apply to log messages after
+        this
+    */
+    string sub http_client_diagnostic_target(string target) {
+        return mask_sensitive_url_query_values(target);
     }
 
     #! Returns True if the given octet is a hexadecimal digit

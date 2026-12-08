@@ -1845,7 +1845,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         hash<UrlInfo> url_info = parseRequestUrl(url);
         HttpClientRequestPollOperation op(self, HttpRedirectFollower::getOriginUrl(url_info)
             + (path =~ /^\// ? path : "/" + path), method, headers, body, <HttpClientRequestPollOptions>{
-            "goal": sprintf("%s %s", method, path),
+            "goal": sprintf("%s %s", method, http_client_diagnostic_target(path)),
             "decode_text": decode_text,
             "credentials": options.credentials ?? getUrlCredentials(url),
             "cookie_jar": options.cookie_jar,
@@ -1927,7 +1927,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             hash<UrlInfo> url_info = parseRequestUrl(url);
             HttpClientRequestPollOperation op(self, HttpRedirectFollower::getOriginUrl(url_info)
                 + (path =~ /^\// ? path : "/" + path), method, headers, body, <HttpClientRequestPollOptions>{
-                "goal": sprintf("%s %s", method, path),
+                "goal": sprintf("%s %s", method, http_client_diagnostic_target(path)),
                 "timeout": timeout_ms ?? 0,
                 "decode_text": decode_text,
                 "credentials": options.credentials ?? getUrlCredentials(url),
@@ -2105,7 +2105,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                     auto d = sh.readData(wait > 0 ? wait : NOTHING);
                     if (!exists d) {
                         throw "HTTPCLIENT-TIMEOUT", sprintf("the end of the 101 response from %y was not received "
-                            "within %d ms", request_url, wait);
+                            "within %d ms", http_client_diagnostic_target(request_url), wait);
                     }
                     if (d.typeCode() == NT_HASH && (d.end_stream || d.error)) {
                         ended = True;
@@ -2616,7 +2616,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                 # time: a slow response is not a dead connection.  Stale connections are detected at the
                 # TCP/protocol layer (RST, GOAWAY, connection-reset errors) or by the io_timeout option.
                 log(LoggerLevel::DEBUG, "requestIntern %s %s: reused=%y timeout_retried=%y remaining=%dms",
-                    method, path, stream.wasConnectionReused(), timeout_retried,
+                    method, http_client_diagnostic_target(path), stream.wasConnectionReused(), timeout_retried,
                     request_deadline ? (request_deadline - clock_get_monotonic_us()) / 1000 : -1);
                 stream.setDecodeText(decode_text);
                 hash<auto> resp = stream.request(method, path, headers, body, timeout_ms);

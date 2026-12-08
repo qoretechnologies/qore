@@ -133,6 +133,7 @@ module PineconeRestClient {
 */
 
 %requires json
+%requires HttpServerUtil >= 1.6
 
 public namespace PineconeRestClient {
 public class PineconeRestClientBase {
@@ -980,6 +981,21 @@ public class PineconeVectorStore inherits AbstractVectorStore {
                 "a subdomain of it; refusing to send the API key to it", get_masked_url(host), AllowedHostSuffix);
         }
         return h;
+    }
+
+    #! Returns an index host that the service gave, for an exception message
+    /** The user information of the value is masked whole (a token can be given as a user name), and the values of
+        the query parameters with sensitive names (see @ref HttpServer::mask_sensitive_url_query_values()
+        "mask_sensitive_url_query_values()")
+    */
+    private static string diagnosticHost(string host) {
+        try {
+            return mask_sensitive_url_query_values(regex_subst(host, "^([a-zA-Z][a-zA-Z0-9+.-]*://)?[^/?#]*@",
+                "$1<masked>@"));
+        } catch () {
+            # a value that is not valid in its encoding is not given, as it can hold credentials
+            return sprintf("<value of %d bytes>", host.size());
+        }
     }
 }
 

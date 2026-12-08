@@ -494,7 +494,8 @@ public class Http3ClientConnection inherits HttpClientConnection {
             ctl = controller_ref;
         }
 
-        log(LoggerLevel::DEBUG, "submitting request: %s %s (streaming=%y)", method, path, streaming);
+        log(LoggerLevel::DEBUG, "submitting request: %s %s (streaming=%y)",
+            method, http_client_diagnostic_target(path), streaming);
         int stream_id = poll_op.submitRequest(method, path, headers, body, promise,
             max_concurrent_streams, streaming);
 
@@ -534,7 +535,8 @@ public class Http3ClientConnection inherits HttpClientConnection {
             ctl = controller_ref;
         }
 
-        log(LoggerLevel::DEBUG, "submitting streaming request: %s %s (streaming=%y)", method, path, streaming);
+        log(LoggerLevel::DEBUG, "submitting streaming request: %s %s (streaming=%y)",
+            method, http_client_diagnostic_target(path), streaming);
         int stream_id = poll_op.submitRequestWithChannel(method, path, headers, body,
             channel, max_concurrent_streams, streaming, notifier,
             sse_install_eligible);
@@ -575,7 +577,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
             ctl = controller_ref;
         }
 
-        log(LoggerLevel::DEBUG, "submitting SSE request: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "submitting SSE request: %s %s", method, http_client_diagnostic_target(path));
         int stream_id = poll_op.submitRequestWithQueue(method, path, headers, body,
             queue, max_concurrent_streams, notifier);
 

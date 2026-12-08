@@ -306,7 +306,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             }
         }
 
-        log(LoggerLevel::DEBUG, "starting streaming request: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "starting streaming request: %s %s", method, http_client_diagnostic_target(path));
 
         bool cancelled;
         try {
@@ -400,7 +400,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             }
         }
 
-        log(LoggerLevel::DEBUG, "starting SSE streaming request: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "starting SSE streaming request: %s %s", method, http_client_diagnostic_target(path));
 
         bool cancelled;
         try {
