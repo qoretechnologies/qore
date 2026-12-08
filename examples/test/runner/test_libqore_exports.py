@@ -328,6 +328,12 @@ class AllowlistTest(unittest.TestCase):
         # the argument must be a debug hook
         with self.assertRaisesRegex(ValueError, ":1: expected"):
             checker.read_allowlist(self.write("std::vector::resize<int>\n"))
+        # an argument from a foreign namespace (llvm, std, __gnu_cxx) is not a Qore debug hook (qore#8563 fu3)
+        for bad in ("std::vector::resize<llvm::DbgVariableRecord>",
+                    "std::vector::resize<std::dbgX>",
+                    "std::vector::resize<__gnu_cxx::dbg_x>"):
+            with self.assertRaisesRegex(ValueError, ":1: expected"):
+                checker.read_allowlist(self.write(bad + "\n"))
 
     def test_entry_with_parameters(self):
         with self.assertRaisesRegex(ValueError, ":2: expected"):

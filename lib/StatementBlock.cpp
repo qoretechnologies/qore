@@ -284,14 +284,11 @@ public:
     //! adds the entry of the block, or of the start of a frame (\a block nullptr)
     DLLLOCAL void push(ThreadLocalProgramData* tlpd, const StatementBlock* block) {
         assert(!this->tlpd);
-        try {
-            tlpd->dbg_blocks.push_back({block, nullptr});
-        } catch (const std::bad_alloc&) {
+        if (!tlpd->dbgPushBlock(block, idx)) {
             return;
         }
         this->tlpd = tlpd;
         this->block = block;
-        idx = tlpd->dbg_blocks.size() - 1;
     }
 
     DLLLOCAL ~DbgBlockChainHelper() {
@@ -302,21 +299,13 @@ public:
 
     //! removes the entry; out of line, as it runs only while a debugger is attached
     DLLLOCAL __attribute__((noinline, cold)) void pop() {
-        if (tlpd->dbg_blocks.size() > idx) {
-            tlpd->dbg_blocks.resize(idx);
-        }
-        // a jump that its frame did not reach (an exception left the frame first) ends with the frame
-        if (tlpd->dbg_jump_target && ((!block && tlpd->dbg_jump_frame == idx) || tlpd->dbg_blocks.empty())) {
-            std::lock_guard<std::mutex> lg(tlpd->dbg_jump_lock);
-            tlpd->dbg_jump_target = nullptr;
-            tlpd->dbg_jump_frame = SIZE_MAX;
-        }
+        tlpd->dbgPopBlock(block, idx);
     }
 
     //! records the statement of the block that runs
     DLLLOCAL void setCurrent(const AbstractStatement* st) {
-        if (tlpd && idx < tlpd->dbg_blocks.size()) {
-            tlpd->dbg_blocks[idx].current = st;
+        if (tlpd) {
+            tlpd->dbgSetCurrentStatement(idx, st);
         }
     }
 

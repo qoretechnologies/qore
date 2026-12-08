@@ -36,6 +36,7 @@
 #include "qore/QoreThreadLock.h"
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -471,7 +472,17 @@ enum class QoreDbgHttp1SendEvent : unsigned char {
 //! called by the HTTP/1 client poll operation at the points of QoreDbgHttp1SendEvent; \a fd is the descriptor of the
 //! connection, \a err the error code for QoreDbgHttp1SendEvent::ErrorPublished; set by dbg_http1_send_failure_arm()
 typedef void (*qore_dbg_http1_send_hook_t)(QoreDbgHttp1SendEvent event, int fd, const char* err);
-DLLLOCAL extern std::atomic<qore_dbg_http1_send_hook_t> qore_dbg_http1_send_hook;
+//! stores the hook as an integer so libqore does not export std::atomic<qore_dbg_http1_send_hook_t> (qore#8563)
+struct DLLLOCAL Http1SendHookPtr {
+    std::atomic<uintptr_t> ptr{0};
+    DLLLOCAL qore_dbg_http1_send_hook_t load(std::memory_order mo = std::memory_order_seq_cst) const noexcept {
+        return reinterpret_cast<qore_dbg_http1_send_hook_t>(ptr.load(mo));
+    }
+    DLLLOCAL void store(qore_dbg_http1_send_hook_t fn, std::memory_order mo = std::memory_order_seq_cst) noexcept {
+        ptr.store(reinterpret_cast<uintptr_t>(fn), mo);
+    }
+};
+DLLLOCAL extern Http1SendHookPtr qore_dbg_http1_send_hook;
 
 //! one-shot: returns true if the HTTP/1 client response header or body read operation about to be created at \a site
 //! must fail

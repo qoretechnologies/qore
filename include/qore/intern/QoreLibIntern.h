@@ -2201,7 +2201,7 @@ DLLLOCAL bool qore_read_stream_internal(FILE* f, std::string& contents);
 
 #ifdef DEBUG
 //! The moves of standard descriptors made in a thread (debug builds, tests; qore#8540)
-struct QoreDbgStdMoveRecord {
+struct DLLLOCAL QoreDbgStdMoveRecord {
     //! the number of moves
     unsigned count = 0;
     //! the standard descriptor that the last move freed, or -1

@@ -1156,7 +1156,7 @@ public:
     //! For tests: makes the record of the next code unit that \a owner (a Program) owns fail with std::bad_alloc
     //! after the unit took the types that its code embeds and referenced the units that it links to (nullptr: off);
     //! returns true if a failure armed before had not happened yet (issue #6419)
-    static bool dbgFailNextCodeUnitRecord(const void* owner);
+    DLLLOCAL static bool dbgFailNextCodeUnitRecord(const void* owner);
 
     //! Test hook: returns the number of entries of the GDB JIT interface's list (qore#5772)
     /** Each linked object of the JIT is registered there while the debugger support is enabled, and unregistered when

@@ -1792,7 +1792,7 @@ static QoreValue f_dbg_type_wait_entered(const QoreListNode* params, RuntimeConf
 /** The copy takes a reference to the private data (QoreClass(const QoreClass&)); its destruction releases only that
     reference, not the class's private data, which is the contract of the jni module's wrappers too
 */
-class DbgClassWrapper : public QoreClass {
+class DLLLOCAL DbgClassWrapper : public QoreClass {
 public:
     DbgClassWrapper(const QoreClass& old) : QoreClass(old) {
     }
@@ -43992,7 +43992,7 @@ static QoreValue f_dbg_llvm_uninitialized_level(const QoreListNode* params, Runt
     requested for the process (qore#7495); an exception of the load is raised in the calling thread
 */
 //! the module and the result of a load in a foreign thread (see f_dbg_load_module_in_foreign_thread())
-struct DbgForeignLoad {
+struct DLLLOCAL DbgForeignLoad {
     std::string name;
     //! the error of the load, as text
     std::string error;
@@ -44349,7 +44349,7 @@ static QoreValue f_dbg_get_module_mask_added(const QoreListNode* params, Runtime
 
 //! returns the number of Program objects that exist (created and not yet destroyed; qore#5822)
 //! the references to objects that dbg_object_external_ref() holds, by ID; protected by its mutex
-struct DbgExternalRefs {
+struct DLLLOCAL DbgExternalRefs {
     std::mutex m;
     int64 next = 0;
     std::map<int64, QoreObject*> refs;
@@ -47754,7 +47754,8 @@ static QoreValue f_dbg_release_http1_connection_close(const QoreListNode* params
     return true;
 }
 
-std::atomic<qore_dbg_http1_send_hook_t> qore_dbg_http1_send_hook{nullptr};
+static_assert(std::is_trivially_destructible_v<Http1SendHookPtr>);
+Http1SendHookPtr qore_dbg_http1_send_hook;
 std::atomic<qore_dbg_socket_send_hook_t> qore_dbg_socket_send_hook{nullptr};
 std::atomic<qore_dbg_tls_read_want_hook_t> qore_dbg_tls_read_want_hook{nullptr};
 std::atomic<int64_t> qore_dbg_ssl_close_notify_count{0};

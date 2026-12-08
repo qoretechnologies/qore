@@ -37,6 +37,7 @@
 extern QoreListNode* ARGV, * QORE_ARGV;
 extern QoreHashNode* ENV;
 
+#include <cstdint>
 #include <deque>
 #include <memory>
 #include <new>
@@ -229,6 +230,9 @@ public:
         printd(5, "ThreadLocalProgramData::~ThreadLocalProgramData() this: %p, rs: %d\n", this, runState);
         if (dbg_attach_frames_registered) {
             dbgReleaseAttachFrames();
+        }
+        if (dbg_blocks_registered) {
+            dbgReleaseBlocks();
         }
         assert(lvstack.empty());
         assert(cvstack.empty());
@@ -575,16 +579,22 @@ private:
     // the members for the jumps that a debugger requests (qore#5566), at the end: the offsets of the members before
     // them, which the step checks of the AST interpreter read in every block, are unchanged
 public:
-    //! a block of an AST frame of the thread that runs while a debugger is attached, and its statement that runs
-    /** The entries of the blocks that the thread runs, innermost last, which a jump that a debugger requests at a step
-        stop is checked against (qore#5566); an entry without a block starts the blocks of a function's frame
+    //! true if the table of the thread's AST block chain (in lib/QoreProgram.cpp) has an entry for this data
+    /** The entries of the blocks that the thread runs while a debugger is attached are kept in lib/QoreProgram.cpp, in
+        a table and in a type that have internal linkage, so that libqore does not export std::vector instances of a
+        debug-only type (qore#8563, qore#8604).
     */
-    struct DbgBlockEntry {
-        const StatementBlock* block;
-        const AbstractStatement* current;
-    };
-    //! the blocks of the thread's AST frames that started while a debugger was attached (see DbgBlockEntry)
-    std::vector<DbgBlockEntry> dbg_blocks;
+    bool dbg_blocks_registered = false;
+    //! adds an entry for \a block (or nullptr for the start of a frame) to the thread's AST block chain
+    /** @return true if the entry was pushed (with its index in \a idx), false on allocation failure
+    */
+    DLLLOCAL bool dbgPushBlock(const StatementBlock* block, size_t& idx);
+    //! removes the entry at \a idx (and any inner entries) from the thread's AST block chain
+    DLLLOCAL void dbgPopBlock(const StatementBlock* block, size_t idx);
+    //! records the statement currently executing in the block at \a idx
+    DLLLOCAL void dbgSetCurrentStatement(size_t idx, const AbstractStatement* st);
+    //! removes the thread's AST block chain entry from the table when this data is destroyed
+    DLLLOCAL void dbgReleaseBlocks();
     //! guards the step stop and the jump target below, which the debugger reads and sets in another thread while the
     //! thread waits in DebugProgram::onStep()
     std::mutex dbg_jump_lock;
@@ -1419,7 +1429,17 @@ public:
     };
     //! debug-only hook called while a Program is torn down, before its data is deleted
     typedef void (*dbg_teardown_hook_t)(QoreProgram* pgm, DbgTeardownPoint point);
-    DLLLOCAL static std::atomic<dbg_teardown_hook_t> dbg_teardown_hook;
+    //! stores the hook as an integer so libqore does not export std::atomic<dbg_teardown_hook_t> (qore#8563)
+    struct DLLLOCAL TeardownHookPtr {
+        std::atomic<uintptr_t> ptr{0};
+        DLLLOCAL dbg_teardown_hook_t load(std::memory_order mo = std::memory_order_seq_cst) const noexcept {
+            return reinterpret_cast<dbg_teardown_hook_t>(ptr.load(mo));
+        }
+        DLLLOCAL void store(dbg_teardown_hook_t fn, std::memory_order mo = std::memory_order_seq_cst) noexcept {
+            ptr.store(reinterpret_cast<uintptr_t>(fn), mo);
+        }
+    };
+    DLLLOCAL static TeardownHookPtr dbg_teardown_hook;
     //! the value of fast_closed that Program::cancelThreads() found right after its adoption of the fast entries
     //! (dbg_last_cancel_fast_closed()); -1 before the first call
     DLLLOCAL static std::atomic<int> dbg_cancel_fast_closed;

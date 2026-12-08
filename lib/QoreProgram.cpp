@@ -1351,7 +1351,8 @@ void qore_program_private::markSandboxedParse() {
 }
 
 #ifdef DEBUG
-std::atomic<qore_program_private_base::dbg_teardown_hook_t> qore_program_private_base::dbg_teardown_hook{nullptr};
+static_assert(std::is_trivially_destructible_v<qore_program_private_base::TeardownHookPtr>);
+qore_program_private_base::TeardownHookPtr qore_program_private_base::dbg_teardown_hook;
 std::atomic<int> qore_program_private_base::dbg_cancel_fast_closed{-1};
 std::atomic<qore_program_private_base::dbg_thread_container_hook_t>
     qore_program_private_base::dbg_thread_container_hook{nullptr};
@@ -5650,6 +5651,61 @@ DbgAttachFrameTable& dbgAttachFrameTable() {
     return dbg_attach_frame_table.value;
 }
 
+//! a block of an AST frame of the thread that runs while a debugger is attached, and its statement that runs (qore#5566)
+/** Kept with internal linkage so libqore does not export std::vector instances of a debug-only type (qore#8563, qore#8604).
+*/
+struct DbgBlockEntry {
+    const StatementBlock* block;
+    const AbstractStatement* current;
+};
+
+typedef std::vector<DbgBlockEntry> DbgBlocks;
+
+//! The AST block chains of threads running with a debugger attached, by ThreadLocalProgramData
+/** The vector of an entry is written only by the thread that runs with its data, and read by the debugger thread only
+    while that thread is stopped in DebugProgram::onStep() (serialized by dbg_jump_lock).  The vector keeps a stable
+    address until the entry is removed in ~ThreadLocalProgramData(), so the mutex guards only the map itself.
+*/
+class DbgBlockTable {
+public:
+    //! registers the fork handler of the mutex: a child of fork() made while another thread held it can use the table
+    DbgBlockTable() : fork_handler(m, QFLR_LEAF, "debug_blocks") {
+    }
+
+    //! returns the block chain of the data, creating the entry if needed
+    DbgBlocks& create(const ThreadLocalProgramData* tlpd) {
+        std::lock_guard<std::mutex> g(m);
+        return blocks[tlpd];
+    }
+
+    //! returns the block chain of the data, whose entry must exist
+    DbgBlocks& get(const ThreadLocalProgramData* tlpd) {
+        std::lock_guard<std::mutex> g(m);
+        auto i = blocks.find(tlpd);
+        assert(i != blocks.end());
+        return i->second;
+    }
+
+    //! removes the entry of the data
+    void remove(const ThreadLocalProgramData* tlpd) noexcept {
+        std::lock_guard<std::mutex> g(m);
+        blocks.erase(tlpd);
+    }
+
+private:
+    std::mutex m;
+    //! a leaf lock, taken only while the table changes or is looked up, with no other registered lock held
+    QoreForkStdMutex fork_handler;
+    std::unordered_map<const ThreadLocalProgramData*, DbgBlocks> blocks;
+};
+
+//! the table of AST block chains; never destroyed, as the data of a Program can be deleted at exit (qore#8458)
+QoreNeverDestroyed<DbgBlockTable> dbg_block_table;
+
+DbgBlockTable& dbgBlockTable() {
+    return dbg_block_table.value;
+}
+
 //! returns true if a recorded frame is the location \a loc
 bool dbgIsAttachFrame(const DbgAttachFrame& frame, const QoreStackLocation* loc) {
     if (frame.loc != loc) {
@@ -5737,7 +5793,13 @@ ThreadLocalProgramData::DbgAttachFlushResult ThreadLocalProgramData::dbgFlushRet
     // call whose block is not known (a function called through the call path that ran as native code) makes none
     while (frames.size() > live) {
         const StatementBlock* block = frames.back().block;
-        dbgDropAttachFrames(frames.size() - 1);
+        // drop the top frame directly from the vector already looked up above (one table visit per flush)
+        assert(dbg_frame_count);
+        assert(dbg_attach_frames_registered);
+        assert(dbg_attach_frame_count == frames.size());
+        dbg_frame_count->fetch_sub(1, std::memory_order_relaxed);
+        frames.pop_back();
+        --dbg_attach_frame_count;
         if (block) {
             QoreValue rv;
             dbgFunctionExitIntern(block, rv, xsink);
@@ -5851,11 +5913,12 @@ int ThreadLocalProgramData::dbgStep(const StatementBlock* blockStatement, const 
         // the stop that a jump requested while the debugger handles it is checked against (qore#5566): a stop of the
         // AST interpreter is in the innermost block of dbg_blocks
         {
+            const DbgBlocks* blocks = dbg_blocks_registered ? &dbgBlockTable().get(this) : nullptr;
             std::lock_guard<std::mutex> lg(dbg_jump_lock);
             dbg_stop_block = blockStatement;
-            dbg_stop_ast = dbg_ast_step && !dbg_blocks.empty() && dbg_blocks.back().block == blockStatement
-                && dbg_blocks.back().current == statement;
-            dbg_stop_depth = dbg_stop_ast ? dbg_blocks.size() - 1 : 0;
+            dbg_stop_ast = dbg_ast_step && blocks && !blocks->empty() && blocks->back().block == blockStatement
+                && blocks->back().current == statement;
+            dbg_stop_depth = dbg_stop_ast ? blocks->size() - 1 : 0;
             dbg_jump_new = false;
         }
         getProgram()->priv->onStep(blockStatement, statement, bkptId, rc, rs, rts, xsink);
@@ -5947,6 +6010,8 @@ int ThreadLocalProgramData::dbgSetJump(const AbstractStatement* target, std::str
         reason = "a jump is in progress: the thread is leaving the blocks between its stop and its target";
         return -1;
     }
+    assert(dbg_blocks_registered);
+    const DbgBlocks& dbg_blocks = dbgBlockTable().get(this);
     assert(dbg_stop_depth < dbg_blocks.size());
     // the start of the stop's frame in dbg_blocks, if any
     size_t frame = SIZE_MAX;
@@ -5999,6 +6064,47 @@ int ThreadLocalProgramData::dbgSetJump(const AbstractStatement* target, std::str
     reason = "the statement is not in a block that the thread runs in its current function (a jump into a block "
         "that has not started, or to another function, is not supported)";
     return -1;
+}
+
+bool ThreadLocalProgramData::dbgPushBlock(const StatementBlock* block, size_t& idx) {
+    try {
+        DbgBlocks& blocks = dbg_blocks_registered ? dbgBlockTable().get(this) : dbgBlockTable().create(this);
+        dbg_blocks_registered = true;
+        blocks.push_back({block, nullptr});
+        idx = blocks.size() - 1;
+        return true;
+    } catch (const std::bad_alloc&) {
+        return false;
+    }
+}
+
+void ThreadLocalProgramData::dbgPopBlock(const StatementBlock* block, size_t idx) {
+    assert(dbg_blocks_registered);
+    DbgBlocks& blocks = dbgBlockTable().get(this);
+    if (blocks.size() > idx) {
+        blocks.resize(idx);
+    }
+    // a jump that its frame did not reach (an exception left the frame first) ends with the frame
+    if (dbg_jump_target && ((!block && dbg_jump_frame == idx) || blocks.empty())) {
+        std::lock_guard<std::mutex> lg(dbg_jump_lock);
+        dbg_jump_target = nullptr;
+        dbg_jump_frame = SIZE_MAX;
+    }
+}
+
+void ThreadLocalProgramData::dbgSetCurrentStatement(size_t idx, const AbstractStatement* st) {
+    assert(dbg_blocks_registered);
+    DbgBlocks& blocks = dbgBlockTable().get(this);
+    if (idx < blocks.size()) {
+        blocks[idx].current = st;
+    }
+}
+
+void ThreadLocalProgramData::dbgReleaseBlocks() {
+    if (dbg_blocks_registered) {
+        dbgBlockTable().remove(this);
+        dbg_blocks_registered = false;
+    }
 }
 
 const AbstractStatement* ThreadLocalProgramData::dbgTakeJump(const StatementBlock* block) {

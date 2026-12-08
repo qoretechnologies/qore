@@ -5331,7 +5331,7 @@ private:
 /** Allocated once and never freed: an IR function can be freed during the destruction of static objects at exit,
     after a static registry would have been destroyed (as for the JIT singleton in QoreJIT.cpp)
 */
-struct AOTDbgOutlinedRegistry {
+struct DLLLOCAL AOTDbgOutlinedRegistry {
     std::mutex lock;
     std::unordered_set<const QoreIRFunction*> funcs;
 };
