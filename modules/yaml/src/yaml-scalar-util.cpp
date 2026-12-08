@@ -55,7 +55,7 @@ static unsigned is_prec(const char* str, size_t len, ExceptionSink* xsink) {
     const char* p = str + 1;
     const char* end = str + len;
     unsigned prec = 0;
-    while (p < end && isdigit(static_cast<unsigned char>(*p))) {
+    while (p < end && qore_isdigit(*p)) {
         if (++iteration % 100 == 0 && qore_check_cancel(xsink, "YAML scalar parsing")) {
             return 0;
         }
@@ -312,25 +312,25 @@ QoreValue yaml_try_parse_number(const char* val, size_t len, ExceptionSink* xsin
 bool yaml_check_absolute_date(size_t len, const char* val, bool quoted) {
     if (quoted) {
         // we expect a full date when single quoted
-        return (len >= 19 && isdigit(static_cast<unsigned char>(val[0])) && isdigit(static_cast<unsigned char>(val[1])) && isdigit(static_cast<unsigned char>(val[2])) && isdigit(static_cast<unsigned char>(val[3]))
+        return (len >= 19 && qore_isdigit(val[0]) && qore_isdigit(val[1]) && qore_isdigit(val[2]) && qore_isdigit(val[3])
             && val[4] == '-'
-            && ((val[5] == '0' && isdigit(static_cast<unsigned char>(val[6]))) || (val[5] == '1' && (val[6] >= '0' && val[6] <= '2')))
+            && ((val[5] == '0' && qore_isdigit(val[6])) || (val[5] == '1' && (val[6] >= '0' && val[6] <= '2')))
             && val[7] == '-'
-            && (((val[8] >= '0' && val[8] <= '2') && isdigit(static_cast<unsigned char>(val[9])))
+            && (((val[8] >= '0' && val[8] <= '2') && qore_isdigit(val[9]))
                 || (val[8] == '3' && (val[9] == '0' || val[9] == '1')))
             && val[10] == ' '
-            && (((val[11] == '0' || (val[11] == '1')) && isdigit(static_cast<unsigned char>(val[12])))
+            && (((val[11] == '0' || (val[11] == '1')) && qore_isdigit(val[12]))
                 || (val[11] == '2' && (val[12] >= '0' && val[12] <= '3')))
             && val[13] == ':'
-            && ((val[14] >= '0' && val[14] <= '5') && isdigit(static_cast<unsigned char>(val[15])))
+            && ((val[14] >= '0' && val[14] <= '5') && qore_isdigit(val[15]))
             && val[16] == ':'
-            && ((val[17] >= '0' && val[17] <= '5') && isdigit(static_cast<unsigned char>(val[18]))));
+            && ((val[17] >= '0' && val[17] <= '5') && qore_isdigit(val[18])));
     } else {
-        return (len >= 9 && isdigit(static_cast<unsigned char>(val[0])) && isdigit(static_cast<unsigned char>(val[1])) && isdigit(static_cast<unsigned char>(val[2])) && isdigit(static_cast<unsigned char>(val[3]))
+        return (len >= 9 && qore_isdigit(val[0]) && qore_isdigit(val[1]) && qore_isdigit(val[2]) && qore_isdigit(val[3])
             && val[4] == '-'
-            && ((val[5] == '0' && isdigit(static_cast<unsigned char>(val[6]))) || (val[5] == '1' && (val[6] >= '0' && val[6] <= '2')))
+            && ((val[5] == '0' && qore_isdigit(val[6])) || (val[5] == '1' && (val[6] >= '0' && val[6] <= '2')))
             && val[7] == '-'
-            && (((val[8] >= '0' && val[8] <= '2') && isdigit(static_cast<unsigned char>(val[9])))
+            && (((val[8] >= '0' && val[8] <= '2') && qore_isdigit(val[9]))
                 || (val[8] == '3' && (val[9] == '0' || val[9] == '1'))));
     }
 }
@@ -385,7 +385,7 @@ DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSin
     const char* end = val + len;
     int year = 0;
     for (int i = 0; i < 4; ++i) {
-        if (!isdigit(static_cast<unsigned char>(val[i]))) {
+        if (!qore_isdigit(val[i])) {
             return dt_err(xsink, val, len, invalid_date_format);
         }
         year = year * 10 + (val[i] - '0');
@@ -397,12 +397,12 @@ DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSin
     }
 
     ++p;
-    if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+    if (p == end || !qore_isdigit(*p)) {
         return dt_err(xsink, val, len, invalid_date_format);
     }
     int month = *p - '0';
     ++p;
-    if (p < end && isdigit(static_cast<unsigned char>(*p))) {
+    if (p < end && qore_isdigit(*p)) {
         month = month * 10 + (*p - '0');
         ++p;
     }
@@ -412,12 +412,12 @@ DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSin
     }
 
     ++p;
-    if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+    if (p == end || !qore_isdigit(*p)) {
         return dt_err(xsink, val, len, invalid_date_format);
     }
     int day = *p - '0';
     ++p;
-    if (p < end && isdigit(static_cast<unsigned char>(*p))) {
+    if (p < end && qore_isdigit(*p)) {
         day = day * 10 + (*p - '0');
         ++p;
     }
@@ -436,13 +436,13 @@ DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSin
     }
 
     ++p;
-    if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+    if (p == end || !qore_isdigit(*p)) {
         return dt_err(xsink, val, len, truncated_date);
     }
 
     int hour = *p - '0';
     ++p;
-    if (p < end && isdigit(static_cast<unsigned char>(*p))) {
+    if (p < end && qore_isdigit(*p)) {
         hour = hour * 10 + (*p - '0');
         ++p;
     }
@@ -455,13 +455,13 @@ DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSin
     }
 
     ++p;
-    if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+    if (p == end || !qore_isdigit(*p)) {
         return dt_err(xsink, val, len, truncated_date);
     }
 
     int minute = *p - '0';
     ++p;
-    if (p < end && isdigit(static_cast<unsigned char>(*p))) {
+    if (p < end && qore_isdigit(*p)) {
         minute = minute * 10 + (*p - '0');
         ++p;
     }
@@ -474,13 +474,13 @@ DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSin
     }
 
     ++p;
-    if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+    if (p == end || !qore_isdigit(*p)) {
         return dt_err(xsink, val, len, truncated_date);
     }
 
     int second = *p - '0';
     ++p;
-    if (p < end && isdigit(static_cast<unsigned char>(*p))) {
+    if (p < end && qore_isdigit(*p)) {
         second = second * 10 + (*p - '0');
         ++p;
     }
@@ -492,14 +492,14 @@ DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSin
     int us = 0;
     if (*p == '.') {
         ++p;
-        if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+        if (p == end || !qore_isdigit(*p)) {
             return dt_err(xsink, val, len, truncated_date);
         }
 
         // Qore stores microseconds. Consume extra digits without accumulating them.
         unsigned iteration = 0;
         int frac_len = 0;
-        while (p < end && isdigit(static_cast<unsigned char>(*p))) {
+        while (p < end && qore_isdigit(*p)) {
             if (++iteration % 100 == 0 && qore_check_cancel(xsink, "YAML timestamp parsing")) {
                 return nullptr;
             }
@@ -534,13 +534,13 @@ DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSin
         int mult = *p == '-' ? -1 : 1;
 
         ++p;
-        if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+        if (p == end || !qore_isdigit(*p)) {
             return dt_err(xsink, val, len, truncated_date);
         }
 
         int utc_h = *p - '0';
         ++p;
-        if (p < end && isdigit(static_cast<unsigned char>(*p))) {
+        if (p < end && qore_isdigit(*p)) {
             utc_h = utc_h * 10 + (*p - '0');
             ++p;
         }
@@ -553,13 +553,13 @@ DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSin
             }
 
             ++p;
-            if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+            if (p == end || !qore_isdigit(*p)) {
                 return dt_err(xsink, val, len, truncated_date);
             }
 
             int utc_m = *p - '0';
             ++p;
-            if (p < end && isdigit(static_cast<unsigned char>(*p))) {
+            if (p < end && qore_isdigit(*p)) {
                 utc_m = utc_m * 10 + (*p - '0');
                 ++p;
             }
@@ -572,13 +572,13 @@ DateTimeNode* yaml_parse_absolute_date(const char* val, size_t len, ExceptionSin
                 }
 
                 ++p;
-                if (p == end || !isdigit(static_cast<unsigned char>(*p))) {
+                if (p == end || !qore_isdigit(*p)) {
                     return dt_err(xsink, val, len, truncated_date);
                 }
 
                 int utc_s = *p - '0';
                 ++p;
-                if (p < end && isdigit(static_cast<unsigned char>(*p))) {
+                if (p < end && qore_isdigit(*p)) {
                     utc_s = utc_s * 10 + (*p - '0');
                     ++p;
                 }
@@ -623,7 +623,7 @@ static QoreValue yaml_parse_int(const char* val, size_t len, ExceptionSink* xsin
         int base = val[1] == 'x' ? 16 : 8;
         for (size_t i = 2; i < len; ++i) {
             unsigned char c = static_cast<unsigned char>(val[i]);
-            bool ok = base == 16 ? isxdigit(c) : (c >= '0' && c <= '7');
+            bool ok = base == 16 ? qore_isxdigit(c) : (c >= '0' && c <= '7');
             if (!ok) {
                 QoreString quoted(QCS_UTF8);
                 DateTime::formatErrorInput(quoted, val, len);
@@ -651,7 +651,7 @@ static QoreValue yaml_parse_int(const char* val, size_t len, ExceptionSink* xsin
         return QoreValue();
     }
     for (size_t i = start; i < len; ++i) {
-        if (!isdigit(static_cast<unsigned char>(val[i]))) {
+        if (!qore_isdigit(val[i])) {
             QoreString quoted(QCS_UTF8);
             DateTime::formatErrorInput(quoted, val, len);
             xsink->raiseException(QY_PARSE_ERR, "cannot parse integer value %s", quoted.c_str());
@@ -772,7 +772,7 @@ void yaml_format_finite_float(QoreString& out, double f) {
 }
 
 // returns true if val[0..len) consists of at least one character of the given class
-static bool yaml_core_all(const char* val, size_t len, int (*is_class)(int), ExceptionSink* xsink) {
+static bool yaml_core_all(const char* val, size_t len, bool (*is_class)(unsigned char), ExceptionSink* xsink) {
     unsigned iteration = 0;
     if (!len) {
         return false;
@@ -788,7 +788,7 @@ static bool yaml_core_all(const char* val, size_t len, int (*is_class)(int), Exc
     return true;
 }
 
-static int yaml_core_is_octal(int c) {
+static bool yaml_core_is_octal(unsigned char c) {
     return c >= '0' && c <= '7';
 }
 
@@ -801,7 +801,7 @@ static bool yaml_core_is_float(const char* val, size_t len, ExceptionSink* xsink
         ++p;
     }
     const char* digits = p;
-    while (p < end && isdigit(static_cast<unsigned char>(*p))) {
+    while (p < end && qore_isdigit(*p)) {
         if (++iteration % 100 == 0 && qore_check_cancel(xsink, "YAML scalar parsing")) {
             return false;
         }
@@ -811,7 +811,7 @@ static bool yaml_core_is_float(const char* val, size_t len, ExceptionSink* xsink
     if (p < end && *p == '.') {
         ++p;
         const char* frac = p;
-        while (p < end && isdigit(static_cast<unsigned char>(*p))) {
+        while (p < end && qore_isdigit(*p)) {
             if (++iteration % 100 == 0 && qore_check_cancel(xsink, "YAML scalar parsing")) {
                 return false;
             }
@@ -828,7 +828,7 @@ static bool yaml_core_is_float(const char* val, size_t len, ExceptionSink* xsink
             ++p;
         }
         const char* exp = p;
-        while (p < end && isdigit(static_cast<unsigned char>(*p))) {
+        while (p < end && qore_isdigit(*p)) {
             if (++iteration % 100 == 0 && qore_check_cancel(xsink, "YAML scalar parsing")) {
                 return false;
             }
@@ -855,12 +855,12 @@ static CoreScalarType yaml_core_plain_type(const char* val, size_t len, Exceptio
         return CoreScalarType::False;
     }
     bool sign = *val == '-' || *val == '+';
-    if (yaml_core_all(val + sign, len - sign, isdigit, xsink)) {
+    if (yaml_core_all(val + sign, len - sign, qore_isdigit, xsink)) {
         return CoreScalarType::Decimal;
     }
     if (len > 2 && val[0] == '0' && (val[1] == 'o' || val[1] == 'x')) {
         bool octal = val[1] == 'o';
-        if (yaml_core_all(val + 2, len - 2, octal ? yaml_core_is_octal : isxdigit, xsink)) {
+        if (yaml_core_all(val + 2, len - 2, octal ? yaml_core_is_octal : qore_isxdigit, xsink)) {
             return octal ? CoreScalarType::Octal : CoreScalarType::Hexadecimal;
         }
     }

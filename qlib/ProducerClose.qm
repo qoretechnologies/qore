@@ -54,8 +54,8 @@ module ProducerClose {
     - the close request: idempotent; it never waits and never runs the producer's callbacks, so it can be made from
       any thread, also from a callback of the producer and from the host's shutdown thread
     - completion: the host is told once, exactly once, that the run has ended: when it has been closed or has ended
-      by itself, its threads have ended and its last in-flight callback has returned; also when the host calls the
-      close request before its registration has returned the completion
+      by itself, its threads and holds have ended and its last in-flight callback has returned; also when the host
+      calls the close request before its registration has returned the completion
 
     A host offers the registration as the \c "register_producer_close" thread capability, which it sets with
     @ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope" for the code it runs:
@@ -103,6 +103,9 @@ code<nothing()> sub register_producer_close(code<nothing()> request_close) { ...
     - deliver each callback with @ref ProducerClose::ProducerCloseRun::call() "call()" (or
       @ref ProducerClose::ProducerCloseRun::enter() "enter()" and @ref ProducerClose::ProducerCloseRun::leave()
       "leave()"), which delivers nothing once the run is closing
+    - count other work of the run that is not a thread of its own, such as a connection whose I/O an I/O controller
+      runs, with @ref ProducerClose::ProducerCloseRun::addHold() "addHold()" and
+      @ref ProducerClose::ProducerCloseRun::releaseHold() "releaseHold()"
     - call @ref ProducerClose::ProducerCloseRun::finish() "finish()" when the run will start no more threads (a single
       polling thread that ends, for example)
     - in the producer's stop method, stop the run as the producer's close signal does and call
@@ -132,6 +135,8 @@ public hashdecl ProducerCloseInfo {
     int in_flight;
     #! the number of threads of the run
     int threads;
+    #! the number of holds of the run (see ProducerClose::ProducerCloseRun::addHold())
+    int holds;
 }
 
 #! The close contract of a producer: takes the host's registration capability and opens the producer's runs
@@ -190,9 +195,10 @@ private static code<nothing()> makeCloseRequest(ProducerCloseRun run) {
 
 #! A run of a producer: admits its callbacks, counts its threads, and completes it once
 /** A run completes when it has been asked to close or has finished (it will start no more threads), and it has no
-    thread and no callback in progress; completion calls the host's completion of the registration once, outside of
-    the run's lock, and wakes the threads that wait for it.  Completion is made by the thread that releases the run
-    last: the callback that returns, the thread that ends, or the close request when nothing is in progress.
+    thread, no hold and no callback in progress; completion calls the host's completion of the registration once,
+    outside of the run's lock, and wakes the threads that wait for it.  Completion is made by the thread that releases
+    the run last: the callback that returns, the thread or hold that ends, or the close request when nothing is in
+    progress.
 */
 public class ProducerCloseRun {
     private:internal {
@@ -203,8 +209,15 @@ public class ProducerCloseRun {
         bool closed = False;
         int in_flight = 0;
         int threads = 0;
-        #! the threads of the run and the threads in a callback of the run: TID -> count
+        #! work of the run that is not a thread of its own, such as a connection driven by an I/O controller
+        int holds = 0;
+        #! the threads of the run: TID -> count
         hash<string, int> tids = {};
+        #! the threads in a callback of the run that are not threads of the run: TID -> count
+        /** A callback in a thread of the run (the common case: an event thread delivering events) needs no record:
+            the thread is in the run already (qore#8815)
+        */
+        hash<string, int> cb_tids = {};
         #! the host's registration, only in a run that opens runs (ProducerCloseControl's); from the capability only
         *code reg;
         #! the host's completion; set only from the host's registration (openRun()), removed when it is called
@@ -276,28 +289,50 @@ public class ProducerCloseRun {
         is closing or closed, then the callback must not be delivered
     */
     bool enter() {
-        AutoLock al(m);
+        # once per callback of a producer (for example per event): the lock is taken without an AutoLock object,
+        # whose creation costs more than the rest of the call (qore#8815)
+        int tid = gettid();
+        m.lock();
+        on_exit m.unlock();
         if (closing || closed) {
             return False;
         }
         ++in_flight;
-        ++tids{gettid()};
+        if (!tids{tid}) {
+            ++cb_tids{tid};
+        }
         return True;
     }
 
     #! Releases a callback admitted with enter(); completes the run if it was the last
     leave() {
+        # once per callback, as enter()
+        int tid = gettid();
         *code d;
         {
-            AutoLock al(m);
+            m.lock();
+            on_exit m.unlock();
             if (in_flight <= 0) {
                 throw "PRODUCER-CLOSE-ERROR", "leave() called without enter()";
             }
             --in_flight;
-            releaseTidIntern();
-            d = checkCompleteIntern();
+            # the record of a thread that is not a thread of the run, if any, is released here, not with a call: a call
+            # costs more than the update
+            if (cb_tids{tid}) {
+                if (cb_tids{tid} > 1) {
+                    --cb_tids{tid};
+                } else {
+                    remove cb_tids{tid};
+                }
+            }
+            # only a callback that may complete the run calls the check
+            if (!in_flight && (closing || finished)) {
+                d = checkCompleteIntern();
+            }
         }
-        complete(d);
+        if (d) {
+            complete(d);
+        }
     }
 
     #! Delivers a callback of the run: admits it, calls it and releases it, also when it throws
@@ -343,6 +378,39 @@ public class ProducerCloseRun {
         threadEndedIntern(False);
     }
 
+    #! Counts work of the run that is not a thread of its own, so that the run does not complete before it ends
+    /** For work that the producer's code drives from threads that are not the run's, such as a connection whose I/O
+        an I/O controller runs, or a connect in progress: unlike threadStarted(), a hold records no thread, so it can
+        be released by any thread, also by one that is in a callback of the run
+
+        @return True if the hold is counted, then releaseHold() must be called once when the work ends; False if the
+        run is closing or closed, then the work must not be started
+    */
+    bool addHold() {
+        AutoLock al(m);
+        if (closing || closed) {
+            return False;
+        }
+        ++holds;
+        return True;
+    }
+
+    #! Releases a hold counted with addHold(); completes the run if it was the last thing in progress
+    /** Can be called by any thread
+    */
+    releaseHold() {
+        *code d;
+        {
+            AutoLock al(m);
+            if (holds <= 0) {
+                throw "PRODUCER-CLOSE-ERROR", "releaseHold() called without addHold()";
+            }
+            --holds;
+            d = checkCompleteIntern();
+        }
+        complete(d);
+    }
+
     #! Marks the run as starting no more threads; completes it if nothing is in progress
     finish() {
         *code d;
@@ -359,8 +427,8 @@ public class ProducerCloseRun {
         method.  The first call marks the run as
         closing, so that it admits no more callbacks and threads, and then calls \a signal, outside of the run's lock;
         later calls, and calls after the run has completed (the host's request can race the end of the run), do
-        nothing.  The run then completes when its threads have ended and its last callback has returned, or at once if
-        nothing is in progress.  Safe from any thread, also from a callback of the run.
+        nothing.  The run then completes when its threads and holds have ended and its last callback has returned, or at
+        once if nothing is in progress.  Safe from any thread, also from a callback of the run.
 
         @param signal the producer's close signal: stops the run without waiting (sets flags, wakes the run's threads,
         cancels its timers); an exception that it raises is raised to the caller of the request, after the run has
@@ -404,7 +472,7 @@ public class ProducerCloseRun {
     */
     bool waitClosed(*timeout timeout) {
         AutoLock al(m);
-        if (tids{gettid()}) {
+        if (tids{gettid()} || cb_tids{gettid()}) {
             throw "PRODUCER-CLOSE-ERROR", sprintf("TID %d cannot wait for the producer run that it belongs to",
                 gettid());
         }
@@ -427,7 +495,8 @@ public class ProducerCloseRun {
     #! Returns True if the calling thread is a thread of the run or is in one of its callbacks
     bool inRun() {
         AutoLock al(m);
-        return tids{gettid()} > 0;
+        string tid = gettid().toString();
+        return tids{tid} > 0 || cb_tids{tid} > 0;
     }
 
     #! Returns True if the run has been asked to close
@@ -452,6 +521,7 @@ public class ProducerCloseRun {
             "closed": closed,
             "in_flight": in_flight,
             "threads": threads,
+            "holds": holds,
         };
     }
 
@@ -485,7 +555,7 @@ public class ProducerCloseRun {
 
     #! Marks the run completed if it is; returns the host's completion to call outside of the lock; lock held
     private:internal *code checkCompleteIntern() {
-        if (closed || !(closing || finished) || in_flight || threads) {
+        if (closed || !(closing || finished) || in_flight || threads || holds) {
             return;
         }
         closed = True;

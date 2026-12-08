@@ -24,6 +24,8 @@
 #
 # Environment:
 #   PYTHON - Python interpreter that creates the virtual environment (default: auto-detect)
+#   QORE_BINARY - the Qore to test (default: the qore on PATH); exported, so that test_a2a_sdk_interop.py starts
+#                 the same Qore as the servers here (qore#8820)
 #   VENVDIR - the directory of the virtual environments (default: .venvs next to this script)
 #
 
@@ -112,10 +114,16 @@ fi
 
 # Check Qore
 echo -e "${YELLOW}Checking Qore...${NC}"
-if ! command -v qore &>/dev/null; then
-    echo -e "${RED}ERROR: qore not found in PATH${NC}"
+if [ -n "$QORE_BINARY" ]; then
+    if [ ! -x "$QORE_BINARY" ] || [ -d "$QORE_BINARY" ]; then
+        echo -e "${RED}ERROR: QORE_BINARY=$QORE_BINARY is not an executable Qore${NC}"
+        exit 2
+    fi
+elif ! QORE_BINARY=$(command -v qore); then
+    echo -e "${RED}ERROR: qore not found in PATH (or set QORE_BINARY)${NC}"
     exit 2
 fi
+export QORE_BINARY
 
 # Set up module path
 export QORE_MODULE_DIR="${MODULE_DIR}/qlib:${QORE_MODULE_DIR}"
@@ -140,7 +148,7 @@ run_server_tests() {
     # Start our Qore A2A test server
     echo -e "${YELLOW}Starting Qore A2A test server...${NC}"
     export A2A_PORT_FILE
-    qore "$SCRIPT_DIR/a2a_test_server.q" >"$SERVER_LOG" 2>&1 &
+    "$QORE_BINARY" "$SCRIPT_DIR/a2a_test_server.q" >"$SERVER_LOG" 2>&1 &
     SERVER_PID=$!
 
     # Wait for server to start
@@ -207,7 +215,7 @@ run_sdk_interop_tests() {
     A2A_PORT_FILE="/tmp/a2a_sdk_port_$$"
     SERVER_LOG="/tmp/a2a_sdk_server_$$.log"
     export A2A_PORT_FILE
-    qore "$SCRIPT_DIR/a2a_test_server.q" >"$SERVER_LOG" 2>&1 &
+    "$QORE_BINARY" "$SCRIPT_DIR/a2a_test_server.q" >"$SERVER_LOG" 2>&1 &
     SERVER_PID=$!
 
     WAIT_COUNT=0

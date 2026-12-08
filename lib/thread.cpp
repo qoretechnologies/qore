@@ -5713,7 +5713,9 @@ cvv_vec_t* thread_get_closure_vars_for_vlist(const LVarSet* vlist) {
         return nullptr;
     }
 
-    cvv_vec_t* cv = nullptr;
+    // a variable is referenced once it is in the vector, so that an allocation that fails releases exactly the
+    // references taken (qore#8942)
+    ClosureVarVecHolder cv;
     for (lvar_set_t::const_iterator i = vlist->begin(), e = vlist->end(); i != e; ++i) {
         LocalVar* lv = *i;
         ClosureVarValue* frame_cvv = thread_try_find_closure_var_in_current_frame(lv->getName());
@@ -5726,12 +5728,27 @@ cvv_vec_t* thread_get_closure_vars_for_vlist(const LVarSet* vlist) {
         if (!cvv) {
             continue;
         }
-        if (!cv) {
-            cv = new cvv_vec_t;
+        if (!*cv) {
+            cv.reset(new cvv_vec_t);
         }
-        cv->push_back(cvv->refSelf());
+        (*cv)->push_back(cvv);
+        cvv->ref();
+#ifdef DEBUG
+        qore_dbg_closure_creation_fail_point();
+#endif
     }
-    return cv;
+    return cv.release();
+}
+
+void thread_release_closure_vars(cvv_vec_t* cv) {
+    assert(cv);
+    // each variable is normally still held by the frame that it belongs to; an exception that the release of one
+    // raises is handled here
+    ExceptionSink xsink;
+    for (ClosureVarValue* cvv : *cv) {
+        cvv->deref(&xsink);
+    }
+    delete cv;
 }
 
 const QoreTypeInfo* parse_set_implicit_arg_type_info(const QoreTypeInfo* ti) {
@@ -14283,12 +14300,40 @@ static void qore_walk_call_chain(ThreadData* td, QoreChainWalk& w) {
                 if (w.reason != QAR_OK) {
                     return;
                 }
-            } else if (qore_program_id_t id = cls->released_spgm_id.load()) {
-                // a released (or deleted) source Program: its sandboxed state is recorded
-                // (qore_calling_class_is_restricted() has tested it), but not its parse options, and it can no longer
-                // be judged as a frame; the mask that the Program has now by its ID counts, which is 0 for a Program
-                // that is gone, so this fails closed
-                w.mask &= qore_program_private::getAttestationMaskById(id);
+            } else {
+                // the state that getReferencedSourceProgram() decided on, read under the same lock
+                QoreProgram* deleting;
+                qore_program_id_t id;
+                {
+                    std::lock_guard<std::mutex> al(cls->dataLock());
+                    deleting = cls->spgm.load();
+                    id = cls->released_spgm_id.load();
+                }
+                if (deleting) {
+                    // a source Program that is being deleted (no reference can be taken while it is still set)
+                    if (qore_program_torn_down_by_current_thread(deleting)) {
+                        // by this thread, which runs the code of its classes in the teardown (the destructors of its
+                        // global objects, getSourceProgramForCallSlow()) and keeps it allocated until the teardown
+                        // returns: judged as a frame, as the current Program of that code is
+                        w.frame(deleting);
+                        if (w.reason != QAR_OK) {
+                            return;
+                        }
+                    } else {
+                        // by another thread (only addresses are compared above, it is not dereferenced): fails closed,
+                        // as qore_class_private::isRestrictedCode() does for a source Program that is set but cannot be
+                        // referenced and is not the current one; unlike isRestrictedCode(), the walk also refuses when
+                        // it is this thread's current Program (a thread of the Program while another thread deletes
+                        // it; that Program was judged as a frame above): more than needed in that case, never less
+                        w.mask = 0;
+                    }
+                } else if (id) {
+                    // a released (or deleted) source Program: its sandboxed state is recorded
+                    // (qore_calling_class_is_restricted() has tested it), but not its parse options, and it can no
+                    // longer be judged as a frame; the mask that the Program has now by its ID counts, which is 0 for
+                    // a Program that is gone, so this fails closed
+                    w.mask &= qore_program_private::getAttestationMaskById(id);
+                }
             }
         }
     }

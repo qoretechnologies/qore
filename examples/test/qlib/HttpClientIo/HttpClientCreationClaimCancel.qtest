@@ -27,7 +27,8 @@
     leave its claim of the creation held (qore#8891): the claim is released, or handed over to a happy-eyeballs race
     that goes on in the background, also when the cancellation is delivered in the lock wait of the release or of the
     handover, or between the claim and its release.  A claim that stays held makes every later request for the same
-    origin wait for a creation that nobody makes.
+    origin wait for a creation that nobody makes.  A step of an async happy-eyeballs race that fails, also with a
+    cancellation, tears the race down and releases its claim, closing every candidate that it did not pool.
 */
 
 %modern
@@ -35,6 +36,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires HttpClientIo
+%requires ../../TestCertificates.qm
 
 %exec-class HttpClientCreationClaimCancelTest
 
@@ -61,9 +63,191 @@ class SilentListener {
     }
 }
 
-#! Gives the test the creation state of the manager
+#! A TLS server that selects only HTTP/1.1 with ALPN and reads from each connection until the client closes it
+/** An HTTP/2 candidate of a happy-eyeballs race completes its TLS handshake and fails with \c HTTP2-ALPN-ERROR, and
+    the race starts an HTTP/1.1 candidate, which connects and wins.  A UDP socket on the port receives the HTTP/3
+    candidate's datagrams and never reads them, so the HTTP/3 candidate stays connecting (its connect timeout is far
+    longer than a case), and no other server can take the UDP port.  The server never closes a connection that
+    completed its handshake, so the candidates' connections stay open until the client closes them.
+*/
+class Http1TlsServer {
+    public {
+        #! The number of ports tried when another process uses the port number of the listener for UDP
+        const MaxPortAttempts = 20;
+    }
+
+    private {
+        Socket listener;
+        #! the UDP socket on the port of the listener; it never reads
+        Socket udp;
+        int port;
+        #! the bound of the waits of the server
+        int timeout_ms;
+        Mutex m();
+        bool stopping = False;
+        #! the number of connections that completed their TLS handshake
+        int handshakes = 0;
+        #! the number of connections that completed their TLS handshake and that the client has not closed
+        int open_count = 0;
+        Condition closed_cond();
+        Counter running(1);
+        Counter handlers();
+    }
+
+    constructor(int timeout_ms) {
+        self.timeout_ms = timeout_ms;
+        # a TCP listener and a UDP socket with the same port number; another process may already use the port number
+        # for UDP, in which case another port is chosen
+        for (int attempt = 1; ; ++attempt) {
+            Socket tcp();
+            tcp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            tcp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+            tcp.bindINET("127.0.0.1", "0", True);
+            int p = tcp.getSocketInfo().port;
+            Socket u();
+            try {
+                u.bindINET("127.0.0.1", string(p), False, AF_INET, SOCK_DGRAM);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SOCKET-BIND-ERROR" || attempt == MaxPortAttempts) {
+                    rethrow;
+                }
+                continue;
+            }
+            listener = tcp;
+            udp = u;
+            port = p;
+            break;
+        }
+        listener.listen();
+        background serve();
+    }
+
+    string getUrl() {
+        return sprintf("https://127.0.0.1:%d", port);
+    }
+
+    #! Waits until at least the given number of connections completed their TLS handshake and the client closed them all
+    bool waitForAllClosed(int n) {
+        int deadline = clock_get_monotonic_us() + timeout_ms * 1000;
+        AutoLock al(m);
+        while (handshakes < n || open_count) {
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0 || closed_cond.wait(m, remaining) == ETIMEDOUT) {
+                return handshakes >= n && !open_count;
+            }
+        }
+        return True;
+    }
+
+    #! Ends the accept loop and waits for the connection handlers, which end when their client closes them
+    stop() {
+        {
+            AutoLock al(m);
+            if (stopping) {
+                return;
+            }
+            stopping = True;
+        }
+        # the accept loop is woken by a connection
+        try {
+            Socket s();
+            s.connect(sprintf("127.0.0.1:%d", port));
+            s.close();
+        } catch (hash<ExceptionInfo> ex) {
+            # the accept loop has ended already
+        }
+        running.waitForZero();
+        handlers.waitForZero();
+        try { listener.close(); } catch () {}
+        try { udp.close(); } catch () {}
+    }
+
+    private serve() {
+        on_exit running.dec();
+        while (True) {
+            Socket client;
+            try {
+                client = listener.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                break;
+            }
+            {
+                AutoLock al(m);
+                if (stopping) {
+                    try { client.close(); } catch () {}
+                    break;
+                }
+            }
+            handlers.inc();
+            background handleConnection(client);
+        }
+    }
+
+    private handleConnection(Socket client) {
+        on_exit handlers.dec();
+        on_exit {
+            try { client.close(); } catch () {}
+        }
+        try {
+            client.setAlpnProtocols(("http/1.1",));
+            client.upgradeServerToSSL(timeout_ms);
+        } catch (hash<ExceptionInfo> ex) {
+            # not a TLS connection: the one that wakes the accept loop, or a candidate closed before its handshake
+            return;
+        }
+        {
+            AutoLock al(m);
+            ++handshakes;
+            ++open_count;
+        }
+        try {
+            # no request is sent: the read ends when the client closes the connection, or at the bound
+            client.recv(1, timeout_ms);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SOCKET-TIMEOUT") {
+                return;
+            }
+        }
+        AutoLock al(m);
+        --open_count;
+        closed_cond.broadcast();
+    }
+}
+
+#! Gives the test the creation state of the manager and the connections that it made
 class ClaimManager inherits HttpClientConnectionManager {
+    private:internal {
+        #! guards @ref made
+        Mutex made_lock();
+        #! connection ID -> every connection that the manager created or submitted
+        hash<string, HttpClientConnection> made = {};
+    }
+
     constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    #! Returns the connections that the manager made, of the given protocol if any
+    list<HttpClientConnection> getMade(*string protocol) {
+        AutoLock al(made_lock);
+        return (select made.values() ?? (), !protocol || $1.getProtocol() == protocol) ?? ();
+    }
+
+    #! Records a connection created for a single connection, then returns it
+    private HttpClientConnection createConnection(hash<auto> url_info, string key, string protocol) {
+        HttpClientConnection conn = HttpClientConnectionManager::createConnection(url_info, key, protocol);
+        record(conn);
+        return conn;
+    }
+
+    #! Records a connection when it is submitted (the race candidates), then submits it
+    private submitConnectionToController(string key, HttpClientConnection conn, bool initial = True) {
+        record(conn);
+        HttpClientConnectionManager::submitConnectionToController(key, conn, initial);
+    }
+
+    private:internal record(HttpClientConnection conn) {
+        AutoLock al(made_lock);
+        made{string(conn.getConnectionId())} = conn;
     }
 
     #! Returns the lock of the creation claims
@@ -141,6 +325,16 @@ class HttpClientCreationClaimCancelTest inherits QUnit::Test {
             \testAsyncAbandonLockCancel(), (\getCreateMutex(),));
         addTestCase("a cancellation in the wait for the lock of the async races still tears an async race down",
             \testAsyncAbandonLockCancel(), (\getAsyncRaceMutex(),));
+        addTestCase("a cancellation in the claim of the creation by an async race tears the race down",
+            \testAsyncStepFailure(), ("claim", True));
+        addTestCase("a cancellation in the commit of the winner of an async race tears the race down",
+            \testAsyncStepFailure(), ("commit", True));
+        addTestCase("a cancellation in the pooling of the winner of an async race tears the race down",
+            \testAsyncStepFailure(), ("finish", True));
+        addTestCase("a failure of an async race after its winner is pooled ends the race and keeps the winner",
+            \testAsyncStepFailure(), ("pooled", False));
+        addTestCase("a cancellation in the pooling of an async single connection closes the connection",
+            \testAsyncStepFailure(), ("single", True));
         set_return_value(main());
     }
 
@@ -423,6 +617,135 @@ class HttpClientCreationClaimCancelTest inherits QUnit::Test {
         }
         assertFalse(mgr.hasAsyncRace(key), "the race is torn down");
         assertEq(NOTHING, mgr.getClaim(key), "the race's claim is released");
+    }
+
+    #! A step of an async acquisition (acquireConnectionAsync()) fails at the given point
+    /** The thread that drives the acquisition is held in the step hook at the point.  With \a cancel, it is cancelled
+        there, in a cancellable wait; the cancellation stays requested and is raised by the next lock of the step: that
+        of the creation claims (\c "claim": the race and its HTTP/3 candidate are registered), or that of the pool
+        (\c "commit": before the losers are closed and the protocol is cached; \c "finish": before the winner is
+        pooled; \c "single": a single connection, for a protocol that is set, is created and not pooled).  Without it,
+        the hook fails the step with an exception (\c "pooled": the winner is pooled, with the pool's lock held).
+
+        Before the fix, the race was left registered, half-advanced and with its claim of the creation, with its
+        candidates open outside the pool (or the HTTP/3 candidate of a race that was not yet registered, or the single
+        connection, was left open, owned by nobody), until a caller abandoned the race; and a failure after the winner
+        was pooled would close the pooled winner, which other callers can already use.
+    */
+    testAsyncStepFailure(string point, bool cancel) {
+        checkDebugging();
+        string url;
+        *Http1TlsServer server;
+        *SilentListener listener;
+        on_exit {
+            if (server) {
+                server.stop();
+            }
+            if (listener) {
+                listener.close();
+            }
+        }
+        hash<HttpClientConnectionManagerOptions> opts = <HttpClientConnectionManagerOptions>{
+            "accept_all_certs": True,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        };
+        if (point == "single") {
+            # a protocol that is set: no race
+            listener = new SilentListener();
+            url = sprintf("http://127.0.0.1:%d", listener.getPort());
+            opts.protocol = "h1";
+        } else {
+            server = new Http1TlsServer(GuardMs);
+            url = server.getUrl();
+            opts.protocol = "auto";
+        }
+        ClaimManager mgr(opts);
+        # the manager closes its connections before the server waits for its handlers
+        on_exit mgr.closeAll();
+        if (server && !mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+        }
+        string key = mgr.getKey(url);
+
+        Queue reached();
+        Queue go();
+        setStepHook(sub (string hook_key, string hook_point) {
+            if (hook_key == key && hook_point == point) {
+                reached.push(True);
+                if (!cancel) {
+                    throw "TEST-STEP-FAILURE", sprintf("the step fails at %y", point);
+                }
+                go.get(GuardMs);
+            }
+        });
+        on_exit setStepHook();
+
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        bool returned = False;
+        int tid = background sub () {
+            on_exit done.dec();
+            # a thread that ends before it reaches the point wakes the test
+            on_exit reached.push(False);
+            try {
+                *HttpClientConnection conn;
+                *EventNotifier n = mgr.acquireConnectionAsync(url, \conn);
+                while (n) {
+                    mgr.getController().waitForNotifier(n, GuardMs, GuardMs);
+                    n.acknowledge();
+                    n = mgr.acquireConnectionAsync(url, \conn);
+                }
+                returned = True;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            clear_thread_cancel();
+        }();
+        on_exit {
+            go.push(True);
+            done.waitForZero();
+        }
+
+        assertTrue(reached.get(GuardMs), sprintf("the step reaches the point; the thread ended with: %s: %s", err.err,
+            err.desc));
+        setStepHook();
+        if (cancel) {
+            assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "test cancel", GuardMs),
+                "the thread is cancelled in the wait of the hook");
+        }
+        assertEq(0, done.waitForZero(GuardMs), "the thread ends");
+        assertFalse(returned, "the failed step does not return");
+        assertEq(cancel ? "THREAD-CANCELLED" : "TEST-STEP-FAILURE", err.err,
+            sprintf("the step ends with its failure; got: %y", err));
+
+        assertFalse(mgr.hasAsyncRace(key), "the race is torn down");
+        assertEq(NOTHING, mgr.getClaim(key), "the race's claim is released");
+        list<HttpClientConnection> made = mgr.getMade();
+        assertTrue(made.size() > 0, "the step made a connection");
+        if (point == "pooled") {
+            assertEq(1, mgr.getStats().total_connections, "the winner stays pooled");
+            list<HttpClientConnection> h1 = mgr.getMade("h1");
+            assertEq(1, h1.size(), "the race made an HTTP/1.1 candidate");
+            assertEq(HttpClientConnectionState::Ready, h1[0].getConnectionState(), "the pooled winner stays open");
+        } else {
+            assertEq(0, mgr.getStats().total_connections, "nothing is pooled");
+            foreach HttpClientConnection conn in (made) {
+                assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(),
+                    sprintf("the %s connection is closed", conn.getProtocol()));
+            }
+            if (point == "commit" || point == "finish") {
+                # the HTTP/2 candidate (refused via ALPN) and the HTTP/1.1 winner completed their handshakes and are
+                # closed
+                assertTrue(server.waitForAllClosed(2), "the server's connections are closed");
+            }
+        }
+
+        checkReleased(mgr, url, key);
+    }
+
+    private setStepHook(*code hook) {
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook", hook);
     }
 
     private Mutex getCreateMutex(ClaimManager mgr) {
