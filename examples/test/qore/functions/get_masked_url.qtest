@@ -23,7 +23,45 @@ class GetMaskedUrlTest inherits QUnit::Test {
         addTestCase("URL resolution errors", \resolveErrorTest());
         addTestCase("text before a \"://\" that is not a scheme", \nonSchemeTest());
         addTestCase("a raw '#' before the '@' in a Windows drive or UNC path form", \windowsPathFormTest());
+        addTestCase("a raw '#' or '?' in the authority before a ':' and an '@'", \authorityDelimiterTest());
         set_return_value(main());
+    }
+
+    # user information with a raw '#' or '?' in the user name, before the first ':': the '#' or '?' ends the host, so
+    # the parser reads no user information; with text after the ':' that starts like a port, release 2.2.1 read none
+    # either, so the password is found by neither (qore#8827)
+    authorityDelimiterTest() {
+        string pw = "pw" + get_random_string(8);
+        # (prefix, delimiter, text after the password)
+        list<list<string>> forms = ();
+        foreach string prefix in ("http://", "//", "", "HTTP://") {
+            foreach string delim in ("#", "?") {
+                foreach string rest in ("1/x@host", "1/x@host:8080/p", "80/x@host", "1?x@host", "1#x@host") {
+                    push forms, (prefix, delim, rest);
+                }
+            }
+        }
+        foreach list<string> f in (forms) {
+            string url = f[0] + "us" + f[1] + "er:" + pw + f[2];
+            string label = sprintf("form %d", $#);
+            string masked = get_masked_url(url);
+            assertEq(-1, masked.find(pw), label + ": get_masked_url()");
+            assertRegex("<masked>", masked, label + ": get_masked_url() masks");
+            string safe;
+            try {
+                safe = get_safe_url(url);
+            } catch (hash<ExceptionInfo> ex) {
+                safe = ex.desc;
+            }
+            assertEq(-1, safe.find(pw), label + ": get_safe_url()");
+        }
+        # without a ':' between the '#' or '?' and the '@', or with the '#' or '?' after a '/' (in the path, the query
+        # or the fragment), a URL without a password is returned unchanged
+        foreach string url in ("http://host?q=x@y.com", "//host?q=x@y", "http://host/path?q=x@y.com",
+                "http://host:80/p#a@b") {
+            assertEq(url, get_masked_url(url), url);
+            assertEq(url, get_safe_url(url), url);
+        }
     }
 
     #! Returns a random string
