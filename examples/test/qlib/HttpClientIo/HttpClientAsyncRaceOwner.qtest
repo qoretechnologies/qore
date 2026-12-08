@@ -849,7 +849,10 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         for (qore#8913).  The step is held at the end (the \c "stepped" point of the async race step hook): the race
         has ended, and the watch is still counted; it is released, and the count drops to zero.  Only the step that
         ended the race is held: the one in the thread that pooled the winner (the \c "pooled" point), as the step
-        before it can reach its \c "stepped" point after the race ended, on another callback worker
+        before it can reach its \c "stepped" point after the race ended, on another callback worker.  That step,
+        which armed the watch of the ending step, can also still be counted while the ending step is held (its count
+        is dropped when it returns, which nothing orders before the check), so the check is that at least one watch
+        is counted, and that nothing is once the ending step has returned
     */
     testEndingStepCounted() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -891,11 +894,10 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         assertEq("stepped", events.get(GuardMs), "the step that ended the race is held before it returns");
         assertTrue(mgr.waitReleased(key, GuardMs), "the race's claim is released");
         assertFalse(mgr.hasAsyncRace(key), "the race has ended");
-        assertEq(1, mgr.getInFlight(), "the watch is counted in the in-flight calls until its step has returned");
+        assertTrue(mgr.getInFlight() >= 1, "the watch is counted in the in-flight calls until its step has returned");
 
         go.push(True);
         assertTrue(mgr.waitInFlightDone(GuardMs), "the count of the watch is dropped when its step returns");
-        assertEq(0, mgr.getInFlight(), "nothing is left in flight");
         list<HttpClientConnection> in_pool = mgr.getPooled(key);
         assertEq(1, in_pool.size(), "the winner is pooled");
         assertEq("h1", in_pool[0].getProtocol(), "the pooled winner is the HTTP/1.1 candidate");

@@ -3041,7 +3041,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
 
     #! Calls the async race step test hook, if any (a debug build of the library only; qore#8891)
     /** A cancellation of the thread in the hook stays pending and is raised by the next cancellation point of the
-        step, as one delivered there would be; any other exception of the hook fails the step at the point
+        step, as one delivered there would be; any other exception of the hook fails the step at the point (at
+        \c "ended" and \c "stepped" the step has already run: the exception only goes to the callback worker)
     */
     private callAsyncRaceStepHook(string key, string point) {
         if (!Option::HAVE_LIBRARY_DEBUGGING || !dbg_async_race_step_hook) {
