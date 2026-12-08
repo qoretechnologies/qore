@@ -3195,12 +3195,37 @@ printf("%s;\n", sql);
         }
         if (cache.hasKey(table))
             return cache{table}.describe();
+        # a table object of another table goes into the caller's table cache only if the caller could get it from
+        # the table's name (qore#8947); its description alone is read for the foreign constraint
+        if (cache) {
+            checkCallerTableCacheName(table);
+        }
         Table t(ds, table);
         if (cache) {
             #printf("*** adding %s to cache\n", name);
             cache.add(table, t.getTable());
         }
         return t.describe();
+    }
+
+    # the policy of getSubtableFromString() for a table object of the table with the given name that this object
+    # creates for the calling code in a table cache that the code gave: code without access of its own to the
+    # application's data gets no other table of a connection that it does not own (qore#8947)
+    private:internal checkCallerTableCacheName(string table) {
+        if (!sqlutil_caller_lacks_host_data_access() || isOwnTableName(table) || callerOwnsConnection()) {
+            return;
+        }
+        throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is restricted or may not access a database, so "
+            "no table object of the table %y on this connection is added to the table cache that it gave (see "
+            "AbstractTable::getSubtableFromString())", getDesc(), table);
+    }
+
+    # returns True if the calling code, which has no access of its own to the application's data, may access a
+    # database and its sandbox created this table's connection, so that it gets the connection's tables from their
+    # names (qore#8947): code that may not access a database has no connection of its own; otherwise the code is
+    # restricted, and its sandbox tells the connections that it created from those that it was given
+    private:internal bool callerOwnsConnection() {
+        return !SandboxManager::isCallerRestricted(DOM_DATABASE) && SandboxManager::isObjectOwnedByCaller(ds);
     }
 
     private AbstractForeignConstraint addForeignConstraintUnlocked(string cname, softlist cols, string table, *softlist tcols, *hash<auto> opt, *reference<string> sql) {
@@ -7884,7 +7909,7 @@ string sql = table.getSelectSql(sh, \args);
             }
             # code that may not access a database has no connection of its own; otherwise the code is restricted, and
             # its sandbox tells the connections that it created from those that it was given
-            if (SandboxManager::isCallerRestricted(DOM_DATABASE) || !SandboxManager::isObjectOwnedByCaller(ds)) {
+            if (!callerOwnsConnection()) {
                 throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is restricted or may not access a "
                     "database, so it cannot resolve the table name %y on this connection; give a table object that "
                     "it was given on this connection instead (see AbstractTable::getSubtableFromObject())",
@@ -7902,8 +7927,9 @@ string sql = table.getSelectSql(sh, \args);
 
     #! Returns the given table object if the calling code may use it in a query of this table
     /** A table object that is used in a query of this table (a join table, an \c in_select sub-select, the table of a
-        set operation or of a member of a recursive query, the source of an insert-select or a create-as-select)
-        has its name, and for a class of the caller any SQL, written in SQL that runs on this table's connection.
+        set operation or of a member of a recursive query, the source of an insert-select or a create-as-select, the
+        table that a partition exchange moves the data of a partition into) has its name, and for a class of the
+        caller any SQL, written in SQL that runs on this table's connection.
         Code that has no access of its own to the application's data (the code that getSubtableFromString() resolves
         no other name for; see @ref sqlutil_sandbox_table_names) may therefore use only:
         - this table
@@ -11619,6 +11645,8 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
         @param opt optional @ref PartitionExchangeOptions "partition exchange options"
 
         @throw DATASOURCE-ERROR the exchange table uses a different datasource object
+        @throw TABLE-ACCESS-DENIED the calling code may not use the exchange table in an operation of this table (see
+        getSubtableFromObject())
         @throw PARTITION-NOT-SUPPORTED the database driver does not support partition exchange
         @throw PARTITION-ERROR the target is partitioned, incompatible, or the partition does not exist
         @throw OPTION-ERROR invalid or unsupported option
@@ -11645,6 +11673,8 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
         @param opt optional @ref PartitionExchangeOptions "partition exchange options"
 
         @throw DATASOURCE-ERROR the exchange table uses a different datasource object
+        @throw TABLE-ACCESS-DENIED the calling code may not use the exchange table in an operation of this table (see
+        getSubtableFromObject())
         @throw PARTITION-NOT-SUPPORTED the database driver does not support partition exchange
         @throw PARTITION-ERROR the target is partitioned, incompatible, or no matching partition exists
         @throw OPTION-ERROR invalid or unsupported option
@@ -11675,6 +11705,8 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
         @param opt optional @ref PartitionExchangeOptions "partition exchange options"
 
         @throw DATASOURCE-ERROR the exchange table uses a different datasource object
+        @throw TABLE-ACCESS-DENIED the calling code may not use the exchange table in an operation of this table (see
+        getSubtableFromObject())
         @throw PARTITION-NOT-SUPPORTED the database driver does not support partition exchange
         @throw PARTITION-ERROR the target is partitioned, incompatible, or the partition does not exist
         @throw OPTION-ERROR invalid or unsupported option
@@ -11708,6 +11740,8 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
         @param opt optional @ref PartitionExchangeOptions "partition exchange options"
 
         @throw DATASOURCE-ERROR the exchange table uses a different datasource object
+        @throw TABLE-ACCESS-DENIED the calling code may not use the exchange table in an operation of this table (see
+        getSubtableFromObject())
         @throw PARTITION-NOT-SUPPORTED the database driver does not support partition exchange
         @throw PARTITION-ERROR the target is partitioned, incompatible, or no matching partition exists
         @throw OPTION-ERROR invalid or unsupported option
@@ -11716,6 +11750,8 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
     */
     exchangePartition(hash<auto> spec, AbstractTable exchange_table, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getExchangePartitionOptions(), \opt);
+        # the policy of the caller for the exchange table before the partition is resolved (qore#8947)
+        getSubtableFromObject(exchange_table);
 
         string partition_name;
         {
@@ -12100,6 +12136,14 @@ Indexes ix = table.getIndexes();
     }
 
     #! returns a ForeignConstraints object describing the foreign constraints that the table has on other tables
+    /** @param opt options; a \c table_cache key gives a @ref SqlUtil::Tables "Tables" cache, which gets a table object
+        for each target table that it does not have
+
+        @throw TABLE-ACCESS-DENIED the calling code has no access of its own to the application's data (see
+        @ref sqlutil_sandbox_table_names), a target table is not in the cache, and the code could not get it from its
+        name (see getSubtableFromString()): such code gets no table object of another table of a connection that it
+        does not own, also not in its cache
+    */
     ForeignConstraints getForeignConstraints(*hash<auto> opt) {
         if (!foreignConstraints) {
             l.lock();
@@ -13341,6 +13385,9 @@ string sql = table.getCreateTableSql();
     }
 
     private validatePartitionExchangeTarget(AbstractTable exchange_table) {
+        # the policy of the caller for a table object first, as for the source of an insert-select: the exchange
+        # moves the data of the partition into the table of the object (qore#8947)
+        getSubtableFromObject(exchange_table);
         {
             l.lock();
             on_exit l.unlock();
@@ -15646,6 +15693,9 @@ on_exit printf("SQL> %s\n", sql);
         if (opt.table_cache) {
             foreach AbstractForeignConstraint fk in (foreignConstraints.iterator()) {
                 if (!opt.table_cache.hasKey(fk.target.table)) {
+                    # under the policy of getSubtableFromString(), as in getReferencedTableColumnsUnlocked()
+                    # (qore#8947)
+                    checkCallerTableCacheName(fk.target.table);
                     Table t(ds, fk.target.table);
                     opt.table_cache.add(fk.target.table, t.getTable());
                     #printf("ERROR: missing %y in table cache (adding fk %y to %y)\n", fk.target.table, fk.getName(),

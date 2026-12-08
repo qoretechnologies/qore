@@ -241,7 +241,14 @@ module SqlUtil {
       restricted code did not declare), or, for restricted code, a table object of a connection that its sandbox
       created (one that its sandbox created or of a class that restricted code did not declare); any other table
       object raises \c TABLE-ACCESS-DENIED
-      (@ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()")
+      (@ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"); the same
+      rules apply to the table that a partition exchange moves the data of a partition into
+      (@ref SqlUtil::AbstractTable::exchangePartition() "AbstractTable::exchangePartition()")
+    - @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()" gives a new table object that is created
+      for such code, never one of the cache, and a description of the foreign constraints of a table with a table
+      cache (@ref SqlUtil::AbstractTable::getForeignConstraints() "AbstractTable::getForeignConstraints()") adds to
+      the cache a table object of another table only as a table name would give it; otherwise it raises
+      \c TABLE-ACCESS-DENIED
 
     These rules keep such code to the tables that it was given only where it has no access to their connection.  A
     table object gives its connection to the code that holds it
@@ -331,9 +338,12 @@ module SqlUtil {
       table (a name that the database resolves to it, also with its schema; see
       @ref SqlUtil::AbstractTable::isOwnTableName() "AbstractTable::isOwnTableName()") or, for restricted code, a
       table of a connection that its sandbox created; any other name raises \c TABLE-ACCESS-DENIED, and a table
-      object in such a query (also the source of an insert-select or a create-as-select) is used only if it was given
-      to the code on the table's connection, or, for restricted code, if its sandbox created the connection
-      (@ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"; see
+      object in such a query (also the source of an insert-select or a create-as-select, and the table of a partition
+      exchange) is used only if it was given to the code on the table's connection, or, for restricted code, if its
+      sandbox created the connection
+      (@ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"); such code gets
+      no cached table object from @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()" and no
+      object of another table in the table cache of a foreign-constraint description (see
       @ref sqlutil_sandbox_table_names;
       <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - the \c "in_select" @ref DataProvider::DataProviderExpression "data provider expression" takes a table object as
@@ -9043,11 +9053,22 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()", which resolves tables for the code
             that generates SQL, also for code restricted from the \c PROCESS_CONTROL domain of put(): such code
             gets a table from the cache only if its datasource is the one given, and a table that it resolves is
-            not cached, as the key is the one that the datasource gives (qore#6337)
+            not cached, as the key is the one that the datasource gives (qore#6337).  Code that has no access of its
+            own to the application's data (see @ref sqlutil_sandbox_table_names) gets a new table object that is
+            created for it, never a cached one, which it would use as a table object that it was given (see
+            @ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"; since
+            %SqlUtil 3.11.0)
 
             @since %SqlUtil 3.2.0
         */
         static AbstractTable getCached(AbstractDatasource ds, string name) {
+            # code without access of its own to the application's data gets a new table object, which is created for
+            # it and not cached: a cached object was created by other code, and such code would use it in a query
+            # of another table as an object that it was given (qore#8947; see
+            # AbstractTable::getSubtableFromObject())
+            if (sqlutil_caller_lacks_host_data_access()) {
+                return new Table(ds, name).getTable();
+            }
             string dskey = AbstractSqlUtilBase::makeDatasourceKey(ds);
             *AbstractTable cached = TableCache::getIntern(dskey, name);
             # the key is the one that the datasource gives, which a subclass of AbstractDatasource chooses:
@@ -9208,7 +9229,9 @@ sqlutil_register_table_resolver(\sqlutil_get_cached_table());
         @param ds the connection to resolve the table on
         @param name the table name as given
 
-        @return the table for the given name, resolved once per connection and name
+        @return the table for the given name, resolved once per connection and name; for code that has no access of its
+        own to the application's data (see @ref sqlutil_sandbox_table_names), a new table object that is created for
+        it and not cached (since %SqlUtil 3.11.0)
 
         @note
         - cached tables keep the description they were created with, exactly as any other table object does;
