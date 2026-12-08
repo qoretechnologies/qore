@@ -1025,7 +1025,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         (unless the drain timed out) and no callback of the manager runs when its members are destroyed.  The drain of
         the completion waits at most its ceiling (the connect timeout, if positive, plus 5 seconds), by which a time
         limit of the sandbox can be exceeded; the interruption is raised at the next cancellation point after the
-        destructor (qore#8913).
+        destructor (qore#8913).  The teardown is run again after any exception of its first run, so an error of the
+        teardown itself (other than an interruption) can be logged twice.
     */
     destructor() {
         try {
@@ -2911,8 +2912,10 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
 
     #! Closes all connections
     /** Waits for the calls of other threads that are inside the manager to end (at most the connect timeout plus 5
-        seconds).  Called by user code that a call of the manager runs on the same thread (a callback of a request,
-        for example), it does not wait for that call, which goes on with the manager shut down; a closeAll() or
+        seconds).  Called by user code that a call of the manager runs on the same thread inside the call (an
+        appender of the manager's logger, for example; not the completion callback of an asynchronous request, which
+        runs on a callback worker of the I/O controller outside the call that started the request), it does not wait
+        for that call, which goes on with the manager shut down; a closeAll() or
         destructor in another thread still waits for it.  If that user code deletes the manager, the call that runs
         it ends with an \c OBJECT-ALREADY-DELETED exception when it next uses the manager (qore#8913).
 
@@ -3080,6 +3083,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # queued by the cancellations above, not just those already
         # picked up by a worker.
         controller.flushCallbacksByOwner(owner: owner_id);
+        callAsyncRaceStepHook("", "closed");
     }
 
     #! Returns the description of a timeout of a request that retried a connection error before it
@@ -3158,13 +3162,16 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         the pool held); the first step of a race runs in the thread of the caller that starts it, the others on a
         callback worker; a cancellation of the thread in the hook stays pending, while any other exception fails the
         step there (at \c "ended" and \c "stepped" the step's work is done, or there was none: the exception only
-        goes to the callback worker of the I/O controller, and a cancellation stays pending into it).  Four points
+        goes to the callback worker of the I/O controller, and a cancellation stays pending into it).  These points
         are called without the lock of the async races: \c "watch" (heWatchAsyncRaceIntern(): a watch of the race is
         counted in the in-flight calls and not yet submitted to the I/O controller),
         \c "ended" (the step of a watch that finds the race ended, before it releases the watch's count in the
         in-flight calls), \c "stepped" (the step of a watch has run, and armed the next watch if the race goes
-        on, before it releases the watch's count in the in-flight calls), and \c "closing" (closeAll(), with an empty
-        key: the manager's operations are cancelled, before it waits for its in-flight calls and its callbacks)
+        on, before it releases the watch's count in the in-flight calls), \c "closing" (closeAll(), with an empty
+        key: the manager's operations are cancelled, before it waits for its in-flight calls and its callbacks),
+        \c "draining" (closeAll(), with an empty key, just before its drain waits for the in-flight calls of other
+        threads) and \c "closed" (closeAll(), with an empty key: the teardown is complete, after its last callback
+        barrier)
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
     */

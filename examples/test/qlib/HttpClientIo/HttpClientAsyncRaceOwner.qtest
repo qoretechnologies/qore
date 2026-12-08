@@ -930,8 +930,9 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         counts it itself, so that no connection of a race keeps the manager.  The drain of the destructor waits for
         the count until the time limit raises \c SANDBOX-TIMEOUT there.  The destructor then runs the teardown again
         with the cancellation of the thread deferred: the step hook sees the second start of the teardown
-        (\c "closing"), which releases the count, and the drain ends.  Before the fix, the destructor swallowed the
-        exception and skipped the barriers and the pool close: the teardown was not started again
+        (\c "closing"), which releases the count, the drain ends, and the teardown runs to its end (\c "closed").
+        Before the fix, the destructor swallowed the exception and skipped the barriers and the pool close: the
+        teardown was not started again
     */
     testDestructorInterruptedDrain() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -943,9 +944,13 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
 
         Mutex hm();
         int closings = 0;
+        int closed = 0;
         bool released;
         setStepHook(sub (string hook_key, string point) {
-            if (hook_key == "" && point == "closing") {
+            if (hook_key == "" && point == "closed") {
+                AutoLock al(hm);
+                ++closed;
+            } else if (hook_key == "" && point == "closing") {
                 AutoLock al(hm);
                 # the second start of the teardown is the destructor's: it releases the count
                 if (++closings == 2) {
@@ -985,6 +990,8 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
             AutoLock al(hm);
             assertEq(2, closings, "the destructor ran the teardown again after its drain was interrupted");
             assertTrue(released, "the second teardown released the count");
+            # only the second run gets past the callback barriers and the pool close
+            assertEq(1, closed, "the second teardown ran to its end");
         }
         assertEq(0, in_flight.getCount(), "nothing is left in flight");
         assertEq(0, capture.countMessagesContaining(DrainTimeoutText),
@@ -995,9 +1002,10 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
     }
 
     #! closeAll() called in a call of the manager on the same thread does not wait for that call
-    /** User code that a call of the manager runs (here the hook of abandonAsyncHEByKey(); for example a callback of
-        a request) calls closeAll() on the same manager.  The call cannot end while closeAll() waits for it in its
-        drain, so the drain waits only for the calls of other threads; the call stays counted in the drain (the
+    /** User code that a call of the manager runs in the same thread inside the call (here the hook of
+        abandonAsyncHEByKey(); an appender of the manager's logger, for example) calls closeAll() on the same
+        manager.  The call cannot end while closeAll() waits for it in its drain, so the drain waits only for the
+        calls of other threads; the call stays counted in the drain (the
         \c "draining" point of the async race step hook, in the thread of the call), so that a closeAll() or the
         destructor in another thread still waits for it.  Before the fix, closeAll() waited for its own call until the
         drain's ceiling (the connect timeout plus 5 seconds) and logged that the drain timed out; its first fix took
