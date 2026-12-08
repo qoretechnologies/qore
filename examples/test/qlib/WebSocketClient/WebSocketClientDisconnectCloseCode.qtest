@@ -1,0 +1,384 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) WebSocket close handshake and async I/O delivery
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# WebSocketClient::getCloseCode() and getCloseReason(), including when called from the closing callback after
+# disconnect(), must return the close code and reason received from the server consistently on HTTP/1.1, HTTP/2,
+# and HTTP/3 (qore#9049).
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketClientDisconnectCloseCodeTest
+
+#! Hang guard for blocking waits
+const HangGuard = 30s;
+
+#! Short close timeout for the unanswered-close test
+const CloseTimeout = 400ms;
+
+#! Reason sent by the server when closing with 1001
+const ServerCloseReason = "server going away";
+
+#! Minimal HTTP/1.1 WebSocket server that answers a close (or trigger text) with 1001 and ServerCloseReason
+class RawClosePeer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket listener();
+        Counter done(1);
+        int close_code;
+        string close_reason;
+    }
+
+    constructor(int close_code = WSCC_GoingAway, string close_reason = ServerCloseReason) {
+        self.close_code = close_code;
+        self.close_reason = close_reason;
+        if (listener.bind("127.0.0.1:0", True)) {
+            throw "TEST-ERROR", "cannot bind raw close peer";
+        }
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    stop() {
+        try {
+            listener.close();
+        } catch () {
+        }
+        done.waitForZero(HangGuard);
+    }
+
+    private run() {
+        on_exit done.dec();
+        try {
+            Socket s = listener.accept(HangGuard);
+            on_exit s.close();
+            hash<auto> h = s.readHTTPHeader(HangGuard);
+            s.send(sprintf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                "Sec-WebSocket-Accept: %s\r\n\r\n", ws_get_response_key(h."sec-websocket-key")));
+            # Read frames until either the trigger message or the client's close frame arrives, then send our close
+            while (True) {
+                hash<WsMsgInfo> f = ws_read_message(s, HangGuard);
+                if (f.op == WSOP_Text && f.msg == "close-1001") {
+                    binary body = close_code.encodeMsb(2) + close_reason.toBinary();
+                    s.send(ws_encode_message(body, WSOP_Close));
+                    # Wait for the client's close frame so the TCP close does not race ahead of it
+                    while (True) {
+                        hash<WsMsgInfo> cf = ws_read_message(s, HangGuard);
+                        if (cf.op == WSOP_Close) {
+                            break;
+                        }
+                    }
+                    break;
+                }
+                if (f.op == WSOP_Close) {
+                    binary body = close_code.encodeMsb(2) + close_reason.toBinary();
+                    s.send(ws_encode_message(body, WSOP_Close));
+                    break;
+                }
+            }
+        } catch () {
+        }
+    }
+}
+
+class CloseCodeServerConnection inherits WebSocketConnection {
+    private {
+        CloseCodeServerHandler test_handler;
+    }
+
+    constructor(CloseCodeServerHandler h) : WebSocketConnection(h) {
+        test_handler = h;
+    }
+
+    registered() {
+        test_handler.registered_queue.push(self);
+    }
+
+    gotMessage(string msg) {
+        if (msg == "close-1001") {
+            # H2/H3: send a close frame with 1001 and a custom reason before reading any subsequent close frame
+            startStreamClose(WSCC_GoingAway, ServerCloseReason);
+        } else if (msg == "block") {
+            test_handler.blocked.dec();
+            test_handler.release.waitForZero(HangGuard);
+        } else {
+            send("ECHO:" + msg);
+        }
+    }
+}
+
+class CloseCodeServerHandler inherits WebSocketHandler {
+    public {
+        Queue registered_queue();
+        Counter blocked(1);
+        Counter release(1);
+    }
+
+    constructor() : WebSocketHandler(NOTHING, {"heartbeat": 3600}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new CloseCodeServerConnection(self);
+    }
+
+    resetBlock() {
+        blocked = new Counter(1);
+        release = new Counter(1);
+    }
+}
+
+#! Subclass recording getCloseCode() and getCloseReason() inside closingConnection()
+class ClosingCaptureClient inherits WebSocketClient {
+    public {
+        Queue closing_events();
+    }
+
+    constructor(code cb, hash<auto> opts) : WebSocketClient(cb, opts) {
+    }
+
+    private closingConnection() {
+        closing_events.push({
+            "code": getCloseCode(),
+            "reason": getCloseReason(),
+        });
+        WebSocketClient::closingConnection();
+    }
+}
+
+#! Observer capturing EVENT_WS_CLOSED events from WebSocketClientWithSerialization
+class CloseEventObserver inherits Observer {
+    public {
+        Queue closed_events();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == EVENT_WS_CLOSED) {
+            closed_events.push(data_);
+        }
+    }
+}
+
+public class WebSocketClientDisconnectCloseCodeTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        CloseCodeServerHandler handler;
+        int port;
+    }
+
+    constructor() : QUnit::Test("WebSocketClientDisconnectCloseCode", "1.0") {
+        foreach string ver in (("1.1", "2.0", "3.0")) {
+            addTestCase(sprintf("HTTP/%s: getCloseCode() and getCloseReason() in closing callback after server 1001 + disconnect()", ver),
+                \testServerClose1001WithDisconnect(), ver);
+            addTestCase(sprintf("HTTP/%s: getCloseCode() in closing callback after client disconnect()", ver),
+                \testClientDisconnectCloseCode(), ver);
+            addTestCase(sprintf("HTTP/%s: getCloseCode() in closing callback after disconnect() close timeout", ver),
+                \testDisconnectTimeoutCloseCode(), ver);
+            addTestCase(sprintf("HTTP/%s: EVENT_WS_CLOSED carries close_code after disconnect()", ver),
+                \testObserverCloseCodeOnDisconnect(), ver);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler = new CloseCodeServerHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("http-close-code", LoggerLevel::getLevelError())});
+        server.setDefaultHandler("ws", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    private hash<auto> makeClientOpts(string ver, string url) {
+        hash<auto> opts = {
+            "url": url,
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            "heartbeat": 3600000,
+        };
+        if (ver == "3.0") {
+            opts.http3_mode = "required";
+        } else {
+            opts.http_version = ver;
+        }
+        return opts;
+    }
+
+    #! Server closes with 1001 + reason and client calls disconnect(): closing callback and post-disconnect
+    #! getCloseCode()/getCloseReason() must both return 1001 and the server's reason on all protocols
+    testServerClose1001WithDisconnect(string ver) {
+        *RawClosePeer peer;
+        string url;
+        if (ver == "1.1") {
+            peer = new RawClosePeer(WSCC_GoingAway, ServerCloseReason);
+            url = sprintf("ws://127.0.0.1:%d", peer.port);
+        } else {
+            url = sprintf("wss://127.0.0.1:%d", port);
+        }
+        on_exit if (peer) {
+            peer.stop();
+        }
+
+        Queue cb_closing();
+        *ClosingCaptureClient wsc;
+        wsc = new ClosingCaptureClient(sub (*data msg) {
+            if (!exists msg) {
+                cb_closing.push({
+                    "code": wsc.getCloseCode(),
+                    "reason": wsc.getCloseReason(),
+                });
+            }
+        }, makeClientOpts(ver, url));
+        on_exit try { wsc.disconnect(); } catch () {}
+
+        wsc.connect();
+        assertEq(ver == "2.0", wsc.isHttp2(), "HTTP/2 negotiation for " + ver);
+        assertEq(ver == "3.0", wsc.isHttp3(), "HTTP/3 negotiation for " + ver);
+        if (ver != "1.1") {
+            handler.registered_queue.get(HangGuard);
+        }
+
+        # Trigger server close with 1001 + ServerCloseReason, then immediately call disconnect() with 1000
+        # so the server's 1001 + reason arrives during disconnect()'s close handshake wait (or just before it)
+        wsc.send("close-1001");
+        wsc.disconnect(WSCC_NormalClosure);
+
+        hash<auto> sub_evt = wsc.closing_events.get(HangGuard);
+        assertEq(WSCC_GoingAway, sub_evt.code, "closingConnection() getCloseCode() is 1001 on HTTP/" + ver);
+        assertEq(ServerCloseReason, sub_evt.reason, "closingConnection() getCloseReason() matches on HTTP/" + ver);
+
+        hash<auto> cb_evt = cb_closing.get(HangGuard);
+        assertEq(WSCC_GoingAway, cb_evt.code, "closing callback getCloseCode() is 1001 on HTTP/" + ver);
+        assertEq(ServerCloseReason, cb_evt.reason, "closing callback getCloseReason() matches on HTTP/" + ver);
+
+        assertEq(WSCC_GoingAway, wsc.getCloseCode(), "post-disconnect getCloseCode() is 1001 on HTTP/" + ver);
+        assertEq(ServerCloseReason, wsc.getCloseReason(), "post-disconnect getCloseReason() matches on HTTP/" + ver);
+    }
+
+    #! Client initiates disconnect(WSCC_GoingAway): server echoes 1001; closing callback and post-disconnect
+    #! getCloseCode() must return 1001 (not 0) on HTTP/1.1, HTTP/2, and HTTP/3
+    testClientDisconnectCloseCode(string ver) {
+        Queue cb_closing();
+        *ClosingCaptureClient wsc;
+        wsc = new ClosingCaptureClient(sub (*data msg) {
+            if (!exists msg) {
+                cb_closing.push({
+                    "code": wsc.getCloseCode(),
+                    "reason": wsc.getCloseReason(),
+                });
+            }
+        }, makeClientOpts(ver, sprintf("wss://127.0.0.1:%d", port)));
+        on_exit try { wsc.disconnect(); } catch () {}
+
+        wsc.connect();
+        assertEq(ver == "2.0", wsc.isHttp2(), "HTTP/2 negotiation for " + ver);
+        assertEq(ver == "3.0", wsc.isHttp3(), "HTTP/3 negotiation for " + ver);
+        handler.registered_queue.get(HangGuard);
+
+        wsc.disconnect(WSCC_GoingAway);
+
+        hash<auto> sub_evt = wsc.closing_events.get(HangGuard);
+        assertEq(WSCC_GoingAway, sub_evt.code, "closingConnection() getCloseCode() is 1001 on HTTP/" + ver);
+        assertEq("", sub_evt.reason, "closingConnection() getCloseReason() is empty on HTTP/" + ver);
+
+        hash<auto> cb_evt = cb_closing.get(HangGuard);
+        assertEq(WSCC_GoingAway, cb_evt.code, "closing callback getCloseCode() is 1001 on HTTP/" + ver);
+        assertEq("", cb_evt.reason, "closing callback getCloseReason() is empty on HTTP/" + ver);
+
+        assertEq(WSCC_GoingAway, wsc.getCloseCode(), "post-disconnect getCloseCode() is 1001 on HTTP/" + ver);
+        assertEq("", wsc.getCloseReason(), "post-disconnect getCloseReason() is empty on HTTP/" + ver);
+    }
+
+    #! Client calls disconnect() when server does not answer within close timeout: closing callback and
+    #! post-disconnect getCloseCode()/getCloseReason() must report 1006 / "close handshake timed out"
+    testDisconnectTimeoutCloseCode(string ver) {
+        handler.resetBlock();
+        on_exit handler.release.dec();
+
+        Queue cb_closing();
+        *ClosingCaptureClient wsc;
+        hash<auto> opts = makeClientOpts(ver, sprintf("wss://127.0.0.1:%d", port));
+        wsc = new ClosingCaptureClient(sub (*data msg) {
+            if (!exists msg) {
+                cb_closing.push({
+                    "code": wsc.getCloseCode(),
+                    "reason": wsc.getCloseReason(),
+                });
+            }
+        }, opts);
+        on_exit try { wsc.disconnect(); } catch () {}
+
+        wsc.connect();
+        handler.registered_queue.get(HangGuard);
+        object op = wsc.getPollOperation();
+        op.setCloseTimeout(CloseTimeout.durationMilliseconds());
+
+        wsc.send("block");
+        handler.blocked.waitForZero(HangGuard);
+
+        wsc.disconnect(WSCC_NormalClosure);
+
+        hash<auto> sub_evt = wsc.closing_events.get(HangGuard);
+        assertEq(WSCC_AbnormalClosure, sub_evt.code, "timeout closingConnection() getCloseCode() is 1006 on HTTP/" + ver);
+        assertEq("close handshake timed out", sub_evt.reason,
+            "timeout closingConnection() getCloseReason() matches on HTTP/" + ver);
+
+        hash<auto> cb_evt = cb_closing.get(HangGuard);
+        assertEq(WSCC_AbnormalClosure, cb_evt.code, "timeout closing callback getCloseCode() is 1006 on HTTP/" + ver);
+        assertEq("close handshake timed out", cb_evt.reason,
+            "timeout closing callback getCloseReason() matches on HTTP/" + ver);
+        assertEq(WSCC_AbnormalClosure, wsc.getCloseCode(), "post-timeout getCloseCode() is 1006 on HTTP/" + ver);
+        assertEq("close handshake timed out", wsc.getCloseReason(),
+            "post-timeout getCloseReason() matches on HTTP/" + ver);
+    }
+
+    #! WebSocketClientWithSerialization EVENT_WS_CLOSED must also report close_code = 1001 after disconnect()
+    testObserverCloseCodeOnDisconnect(string ver) {
+        CloseEventObserver obs();
+        WebSocketClientWithSerialization wsc(makeClientOpts(ver, sprintf("wss://127.0.0.1:%d", port))
+            + {"data": "none"});
+        wsc.registerObserver(obs);
+        on_exit try { wsc.disconnect(); } catch () {}
+
+        wsc.connect();
+        handler.registered_queue.get(HangGuard);
+
+        wsc.disconnect(WSCC_GoingAway);
+
+        hash<auto> closed_evt = obs.closed_events.get(HangGuard);
+        assertEq(WSCC_GoingAway, closed_evt.close_code, "EVENT_WS_CLOSED close_code is 1001 on HTTP/" + ver);
+        assertEq("", closed_evt.close_reason, "EVENT_WS_CLOSED close_reason is empty on HTTP/" + ver);
+    }
+}
