@@ -233,7 +233,7 @@ public hashdecl ProviderIndexFailureInfo {
 }
 
 #! The default maximum number of diagnostic records that one inspection returns
-/** @see ProviderIndexDiagnosticScope
+/** @see ProviderIndexUtil::ProviderIndexUtil::inspect()
 
     @since ProviderIndexUtil 1.3
 */
@@ -368,8 +368,7 @@ public hashdecl ProviderIndexDiagnosticInfo {
 }
 
 #! The diagnostic records of one inspection
-/** @see ProviderIndexDiagnosticScope
-    @see ProviderIndexUtil::ProviderIndexUtil::inspect()
+/** @see ProviderIndexUtil::ProviderIndexUtil::inspect()
 
     @since ProviderIndexUtil 1.3
 */
@@ -379,6 +378,12 @@ public hashdecl ProviderIndexDiagnosticsInfo {
     list<hash<ProviderIndexDiagnosticInfo>> records = ();
 
     #! The number of different records that were reported, including those that are not in \c records
+    /** An inspection tracks at most four times
+        @ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit" different records that are reported to it;
+        the different records reported after that are not counted, so this is then the least number of different
+        records that were reported.  The records that the index workers of a build counted and did not return, and the
+        invalid records that they returned, are added to it
+    */
     int total = 0;
 
     #! @ref True if \c total is greater than the number of \c records, because the limit was reached
@@ -617,11 +622,22 @@ hashdecl IndexStateInfo {
 #! The scope that is active in the current thread, if any (not public: only the module's own code uses it)
 /** A diagnostic that the module reports is given to the scope of the thread that runs the code that reports it, and
     to the scopes that enclose it, so that overlapping inspections in different threads never share records.
+
+    A scope is only made by ProviderIndexUtil::inspect() and ProviderIndexUtil::runWithDiagnostics(), which end it
+    before they return, so a scope never outlives the call that made it, and no code outside the module has a scope
+    (qore#8838): code that runs inside an inspection can neither read its records nor stay attached to the thread
+    after it.  The variable is not kept per Program for this reason: a scope encloses only what runs in the call of
+    the code that made it, and that code sees the records only of its own call.
 */
 thread_local *ProviderIndexDiagnosticScope active_diagnostic_scope;
 
-#! The most records that a scope tracks to leave out records that were reported before
-const MaxTrackedDiagnostics = 100000;
+#! The number of different records that a scope tracks
+/** A scope keeps a fixed-size digest of each different record that is reported to it, up to this many, so that its
+    size does not depend on how many different records are reported; a record reported after that is not counted (see
+    @ref ProviderIndexDiagnosticsInfo::total "total").  It is also the most that a scope takes from the count of
+    records that an index worker left out, which never counts more.
+*/
+const MaxTrackedDiagnostics = MaxDiagnosticsLimit * 4;
 
 #! The reasons of the diagnostic records: their severity, their text, and whether they are about the host
 /** The key of each reason is its value as a @ref ProviderIndexDiagnosticReason; its value is a hash with the
@@ -776,7 +792,10 @@ public const DiagnosticReasons = {
 };
 
 #! Collects the diagnostic records that the module reports in the current thread while the scope is active
-/** A scope is for one inspection: it starts collecting when it is created, in the thread that creates it, and stops
+/** Not public: only ProviderIndexUtil::inspect() and ProviderIndexUtil::runWithDiagnostics() make a scope, and they
+    end it before they return (qore#8838).
+
+    A scope is for one inspection: it starts collecting when it is created, in the thread that creates it, and stops
     when it is ended with end().  The records that the module reports in that thread meanwhile, by
     @ref ProviderIndexUtil::ProviderIndexUtil "ProviderIndexUtil" and by \c ProviderIndex, are given to it, and to the
     scopes that enclose it; the records of other threads, and so of overlapping inspections, are not.  The records
@@ -785,21 +804,8 @@ public const DiagnosticReasons = {
     The scope holds at most the number of records that it was created with; it counts the others in
     @ref ProviderIndexDiagnosticsInfo::total "total".  A record that was already reported with the same reason,
     module, app and action is not counted again.
-
-    A scope must be ended in the thread that created it; use @ref ProviderIndexUtil::ProviderIndexUtil::inspect()
-    "ProviderIndexUtil::inspect()" unless an inspection cannot be written as one call.
-
-    @par Example:
-    @code{.py}
-ProviderIndexDiagnosticScope scope();
-on_exit scope.end();
-ProviderIndex::createDataProviderIndex(NOTHING, dir, opts);
-hash<ProviderIndexDiagnosticsInfo> diagnostics = scope.getDiagnostics();
-    @endcode
-
-    @since ProviderIndexUtil 1.3
 */
-public class ProviderIndexDiagnosticScope {
+class ProviderIndexDiagnosticScope {
     private:internal {
         #! protects the members
         Mutex m();
@@ -807,7 +813,7 @@ public class ProviderIndexDiagnosticScope {
         #! the records, in the order in which they were reported
         list<hash<ProviderIndexDiagnosticInfo>> records = ();
 
-        #! the records that were reported, by their identity
+        #! the digests of the records that were reported, at most MaxTrackedDiagnostics of them
         hash<string, bool> seen = {};
 
         #! the number of different records that were reported
@@ -849,11 +855,12 @@ public class ProviderIndexDiagnosticScope {
     }
 
     #! Ends the collection: the scope that was active before this one becomes the active scope of the thread again
-    /** Does nothing if the scope was ended already; the records stay available.  It restores the active scope only
-        in the thread that created the scope.
+    /** Does nothing if the scope was ended already; the records stay available.  The scopes that were made after this
+        one in its thread and are still active are ended too, so that no scope outlives the one that encloses it
+        (qore#8838).  The scopes are made and ended by the same call in the thread that makes them; called in another
+        thread, end() only stops the collection.
     */
     end() {
-        bool restore;
         {
             m.lock();
             on_exit m.unlock();
@@ -861,11 +868,36 @@ public class ProviderIndexDiagnosticScope {
                 return;
             }
             active = False;
-            restore = gettid() == tid;
         }
-        if (restore && active_diagnostic_scope === self) {
-            active_diagnostic_scope = parent;
+        if (gettid() != tid) {
+            return;
         }
+        # end the scopes that were made after this one in this thread, then restore the scope that encloses it
+        *ProviderIndexDiagnosticScope scope = active_diagnostic_scope;
+        list<ProviderIndexDiagnosticScope> inner = ();
+        while (scope && scope !== self) {
+            push inner, scope;
+            scope = scope.getParent();
+        }
+        if (!scope) {
+            # this scope is not in the chain of the thread's active scope: it was ended already by the end() of the
+            # scope that encloses it
+            return;
+        }
+        map $1.stop(), inner;
+        active_diagnostic_scope = parent;
+    }
+
+    #! Returns the scope that was active in the thread when this one was created
+    *ProviderIndexDiagnosticScope getParent() {
+        return parent;
+    }
+
+    #! Stops the collection without changing the active scope of the thread; for end()
+    stop() {
+        m.lock();
+        on_exit m.unlock();
+        active = False;
     }
 
     #! Returns the records that were reported so far
@@ -881,10 +913,10 @@ public class ProviderIndexDiagnosticScope {
     }
 
     #! Reports a diagnostic to the scope and to the scopes that enclose it
-    /** For the module's own code.  The record has the severity and the text of the reason, and the identifiers are
-        shortened and cleaned: a module name that is a path, which an index written by an earlier version can give,
-        is left out.  Does nothing for a reason that is about the host if the creator of the scope may not read
-        external information.
+    /** Called by ProviderIndexUtil::addDiagnostic().  The record has the severity and the text of the reason, and
+        the identifiers are shortened and cleaned: a module name that is a path, which an index written by an earlier
+        version can give, or that is not the syntax of a module name, is left out.  Does nothing for a reason that is
+        about the host if the creator of the scope may not read external information.
 
         @param reason the reason
         @param module the canonical module name, if known
@@ -910,13 +942,14 @@ public class ProviderIndexDiagnosticScope {
                     "app": ProviderIndexDiagnosticScope::clean(app),
                     "action": ProviderIndexDiagnosticScope::clean(action),
                 };
-                string key = sprintf("%s\n%s\n%s\n%s", record.reason.toString(), record.module ?? "",
-                    record.app ?? "", record.action ?? "");
-                if (!seen{key}) {
-                    if (seen.size() < MaxTrackedDiagnostics) {
-                        seen{key} = True;
-                    }
-                    ++total;
+                # a fixed-size digest, so that the size of the scope does not depend on the identifiers
+                string key = SHA256(sprintf("%s\n%s\n%s\n%s", record.reason.toString(), record.module ?? "",
+                    record.app ?? "", record.action ?? ""));
+                # a record that is not tracked once the scope tracks as many as it may is not counted, so that a
+                # record is never counted twice: the total is then the least number of different records reported
+                if (!seen{key} && seen.size() < MaxTrackedDiagnostics) {
+                    seen{key} = True;
+                    total = ProviderIndexDiagnosticScope::addCount(total, 1);
                     if (records.size() < limit) {
                         records += record;
                     }
@@ -929,9 +962,11 @@ public class ProviderIndexDiagnosticScope {
     }
 
     #! Adds the records that another process or thread returned, given as plain data
-    /** For the code that runs the index workers.  The records are checked as if they were reported here: a record
-        with an unknown reason, or that is not a hash, is counted but not kept, and so is each record that the
-        sender left out, according to its \c total.
+    /** Called by ProviderIndexUtil::mergeDiagnostics() for the code that runs the index workers.  The records are
+        checked as if they were reported here: a record with an unknown reason, or that is not a hash, is counted but
+        not kept, and so is each record that the sender left out, according to its \c total.  A sender holds at most
+        @ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit" records and counts at most
+        MaxTrackedDiagnostics: the records after that many and the count above it are not taken (qore#8838).
 
         @param diagnostics the diagnostics of the sender, as returned by getDiagnostics() and sent as plain data
     */
@@ -943,6 +978,9 @@ public class ProviderIndexDiagnosticScope {
         int invalid = 0;
         if (diagnostics.records.typeCode() == NT_LIST) {
             foreach auto record in (diagnostics.records) {
+                if (sent == MaxDiagnosticsLimit) {
+                    break;
+                }
                 ++sent;
                 if (record.typeCode() == NT_HASH && record.reason.typeCode() == NT_STRING
                         && DiagnosticReasons{record.reason}) {
@@ -955,9 +993,13 @@ public class ProviderIndexDiagnosticScope {
                 }
             }
         }
-        int omitted = (diagnostics.total.typeCode() == NT_INT ? diagnostics.total - sent : 0);
-        if (omitted < 0) {
-            omitted = 0;
+        # the records that the sender counted and did not send, from 0 to the most that a sender can count
+        int omitted = 0;
+        if (diagnostics.total.typeCode() == NT_INT && diagnostics.total > sent) {
+            omitted = diagnostics.total - sent;
+            if (omitted > MaxTrackedDiagnostics) {
+                omitted = MaxTrackedDiagnostics;
+            }
         }
         addOmitted(omitted + invalid);
     }
@@ -973,12 +1015,17 @@ public class ProviderIndexDiagnosticScope {
             on_exit m.unlock();
             enclosing = parent;
             if (active) {
-                total += count;
+                total = ProviderIndexDiagnosticScope::addCount(total, count);
             }
         }
         if (enclosing) {
             enclosing.addOmitted(count);
         }
+    }
+
+    #! Returns the sum of two counts that are not negative, or the largest integer if it is larger (qore#8838)
+    static private:internal int addCount(int total, int count) {
+        return count > MAXINT - total ? MAXINT : total + count;
     }
 
     #! Returns an identifier on one line and shortened
@@ -990,9 +1037,12 @@ public class ProviderIndexDiagnosticScope {
         return value.length() > 256 ? value.substr(0, 256) : value;
     }
 
-    #! Returns a module name, or @ref nothing for a path, which does not name the module
+    #! Returns a module name, or @ref nothing for a path or another text that is not a module name
+    /** A module name has only ASCII letters and digits, \c _, \c :, \c . and \c -, and does not end with the
+        extension of a module file (qore#8838).
+    */
     static private:internal *string cleanModule(*string value) {
-        if (!value.val() || value =~ /[\/\\]/ || value =~ /\.(qm|qmod)$/i) {
+        if (!value.val() || value !~ /^[A-Za-z0-9_:.\-]+$/ || value =~ /\.(qm|qmod)$/i) {
             return;
         }
         return ProviderIndexDiagnosticScope::clean(value);
@@ -1004,6 +1054,9 @@ public class ProviderIndexUtil {
     public {}
 
     private:internal {
+        #! All functional domains, for SandboxManager::isCallerRestricted()
+        const AllDomains = foldl $1 | $2, (map $1.toInt(), keys DomainCodeMap);
+
         #! Global data provider index
         static *hash<DataProviderIndexInfo> index;
 
@@ -6224,17 +6277,62 @@ foreach hash<ProviderIndexDiagnosticInfo> record in (inspection.diagnostics.reco
         return rv;
     }
 
-    #! Reports a diagnostic to the inspection of the current thread, if there is one; never raises an exception
-    /** For the code of the modules that index data providers (\c ProviderIndex).  The text and the severity of the
-        record are those of the reason; the identifiers are the canonical names of the registration that the
-        diagnostic is about.
+    #! Returns the diagnostic reporters of the modules that index data providers, for trusted library initialization
+    /** A library such as \c ProviderIndex keeps the hash in a \c private:internal static and uses the reporters only
+        for the diagnostics of its own index lookups and builds.  A caller that may not register process-wide
+        functionality (see @ref Qore::SandboxManager::isProcessWideRegistrationAllowed()
+        "SandboxManager::isProcessWideRegistrationAllowed()") or that is restricted from any functional domain (see
+        @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()"), and so sandboxed or
+        restricted code, gets @ref nothing: such code cannot add records to an inspection (qore#8838).
 
-        @param reason the reason
-        @param module the canonical module name, if known
-        @param app the canonical app name, if known
-        @param action the canonical action name, if known
+        @return @ref nothing for a sandboxed or restricted caller, otherwise a hash of call
+        references with the following keys:
+        - \c add: reports a diagnostic to the inspection of the current thread, if there is one, and never raises an
+          exception; takes a @ref ProviderIndexDiagnosticReason and, optionally, the canonical names of the module, the
+          app and the action that it is about
+        - \c merge: adds the diagnostics that an index worker returned as plain data to the inspection of the current
+          thread, checked as if they were reported in this thread and bounded (see @ref providerindexutil_diagnostics),
+          and never raises an exception
+        - \c run: takes code that returns a hash and a limit from 1 to
+          @ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit"; it runs the code like inspect(), but
+          raises the exception that the code raises, and returns the hash with the diagnostics of the call in its
+          \c diagnostics key (a @ref ProviderIndexDiagnosticsInfo hash)
+
+        @since ProviderIndexUtil 1.3
     */
-    static private addDiagnostic(ProviderIndexDiagnosticReason reason, *string module, *string app, *string action) {
+    static *hash<string, code> getIndexDiagnosticReporters() {
+        # neither sandboxed code nor code restricted by its parse options from any functional domain
+        if (SandboxManager::isProcessWideRegistrationAllowed()
+                && !SandboxManager::isCallerRestricted(ProviderIndexUtil::AllDomains)) {
+            return {
+                "add": \ProviderIndexUtil::addDiagnostic(),
+                "merge": \ProviderIndexUtil::mergeDiagnostics(),
+                "run": \ProviderIndexUtil::runWithDiagnostics(),
+            };
+        }
+    }
+
+    #! Runs code that returns a hash and adds the diagnostics that the module reported while it ran to the result
+    /** Unlike inspect(), an exception that the code raises is raised to the caller.  The records are also given to the
+        inspection that encloses the call.  The scope of the records is ended when the call returns, so it never
+        outlives the call (qore#8838).
+
+        @throw INVALID-ARGUMENT \a limit is out of range
+    */
+    private:internal static hash<auto> runWithDiagnostics(code<hash<auto>()> body, int limit) {
+        ProviderIndexDiagnosticScope scope(limit);
+        on_exit scope.end();
+        hash<auto> rv = body();
+        scope.end();
+        return rv + {"diagnostics": scope.getDiagnostics()};
+    }
+
+    #! Reports a diagnostic to the inspection of the current thread, if there is one; never raises an exception
+    /** The text and the severity of the record are those of the reason; the identifiers are the canonical names of
+        the registration that the diagnostic is about.  Other modules get it with getIndexDiagnosticReporters().
+    */
+    private:internal static addDiagnostic(ProviderIndexDiagnosticReason reason, *string module, *string app,
+            *string action) {
         try {
             if (*ProviderIndexDiagnosticScope scope = active_diagnostic_scope) {
                 scope.report(reason, module, app, action);
@@ -6245,14 +6343,10 @@ foreach hash<ProviderIndexDiagnosticInfo> record in (inspection.diagnostics.reco
     }
 
     #! Adds the diagnostics that an index worker returned to the current inspection; never raises an exception
-    /** For the code of the modules that index data providers (\c ProviderIndex).  The records are checked as if they
-        were reported in this thread (see @ref ProviderIndexDiagnosticScope::merge()).  The scope itself is not given
-        to a subclass: code of a subclass that runs in the thread of an inspection can neither read its records nor
-        end it.
-
-        @param diagnostics the diagnostics of the worker, as plain data
+    /** The records are checked as if they were reported in this thread, and the records and the counts that are taken
+        are bounded.  Other modules get it with getIndexDiagnosticReporters().
     */
-    static private mergeDiagnostics(auto diagnostics) {
+    private:internal static mergeDiagnostics(auto diagnostics) {
         try {
             if (*ProviderIndexDiagnosticScope scope = active_diagnostic_scope) {
                 scope.merge(diagnostics);

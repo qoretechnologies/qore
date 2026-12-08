@@ -357,6 +357,21 @@ class ProviderIndexAppTypes {
 public class ProviderIndex inherits ProviderIndexUtil {
     public {}
 
+    #! Reports a diagnostic to the inspection of the current thread, if there is one; never raises an exception
+    private:internal static addIndexDiagnostic(ProviderIndexDiagnosticReason reason, *string module, *string app,
+            *string action) {
+        if (*hash<string, code> reporters = index_diagnostics) {
+            reporters.add(reason, module, app, action);
+        }
+    }
+
+    #! Adds the diagnostics that an index worker returned to the current inspection; never raises an exception
+    private:internal static mergeIndexDiagnostics(auto diagnostics) {
+        if (*hash<string, code> reporters = index_diagnostics) {
+            reporters.merge(diagnostics);
+        }
+    }
+
     private:internal static reportModuleDiagnostic(LoggerLevel level, string fmt, ...) {
         if (*code sink = module_diagnostic_sink) {
             sink(level, fmt, argv);
@@ -366,6 +381,12 @@ public class ProviderIndex inherits ProviderIndexUtil {
     private:internal {
         #! Kept by the library; a subclass cannot obtain the host diagnostic sink.
         static *code module_diagnostic_sink = ProviderIndexUtil::getModuleDiagnosticSink();
+
+        #! The diagnostic reporters, kept by the library: a subclass cannot report diagnostics (qore#8838)
+        /** The initialization of the module is not a call by the code that loads it, so it gets them also when
+            restricted or sandboxed code loads it first
+        */
+        static *hash<string, code> index_diagnostics = ProviderIndexUtil::getIndexDiagnosticReporters();
 
         #! The batch of this process, if it is an index worker
         static *hash<auto> worker_batch;
@@ -508,6 +529,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         @throw PROVIDER-INDEX-CANCELLED a worker build was stopped by cancelWorkers()
         @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is sandboxed
         @throw INVALID-FUNCTION-ACCESS the calling code may not read external information
+        @throw INVALID-ARGUMENT the \c diagnostics_limit option is out of range
             (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"): the index that the host published can be replaced
             only by code that may read external information (see
             @ref providerindexutil_published_index)
@@ -547,10 +569,26 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             check_caller_domain_access(DOM_EXTERNAL_PROCESS, "running the index worker processes");
         }
 
-        # the diagnostics of this build, also for the inspection that encloses it; it is ended when the build ends
-        ProviderIndexDiagnosticScope diagnostics(opts.diagnostics_limit);
-        on_exit diagnostics.end();
+        # the diagnostics of this build, also for the inspection that encloses it, collected while the build runs
+        if (opts.diagnostics_limit < 1 || opts.diagnostics_limit > ProviderIndexUtil::MaxDiagnosticsLimit) {
+            throw "INVALID-ARGUMENT", sprintf("the maximum number of diagnostic records must be from 1 to %d; got "
+                "%d", ProviderIndexUtil::MaxDiagnosticsLimit, opts.diagnostics_limit);
+        }
+        *hash<string, code> reporters = index_diagnostics;
+        if (!reporters) {
+            # not expected: the initialization of the module is not a call by the code that loads it, so the module
+            # has the reporters whatever code loaded it
+            return ProviderIndex::createDataProviderIndexIntern(index, dir, opts)
+                + {"diagnostics": <ProviderIndexDiagnosticsInfo>{"limit": opts.diagnostics_limit}};
+        }
+        return reporters.run(hash<auto> sub () {
+            return ProviderIndex::createDataProviderIndexIntern(index, dir, opts);
+        }, opts.diagnostics_limit);
+    }
 
+    #! Builds the index for createDataProviderIndex(), which adds the diagnostics of the build to the result
+    private:internal static hash<auto> createDataProviderIndexIntern(hash<DataProviderIndexInfo> index, *string dir,
+            hash<ProviderIndexCreateOptions> opts) {
         # Includes module loading and deferred output-type warm-up, not only serialization.
         DataProviderStaticMetadataHelper static_metadata();
         date start = now_us();
@@ -566,11 +604,10 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
 
         if (opts.workers > 0) {
             if (ProviderIndexUtil::hasMessagePack()) {
-                hash<auto> rv = createDataProviderIndexWithWorkers(index, opts, start);
-                return rv + {"diagnostics": diagnostics.getDiagnostics()};
+                return createDataProviderIndexWithWorkers(index, opts, start);
             }
             # workers return their results with MessagePack
-            ProviderIndexUtil::addDiagnostic(ProviderIndexDiagnosticReason::WorkerFallbackSingleProcess);
+            ProviderIndex::addIndexDiagnostic(ProviderIndexDiagnosticReason::WorkerFallbackSingleProcess);
             ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelWarn, "MessagePack support is not available; the data "
                 "provider index is built in the calling process instead of with %d worker process(es)", opts.workers);
         }
@@ -688,7 +725,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
                     });
                 });
         logFailures(index.failuremap);
-        return rv + {"diagnostics": diagnostics.getDiagnostics()};
+        return rv;
     }
 
     #! Reports the failures that block a build to the inspection of the current thread
@@ -700,7 +737,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
     */
     private:internal static reportBlockingDiagnostics(*list<hash<auto>> failures, hash<string, string> module_names) {
         foreach hash<auto> failure in (failures) {
-            ProviderIndexUtil::addDiagnostic(ProviderIndexDiagnosticReason::DiscoveryFailed,
+            ProviderIndex::addIndexDiagnostic(ProviderIndexDiagnosticReason::DiscoveryFailed,
                 getFailureModule(failure.module_context, module_names), failure.app, failure.action);
         }
     }
@@ -723,7 +760,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
                 } else {
                     reason = ProviderIndexDiagnosticReason::AppUnavailable;
                 }
-                ProviderIndexUtil::addDiagnostic(reason, failure.module, failure.app, failure.action);
+                ProviderIndex::addIndexDiagnostic(reason, failure.module, failure.app, failure.action);
             }
         }
     }
@@ -874,7 +911,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
                     failure.error, failure.description);
             }
         }
-        ProviderIndexUtil::addDiagnostic(ProviderIndexDiagnosticReason::IndexPublishedWithFailures);
+        ProviderIndex::addIndexDiagnostic(ProviderIndexDiagnosticReason::IndexPublishedWithFailures);
         ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelWarn, "the data provider index was published with %d app(s) and %d action(s) that could "
             "not be initialized and are unavailable in it; %d failure(s): %s%s", summary.failed_apps,
             summary.failed_actions, count, names.join(", "), count > names.size()
@@ -1147,7 +1184,7 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             }
             foreach hash<auto> i in (types.option_types{action.key}.pairIterator()) {
                 if (*hash<auto> mismatch = mismatches{i.value}) {
-                    ProviderIndexUtil::addDiagnostic(ProviderIndexDiagnosticReason::OptionTypeMismatch, NOTHING, app,
+                    ProviderIndex::addIndexDiagnostic(ProviderIndexDiagnosticReason::OptionTypeMismatch, NOTHING, app,
                         action.key);
                     push type_info_mismatches, {"app": app, "action": action.key, "option": i.key} + mismatch;
                 }
@@ -1590,23 +1627,23 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
         hash<auto!> result = {"id": batch.id};
         int rc;
         # the diagnostics of the worker travel back to the build with the worker's result; the build applies its limit
-        ProviderIndexDiagnosticScope diagnostics(ProviderIndexUtil::MaxDiagnosticsLimit);
-        on_exit diagnostics.end();
-        try {
+        hash<ProviderIndexInspectionInfo> inspection = ProviderIndexUtil::inspect(hash<auto> sub () {
             if (setup) {
                 setup();
             }
-            result += indexWorkerBatch(batch);
-            # the failures of individual apps and actions are recorded by the build
-            rc = result.report.failures ? 1 : 0;
-        } catch (hash<ExceptionInfo> ex) {
+            return indexWorkerBatch(batch);
+        }, ProviderIndexUtil::MaxDiagnosticsLimit);
+        if (*hash<ExceptionInfo> ex = inspection.exception) {
             # the error is reported by the build; the details are written to the worker's standard error
             result.error = sprintf("%s: %s", ex.err, ex.desc);
             result.error_detail = get_exception_string(ex);
             rc = 2;
+        } else {
+            result += inspection.result;
+            # the failures of individual apps and actions are recorded by the build
+            rc = result.report.failures ? 1 : 0;
         }
-        diagnostics.end();
-        result.diagnostics = toPlainData(diagnostics.getDiagnostics());
+        result.diagnostics = toPlainData(inspection.diagnostics);
         try {
             writeFileAtomic(batch.result_path, packIndexData(result));
         } catch (hash<ExceptionInfo> ex) {
@@ -1958,7 +1995,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
             *hash<auto> result = run.result;
             # the diagnostics that the worker reported travel back with its result
             if (result.diagnostics) {
-                ProviderIndexUtil::mergeDiagnostics(result.diagnostics);
+                ProviderIndex::mergeIndexDiagnostics(result.diagnostics);
             }
             list<string> items = map $1.name, batch.items;
             worker_summary += {
@@ -2509,7 +2546,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
             map unlink(dir + DirSep + $1), d.listFiles();
             rmdir(dir);
         } catch (hash<ExceptionInfo> ex) {
-            ProviderIndexUtil::addDiagnostic(ProviderIndexDiagnosticReason::StagingDirRemoveFailed);
+            ProviderIndex::addIndexDiagnostic(ProviderIndexDiagnosticReason::StagingDirRemoveFailed);
             ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelWarn, "Unable to remove the index build staging directory %y: %s: %s", dir,
                 ex.err, ex.desc);
         }

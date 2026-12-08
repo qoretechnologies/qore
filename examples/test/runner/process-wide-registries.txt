@@ -529,6 +529,7 @@ getter handed-out-live:a qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.q
 getter handed-out-live:a qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getResponseTypeImpl rest-schema-types
 entry never-handed-out+code qlib/PerplexityDataProvider/PerplexityDataProvider.qc PerplexityDataProvider::registerChild
 entry data-only qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::createDataProviderIndex
+gate - qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::index_diagnostics
 gate - qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::module_diagnostic_sink
 entry data-only qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::prepareIndexWorker
 entry data-only qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::runIndexWorker
@@ -549,6 +550,7 @@ getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderInd
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getFactoryInfoMap
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getFailureMap
 getter handed-out-live:f+code qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getGlobalLogger provider-index-logger
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getIndexDiagnosticReporters
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getIndexFileReader
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getIndexSha256
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::getIndexedFactories

@@ -253,15 +253,23 @@ if (inspection.diagnostics.truncated) {
     build to the calling process, has no app.  The result has the number of different records reported and says if
     that is more than the records that it holds (@ref ProviderIndexUtil::ProviderIndexDiagnosticsInfo
     "ProviderIndexDiagnosticsInfo"); the number of records is limited by the \a limit argument, by default
-    @ref ProviderIndexUtil::DefaultMaxDiagnostics "DefaultMaxDiagnostics".
+    @ref ProviderIndexUtil::DefaultMaxDiagnostics "DefaultMaxDiagnostics".  The memory of an inspection is bounded: it
+    tracks up to four times @ref ProviderIndexUtil::MaxDiagnosticsLimit "MaxDiagnosticsLimit" different records and
+    does not count the different records reported after that, so the number of different records is then at least the
+    one returned.
 
     The records are made where the diagnostic is reported, from the registration that it is about: they never hold the
     description of an exception, an argument of a message, a connection URL, a file path or a value of a tenant, which
     are only logged, so the records can be shown to a caller that may not see them.  The module reports each
-    diagnostic to the inspection of its own thread, so inspections in different threads never share records, and
-    @ref ProviderIndexUtil::ProviderIndexDiagnosticScope "ProviderIndexDiagnosticScope" is for an inspection that
-    cannot be written as one call.  The records of an index build that the module's worker processes report come
-    back with the results of the workers and are given to the inspection of the build;
+    diagnostic to the inspection of its own thread, so inspections in different threads never share records.  An
+    inspection lasts as long as the call of inspect(): inspections nest, the records of an inner one are given to the
+    ones that enclose it, and no inspection outlives its call, so code that runs inside an inspection can neither read
+    its records nor receive the records of later inspections.  Only the modules that index data providers report
+    records: the reporters are given only to trusted library initialization
+    (@ref ProviderIndexUtil::ProviderIndexUtil::getIndexDiagnosticReporters()
+    "ProviderIndexUtil::getIndexDiagnosticReporters()"), so restricted code cannot add records to an inspection that
+    encloses it.  The records of an index build that the module's
+    worker processes report come back with the results of the workers and are given to the inspection of the build;
     @ref ProviderIndex::ProviderIndex::createDataProviderIndex() "ProviderIndex::createDataProviderIndex()" also
     returns them in the \c diagnostics member of its result.  A reason that is about the host (its index directory,
     its index files or the staging directory of a build) is only recorded for an inspection created by code that may
@@ -278,7 +286,8 @@ if (inspection.diagnostics.truncated) {
 
     @section providerindexutil_v1_3 ProviderIndexUtil v1.3
     - added @ref ProviderIndexUtil::ProviderIndexUtil::inspect() "ProviderIndexUtil::inspect()",
-      @ref ProviderIndexUtil::ProviderIndexDiagnosticScope "ProviderIndexDiagnosticScope",
+      @ref ProviderIndexUtil::ProviderIndexUtil::getIndexDiagnosticReporters()
+      "ProviderIndexUtil::getIndexDiagnosticReporters()",
       @ref ProviderIndexUtil::ProviderIndexDiagnosticInfo "ProviderIndexDiagnosticInfo",
       @ref ProviderIndexUtil::ProviderIndexDiagnosticsInfo "ProviderIndexDiagnosticsInfo",
       @ref ProviderIndexUtil::ProviderIndexInspectionInfo "ProviderIndexInspectionInfo",
