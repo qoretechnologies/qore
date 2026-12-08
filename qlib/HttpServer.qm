@@ -105,9 +105,10 @@ module HttpServer {
         request body handling and streaming|nothing|the baseline (about 7.8 million user-space instructions of server CPU \
         per request on a Linux x86_64 release build)
     |an inline handler (@ref HttpServer::AbstractHttpRequestHandler::canHandleInline() "canHandleInline()" returns \
-        @ref True "True")|runs on the async callback dispatcher worker, in the thread that read the request headers|the \
-        hand-off to the handler pool, the request context, authentication and logging|about a quarter of the baseline \
-        (about 1.9 million instructions)
+        @ref True "True")|runs on the async callback dispatcher worker, in the thread that read the request headers; only a handler \
+        without an authenticator is answered inline: a handler with one gets the full path, which authenticates|the \
+        hand-off to the handler pool, the request context and logging (authentication does not apply: it is not used \
+        for a handler that has an authenticator)|about a quarter of the baseline (about 1.9 million instructions)
     |a fast route (@ref HttpServer::HttpServer::addFastRoute() "addFastRoute()")|is answered on the async I/O thread \
         without calling Qore code|every handler, and so authentication, logging and request preprocessing|a few \
         microseconds of server CPU per request
@@ -10160,7 +10161,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             ? inline_capability.beginRequest(handler)
             : NOTHING;
         on_exit delete request_scope;
-        # a request is answered inline only by a handler that requires no authentication: the inline path does not
+        # a request is answered inline only by a handler without an authenticator: the inline path does not
         # authenticate (a handler of restricted code could otherwise make the server serve unauthenticated requests
         # that the handler's authenticator would refuse; qore#9041), so a handler that has an authenticator when the
         # request starts, also a deleted one, gets the request on the full path, which authenticates it

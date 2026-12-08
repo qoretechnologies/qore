@@ -7441,8 +7441,8 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         ordinary handler.
 
         @note The inline path does not authenticate the request: a handler that has an authenticator (@ref auth) when
-        the request starts is never asked, and its request is served by the full path, which authenticates it; only a
-        handler that requires no authentication is answered inline
+        the request starts (also one that is deleted later) is never asked, and its request is served by the full path,
+        which authenticates it; only a handler without an authenticator (@ref auth) is answered inline
 
         @param cx connection context with peer info
         @param hdr parsed HTTP headers
@@ -7461,6 +7461,10 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         The default implementation calls handleRequest() for compatibility.
         Override for maximum performance.
+
+        @note A handler that has an authenticator (@ref auth) when the request starts, also one that is deleted later,
+        is never handled inline: the inline path does not authenticate, so its request goes through the normal
+        authenticated path (see canHandleInline())
 
         @note The inline path is only used for requests without a body
         (no \c Content-Length or \c Transfer-Encoding header). Requests with
