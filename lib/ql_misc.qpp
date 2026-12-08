@@ -2324,9 +2324,13 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
     not account for also has the text between that \c ':' and the last \c '@' masked, as the \c ':' can end a
     user name whose password a raw \c '#', \c '?' or \c '/' hides from the parser.  The \c ':' characters that
     the parser's reading accounts for are those of the password that it finds (also an empty one), those in a host
-    in brackets (an IPv6 address), and the one before the port of the host that it finds; a \c ':' in a path, a
-    query or a fragment that comes before an \c '@' is not, so such a URL is masked although it can have no
-    password.  A URL without an \c '@', or without a \c ':' before its last \c '@', is never masked when the parser
+    in brackets (an IPv6 address), and the one before the port of the host that it finds.  A URL in which %Qore 2
+    read user information across a path, a query or a fragment up to a later \c '@' (most URLs with a \c ':' and a
+    later \c '@' after the authority) cannot be parsed (see @ref parse_url()), so it is returned as
+    \c "<masked>"; in any other URL, a \c ':' in a path, a query or a fragment that comes before an \c '@' (as a
+    \c ':' followed by digits and a \c '/' in a path) is not accounted for, so such a URL is masked by this
+    fail-safe rule although it can have no password.  A URL without an \c '@', or without a \c ':' before its last
+    \c '@', is never masked when the parser
     finds no password in it.  The result is for display only: code that needs the parts of a URL (its host, its path
     or its user information) uses @ref parse_url(), as the masked text can be masked more than the user information
     of the URL.  Any other URL in which the parser finds no password is returned unchanged
