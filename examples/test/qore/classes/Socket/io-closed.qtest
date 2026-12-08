@@ -36,7 +36,7 @@ class IoClosedTest inherits QUnit::Test {
         addTestCase("recv(0) on a socket closed by another thread", \testRecvAvailable());
         addTestCase("recv(-1) on a socket closed by another thread", \testRecvUntilClose());
         addTestCase("connect() on a socket closed by another thread", \testConnect());
-        addTestCase("positive control: the peer's close ends recv(-1) with the data", \testPeerClose());
+        addTestCase("positive control: the peer's close ends recv() with the data", \testPeerClose());
         set_return_value(main());
     }
 
@@ -185,7 +185,15 @@ class IoClosedTest inherits QUnit::Test {
         }
         client.send("data");
         client.close();
-        assertEq("data", server.recv(-1, 10s));
+        string got = "";
+        while (server.isOpen()) {
+            string chunk = server.recv(0, 10s);
+            if (chunk.empty()) {
+                break;
+            }
+            got += chunk;
+        }
+        assertEq("data", got);
     }
 
     #! Returns a connected pair: (client, server)

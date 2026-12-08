@@ -1618,9 +1618,15 @@ nothing sub run_code(code c) {
         on_exit c.close();
         c.send("GET /abort HTTP/1.1\r\nHost: localhost\r\n\r\n");
         # the connection is aborted: no response, and the server closes it
-        string got;
+        string got = "";
         try {
-            got = c.recv(-1, HangGuard);
+            while (c.isOpen()) {
+                string chunk = c.recv(0, HangGuard);
+                if (chunk.empty()) {
+                    break;
+                }
+                got += chunk;
+            }
         } catch (hash<ExceptionInfo> ex) {
             got = ex.err;
         }
@@ -2261,7 +2267,13 @@ class NoView inherits AbstractHttpRequestHandler {
             c.send("GET /enc-report HTTP/1.1\r\nHost: localhost\r\n\r\n");
             string rest = "";
             try {
-                rest = c.recv(-1, HangGuard).toString();
+                while (c.isOpen()) {
+                    string chunk = c.recv(0, HangGuard);
+                    if (chunk.empty()) {
+                        break;
+                    }
+                    rest += chunk;
+                }
             } catch (hash<ExceptionInfo> ex) {
                 rest = ex.err;
             }
@@ -2422,9 +2434,15 @@ class NoView inherits AbstractHttpRequestHandler {
         assertEq(500, h.status_code, "no response was sent");
         assertEq("close", h.connection.lwr());
         assertEq("the handler sent no response", c.recv(h."content-length".toInt(), HangGuard));
-        string rest;
+        string rest = "";
         try {
-            rest = c.recv(-1, HangGuard).toString();
+            while (c.isOpen()) {
+                string chunk = c.recv(0, HangGuard);
+                if (chunk.empty()) {
+                    break;
+                }
+                rest += chunk;
+            }
         } catch (hash<ExceptionInfo> ex) {
             rest = ex.err;
         }

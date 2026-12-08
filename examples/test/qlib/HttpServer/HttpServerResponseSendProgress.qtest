@@ -204,9 +204,15 @@ class HttpServerResponseSendProgressTest inherits QUnit::Test {
         call_function("dbg_http_idle_clock_offset", 120s);
         client.send("GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
         # the server closes the connection without a response
-        string rest;
+        string rest = "";
         try {
-            rest = client.recv(-1, 60s) ?? "";
+            while (client.isOpen()) {
+                string chunk = client.recv(0, 60s);
+                if (chunk.empty()) {
+                    break;
+                }
+                rest += chunk;
+            }
         } catch (hash<ExceptionInfo> ex) {
             # a reset of the connection ends it as well
             rest = "";

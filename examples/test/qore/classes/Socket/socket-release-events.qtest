@@ -38,7 +38,15 @@ class SocketReleaseEventsTest inherits QUnit::Test {
         s.send("payload");
         delete s;
         assertEq((EVENT_CHANNEL_CLOSED, EVENT_DELETED), events(q));
-        assertEq("payload", peer.recv(-1, 10s));
+        string got = "";
+        while (peer.isOpen()) {
+            string chunk = peer.recv(0, 10s);
+            if (chunk.empty()) {
+                break;
+            }
+            got += chunk;
+        }
+        assertEq("payload", got);
     }
 
     reopened() {

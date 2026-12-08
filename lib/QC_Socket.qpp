@@ -4933,7 +4933,7 @@ string data = sock.recv(-1); # read all data available
     @par Events:
     @ref EVENT_PACKET_READ
 
-    @param size the amount of data to read in bytes; to read until the remote closes the connection, use -1; a value of 0 means to read all data currently available or available up until the timeout period (if non-negative)
+    @param size the amount of data to read in bytes; any value <= 0 (including 0 and -1) means to read all data currently available or available up until the timeout period (if non-negative) and does not wait for the remote end to close the connection; to read until the remote end closes the connection, call recv() in a loop until it returns an empty string (or throws \c SOCKET-CLOSED) or use Socket::recvToOutputStream() with \a size \c -1
     @param timeout_ms the timeout in milliseconds (1/1000 second). If no timeout is passed, then the call will not time out and will not return until all the data has been read or the remote end closes the connection. Note that like all %Qore functions and methods taking timeout values, a @ref relative_dates "relative date/time value" can be used to make the units clear (i.e. \c 2m = two minutes, etc.)
 
     @return the data read, returned as a string tagged with the Socket's character encoding
@@ -4965,7 +4965,7 @@ binary data = sock.recvBinary(-1); # read all data available
     @par Events:
     @ref EVENT_PACKET_READ
 
-    @param size the amount of data to read in bytes; to read until the remote closes the connection, use -1; a value of 0 means to read all data currently available or available up until the timeout period (if non-negative)
+    @param size the amount of data to read in bytes; any value <= 0 (including 0 and -1) means to read all data currently available or available up until the timeout period (if non-negative) and does not wait for the remote end to close the connection; to read until the remote end closes the connection, call recvBinary() in a loop until it returns an empty binary (or throws \c SOCKET-CLOSED) or use Socket::recvToOutputStream() with \a size \c -1
     @param timeout_ms the timeout in milliseconds (1/1000 second). If no timeout is passed, then the call will not time out and will not return until all the data has been read or the remote end closes the connection. Note that like all %Qore functions and methods taking timeout values, a @ref relative_dates "relative date/time value" can be used to make the units clear (i.e. \c 2m = two minutes, etc.)
 
     @return the data read, returned as a binary object

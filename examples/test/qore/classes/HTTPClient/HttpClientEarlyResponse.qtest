@@ -261,7 +261,8 @@ class EarlyPeer {
                     case "eof": {
                         # the client closes or resets the connection, so the read may also fail
                         try {
-                            conn.recvBinary(-1, PeerTimeout);
+                            while (conn.isOpen() && conn.recvBinary(0, PeerTimeout).size()) {
+                            }
                         } catch (hash<ExceptionInfo> ex) {
                         }
                         what = "eof";

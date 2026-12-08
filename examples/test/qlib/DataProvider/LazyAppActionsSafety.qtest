@@ -971,7 +971,15 @@ DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, 60s);
         }
         *Socket child = listener.accept(Deadline);
         assertTrue(exists child, "the child reports");
-        string result = trim(child.recv(-1, Deadline));
+        string raw = "";
+        while (child.isOpen()) {
+            string chunk = child.recv(0, Deadline);
+            if (chunk.empty()) {
+                break;
+            }
+            raw += chunk;
+        }
+        string result = trim(raw);
         # the child's sandboxed reader starts a worker of its own, which runs the registration that a thread of the
         # parent was running
         assertEq("not refused; [\"eager-a\", \"lazy-b\", \"lazy-c\"]", result);

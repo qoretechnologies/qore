@@ -298,7 +298,15 @@ class FileFifoTest inherits QUnit::Test {
         background sub () {
             try {
                 Socket peer = server.accept(Long);
-                received.push(peer.recvBinary(-1, Long));
+                binary got = binary();
+                while (peer.isOpen()) {
+                    *binary chunk = peer.recvBinary(0, Long);
+                    if (!chunk) {
+                        break;
+                    }
+                    got += chunk;
+                }
+                received.push(got);
             } catch (hash<ExceptionInfo> ex) {
                 received.push(ex);
             }
@@ -491,8 +499,15 @@ class FileFifoTest inherits QUnit::Test {
         background sub () {
             try {
                 Socket peer = server.accept(Long);
-                *binary b = peer.recvBinary(-1, Long);
-                received.push(b ?? binary());
+                binary got = binary();
+                while (peer.isOpen()) {
+                    *binary chunk = peer.recvBinary(0, Long);
+                    if (!chunk) {
+                        break;
+                    }
+                    got += chunk;
+                }
+                received.push(got);
             } catch (hash<ExceptionInfo> ex) {
                 received.push(ex);
             }
