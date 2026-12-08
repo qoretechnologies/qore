@@ -94,6 +94,11 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             ({"Content.Length": "3"}, "abc"),
             ({"Keep_Alive": "timeout=5"}, NOTHING),
             ({"proxy_connection": "close"}, NOTHING),
+            # a value that is not sent as text, which would be an empty field
+            ({"X-H": {"a": Marker}}, NOTHING),
+            ({"X-H": binary(Marker)}, NOTHING),
+            ({"X-H": ("ok", {"a": Marker})}, NOTHING),
+            ({"X-H": ("ok", ("a", Marker))}, NOTHING),
             ({"Expect": "100-continue"}, "abc"),
             ({"expect": Marker}, "abc"),
         );
@@ -301,6 +306,9 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             # a name with "_" that is not a variant of a field that frames the message
             assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"X_Request_Id": "1",
                 "Content_Type_X": "1"}).body, protocol + " other names with _");
+            # values that are sent as text
+            assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"X-I": 1, "X-F": 1.5, "X-N": 2n,
+                "X-B": True, "X-D": 2026-01-01, "X-L": ("a", 1), "X-E": NOTHING}).body, protocol + " scalar values");
             assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Connection": "keep-alive",
                 "Keep-Alive": "timeout=5, max=100", "Proxy-Connection": "close"}).body, protocol + " keep-alive");
             if (protocol == "h1") {

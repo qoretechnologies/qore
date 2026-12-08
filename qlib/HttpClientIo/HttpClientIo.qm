@@ -142,7 +142,9 @@ module HttpClientIo {
     <tt>"name: value"</tt> would give its value), and a field above that is given more than once (in another case) is
     refused too, as is a name that differs from one of them only in characters other than letters and digits (ex:
     \c Transfer_Encoding), which a server that maps them to \c "-" (as CGI and WSGI map \c "_") would read as that
-    field.
+    field.  The value of a field is sent as text: a string, a number, a boolean or date value, or a list of them for a
+    field given more than once; another value (a hash, binary value or object), which would be sent as an empty
+    field, is refused with the same error, which gives its type, not the value.
     @ref Qore::HTTPClient "HTTPClient" replaces a caller's \c Content-Length with its own; this client refuses one
     that differs instead, as a silent replacement would hide a request whose declared framing does not match its
     body.  \c Host (sent as \c :authority over HTTP/2 and HTTP/3) and \c Trailer are end-to-end fields and are sent
@@ -1307,6 +1309,33 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         "upgrade": True,
     };
 
+    #! Returns True if a request header value is sent as its text: a scalar value, or a list of them for a field given
+    #! more than once (qore#9020)
+    bool sub http_header_value_is_text(auto v, bool in_list = False) {
+        switch (v.typeCode()) {
+            case NT_STRING:
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_BOOLEAN:
+            case NT_DATE:
+            case NT_NOTHING:
+            case NT_NULL:
+                return True;
+            case NT_LIST:
+                if (in_list) {
+                    return False;
+                }
+                foreach auto e in (v) {
+                    if (!http_header_value_is_text(e, True)) {
+                        return False;
+                    }
+                }
+                return True;
+        }
+        return False;
+    }
+
     #! Refuses request header fields that frame the message or are specific to the connection (qore#9020)
     /** The client frames every request and owns its connection, so a caller's field is refused unless it says
         what the client does itself; see @ref httpclientio_request_headers.
@@ -1316,9 +1345,10 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         @param body the request body
         @param body_streaming @ref True if the request body is streamed
 
-        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a field is refused; the error names a field that is an HTTP token, never
-        its value; for a name that is not a token, it gives only the name's length and the offset of its first
-        character that is not allowed
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a field is refused, or a value is not sent as text (a hash, binary value
+        or object, or a list with one); the error names a field that is an HTTP token, never its value; for a name
+        that is not a token, it gives only the name's length and the offset of its first character that is not
+        allowed
     */
     sub check_http_request_headers(*hash<auto> headers, bool http1, *data body, bool body_streaming = False) {
         # the fields named as options by Connection, and the lower-case names already seen
@@ -1332,6 +1362,11 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
                 throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("a request header field name is not an HTTP token "
                     "(length %d, first character that is not allowed at offset %d)", key.length(),
                     (prefix ?? "").length());
+            }
+            # a hash, binary value or object would be sent as an empty field
+            if (!http_header_value_is_text(headers{key})) {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y has a value that is not "
+                    "sent as text (type %y, or a list with one), and is refused", key, headers{key}.type());
             }
             string lkey = key.lwr();
             # a server that maps other characters of a name to "-" (as CGI and WSGI map "_") would read a variant of
