@@ -2368,11 +2368,10 @@ static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_help
       (\a added; qore#8317), which gives their sizes in the size reference mode;
     - only step events of a debugger and/or exact scalar stores (qore#8143), which bound the instructions (and exit
       PHI inputs) that they save, in a function that is not split and whose bodies were not copied or removed after
-      the lowering, with those of the slots or not: the lowered \a module (with \a added) is checked if its size plus
-      the most instructions that the reductions save is within the budget (the code of the size reference mode is
-      within it as well), or, when no exact scalar stores were skipped, if its size is already over the budget (with
-      exact scalar stores, the extra coercion cleanup slots can push the reference module over the inline-exit cap
-      into a smaller table release, so only the upper bound decides);
+      the lowering, with those of the slots or not: the lowered \a module (with \a added) is checked if its size is
+      already over the budget (the code of the size reference mode is over it as well, since reference-only exact
+      scalar coercions do not flip the qore#8411 temp-code guard decisions) or if its size plus the most instructions
+      that the reductions save is within the budget (the code of the size reference mode is within it as well);
     - otherwise (the release of locals or iterators with the cleanup table, whose saving has no bound, a split
       function, a batch whose owning fast entries copy reduced bodies or whose templates are removed
       (QoreIRToLLVM::SizeReductions::body_changes), or a size in the bounds of the step events / exact scalar stores
@@ -2413,9 +2412,7 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
     }
     // the bounds of the step events and exact scalar stores bound the difference to the code of the size reference
     // mode only for the bodies that the lowerings made, in a function that is not split; the budget is a compile cost
-    // (qore#8296), which the saved instructions add most to when they are all in the largest function.
-    // With exact_scalar_stores, the reference module's extra coercion cleanup slots can push it over the inline-exit
-    // cap into a smaller table release, so only the upper bound (cost(saved_max) <= limit) decides without re-lowering.
+    // (qore#8296), which the saved instructions add most to when they are all in the largest function
     const bool bounded = exact && !split_helpers;
     if (bounded && !check_reference) {
         const uint64_t k = qore_jit_cost_k(opt_level);
@@ -2424,7 +2421,7 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
             > std::numeric_limits<uint64_t>::max() - reductions.step_saved_max
             ? std::numeric_limits<uint64_t>::max()
             : reductions.step_saved_max + reductions.exact_scalar_saved_max;
-        if ((!reductions.exact_scalar_stores && qore_jit_module_cost(module, k, 0, slot_saved) > limit)
+        if (qore_jit_module_cost(module, k, 0, slot_saved) > limit
                 || qore_jit_module_cost(module, k, saved_max, slot_saved) <= limit) {
             added = slot_saved;
             return &module;
@@ -2498,24 +2495,18 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
                 }
             }
             const size_t ref_size = static_cast<size_t>(f.getInstructionCount());
-            // When exact_scalar_stores > 0, the reference mode's extra coercion cleanup slots can push
-            // finalizeExitFrameSlots() across its threshold into the smaller cleanup-table release
-            // (see QoreJIT.cpp:2372-2373), making ref_size < size and reducing saved_total below
-            // step_saved_min.  In that case only the upper bound (saved_total <= max_saved) and the
-            // module-cost bound above hold; without exact scalar stores, keep the strict #8317 checks.
-            if ((!reductions.exact_scalar_stores && ref_size < size)
-                    || (!reductions.step_events && !reductions.exact_scalar_stores && ref_size != size)) {
+            if (ref_size < size || (!reductions.step_events && !reductions.exact_scalar_stores && ref_size != size)) {
                 ++mismatches;
                 if (timing) {
                     qore_stderr_printf("[JIT] size reference mismatch in '%s': function '%s' has %zu LLVM instructions "
                         "in the size reference mode, %zu as lowered with the instructions that its slots lost\n",
                         func_name.c_str(), f.getName().str().c_str(), ref_size, size);
                 }
-            } else if (ref_size > size) {
+            } else {
                 saved_total += ref_size - size;
             }
         }
-        const size_t min_saved = reductions.exact_scalar_stores ? 0 : reductions.step_saved_min;
+        const size_t min_saved = reductions.step_saved_min;
         const size_t max_saved = reductions.exact_scalar_saved_max
             > std::numeric_limits<size_t>::max() - reductions.step_saved_max
             ? std::numeric_limits<size_t>::max()

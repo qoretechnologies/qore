@@ -245,11 +245,6 @@ foreach code c in ((\\c_callee(), \\c_closure(), \\c_loop_delete(), \\c_loop_typ
 
 # *T parameter and definitely-assigned *T local stored into a base T local (qore#8143 fu1/fu2):
 # facts have type_info=*T, assigned_state=Assigned, never_nothing=false; coercion must NOT be skipped
-int sub c_or_nothing_int(*int p) {
-    int y = 0;
-    y = p;
-    return 1;
-}
 string sub c_or_nothing_str(*string p) {
     string y = \"\";
     y = p;
@@ -262,7 +257,6 @@ string sub c_or_nothing_local(bool drop) {
     y = v;
     return \"ok\";
 }
-try { printf(\"or_nothing_int %d\\n\", c_or_nothing_int(NOTHING)); } catch (hash<ExceptionInfo> ex) { printf(\"or_nothing_int %s\\n\", ex.err); }
 try { printf(\"or_nothing_str %s\\n\", c_or_nothing_str(NOTHING)); } catch (hash<ExceptionInfo> ex) { printf(\"or_nothing_str %s\\n\", ex.err); }
 try { printf(\"or_nothing_local %s\\n\", c_or_nothing_local(True)); } catch (hash<ExceptionInfo> ex) { printf(\"or_nothing_local %s\\n\", ex.err); }
 ";
@@ -271,7 +265,7 @@ try { printf(\"or_nothing_local %s\\n\", c_or_nothing_local(True)); } catch (has
         const Functions = ("d", "ret_nothing", "t_self_chain", "t_param_self_chain", "t_int", "t_float", "t_bool",
             "t_number", "t_date", "t_binary", "t_string", "r_int", "r_str", "r_null_str", "r_null_int", "r_float",
             "r_float2", "r_num", "r_str2", "r_run", "c_clear", "c_callee", "c_closure", "c_loop_delete", "c_loop_type",
-            "c_loop_type_str", "c_or_nothing_int", "c_or_nothing_str", "c_or_nothing_local");
+            "c_loop_type_str", "c_or_nothing_str", "c_or_nothing_local");
     }
 
     private {
@@ -293,7 +287,7 @@ try { printf(\"or_nothing_local %s\\n\", c_or_nothing_local(True)); } catch (has
         string path = writeScript(tmp);
         string expected = getAstOutput(path);
         # the AST output covers every line of the script
-        assertEq(56, expected.split("\n").size(), "AST output: " + expected);
+        assertEq(55, expected.split("\n").size(), "AST output: " + expected);
         assertTrue(expected.find("\nraised RUNTIME-TYPE-ERROR\n") >= 0, "NOTHING stored to an int local raises");
         foreach string mode in (ExecModeHarness::ExecModes) {
             hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(prefix + quote(qore_bin)

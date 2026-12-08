@@ -72,8 +72,8 @@ class JITExactScalarStoreTest inherits QUnit::Test {
         addTestCase("the native compilation budget measures the code with the coercion", \testTierNeutral());
         addTestCase("a function whose only size reduction is its stores is checked on the code with the coercion",
             \testOnlyReduction());
-        addTestCase("exact stores with table-release switch skip re-lowering at default budget and pass size-reference checks",
-            \testSizeReferenceWithExactStoresAndTableRelease());
+        addTestCase("exact stores across qore#8411 guard budget skip re-lowering at default budget and pass strict size-reference checks",
+            \testSizeReferenceWithExactStoresAndGuardBudget());
         set_return_value(main());
     }
 
@@ -186,10 +186,9 @@ class JITExactScalarStoreTest inherits QUnit::Test {
         # 7 or more make it larger, as without their coercion cleanup slots the exits release inline instead of with
         # the cleanup table (8 stores: 1008 to 1363), which the budget, measured on the reference code, also covers
         string code = "%modern\n%no-debugging\n" + getFlatCode("int", "int", "-7", 4, False).substr(8);
-        # with a budget that every function exceeds, the code is lowered again in the size reference mode, as a
-        # reduction was made, which the trace gives both sizes of
+        # measure both the reference and lowered sizes with QORE_JIT_CHECK_SIZE_REFERENCE=1
         hash<ExecModeHarness::ModeRunResult> r = runJit(code, ExecModeHarness::TraceEnv
-            + " QORE_JIT_MAX_LLVM_INSTRUCTIONS=1");
+            + " QORE_JIT_CHECK_SIZE_REFERENCE=1");
         *list<*string> m;
         foreach string line in (r.trace) {
             m = line.regexExtract("^\\[JIT\\] size reference lowering of '_toplevel@[^']*': ([0-9]+) LLVM "
@@ -298,13 +297,14 @@ class JITExactScalarStoreTest inherits QUnit::Test {
         return rv;
     }
 
-    #! Regression test for qore#8143 fu2: a top-level block with an exact scalar store (int x = 3)
-    #! followed by 50 converted stores (number <- int, *float <- int) has exact_scalar_stores > 0 and
-    #! can switch to the smaller cleanup-table release in size-reference mode (making saved_total <
-    #! step_saved_min).  Under the tightened bound it skips reference re-lowering at the default budget;
-    #! under QORE_JIT_CHECK_SIZE_REFERENCE=1 and under budgets that force reference re-lowering
-    #! (QORE_JIT_MAX_LLVM_INSTRUCTIONS in 3000..6000) it must not abort in Debug builds and must match AST.
-    testSizeReferenceWithExactStoresAndTableRelease() {
+    #! Regression test for qore#8143 fu3: a top-level block with an exact scalar store (int x = 3)
+    #! followed by 50 converted stores (number <- int, *float <- int) sits right at the qore#8411
+    #! gateExitCleanupCalls() temp-code budget (DefaultTempCodeBudget = 256): the reference mode's
+    #! extra coercion temp used to push stores over 256 and drop exit guards while lowered mode kept
+    #! them.  With reference-only exact-store coercion temps excluded from the qore#8411 guard-budget
+    #! counts, both modes make the same guard decision and the strict per-function ref_size >= size
+    #! and step_saved_min checks hold under QORE_JIT_CHECK_SIZE_REFERENCE=1 and across budgets.
+    testSizeReferenceWithExactStoresAndGuardBudget() {
         foreach hash<auto> spec in ((
             {"label": "number <- int (50)", "local": "number", "val_type": "int", "val": "3"},
             {"label": "*float <- int (50)", "local": "*float", "val_type": "int", "val": "3"},
@@ -323,7 +323,7 @@ class JITExactScalarStoreTest inherits QUnit::Test {
                     + def_r.trace.join("\n"));
             }
 
-            # 2. Forced size-reference check: must not abort when table-release switch reduces saved_total
+            # 2. Forced size-reference check: strict per-function and step_saved_min checks must pass
             hash<ExecModeHarness::ModeRunResult> chk_r = runJit(code,
                 ExecModeHarness::TraceEnv + " QORE_JIT_CHECK_SIZE_REFERENCE=1");
             assertEq(expected, chk_r.stdout, spec.label + ": QORE_JIT_CHECK_SIZE_REFERENCE=1 output");

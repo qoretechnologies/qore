@@ -1482,6 +1482,11 @@ private:
     size_t exit_phi_inputs = 0;
     //! exact scalar stores skipped in the function currently being lowered (qore#8143)
     size_t fn_exact_scalar_stores = 0;
+    //! in size_reference_mode: coerce_cleanup allocas created only for exact scalar stores that normal lowering skips,
+    //! excluded from qore#8411 temp-code budget counts so lowered and reference modes make the same guard decisions
+    std::unordered_set<const llvm::Value*> ref_exact_scalar_cleanups;
+    //! in size_reference_mode: extra basic blocks added by reference-only exact scalar store coercions
+    size_t ref_exact_scalar_extra_blocks = 0;
     //! adds \a count slots merged from \a edges edges each to exit_phi_inputs, saturating
     void addExitPhiInputs(size_t count, size_t edges) {
         if (!count || !edges) {
