@@ -2457,9 +2457,12 @@ public string sub requestErrorDetail(hash<ExceptionInfo> ex) {
     auto body = GeminiBodyShape::requestErrorBody(ex);
     *string msg;
     switch (body.typeCode()) {
-        case NT_HASH:
-            msg = body.error.message ?? body.error.status ?? body.message;
+        case NT_HASH: {
+            hash<auto> bh = {} + body;
+            *hash<auto> err_obj = bh.error.typeCode() == NT_HASH ? {} + bh.error : NOTHING;
+            msg = err_obj.message ?? err_obj.status ?? bh.message;
             break;
+        }
         case NT_STRING:
             msg = body;
             break;
@@ -2467,7 +2470,8 @@ public string sub requestErrorDetail(hash<ExceptionInfo> ex) {
     if (!msg.val()) {
         return ex.desc;
     }
-    return sprintf("%s (HTTP %s: %s)", ex.desc, ex.arg.status_code ?? "?", trim(msg));
+    auto status = ex.arg.hasKey("status_code") ? (ex.arg.status_code ?? "?") : "?";
+    return sprintf("%s (HTTP %s: %s)", ex.desc, status, trim(msg));
 }
 
 #! Returns the response body carried by a REST exception, deserialized when it is JSON text
@@ -2476,7 +2480,7 @@ public string sub requestErrorDetail(hash<ExceptionInfo> ex) {
     @return the response body: a hash for a JSON error object, otherwise the body as received, or @ref nothing
 */
 auto sub requestErrorBody(hash<ExceptionInfo> ex) {
-    if (ex.arg.typeCode() != NT_HASH) {
+    if (ex.arg.typeCode() != NT_HASH || !ex.arg.hasKey("body")) {
         return NOTHING;
     }
     auto body = ex.arg.body;
