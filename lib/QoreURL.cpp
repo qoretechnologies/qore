@@ -211,24 +211,7 @@ private:
             sbuf.erase(fragment_start);
         }
 
-        size_t authority_end;
-        if (parse_parts(sbuf, buf, options, authority_end, xsink)) {
-            return;
-        }
-
-        // the authority ends at a raw '/', '?' or '#' (RFC 3986 section 3.2): when it ends before the '@' that release
-        // 2.2.1 took for the end of the user information, the URL is ambiguous, as the text before the '/', '?' or '#'
-        // is the host and the port, so that a user name and a password that looks like a port before a raw '/', '?'
-        // or '#' were given as the host and the port, in the URLs rebuilt from them, in errors and to name
-        // resolution, and taking the user information up to the '@' instead would make the text of a path, a query
-        // or a fragment the host; the URL is refused, with a fixed message that gives no text of it; the proxy URL
-        // parser of the HTTP client connection manager applies the same rule (qore#8827)
-        if (authority_end != std::string::npos && q_url_authority_is_ambiguous(buf, authority_end)) {
-            reset();
-            zero();
-            if (xsink) {
-                xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_ambiguous_authority_text);
-            }
+        if (parse_parts(sbuf, buf, options, xsink)) {
             return;
         }
 
@@ -247,12 +230,9 @@ private:
     }
 
     //! parses the URL without its fragment; returns -1 if the URL cannot be parsed (raising an exception if there is an
-    //! ExceptionSink), 0 if not; authority_end is set to the offset in the URL of the end of its authority, or to
-    //! std::string::npos if it has none or an empty one
-    DLLLOCAL int parse_parts(std::string& sbuf, const char* buf, int options, size_t& authority_end,
-            ExceptionSink* xsink) {
+    //! ExceptionSink), 0 if not
+    DLLLOCAL int parse_parts(std::string& sbuf, const char* buf, int options, ExceptionSink* xsink) {
         bool keep_brackets = options & QURL_KEEP_BRACKETS;
-        authority_end = std::string::npos;
         // the offset of sbuf in the URL
         size_t base = 0;
 
@@ -336,10 +316,24 @@ private:
             sbuf = sbuf.substr(0, path_start);
             //printd(5, "QoreURL::sbuf size: %d\n", sbuf.size());
         }
-        // sbuf is the authority now; a URL with an empty one (a path only) has no host or port that a user name or a
-        // password could be read as
-        if (!sbuf.empty()) {
-            authority_end = base + sbuf.size();
+        // sbuf is the authority now; it ends at a raw '/', '?' or '#' (RFC 3986 section 3.2): when it ends before the
+        // '@' that release 2.2.1 took for the end of the user information, the URL is ambiguous, as the text before the
+        // '/', '?' or '#' is the host and the port, so that a user name and a password that looks like a port before a
+        // raw '/', '?' or '#' were given as the host and the port, in the URLs rebuilt from them, in errors and to name
+        // resolution, and taking the user information up to the '@' instead would make the text of a path, a query or
+        // a fragment the host; the URL is refused, with a fixed message that gives no text of it; this is checked
+        // before the host and the port are read, so that a password with a raw '/' or '?', which Qore 2 read up to
+        // the '@' (issues #3457, #4568 and #4673), gets the message that says how to give it, and not the error for a
+        // "port" that is the start of the password; a URL with an empty authority (a path only) has no host or port
+        // that a user name or a password could be read as; the proxy URL parser of the HTTP client connection manager
+        // applies the same rule (qore#8827)
+        if (!sbuf.empty() && q_url_authority_is_ambiguous(buf, base + sbuf.size())) {
+            if (xsink) {
+                xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_ambiguous_authority_text);
+            }
+            reset();
+            zero();
+            return -1;
         }
 
         // see if there's a username

@@ -29332,7 +29332,8 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
     // the URL is refused with the rule and the fixed message of parse_url(), so that the two parsers cannot read it
     // differently; the message gives no text of the URL (qore#8827); a URL in which release 2.2.1 read no user
     // information, as it ended the authority at the same '?' or '/' before the '@', is read as RFC 3986 reads it by
-    // both parsers, with the same host and port
+    // both parsers, with the same host and port; parse_url() applies the rule before it reads the host and the port,
+    // so that it gives the same message also when the text before the '/', '?' or '#' is not a valid host and port
     {
         const std::string ambiguous = std::string("the proxy URL ") + q_url_ambiguous_authority_text;
         const std::string url_ambiguous = std::string("URL ") + q_url_ambiguous_authority_text;
@@ -29340,9 +29341,6 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         enum UtAuthorityKind {
             //! both refuse the URL with the fixed message for an ambiguous authority
             UAK_AMBIGUOUS,
-            //! the proxy URL parser refuses the URL with the fixed message for an ambiguous authority, and parse_url()
-            //! refuses it before the rule, for its host or port
-            UAK_AMBIGUOUS_PORT,
             //! release 2.2.1 read no user information: both refuse the URL for its port, which is not a number
             UAK_PORT,
             //! release 2.2.1 read no user information: both read the URL with the host and the port before the '?',
@@ -29366,9 +29364,9 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"https://user:1234?secret@proxy.example.com", UAK_HOST, "user", 1234},
             {"http://user:1234?secret@proxy.example.com/p", UAK_AMBIGUOUS, nullptr, 0},
             {"http://user:1234/x#y@proxy.example.com:1", UAK_AMBIGUOUS, nullptr, 0},
-            {"http://user:70000/x@proxy.example.com:3128", UAK_AMBIGUOUS_PORT, nullptr, 0},
+            {"http://user:70000/x@proxy.example.com:3128", UAK_AMBIGUOUS, nullptr, 0},
             {"http://12:34#secret@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
-            {"http://user:12:34#secret@proxy.example.com:8080", UAK_AMBIGUOUS_PORT, nullptr, 0},
+            {"http://user:12:34#secret@proxy.example.com:8080", UAK_AMBIGUOUS, nullptr, 0},
             // a user name of digits before a raw '#' or '?'
             {"http://1234#x@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
             {"http://1234#x:5678@proxy.example.com:8080", UAK_AMBIGUOUS, nullptr, 0},
@@ -29381,9 +29379,9 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             // no scheme: release 2.2.1 took the text up to the first "://" for the scheme
             {"user:1234#://x@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
             // a password that is not a port
-            {"http://user:secret/x@proxy.example.com:3128", UAK_AMBIGUOUS_PORT, nullptr, 0},
+            {"http://user:secret/x@proxy.example.com:3128", UAK_AMBIGUOUS, nullptr, 0},
             {"http://user:secret?x@proxy.example.com", UAK_PORT, nullptr, 0},
-            {"http://user:secret#x@proxy.example.com", UAK_AMBIGUOUS_PORT, nullptr, 0},
+            {"http://user:secret#x@proxy.example.com", UAK_AMBIGUOUS, nullptr, 0},
             // a password of digits before a raw '?', and an invalid host or port after the '@'
             {"http://user:1234?secret@proxy.example.com:70000", UAK_AMBIGUOUS, nullptr, 0},
             {"http://user:1234?secret@proxy.example.com]", UAK_HOST, "user", 1234},
@@ -29450,17 +29448,15 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
                     UT_ASSERT(c, !xsink && !qurl.getUserName() && !qurl.getPassword(),
                         (label + "parse_url() reads no user information").c_str());
                     break;
-                case UAK_AMBIGUOUS_PORT:
                 case UAK_PORT:
-                    // the message of parse_url() for an invalid host or port masks the password and gives no port
-                    // text
+                    // the message of parse_url() for an invalid port gives no port text, which is the start of the
+                    // password
                     UT_ASSERT(c, xsink.isException(), (label + "parse_url() refuses the URL too").c_str());
                     if (xsink) {
                         QoreStringValueHelper desc(xsink.getExceptionDesc());
-                        UT_ASSERT(c, url_ambiguous != desc->c_str(),
-                            (label + "parse_url() refuses it before the rule").c_str());
-                        UT_ASSERT(c, !strstr(desc->c_str(), "secret"),
-                            (label + "parse_url() does not give the password").c_str());
+                        UT_ASSERT(c, !strcmp(desc->c_str(),
+                            "URL has an invalid non-numeric character in the port specification"),
+                            (label + "parse_url() gives the message for an invalid port").c_str());
                     }
                     break;
                 case UAK_AMBIGUOUS:

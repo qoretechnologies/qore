@@ -612,14 +612,14 @@ public class parseUrlTest inherits QUnit::Test {
             "redis://:1234?" + secret + "@proxy:6379/0",
             "http://user:1234?x@proxy/p",
         );
-        # the messages are fixed: they give no text of the URL; a URL whose authority cannot be parsed (the "port" is
-        # the start of a password with a raw '/' or '?') is refused for its port
-        list<string> fixed = (msg, "URL has an invalid non-numeric character in the port specification");
+        # the message is fixed: it gives no text of the URL; it is given also when the authority cannot be parsed
+        # (the "port" is the start of a password with a raw '/' or '?'), as the authority is checked first, so that
+        # the message says how to give such a password
         foreach string url in (refused) {
             foreach int opts in (0, QURL_KEEP_BRACKETS, QURL_DECODE, QURL_MAINTAIN_CASE) {
                 *hash<ExceptionInfo> ex = getException(\parse_url(), (url, opts));
                 assertEq("PARSE-URL-ERROR", ex.err, url);
-                assertTrue(inlist(ex.desc, fixed), url + ": " + ex.desc);
+                assertEq(msg, ex.desc, url);
             }
             assertNothing(parseURL(url), url);
             assertEq("<masked>", get_masked_url(url), url);

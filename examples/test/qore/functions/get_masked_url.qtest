@@ -163,9 +163,8 @@ class GetMaskedUrlTest inherits QUnit::Test {
                 "http://user:" + secret + "@host:12a": "URL has an invalid non-numeric character in the port "
                     "specification",
                 "http://user:" + secret + "@[::1]x": "URL has invalid characters after the IPv6 address",
-                # a ']' after the fragment or the '@' does not close an IPv6 address in brackets
-                "http://[#user:" + secret + "@proxy]": "URL has an IPv6 address without a closing ']'",
-                "http://[bad#user:" + secret + "@h]x": "URL has an IPv6 address without a closing ']'",
+                # a host in brackets without a ']'
+                "http://[" + secret + "/x": "URL has an IPv6 address without a closing ']'",
             }.pairIterator()) {
             string url = i.key;
             *hash<ExceptionInfo> ex = getException(\parse_url(), (url,));
@@ -178,6 +177,20 @@ class GetMaskedUrlTest inherits QUnit::Test {
             assertEq(-1, ex.desc.find(secret), url);
             assertEq(i.value, ex.desc, url);
             assertEq(-1, ex.desc.find("user"), url);
+        }
+        # a raw '#' before the '@' in brackets ends the authority before a ']': the authority is checked before the
+        # host, and the message says how to give the '#' (qore#8827)
+        string ambiguous = "URL has an ambiguous authority: it ends at a raw '#', '?' or '/' before an '@' that can "
+            "end user information; a '#', '?' or '/' in a user name or a password must be given as \"%23\", \"%3F\" "
+            "or \"%2F\", and an '@' in a path, a query or a fragment as \"%40\"";
+        foreach string url in ("http://[#user:" + secret + "@proxy]", "http://[bad#user:" + secret + "@h]x") {
+            *hash<ExceptionInfo> ex = getException(\parse_url(), (url,));
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(ambiguous, ex.desc, url);
+            ex = getException(\get_safe_url(), (url,));
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(ambiguous, ex.desc, url);
+            assertEq("<masked>", get_masked_url(url), url);
         }
     }
 

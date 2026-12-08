@@ -79,9 +79,10 @@ public class ConnectionProviderTest inherits QUnit::Test {
             "http://host/p#a@b": "http://host/p#a@b",
             "http://host:80/p#a@b": "http://host:80/p#a@b",
         }.pairIterator();
-        # a host in brackets that is not an IPv6 address is refused, and the message has no text of the URL; otherwise
-        # the user name and the password would be the host of the connection
-        assertThrows("PARSE-URL-ERROR", "^URL has a host in brackets that is not an IPv6 address;",
+        # a user name and a password in brackets before a raw '#' are refused, and the message has no text of the URL;
+        # otherwise the user name and the password would be the host of the connection; the authority is checked
+        # before the host, so the message says how to give the '#' (qore#8827)
+        assertThrows("PARSE-URL-ERROR", "^URL has an ambiguous authority:",
             sub () { new HttpConnection("x", "x", "http://[u:secret]#x@proxy:3128"); });
         # other parts than those of the connection's URL (as of the root directory that FilesystemConnection gives)
         # are rebuilt: the URL as given is not used for them
