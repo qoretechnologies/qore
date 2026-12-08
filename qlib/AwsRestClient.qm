@@ -871,8 +871,10 @@ public class AwsRestClientBase {
         if ((parse_url(client_opts.url).protocol ?? "http").lwr() == "http") {
             return client_opts;
         }
-        client_opts += RestClient::rest_credential_tls_options(tls);
-        return RestClient::rest_service_tls_options(client_opts);
+        # the options may be narrowed (ex: hash<string, string>), and a bool value is added
+        hash<auto!> rv = client_opts;
+        rv += RestClient::rest_credential_tls_options(tls);
+        return RestClient::rest_service_tls_options(rv);
     }
 
     #! Parses the JSON credentials body returned by IMDSv2 or the ECS endpoint
