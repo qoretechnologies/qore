@@ -56,7 +56,7 @@ void GlobalVariableList::mergePublic(const GlobalVariableList& old, QoreProgram*
         const char* module_name, const std::string& ns_path) {
     map_var_t::iterator last = vmap.begin();
     for (map_var_t::const_iterator i = old.vmap.begin(), e = old.vmap.end(); i != e; ++i) {
-        if (!i->second->isPublic()) {
+        if (!i->second->isUserPublic()) {
             continue;
         }
         Var* v = new Var(const_cast<Var*>(i->second));

@@ -87,6 +87,40 @@ printf("BnsPrivOnly then exportprobe: %s\n", eval_result(
     "string sub run() { return sprintf(\"%d/%d/%d\", BnsPrivOnly::ok(), (new ExpProbe::Base()).v(), "
     "Qore::ExpProbeQ::f()); }"));
 
+# --- Global-variable-only exports and non-reexported global imports in builtin namespaces (hasUserExports var_list) ---
+printf("BnsVarOnly exports: %s\n", eval_result(
+    "%modern\n%requires BnsVarOnly\n"
+    "string sub run() { return sprintf(\"%d/%d\", Qore::onlyQgv, ExpProbe::onlyBgv); }"));
+printf("BnsVarOnly hides hiddenOnlyQgv: %s\n",
+    parse_result("%requires BnsVarOnly\nint x = Qore::hiddenOnlyQgv;"));
+printf("BnsVarOnly hides hiddenOnlyBgv: %s\n",
+    parse_result("%requires BnsVarOnly\nint x = ExpProbe::hiddenOnlyBgv;"));
+printf("BnsVarOnly hides Base: %s\n",
+    parse_result("%requires BnsVarOnly\nnew ExpProbe::Base();"));
+printf("BnsVarOnly then exportprobe: %s\n", eval_result(
+    "%modern\n%requires BnsVarOnly\n%requires exportprobe\n"
+    "string sub run() { return sprintf(\"%d/%d/%d\", Qore::onlyQgv, ExpProbe::onlyBgv, (new ExpProbe::Base()).v()); }"));
+printf("BnsVarImport readImported: %s\n", eval_result(
+    "%modern\n%requires BnsVarImport\n"
+    "string sub run() { return string(BnsVarImport::readImported()); }"));
+printf("BnsVarImport hides imported Qore::onlyQgv: %s\n",
+    parse_result("%requires BnsVarImport\nint x = Qore::onlyQgv;"));
+printf("BnsVarImport hides imported ExpProbe::onlyBgv: %s\n",
+    parse_result("%requires BnsVarImport\nint x = ExpProbe::onlyBgv;"));
+printf("BnsVarImport hides privImpQgv: %s\n",
+    parse_result("%requires BnsVarImport\nint x = Qore::privImpQgv;"));
+printf("BnsVarImport hides privImpBgv: %s\n",
+    parse_result("%requires BnsVarImport\nint x = ExpProbe::privImpBgv;"));
+printf("BnsVarImport hides Base: %s\n",
+    parse_result("%requires BnsVarImport\nnew ExpProbe::Base();"));
+printf("BnsVarImport exports no ExpProbe shell: %s\n", eval_result(
+    "%modern\n%requires BnsVarImport\n%requires reflection\n"
+    "string sub run() { try { Reflection::Namespace::forName(\"ExpProbe\"); return \"FOUND\"; } "
+    "catch (hash<ExceptionInfo> ex) { return ex.err; } }"));
+printf("BnsVarImport then exportprobe: %s\n", eval_result(
+    "%modern\n%requires BnsVarImport\n%requires exportprobe\n"
+    "string sub run() { return sprintf(\"%d/%d\", BnsVarImport::readImported(), (new ExpProbe::Base()).v()); }"));
+
 # --- Empty public subnamespaces in builtin namespaces (AOT deserializeNamespaces -> runtimeAdd path) ---
 printf("BnsEmptySub exports empty subnamespaces: %s\n", eval_result(
     "%modern\n%requires BnsEmptySub\n%requires reflection\n"

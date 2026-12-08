@@ -1,0 +1,203 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - stdio's writes of the diagnostic lines of the library on stderr beside the writes of a File
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class DiagnosticLineWritesTest
+
+#! Tests that each diagnostic line of the library reaches stderr whole beside the writes of a Qore program on it
+/** The statistics of the IR lowering and of the native compilation (\c QORE_IR_OPT_STATS) were written with fprintf()
+    on the unbuffered stderr, which glibc 2.37 and later write in pieces of 128 bytes; the lines that a Qore program
+    wrote on stderr in another thread at the same time were then written between the pieces, and a test that reads
+    the lines of stderr found the end of a statistics line as a line of its own.  Each diagnostic line of the IR and
+    native compilation is now formatted first and written with one write.
+
+    The worker writes lines on stderr in a thread while the functions that it calls, whose long names make their
+    statistics lines several pieces long, are lowered and compiled; every line on stderr must be whole.
+*/
+class DiagnosticLineWritesTest inherits QUnit::Test {
+    public {
+        #! the environment of the runs: functions are lowered at their first call, and their statistics written
+        const Env = "QORE_JIT_TIMING=1 QORE_IR_THRESHOLD=1 QORE_IR_OPT_STATS=1 QORE_IR_TRACE_FALLBACK=1";
+
+        #! the line that the worker's thread writes
+        const MarkLine = "MARK: diagnostic-line-writes";
+
+        #! the lines that the worker's thread writes at least, from before the first call of a function of the worker
+        #! until the calls are made
+        const Marks = 20000;
+
+        #! the functions of the worker
+        const Functions = 60;
+
+        #! the calls of each function
+        const Calls = 100;
+    }
+
+    private {
+        string qore_bin;
+        #! the worker's source, in the test's temporary directory
+        string worker;
+        #! the name of the worker's functions without their number
+        string fname;
+    }
+
+    constructor() : Test("DiagnosticLineWritesTest", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        addTestCase("diagnostic lines of the native compilation are whole", \nativeCompilation());
+        addTestCase("diagnostic lines of the IR lowering are whole", \irLowering());
+
+        TmpDir tmp("diagnostic-line-writes-");
+        worker = tmp.path + "/worker.q";
+        # a name of more than 300 characters, so that a statistics line naming it is longer than 3 pieces of 128 bytes
+        fname = "f" + strmul("_diagnostic_line", 20);
+        File f();
+        f.open2(worker, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(makeWorker());
+        f.close();
+        set_return_value(main());
+    }
+
+    #! returns the source of the worker, which runs on the AST interpreter
+    /** It runs the functions in a Program of its own in the execution mode given (\c ir or \c jit) as its argument;
+        they are lowered when they are called, after its thread starts writing
+    */
+    private string makeWorker() {
+        string code;
+        for (int i = 0; i < Functions; ++i) {
+            code += sprintf("int sub %s_%d(int a) { int b = a + %d; for (int i = 0; i < 3; ++i) { b += i * a; } "
+                "return b; } ", fname, i, i);
+        }
+        return sprintf("%%new-style
+%%require-types
+%%strict-args
+%%strong-encapsulation
+
+const Code = %y;
+const Modes = {\"ir\": EM_IR, \"jit\": EM_JIT};
+
+Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+p.setExecMode(EM_AST);
+p.parse(Code, \"functions\");
+p.setExecMode(Modes{ARGV[0]});
+
+# the thread writes from before the first call until the calls are made and it wrote %d lines at least
+Counter started(1);
+Counter calling(1);
+Counter stopped(1);
+int marks = 0;
+background sub () {
+    on_exit stopped.dec();
+    while (calling.getCount() || marks < %d) {
+        stderr.print(%y);
+        if (!marks++) {
+            started.dec();
+        }
+    }
+}();
+started.waitForZero();
+int t = 0;
+for (int i = 0; i < %d; ++i) {
+    for (int f = 0; f < %d; ++f) {
+        t += p.callFunction(sprintf(\"%s_%%d\", f), i);
+    }
+}
+calling.dec();
+stopped.waitForZero();
+printf(\"STATUS: done %%d\\nMARKS: %%d\\n\", t, marks);
+", code, Marks, Marks, MarkLine + "\n", Calls, Functions, fname);
+    }
+
+    #! runs the worker in \a mode and checks that each line on its stderr is whole
+    private list<string> runWorker(string mode) {
+        FsUtil::TmpFile err("diagnostic-line-writes-", ".err");
+        int rc;
+        string out = backquote(sprintf("(export %s; %s --exec-mode=ast %s %s) 2>%s", Env, quote(qore_bin),
+            quote(worker), mode, quote(err.path)), \rc);
+        list<string> lines = (ReadOnlyFile::readTextFile(err.path) ?? "").split("\n");
+        # the text after the last newline is an empty element
+        if (lines && lines.last() == "") {
+            pop lines;
+        }
+        assertEq(0, rc, sprintf("%s: exit status (stdout: %s; stderr: %s)", mode, out, lines.join("\n")));
+        assertRegex("^STATUS: done", out, mode + ": the worker completed");
+        # a module loaded from its source in place of its AOT module does not test the build
+        assertEq((), (select lines, ExecModeHarness::is_loader_warning($1)), mode + ": loader warnings");
+
+        int marks = 0;
+        list<string> other = ();
+        list<string> stats = ();
+        foreach string line in (lines) {
+            if (line == MarkLine) {
+                ++marks;
+                continue;
+            }
+            if (line =~ /^IR-OPT(-[A-Z]+)*: / || ExecModeHarness::is_trace_line(line)) {
+                # a line of the thread written between the pieces of a diagnostic line is in it
+                if (line =~ /MARK: /) {
+                    other += line;
+                } else if (line =~ /^IR-OPT/) {
+                    stats += line;
+                }
+                continue;
+            }
+            other += line;
+        }
+        *list<*string> m = (out =~ x/^MARKS: ([0-9]+)$/m);
+        assertEq(m ? m[0].toInt() : -1, marks, mode + ": the lines of the worker's thread are whole");
+        assertGt(Marks - 1, marks, mode + ": the lines of the worker's thread");
+        assertEq((), other, mode + ": no line on stderr is a piece of another one");
+        return stats;
+    }
+
+    nativeCompilation() {
+        list<string> stats = runWorker("jit");
+        # the statistics lines of the native compilation name the functions; the background compilation of some of
+        # them may not end before the worker does
+        list<string> named = select stats, $1 =~ /^IR-OPT-LLVM: / && $1 =~ /function=f_diagnostic_line/;
+        assertGt(0, named.size(), "statistics lines of the native compilation of the functions");
+        assertTrue((select named, $1.size() > 384).size() > 0, "statistics lines longer than 3 pieces of 128 bytes");
+    }
+
+    irLowering() {
+        list<string> stats = runWorker("ir");
+        list<string> named = select stats, $1 =~ /^IR-OPT: f_diagnostic_line/;
+        assertGt(Functions - 1, named.size(), "statistics lines of the IR lowering of the functions");
+        assertTrue((select named, $1.size() > 384).size() > 0, "statistics lines longer than 3 pieces of 128 bytes");
+    }
+
+    #! returns the string quoted for the shell
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}
