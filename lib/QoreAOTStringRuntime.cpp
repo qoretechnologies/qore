@@ -94,8 +94,8 @@ public:
 #endif
         // the first call made in the scope of a QoreCallbackCallerHelper is made on behalf of its Program, also when
         // it is a builtin call
-        const QoreProgram* caller_code_pgm;
-        runtime_take_call_caller_parse_options(caller_code_pgm);
+        QoreCallerCode caller_code;
+        runtime_take_call_caller_parse_options(caller_code);
 
         QoreProgram* frame_pgm = nullptr;
         if (pgm_ctx) {
