@@ -553,14 +553,19 @@ for a deferred initialization of trusted code: the publication decides with the 
   shared mark alone.  The registration adds the registered mark, so code that a trusted (governed) sandbox governs
   cannot delete a stored schema (it changes plain data as the rules of registered objects allow), and the walk
   checks the whole schema.  A load (`loadRelease()`, `loadFile()`, `loadVersion()` and the two schema data
-  providers) stores a schema only for code that may change the process-wide cache and that no parse option restricts:
-  sandboxed code, code that a sandbox governs, and code that a restricting parse option (such as `PO_NO_TERMINAL_IO`)
-  restricts without a sandbox (`SandboxManager::isCallerRestricted(-1)`, the test that DataProvider uses for its
-  deferred registrations) get a schema of their own, which they read with their own policy and which is not stored:
-  the last may change the registry, but a schema that it builds records its restrictions, so that its publication
-  would be refused.  `registerSchema()` stores the schema that it is given: one that such a caller created is
-  refused by the publication, and the refusal names the cause and the remedy (create the schema in code that is not
-  restricted); one that unrestricted code created is registered.  A refused or busy
+  providers) stores a schema only for code that may change the process-wide cache and whose objects record no
+  restrictions: sandboxed code, code that a sandbox governs, and code whose new objects record restrictions get a
+  schema of their own, which they read with their own policy and which is not stored.  The last is decided by the rule
+  by which a new object records restrictions (`SandboxManager::recordsCreationProvenance()`, the test that
+  DataProvider uses for its deferred registrations): code that a restricting parse option (such as
+  `PO_NO_TERMINAL_IO`) restricts without a sandbox, and code that such code calls (a function or a closure of the host,
+  or a method of an object of the host that it was given, also under a policy barrier); not a thread that the host
+  started, nor the initialization of a library module.  Such code may change the registry, but a schema that it builds
+  records the restrictions, so that its publication would be refused; `SandboxManager::isCallerRestricted()` answers
+  only for the nearest Program, not for the restricted code that calls it, so it is not the test.
+  `registerSchema()` stores the schema that it is given: one that such a caller created is refused by the
+  publication, and the refusal names the cause and the remedy (create the schema in code that is not restricted),
+  keyed to the same rule; one that unrestricted code created is registered.  A refused or busy
   publication fails the load or registration and stores nothing (the EDIFACT disk cache is written only after the
   publication).  The storage of both registries is `private:internal`, so a subclass cannot reach it.
   `Hl7v2SchemaRegistry::registerSchema()` also accepts code that a trusted (governed) sandbox governs; its publication

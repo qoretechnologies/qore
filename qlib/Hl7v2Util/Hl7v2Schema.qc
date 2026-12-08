@@ -431,8 +431,9 @@ public namespace Hl7v2Util {
         /** The file is read with Hl7v2SchemaValueSerializer::deserialize(), which reads the files that
             Hl7v2SchemaValueSerializer::serializeSchema() writes.
 
-            For code that may change the process-wide cache and that no parse option restricts, the schema is cached
-            for every caller: it is published
+            For code that may change the process-wide cache and whose objects record no restrictions (no parse option
+            restricts it or the code that calls it; see @ref Qore::SandboxManager::recordsCreationProvenance()
+            "SandboxManager::recordsCreationProvenance()"), the schema is cached for every caller: it is published
             (registered process-wide and frozen; see @ref Qore::SandboxManager::freezePublishedObjects()
             "SandboxManager::freezePublishedObjects()") before it is stored, so that restricted code cannot change,
             delete, copy or serialize it, and code that a trusted (governed) sandbox governs cannot delete it; other
@@ -445,10 +446,12 @@ public namespace Hl7v2Util {
         public static Hl7v2Schema loadFile(string path, bool reload = False) {
             # the cache is process-wide: sandboxed code reads the file itself, with its own policy, and neither gets a
             # schema that other code cached nor caches one for other code (qore#6747); any manager: a cache built on
-            # the caller's thread (qore#7838); code that a parse option restricts without a sandbox (such as
-            # PO_NO_TERMINAL_IO) as well: a schema that it reads records its restrictions, so that its publication
-            # would be refused (qore#8245)
-            if (!DataProvider::mayRegisterShared() || SandboxManager::isCallerRestricted(-1)) {
+            # the caller's thread (qore#7838); code whose objects record restrictions as well: code that a parse
+            # option restricts without a sandbox (such as PO_NO_TERMINAL_IO), also when it calls this through a
+            # function or a closure of the host, or through an object of the host that it was given; a schema that it
+            # reads records the restrictions, so that its publication would be refused (qore#8245): the decision is
+            # the rule by which a new object records them (SandboxManager::recordsCreationProvenance())
+            if (!DataProvider::mayRegisterShared() || SandboxManager::recordsCreationProvenance()) {
                 return new Hl7v2Schema(cast<hash>(Hl7v2SchemaValueSerializer::deserialize(
                     FileLocationHandler::getTextFileFromLocation(path))));
             }
@@ -512,13 +515,14 @@ public namespace Hl7v2Util {
             try {
                 Hl7v2SchemaRegistry::publish(schema);
             } catch (hash<ExceptionInfo> ex) {
-                # code that a parse option restricts without a sandbox may register, but a schema that it created
-                # records its restrictions: the refusal names the cause and the remedy (qore#8245)
-                if (ex.err == "SANDBOX-REGISTRATION-ERROR" && SandboxManager::isCallerRestricted(-1)) {
+                # code whose objects record restrictions (code that a parse option restricts without a sandbox, or
+                # code that it calls) may register, but a schema that it created records them: the refusal names the
+                # cause and the remedy (qore#8245), by the same rule as loadFile()
+                if (ex.err == "SANDBOX-REGISTRATION-ERROR" && SandboxManager::recordsCreationProvenance()) {
                     throw ex.err, sprintf("%s; the calling code is restricted by a parse option (such as "
-                        "PO_NO_TERMINAL_IO), and a schema that restricted code created records its restrictions, so "
-                        "it cannot be registered for every Program: create the schema in code that is not restricted",
-                        ex.desc), ex.arg;
+                        "PO_NO_TERMINAL_IO) or runs for code that is, and a schema that such code created records its "
+                        "restrictions, so it cannot be registered for every Program: create the schema in code that is "
+                        "not restricted", ex.desc), ex.arg;
                 }
                 rethrow;
             }

@@ -877,6 +877,11 @@ PUBLICATION_CALLS = ("SandboxManager::shareObject", "SandboxManager::freezePubli
 #! publishes for its callers
 NATIVE_PUBLICATION_CALLS = ("qore_freeze_published_objects", "qore_freeze_published_objects_intern")
 
+#! the calls that publish (register and freeze) an object: the publication of a frozen-on-publish store
+#! (publication_problems()); SandboxManager::shareObject() only marks it as shared, which does not freeze it for code
+#! that a trusted (governed) sandbox governs nor register it
+FREEZE_CALLS = ("SandboxManager::freezePublishedObjects",) + NATIVE_PUBLICATION_CALLS
+
 #! the comment of an entry of a shared-trusted-mutable registry that stores no object
 STORES_NO_OBJECT = "stores no object"
 
@@ -1025,12 +1030,11 @@ FROZEN_ON_PUBLISH = "frozen-on-publish"
 MIGRATED_GROUPS = {"a", "e", "f"}
 
 
-def publishing_names(listed, comments, paths=None):
-    """Returns the names whose call publishes or marks what a store stores: the publication calls (also the C++ ones),
-    the helpers of the list that call one (by their qualified names), and, to a fixed point, the share lines and the
-    stores of the shared-trusted-mutable registries that call one of them (by their own names, as they are called as
-    methods)."""
-    calls = PUBLICATION_CALLS + NATIVE_PUBLICATION_CALLS
+def publishing_names(listed, comments, paths=None, calls=PUBLICATION_CALLS + NATIVE_PUBLICATION_CALLS):
+    """Returns the names whose call publishes or marks what a store stores: the calls (by default the publication
+    calls, also the C++ ones; FREEZE_CALLS for the names that publish by freezing), the helpers of the list that call
+    one (by their qualified names), and, to a fixed point, the share lines and the stores of the
+    shared-trusted-mutable registries that call one of them (by their own names, as they are called as methods)."""
     names = set(calls)
     names |= {key[1] for key, v in listed.items() if v[0] == "helper"
               and calls_any(definition_code(key[0], key[1], paths) or "", calls)}
@@ -1090,9 +1094,10 @@ def publication_problems(listed, comments, paths=None):
     """Returns the problems of the publication of what the registries store (qore#8245).
 
     - each store (entry or unchecked line) of a frozen-on-publish registry publishes what it stores: its code, with the
-      methods of its own class that it calls by their bare names in Qore code (store_code()), calls one of
-      publishing_names() or a store of publishing_stores() (delegates()), unless its line says that it "# stores no
-      object"
+      methods of its own class that it calls by their bare names in Qore code (store_code()), calls one of the names
+      that freeze (publishing_names() with FREEZE_CALLS: SandboxManager::freezePublishedObjects(), the C++
+      publication or what calls one of them; SandboxManager::shareObject() alone does not publish) or a store of
+      publishing_stores() with those names (delegates()), unless its line says that it "# stores no object"
     - a store that publishes itself (its own definitions call one of publishing_names(); a call of another
       registry's store publishes in that registry) belongs to a frozen-on-publish or shared-trusted-mutable
       registry, so that the class of a registry follows its code, or to a handed-out-live registry of a group that is
@@ -1109,7 +1114,8 @@ def publication_problems(listed, comments, paths=None):
     publication (for the async I/O loggers: examples/test/qore/security/sandbox-async-io-logger-publication.qtest,
     which checks that a set logger is frozen with each setter, and that a refused one marks nothing)."""
     names = publishing_names(listed, comments, paths)
-    stores = publishing_stores(listed, comments, names, paths)
+    freezing = publishing_names(listed, comments, paths, FREEZE_CALLS)
+    freezing_stores = publishing_stores(listed, comments, freezing, paths)
     problems = []
     for key, (kind, cls, n, reg) in sorted(listed.items(), key=lambda kv: kv[1][2]):
         if kind not in ("entry", "unchecked"):
@@ -1127,10 +1133,9 @@ def publication_problems(listed, comments, paths=None):
                 problems.append("line %d: %s says that it \"# %s\" but publishes or marks what it stores" %
                                 (n, key[1], STORES_NO_OBJECT))
             continue
-        if base == FROZEN_ON_PUBLISH and not publishes:
-            full = store_code(key[0], key[1], paths)
-            publishes = delegates(full, names, stores)
-        if base == FROZEN_ON_PUBLISH and not publishes:
+        if base == FROZEN_ON_PUBLISH and not (calls_any(code, freezing)
+                                              or delegates(store_code(key[0], key[1], paths), freezing,
+                                                           freezing_stores)):
             problems.append("line %d: %s stores in %s registry %s without publishing what it stores" %
                             (n, key[1], FROZEN_ON_PUBLISH, reg))
         elif publishes and base not in (FROZEN_ON_PUBLISH, SHARED_TRUSTED) \
@@ -1680,6 +1685,35 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
                           % FROZEN_ON_PUBLISH, problems)
             self.assertIn("line 14: P::setNative stores in %s registry p without publishing what it stores"
                           % FROZEN_ON_PUBLISH, problems)
+
+    def test_publication_freezes(self):
+        # a frozen-on-publish store that only marks what it stores as shared, directly or through a helper, does not
+        # publish it (qore#8245 3f review S5); one that calls a helper that freezes does
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "r.qc"
+            path.write_text("class R {\n    shareOnly(auto v) {\n        SandboxManager::shareObject(v);\n"
+                            "        h.v = v;\n    }\n"
+                            "    static markIt(auto v) {\n        SandboxManager::shareObject(v);\n    }\n"
+                            "    viaMarkingHelper(auto v) {\n        R::markIt(v);\n        h.v = v;\n    }\n"
+                            "    static freezeIt(auto v) {\n"
+                            "        SandboxManager::freezePublishedObjects(v, (\"R\",));\n"
+                            "        SandboxManager::shareObject(v);\n    }\n"
+                            "    viaFreezingHelper(auto v) {\n        R::freezeIt(v);\n        h.v = v;\n    }\n"
+                            "}\n",
+                            encoding="utf-8")
+            paths = {"r.qc": path}
+            listed = {
+                ("r.qc", "R::shareOnly"): ("entry", FROZEN_ON_PUBLISH, 1, "r"),
+                ("r.qc", "R::markIt"): ("helper", "-", 2, None),
+                ("r.qc", "R::viaMarkingHelper"): ("entry", FROZEN_ON_PUBLISH, 3, "r"),
+                ("r.qc", "R::freezeIt"): ("helper", "-", 4, None),
+                ("r.qc", "R::viaFreezingHelper"): ("entry", FROZEN_ON_PUBLISH, 5, "r"),
+            }
+            self.assertEqual([
+                "line 1: R::shareOnly stores in frozen-on-publish registry r without publishing what it stores",
+                "line 3: R::viaMarkingHelper stores in frozen-on-publish registry r without publishing what it "
+                "stores"],
+                publication_problems(listed, {}, paths))
 
     def test_shared_trusted_registries(self):
         self.assertEqual([], shared_trusted_problems(read_list(), list_comments()),
