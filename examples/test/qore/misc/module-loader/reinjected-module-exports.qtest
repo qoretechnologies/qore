@@ -12,14 +12,20 @@
 
 %exec-class ReinjectedModuleExportsTest
 
-# declared by this Program's own code, not by a module: a Program created here inherits it without a module
-public namespace ReinjectedNoOriginNs {
+# declared by this Program's own code, not by a module: a Program created here inherits them without a module
+public namespace ReinjectedNoOriginClassNs {
     public class Api {
         public {
             const Value = 1;
         }
     }
+}
+
+public namespace ReinjectedNoOriginConstantNs {
     public const Answer = 42;
+}
+
+public namespace ReinjectedNoOriginEnumNs {
     public enum Level : int {
         Low = 1,
         High = 2,
@@ -33,8 +39,9 @@ public namespace ReinjectedNoOriginNs {
     the module exports none of them, and every module that requires the reinjected module afterwards cannot find its
     classes and constants.
 
-    A declaration that the parent Program's own code made (not in a module) is kept as well, but not exported, as the
-    Program inherited it.  A declaration of another module, or a module's declaration that code outside a module makes
+    A declaration that the parent Program's own code made (not in a module) is kept as well, and the redeclaration
+    adds no export: an inherited class is not exported, while inherited constants and enums are exported anyway, as
+    the copies of the parent's own constants and enums are not marked as imported (pre-existing, qore#8994).  A declaration of another module, or a module's declaration that code outside a module makes
     again, is a duplicate, and the parse fails.
 
     Every case uses modules of its own, and the cases do not depend on their order.
@@ -49,8 +56,21 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         addTestCase("a failed reinjection does not keep a later one from exporting", \failedReinjection());
         addTestCase("a parse that fails does not export the inherited class it declared again",
             \rolledBackRedeclaration());
-        addTestCase("declarations that the parent Program's own code made are kept and not exported",
-            \noOriginRedeclaration());
+        addTestCase("a class that the parent Program's own code declared is kept and not exported", sub () {
+            noOriginRedeclaration("Class", "public class Api {\n    public {\n        const Value = 1;\n    }\n}\n",
+                "Api::Value", NOTHING, "'Api'");
+        });
+        addTestCase("a constant that the parent Program's own code declared is kept", sub () {
+            # exported, as inherited constants are today (pre-existing, qore#8994): this assertion is to be flipped
+            # when that is fixed
+            noOriginRedeclaration("Constant", "public const Answer = 42;\n", "Answer", 42);
+        });
+        addTestCase("an enum that the parent Program's own code declared is kept", sub () {
+            # exported, as inherited enums are today (pre-existing, qore#8994): this assertion is to be flipped when
+            # that is fixed
+            noOriginRedeclaration("Enum", "public enum Level : int {\n    Low = 1,\n    High = 2,\n}\n",
+                "Level::High", 2);
+        });
         addTestCase("another module that declares an inherited class is refused", sub () {
             otherModuleDuplicate("Class", "public class C {\n    public {\n        const Origin = \"%s\";\n    }\n}\n",
                 "class 'C' has already been defined");
@@ -322,18 +342,43 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         assertEq(1, call_function(committed_user + "::value"));
     }
 
-    noOriginRedeclaration() {
-        string ns = "ReinjectedNoOriginNs";
-        string mod = "ReinjectedNoOriginModule";
-        string mod_path = writeModule(mod, apiSource(mod, NOTHING, ns));
-        checkInherited(ns);
+    #! A module redeclares a declaration that this Program's own code made, which a Program created here inherits
+    /** The declaration is kept in place of the module's, without an error, and the redeclaration adds no export.
 
-        # the module declares the declarations that this Program's own code made: they are kept, without an error
+        @param kind the kind of the declaration, which names the namespace and the modules of the case
+        @param decl the declaration, the same as in the namespace of this Program
+        @param expr the expression in the namespace that reads the declaration's value
+        @param value the value of \a expr if a module that requires the module can read it, else NOTHING
+        @param missing the name in the parse error of a module that requires the module if it cannot read it
+    */
+    private noOriginRedeclaration(string kind, string decl, string expr, auto value, *string missing) {
+        string ns = "ReinjectedNoOrigin" + kind + "Ns";
+        string mod = "ReinjectedNoOrigin" + kind + "Module";
+        string mod_path = writeModule(mod, moduleHeader(mod) + sprintf("public namespace %s {\n%s}\n", ns, decl));
+        {
+            Program probe = inheritingProgram();
+            probe.parse(sprintf("auto sub value() { return %s::%s; }", ns, expr), "probe");
+            assertEq(value ?? 1, probe.callFunction("value"), "inherited");
+        }
+
+        # the module declares what this Program's own code declared: it is kept, without an error
         inheritingProgram().loadApplyToUserModule(mod_path, True);
         assertEq(mod, get_module_hash(){mod}.name);
 
-        # they are not exported: a module that requires the module cannot find them
-        string user = "ReinjectedNoOriginUser";
-        assertThrows("PARSE-EXCEPTION", ns, \load_module(), writeModule(user, userSource(user, mod_path, ns)));
+        # a module that requires the module
+        string user = "ReinjectedNoOrigin" + kind + "User";
+        string user_path = writeModule(user, moduleHeader(user) + sprintf("%%requires %s\n"
+            "\n"
+            "public namespace %s {\n"
+            "    public auto sub value() {\n"
+            "        return %s::%s;\n"
+            "    }\n"
+            "}\n", mod_path, user, ns, expr));
+        if (exists value) {
+            load_module(user_path);
+            assertEq(value, call_function(user + "::value"));
+        } else {
+            assertThrows("PARSE-EXCEPTION", missing, \load_module(), user_path);
+        }
     }
 }

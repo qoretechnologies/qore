@@ -70,7 +70,10 @@ class qore_ns_private;
 /** A Program created by code that has loaded modules or declared public namespaces inherits their public classes,
     constants and enums from its parent (qore#5331).  When a parse in it declares one of them again as public:
     - the inherited declaration has no module (the parent Program's own code declared it): the inherited one is kept
-      and the parsed one dropped, and the Program does not export it, as it inherited it (#5331);
+      and the parsed one dropped, and the redeclaration adds no export (#5331).  An inherited class is then not
+      exported; inherited constants and enums are exported anyway by a module loaded into the Program that declares
+      the namespace public, as the copies of the parent's own constants and enums are not marked as imported
+      (pre-existing, independent of the redeclaration: qore#8994);
     - the inherited declaration is of the module that the parse declares it in (the module is loaded or reinjected
       into the Program, also a module of the same name loaded again from another source): the inherited one is kept
       and the parsed one dropped, and the Program exports it as its own declaration, so the module exports its API
@@ -79,7 +82,7 @@ class qore_ns_private;
       declaration, and the parse fails (qore#8948).
 */
 enum class QoreInheritedRedeclaration {
-    KEEP,           //!< keep the inherited declaration; not exported
+    KEEP,           //!< keep the inherited declaration; the redeclaration adds no export
     KEEP_EXPORT,    //!< keep the inherited declaration; exported as the Program's own
     DUPLICATE,      //!< a duplicate declaration
 };
