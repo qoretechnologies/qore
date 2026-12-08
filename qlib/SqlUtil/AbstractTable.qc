@@ -3133,6 +3133,10 @@ printf("%s;\n", sql);
         @return an AbstractForeignConstraint object corresponding to the foreign constraint created
 
         @throw FOREIGN-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns or options were passed
+        @throw TABLE-ACCESS-DENIED a \c table_cache option is given, the calling code has no access of its own to the
+        application's data (see @ref sqlutil_sandbox_table_names), and it could not get the target table from its name
+        (see getSubtableFromString()): such code gets no table object of another table of a connection that it does
+        not own, also not in its cache (since %SqlUtil 3.11.0)
 
         @see inDb() for a method that tells if the table is already in the database or not
     */
@@ -3161,6 +3165,10 @@ printf("%s;\n", sql);
 
         @throw OPTION-ERROR invalid or unsupported option passed
         @throw FOREIGN-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns or options were passed
+        @throw TABLE-ACCESS-DENIED a \c table_cache option is given, the calling code has no access of its own to the
+        application's data (see @ref sqlutil_sandbox_table_names), and it could not get the target table from its name
+        (see getSubtableFromString()): such code gets no table object of another table of a connection that it does
+        not own, also not in its cache (since %SqlUtil 3.11.0)
 
         @see inDb() for a method that tells if the table is already in the database or not
 
@@ -11750,7 +11758,9 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
     */
     exchangePartition(hash<auto> spec, AbstractTable exchange_table, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getExchangePartitionOptions(), \opt);
-        # the policy of the caller for the exchange table before the partition is resolved (qore#8947)
+        # the policy of the caller for the exchange table before the partition is resolved (qore#8947), which queries
+        # the database for a caller that may not use the exchange table otherwise; the string variant that is called
+        # once it is resolved checks it again, deliberately, as it does for its own callers
         getSubtableFromObject(exchange_table);
 
         string partition_name;

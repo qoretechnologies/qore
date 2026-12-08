@@ -120,6 +120,12 @@ Table table("pgsql:user/pass@db%host", "table");
 
         @throw OPTION-ERROR invalid or unsupported option passed
         @throw DESCRIPTION-ERROR invalid or unsupported description hash value passed
+        @throw TABLE-ACCESS-DENIED the description has foreign constraints, a \c table_cache option is given, the
+        calling code has no access of its own to the application's data (see @ref sqlutil_sandbox_table_names), and it
+        could not get a target table from its name (see
+        @ref SqlUtil::AbstractTable::getSubtableFromString() "AbstractTable::getSubtableFromString()"): such code gets
+        no table object of another table of a connection that it does not own, also not in its cache (since
+        %SqlUtil 3.11.0)
     */
     constructor(AbstractDatasource ds, hash<auto> desc, string name, *hash<auto> opts) {
         # the table is a template: the driver reads nothing from the catalog for it, but values of the connection,
