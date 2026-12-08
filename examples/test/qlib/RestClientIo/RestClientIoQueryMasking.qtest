@@ -200,6 +200,8 @@ class RestClientIoQueryMaskingTest inherits QUnit::Test {
         on_exit mgr.closeAll();
 
         assertEq(200, mgr.request(url, "GET", "/a?token=" + Token).status_code);
+        # a redirect is logged with the sensitive query values of its location masked
+        assertEq(404, mgr.request(url, "GET", "/redir404?token=" + Token).status_code);
 
         HttpCancellableFuture f = mgr.requestAsync(url, "GET", "/stall?sig=" + Sig);
         f.cancel();
@@ -217,6 +219,8 @@ class RestClientIoQueryMaskingTest inherits QUnit::Test {
         list<string> messages = log.snapshot();
         assertTrue((select messages, $1 =~ /\/a\?token=<masked>/).size() > 0,
             sprintf("the target is logged with its query masked: %N", messages));
+        assertTrue((select messages, $1 =~ /redirect 1\/[0-9]+: 302 -> \/missing\?sig=<masked>&page=3$/).size() > 0,
+            sprintf("the redirect is logged with its location masked: %N", messages));
         checkNoSecret(messages + (ex.desc, sex.desc));
     }
 

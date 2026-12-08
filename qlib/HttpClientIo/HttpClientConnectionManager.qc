@@ -2412,9 +2412,9 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
 
     #! Logs a redirect that is about to be followed
     private logRedirect(HttpRedirectFollower rf, int status_code, *hash<auto> resp_headers) {
-        # the location is given with any password masked (qore#8912)
+        # the location is given with any password and the values of its sensitive query parameters masked
         log(LoggerLevel::DEBUG, "redirect %d/%d: %d -> %s", rf.getRedirects().size() + 1, rf.getMaxRedirects(),
-            status_code, get_masked_url(resp_headers.location.toString()));
+            status_code, http_client_diagnostic_target(get_masked_url(resp_headers.location.toString())));
     }
 
     #! Returns request headers with the default headers of the manager added
