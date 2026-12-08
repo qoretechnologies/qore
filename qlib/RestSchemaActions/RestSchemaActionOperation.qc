@@ -203,12 +203,14 @@ public class RestSchemaActionOperation {
         }
         # an operation that trusted code builds belongs to a set that is shared by every Program of the process:
         # sandboxed code cannot change or delete it, nor the types that it gives (qore#7714)
+        # an operation that the tenant of an isolation domain builds over a schema that it owns keeps the types of
+        # that tenant, which only it changes (qore#8966)
         if (SandboxManager::createsSharedObjects()) {
             if (request_type) {
-                request_type.freeze();
+                request_type.freezeForCaller();
             }
             if (response_type) {
-                response_type.freeze();
+                response_type.freezeForCaller();
             }
             SandboxManager::shareObject(self);
         }

@@ -24,4 +24,9 @@ public *hash<ImmediateCallerInfo> sub ask_via() {
 public bool sub is_module_via(string name) {
     return ImmAsk::is_module(name);
 }
+
+#! returns ImmAsk::ask_past() when this module code calls it
+public *hash<ImmediateCallerInfo> sub ask_past_via(list<string> modules) {
+    return ImmAsk::ask_past(modules);
+}
 }

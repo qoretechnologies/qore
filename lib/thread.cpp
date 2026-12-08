@@ -14524,7 +14524,36 @@ static int qore_get_program_switches(ThreadData* td, std::vector<QoreProgramSwit
     return 0;
 }
 
-int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
+//! returns true if \a pgm is the Program of a library module whose name is in \a names (qore#8966)
+static bool qore_immediate_caller_pgm_is_named_library_module(const QoreProgram* pgm,
+        const std::vector<std::string>& names) {
+    if (!pgm || !qore_immediate_caller_pgm_is_library_module(pgm)) {
+        return false;
+    }
+    const qore_program_private* pp = qore_program_private::get(*const_cast<QoreProgram*>(pgm));
+    if (!pp->module_name_set.load(std::memory_order_acquire)) {
+        return false;
+    }
+    for (const std::string& name : names) {
+        if (pp->module_name == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+//! finds the immediate caller of the running code, or the caller past the frames of the given library modules
+/** @param info set to the caller
+    @param past if not null, the names of library modules whose frames directly below the running code are passed
+    (see qore_get_caller_past_modules())
+    @param past_taint if false, a frame that is passed is not checked for a call of a closure or call reference that
+    restricted code created (see qore_is_called_past_modules_from()): the walk then only tells the Program and frame
+    that it reaches
+
+    @return 0 if the caller was found, -1 if it is unknown
+*/
+static int qore_get_immediate_caller_intern(QoreImmediateCallerInfo& info, const std::vector<std::string>* past,
+        bool past_taint = true) {
     info = QoreImmediateCallerInfo();
     ThreadData* td = thread_data.get();
     if (!td || !td->current_pgm) {
@@ -14615,6 +14644,29 @@ int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
     if (j > visible || !frame_pgm(j)) {
         return -1;
     }
+    if (past) {
+        // the frames of the named library modules below the running code are passed, but only those in which no
+        // closure or call reference of restricted code was called, nor in the frames of the running code above them:
+        // such a frame was reached through code that restricted code chose, so the code below it is not known to
+        // have made the call through the named modules only (fail closed); not checked where only the frame that
+        // the walk reaches is asked for (see qore_is_called_past_modules_from())
+        if (past_taint) {
+            for (size_t i = 0; i < j; ++i) {
+                if (tainted[i]) {
+                    return -1;
+                }
+            }
+        }
+        while (qore_immediate_caller_pgm_is_named_library_module(frame_pgm(j), *past)) {
+            if (past_taint && tainted[j]) {
+                return -1;
+            }
+            ++j;
+            if (j > visible || !frame_pgm(j)) {
+                return -1;
+            }
+        }
+    }
     const QoreProgram* pgm = frame_pgm(j);
     const qore_program_private* pp = qore_program_private::get(*const_cast<QoreProgram*>(pgm));
     const bool module = qore_immediate_caller_is_module_pgm(pgm);
@@ -14668,6 +14720,22 @@ int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
         info.trusted_frame = static_cast<int64>(n - k);
     }
     return 0;
+}
+
+int qore_get_immediate_caller(QoreImmediateCallerInfo& info) {
+    return qore_get_immediate_caller_intern(info, nullptr);
+}
+
+int qore_get_caller_past_modules(QoreImmediateCallerInfo& info, const std::vector<std::string>& modules) {
+    return qore_get_immediate_caller_intern(info, &modules);
+}
+
+bool qore_is_called_past_modules_from(const std::vector<std::string>& modules, int64 frame) {
+    QoreImmediateCallerInfo info;
+    if (qore_get_immediate_caller_intern(info, &modules, false)) {
+        return false;
+    }
+    return info.frame == frame;
 }
 
 // qore#8257: fail-closed caller-provenance attestation for host services ------------------------------------------

@@ -1,0 +1,41 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# RestSchemaBuildRelay.qm is library code that calls the schema modules for its caller, for
+# RestSchemaTenantTypes.qtest: a module between a tenant's code and a type build of the schema modules
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+# for new_object(): the classes that it creates are resolved in this module's Program
+%requires RestSchemaActions
+
+module RestSchemaBuildRelay {
+    version = "1.0";
+    desc = "a fixture: library code that calls a method of a schema object for its caller";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the fixture's namespace
+public namespace RestSchemaBuildRelay {
+#! calls a method of an object for the caller, as library code that uses a schema does
+public auto sub call_method(object o, string m) {
+    return call_object_method(o, m);
+}
+
+#! creates an object of a class for the caller, as library code that builds schema objects does
+public object sub new_object(string cls, *list<auto> args) {
+    return create_object_args(cls, args);
+}
+
+#! library code that runs a type build of a schema for itself
+public class NestedBuild {
+    #! gets a type of the schema in a type build of its own, with a closure of this trusted class
+    /** in a type build that the calling thread runs already, of the same schema, the build is nested in it
+    */
+    static auto getType(object schema, string path, string type) {
+        return schema.runTypeBuild(auto sub () { return call_object_method(schema, 'getType', path, type); });
+    }
+}
+}

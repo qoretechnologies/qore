@@ -2449,7 +2449,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                 "display_name": "Offset",
                 "short_desc": "The offset in the record list for records to return",
                 "desc": "The offset in the record list for records to return",
-                "type": AbstractDataProviderType::get(IntType),
+                "type": Priv::get_data_type(IntType),
             },
             "requires_result": RequiresResultOption,
         };

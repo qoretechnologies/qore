@@ -1493,7 +1493,33 @@ authenticate();
     governs; the transfer is one-way, and refused for a system or shared object, an object that a sandbox owns
     already, an object that trusted code created while it served another sandbox, and a %Program that the sandboxes of
     several tenants govern (qore#9135).
-    The bound of the rule: an object that the code of a trusted class creates directly in a
+    The data types and fields of the \c DataProvider module are handed over this way to the
+    tenant of the code that the sandbox of one @ref sandbox_isolation_domains "isolation domain" governs at the
+    enforcement level of tenant isolation, only where library code builds them for that code: in a static factory of
+    \c AbstractDataProviderType (such as \c get()) that the tenant's code calls itself, and in a type build of the
+    schema modules (\c RestSchemaValidator, \c OpenApi3, \c Swagger and \c RestSchemaActions) of a schema that the
+    tenant owns (one that its own code constructs), whose caches no other tenant's build fills, when every frame
+    between the tenant's code and the build is the code of one of these modules (see
+    @ref Qore::SandboxManager::getImmediateCallerPast() "SandboxManager::getImmediateCallerPast()"), and only what
+    these modules create while the build runs and is reached from it through their own frames alone (see
+    @ref Qore::SandboxManager::isCalledPastModulesFrom() "SandboxManager::isCalledPastModulesFrom()").  It fails
+    closed: what a factory creates when \c DataProvider's own code calls it (such as the default field type of a hash
+    type that the tenant's code creates), what a build creates when the code of another module (one that keeps
+    types for every caller, for example), a callback that runs as the code of another %Program or a frame that
+    cannot be identified is between, and what the
+    code of another module that the build calls has built (also by calling these modules again) is classified as
+    before.  A schema that a loader (such as \c OpenApi3Loader or \c SwaggerLoader) creates for the tenant's code,
+    and one that trusted code shares, is not the tenant's: a type build of the tenant there opens no scope and fails
+    closed (\c SANDBOX-REGISTRATION-ERROR), and a type build of such a schema that a build of the tenant reaches (a
+    schema object of a shared schema that the tenant put into a schema of its own, for example) runs outside of the
+    tenant's scope (\c AbstractDataProviderType::runNonTenantTypeBuild()), so that its caches never hold a type of
+    the tenant, until such types are built in a copy of the schema that is private to the
+    tenant's %Program (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).  The tenant's types and fields belong to it: it changes them and the code of
+    another tenant or domain cannot; they are not shared objects, and they cannot be frozen for every Program of the process or registered in
+    the process-wide type cache (\c DATA-PROVIDER-REGISTRATION-DENIED).  Library code that keeps types for every
+    caller therefore freezes them (which refuses a type of a tenant) or builds them with
+    \c DataProviderActionCatalog::getLazyValue(), whose builder runs in code that no isolation domain governs.  The
+    bound of the rule: an object that the code of a trusted class creates directly in a
     method of an object that a sandbox owns, while it serves that sandbox, is that sandbox's, also if the method stores
     it in a static member or a global variable, where other code can reach it.  A copy (\c copy()) keeps the
     provenance and the owner of the object that it copies, also when trusted code makes it for the sandboxed code that
@@ -2406,7 +2432,12 @@ authenticate();
     library code, whether it is restricted, and the number of its frame and of the outermost frame of the unbroken run
     of trusted code that ends with it), and
     @ref Qore::SandboxManager::isImmediateCallerModule() "SandboxManager::isImmediateCallerModule()" tells whether it
-    is the unrestricted code of a given library module:
+    is the unrestricted code of a given library module.
+    @ref Qore::SandboxManager::getImmediateCallerPast() "SandboxManager::getImmediateCallerPast()" returns the code
+    below the frames of a given set of library modules instead (the code that called them through each other), for
+    library code that acts only for the code that called it through those modules; it fails closed and returns
+    nothing if a frame on the way is not known, or a frame of those modules was reached through a call reference or
+    closure that restricted or sandboxed code created:
     - the frames are the calls between the code of different %Programs, which every execution mode records, also for
       AOT-compiled modules; the asking module's own nested calls are not frames
     - a closure runs in the %Program that compiled it, so a closure of restricted code that module code calls is
@@ -2424,6 +2455,17 @@ authenticate();
     - the caller is unknown, which counts as restricted code, at the start of a thread, in the initialization of
       library code below the module that is initialized, in a trusted build and at the start of work that the thread
       runs for other code
+
+    @ref Qore::SandboxManager::isCalledPastModulesFrom() "SandboxManager::isCalledPastModulesFrom()" tells whether
+    the code below the frames of a given set of library modules is the frame of a given number, which the code of one
+    of those modules that a call from that frame reached recorded from
+    @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()" earlier: a frame below the
+    running code stays the same frame while the code above it runs, so that library code that opened a scope for the
+    code that called it can tell whether it was reached from that call through its own modules alone, and not through
+    the code of another module that the call reached (the code of another %Program, such as a callback, or a frame
+    that cannot be identified on the way answers \c False; unlike getImmediateCallerPast(), it does not check the
+    frames that it passes for a call of a closure or call reference that restricted code created, so the code of
+    those modules that such a call reached directly counts as reached from that frame).
 
     It reveals only what is on the current thread's call stack.  The grant of a lent connection's proof (see
     @ref sandbox_lent_connections) uses it.

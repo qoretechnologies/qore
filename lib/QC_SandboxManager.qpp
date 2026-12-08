@@ -548,6 +548,47 @@ static bool qore_sandbox_check_with_epoch(const ReferenceNode* epoch, F restrict
     return rv;
 }
 
+// converts the names of library modules to the default encoding for the walks past their frames (qore#8966); returns
+// 0 for success, -1 if an exception was raised
+static int qore_sandbox_module_names(const QoreListNode* modules, std::vector<std::string>& names,
+        ExceptionSink* xsink) {
+    try {
+        names.reserve(modules->size());
+        ConstListIterator li(modules);
+        while (li.next()) {
+            TempEncodingHelper str(li.getValue().get<const QoreStringNode>(), QCS_DEFAULT, xsink);
+            if (*xsink) {
+                return -1;
+            }
+            // the whole name, also with an embedded NUL character (which no module name has)
+            names.emplace_back(str->c_str(), str->size());
+        }
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return -1;
+    }
+    return 0;
+}
+
+// returns an ImmediateCallerInfo hash for a caller (SandboxManager::getImmediateCaller())
+static QoreHashNode* qore_sandbox_immediate_caller_hash(const QoreImmediateCallerInfo& info, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclImmediateCallerInfo, xsink), xsink);
+    h->setKeyValue("program_id", static_cast<int64>(info.pgm_id), xsink);
+    if (info.module_name) {
+        h->setKeyValue("module", new QoreStringNode(*info.module_name), xsink);
+    }
+    h->setKeyValue("library", info.library_module, xsink);
+    h->setKeyValue("restricted", info.restricted, xsink);
+    h->setKeyValue("frame", info.frame, xsink);
+    if (info.trusted_frame >= 0) {
+        h->setKeyValue("trusted_frame", info.trusted_frame, xsink);
+    }
+    if (*xsink) {
+        return nullptr;
+    }
+    return h.release();
+}
+
 static void qore_sandbox_check_network_connect(const char* host, int64 port, ExceptionSink* xsink) {
     if (port < 1 || port > 65535) {
         xsink->raiseException("NETWORK-ACCESS-DENIED", "port " QLLD " of host '%s' is not a valid TCP port", port,
@@ -4348,21 +4389,100 @@ static *hash<ImmediateCallerInfo> SandboxManager::getImmediateCaller() [flags=RE
     if (qore_get_immediate_caller(info)) {
         return QoreValue();
     }
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclImmediateCallerInfo, xsink), xsink);
-    h->setKeyValue("program_id", static_cast<int64>(info.pgm_id), xsink);
-    if (info.module_name) {
-        h->setKeyValue("module", new QoreStringNode(*info.module_name), xsink);
-    }
-    h->setKeyValue("library", info.library_module, xsink);
-    h->setKeyValue("restricted", info.restricted, xsink);
-    h->setKeyValue("frame", info.frame, xsink);
-    if (info.trusted_frame >= 0) {
-        h->setKeyValue("trusted_frame", info.trusted_frame, xsink);
-    }
-    if (*xsink) {
+    return qore_sandbox_immediate_caller_hash(info, xsink);
+}
+
+//! Returns the code that called the running code through the code of the given library modules only
+/** As getImmediateCaller(), but the frames directly below the running code that are the code of the library modules
+    named in \a modules are passed: it returns the first frame below them that is other code, which called the running
+    code through the named modules only.  The code of a module of another name, of a module that is not library code
+    (one loaded by its path, also a module of one of the given names) and of any other %Program ends the walk, and is
+    returned as the caller: library code that needs a given caller (the restricted code of a tenant, for example)
+    checks the result, and other code in between makes it fail that check.
+
+    The caller is unknown, and the method returns @ref nothing, where the walk would pass a frame (also one of the
+    running code) in which a closure or call reference that restricted or sandboxed code created (or a method of an
+    object that code restricted from a domain that a host grant lends created) was called: the code below such a frame
+    did not make the call through the named modules alone, as code that restricted code chose ran between; and where
+    getImmediateCaller() returns @ref nothing for a frame that the walk reaches (the start of the thread, the
+    initialization of library code or a trusted build, the start of work that the thread runs for other code).  An
+    unknown caller must be treated as restricted code that did not call through the named modules only.
+
+    It reveals only what is on the current thread's call stack, so it is not restricted itself.
+
+    @param modules the names of the library modules whose frames are passed
+
+    @return the caller past the frames of the given library modules, or @ref nothing if it is unknown
+
+    @par Example:
+    @code{.py}
+# hand the objects built here only to the tenant's own code that called through the schema modules alone
+*hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCallerPast(("OpenApi3", "RestSchemaValidator"));
+bool hand_over = caller && !caller.library && !exists caller.module && caller.restricted;
+    @endcode
+
+    @see getImmediateCaller()
+
+    @since %Qore 3.0
+*/
+static *hash<ImmediateCallerInfo> SandboxManager::getImmediateCallerPast(list<string> modules)
+        [flags=RET_VALUE_ONLY] {
+    std::vector<std::string> names;
+    if (qore_sandbox_module_names(modules, names, xsink)) {
         return QoreValue();
     }
-    return h.release();
+    QoreImmediateCallerInfo info;
+    if (qore_get_caller_past_modules(info, names)) {
+        return QoreValue();
+    }
+    return qore_sandbox_immediate_caller_hash(info, xsink);
+}
+
+//! Returns @ref True if the code below the running code called it from the given frame through the given library modules only
+/** The walk of getImmediateCallerPast() from the immediate caller of the running code, past the frames of the
+    library modules named in \a modules, must reach the frame numbered \a frame (as the \c frame of
+    @ref Qore::ImmediateCallerInfo "ImmediateCallerInfo", counted from the bottom of the thread's call stack): every
+    frame between them is then the code of one of those modules, and no other code lies between them (the code of
+    another module, a re-entry of any %Program, such as a method of an object of another %Program that the code of
+    the modules calls).  The frames below a frame that is still on the stack do not change, so its number names it
+    while the code above it runs.
+
+    Library code uses it to bind work that it does later on the same call stack, while its own frame is still on the
+    stack, to a caller that it found with getImmediateCallerPast() before: for example, to hand an object only to the
+    code that called it through the named modules, and not to other code that that code (or the code of the modules)
+    calls in turn.
+
+    Unlike getImmediateCallerPast(), a frame that is passed is not checked for a call of a closure or call reference
+    that restricted code created: the closures that the code of the modules creates while it serves restricted code
+    count as such, and they run as the code of the modules.  A closure or call reference that the code of another
+    %Program created runs as that %Program's code, in a frame of its own, which ends the walk.  The code that names the
+    frame must therefore have checked the frames below it with getImmediateCallerPast(); this method only tells
+    whether the running code is still called from it through the code of the modules alone.  It fails closed:
+    @ref False where the walk finds no caller (see getImmediateCallerPast()).
+
+    It reveals only what is on the current thread's call stack, so it is not restricted itself.
+
+    @param modules the names of the library modules whose frames are passed
+    @param frame the number of the frame
+
+    @return @ref True if the walk past the frames of the given library modules reaches that frame
+
+    @par Example:
+    @code{.py}
+# hand an object over only to code that the frame of the build calls through the schema modules alone
+bool hand_over = SandboxManager::isCalledPastModulesFrom(("OpenApi3", "RestSchemaValidator"), build_frame);
+    @endcode
+
+    @see getImmediateCallerPast()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isCalledPastModulesFrom(list<string> modules, int frame) [flags=RET_VALUE_ONLY] {
+    std::vector<std::string> names;
+    if (qore_sandbox_module_names(modules, names, xsink)) {
+        return QoreValue();
+    }
+    return qore_is_called_past_modules_from(names, frame);
 }
 
 //! Returns @ref True if the immediate caller of the running code is the unrestricted code of the given library module

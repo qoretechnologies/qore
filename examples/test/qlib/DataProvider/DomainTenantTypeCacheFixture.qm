@@ -1,0 +1,79 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# DomainTenantTypeCacheFixture.qm keeps the data types that it builds for every caller in a process-wide cache, as
+# a module that builds the types of a schema does, for DomainTenantTypes.qtest
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires DataProvider
+
+module DomainTenantTypeCacheFixture {
+    version = "1.0";
+    desc = "a fixture: a process-wide cache of frozen data types that a static method builds on the first call";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the fixture's namespace
+public namespace DomainTenantTypeCacheFixture {
+#! a process-wide cache of frozen data types, built on the first call for a key and kept for every caller
+public class DomainTenantTypeCache {
+    public {
+        #! the fields of the types of getUnfrozen()
+        const UnfrozenFields = {
+            "poll": {
+                "display_name": "Poll",
+                "short_desc": "A polling interval",
+                "desc": "A polling interval in seconds; defaults to 3",
+                "type": AbstractDataProviderTypeMap."int",
+                "default_value": 3,
+            },
+        };
+    }
+
+    private:internal {
+        static hash<string, HashDataType> cache;
+        static hash<string, hash<string, AbstractDataField>> unfrozen;
+        static Mutex lck();
+    }
+
+    #! returns the type for the key, building and freezing it on the first call
+    static HashDataType get(string key) {
+        AutoLock al(lck);
+        if (*HashDataType t = cache{key}) {
+            return t;
+        }
+        HashDataType t();
+        t.addField(new QoreDataField("f", "a field", AbstractDataProviderType::get(SoftStringType,
+            {"string.max_size_chars": 10})));
+        t.freeze();
+        return cache{key} = t;
+    }
+
+    #! returns True if the cache has a type for the key
+    static bool has(string key) {
+        AutoLock al(lck);
+        return exists cache{key};
+    }
+
+    #! returns a type with the fields for the key, which are built on the first call and kept for every caller without
+    #! being frozen, as AssemblyAiTranscribeRequestDataType keeps its fields (qore#8966)
+    static HashDataType getUnfrozen(string key) {
+        AutoLock al(lck);
+        if (!unfrozen{key}) {
+            HashDataType type();
+            type.addQoreFields(UnfrozenFields);
+            unfrozen{key} = type.getFields();
+        }
+        return new HashDataType("unfrozen", unfrozen{key});
+    }
+
+    #! returns True if the unfrozen cache has the fields for the key
+    static bool hasUnfrozen(string key) {
+        AutoLock al(lck);
+        return exists unfrozen{key};
+    }
+}
+}

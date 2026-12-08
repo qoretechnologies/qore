@@ -22,6 +22,39 @@ public *hash<ImmediateCallerInfo> sub ask_via() {
     return ImmAsk::ask();
 }
 
+#! returns ImmAsk::ask_past() when this module code calls it
+public *hash<ImmediateCallerInfo> sub ask_past_via(list<string> modules) {
+    return ImmAsk::ask_past(modules);
+}
+
+#! returns a closure of this module that returns ImmAsk::ask_past()
+public code sub make_past_closure(list<string> modules) {
+    return *hash<ImmediateCallerInfo> sub () { return ImmAsk::ask_past(modules); };
+}
+
+#! returns ImmAsk::ask_from() when this module code calls it
+public hash<auto> sub ask_from_via(list<string> modules, *code cb) {
+    return ImmAsk::ask_from(modules, cb);
+}
+
+#! returns ImmAsk::from() when this module code calls it
+public bool sub from_via(list<string> modules, hash<ImmediateCallerInfo> c) {
+    return ImmAsk::from(modules, c);
+}
+
+#! finds the caller past the given modules, then asks from a closure of this module that ImmAsk calls (qore#8966)
+/** whether the code is called from the caller (SandboxManager::isCalledPastModulesFrom()) and the caller past the
+    modules (SandboxManager::getImmediateCallerPast())
+*/
+public hash<auto> sub from_own_closure(list<string> modules) {
+    *hash<ImmediateCallerInfo> c = ImmAsk::ask_past(modules);
+    return {
+        "past": c,
+        "from": ImmAsk::call(bool sub () { return ImmAsk::from(modules, c); }),
+        "past_in_closure": ImmAsk::call(*hash<ImmediateCallerInfo> sub () { return ImmAsk::ask_past(modules); }),
+    };
+}
+
 #! returns ImmAsk::is_module() when this module code calls it
 public bool sub is_module_via(string name) {
     return ImmAsk::is_module(name);

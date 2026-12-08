@@ -2940,10 +2940,10 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/6852">issue 6852</a>).
 
     @par The Immediate Caller of Library Code
-    @ref Qore::SandboxManager::getImmediateCaller() and @ref Qore::SandboxManager::isImmediateCallerModule() tell
-    library code which code called it immediately (module code that serves its caller, or a callback of restricted
-    code), so that it hands a capability only to code of a given module; see @ref sandbox_immediate_caller
-    (<a href="https://github.com/qoretechnologies/qore/issues/7302">issue 7302</a>).
+    @ref Qore::SandboxManager::getImmediateCaller() and related methods tell library code which code called it,
+    directly or through given library modules (see @ref sandbox_immediate_caller;
+    <a href="https://github.com/qoretechnologies/qore/issues/7302">issue 7302</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>).
 
     @par The Tenant of an Object's Class
     Library code can identify the sandboxed %Program whose code declares the class of an object, to mark what such an

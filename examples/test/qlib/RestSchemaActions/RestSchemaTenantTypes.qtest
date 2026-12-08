@@ -1,0 +1,782 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  RestSchemaTenantTypes.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#8966: the types and fields that the type builds of the REST schema modules create for the tenant of an
+    isolation domain in a schema that the tenant owns (one that its own code constructs) belong to the tenant, which
+    can change them, while the code of another tenant or domain cannot; the build scope is bound to the frame of the
+    build that the tenant's code called through the schema modules alone, so that what other library code builds in
+    it, or what the tenant's own code creates in it, is classified as before; the scope is not inherited by a thread
+    and ends with the build, also one that fails.
+
+    A build of the tenant in a schema that it does not own (one that a loader created for it, or that trusted code
+    shares with every Program) opens no scope: it fails closed as before qore#8966, and creates no type of the
+    tenant.  loaderSchemaTest() and hostSchemaTest() pin that result; the private copies of qore#8245 step 3d are
+    expected to change it, and must change these tests deliberately.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/lib"
+%requires json
+%requires QUnit
+%requires reflection
+%requires DataProvider
+%requires OpenApi3
+%requires Swagger
+%requires RestSchemaActions
+%requires RestSchemaBuildRelay
+
+%exec-class RestSchemaTenantTypesTest
+
+#! returns True if the tenant of an isolation domain owns a data type (a private:internal member of its base class,
+#! read through reflection as the host)
+bool sub tenant_owned(AbstractDataProviderType t) {
+    return cast<Reflection::NormalMember>(Reflection::Class::forName("DataProvider::AbstractDataProviderType")
+        .getMember("tenant_owned")).getValue(t);
+}
+
+#! returns True if the tenant of an isolation domain owns a data field (as tenant_owned() for a type)
+bool sub field_tenant_owned(AbstractDataField f) {
+    return cast<Reflection::NormalMember>(Reflection::Class::forName("DataProvider::AbstractDataField")
+        .getMember("tenant_owned")).getValue(f);
+}
+
+#! returns the types in the type cache of an OpenAPI 3 schema (its typemap member, read through reflection)
+list<AbstractDataProviderType> sub cached_types(object schema) {
+    list<AbstractDataProviderType> rv = ();
+    auto typemap = cast<Reflection::NormalMember>(Reflection::Class::getClass(schema).getMember("typemap"))
+        .getValue(schema);
+    foreach hash<auto> i in ((typemap ?? {}).pairIterator()) {
+        foreach AbstractDataProviderType t in (i.value.iterator()) {
+            rv += t;
+        }
+    }
+    return rv;
+}
+
+class RestSchemaTenantTypesTest inherits QUnit::Test {
+    public {
+        #! the action of the operations: a read whose output type is built on first use
+        const Info = <RestSchemaActionInfo>{"action": "get-thing", "method": "GET", "path": "/things/{id}",
+            "display_name": "Get Thing", "short_desc": "Get a thing", "desc": "Gets a thing."};
+
+        #! the code of the sandboxed Programs
+        const TenantSource = "
+%requires json
+%requires DataProvider
+%requires OpenApi3
+%requires Swagger
+%requires RestSchemaActions
+%requires RestSchemaBuildRelay
+
+auto sub call_method(object o, string m, *list<auto> args) { return call_object_method_args(o, m, args); }
+
+object sub load_schema(string doc) {
+    return OpenApi3Loader::fromString(doc, True);
+}
+
+# a schema that the tenant's own code constructs, which the tenant owns
+object sub new_schema(string doc) {
+    return new OpenApi3Schema(doc, parse_json(doc));
+}
+
+object sub new_swagger(string doc) {
+    return new SwaggerSchema(doc, parse_json(doc));
+}
+
+bool sub owned(object o) {
+    return SandboxManager::isObjectOwnedByCaller(o);
+}
+
+object sub make_op(object schema, hash<RestSchemaActions::RestSchemaActionInfo> info) {
+    return new RestSchemaActions::RestSchemaActionOperation(schema, info);
+}
+
+# an operation whose output type is built on the first call of getResponseType()
+object sub make_lazy_op(object schema, hash<RestSchemaActions::RestSchemaActionInfo> info) {
+    return new RestSchemaActions::RestSchemaActionOperation(schema, info, NOTHING, True);
+}
+
+# a type of a schema (OpenAPI 3 or Swagger), built in a type build of the schema, or the error
+auto sub swagger_type(object schema, string path) {
+    try {
+        return schema.getType(path, 'integer');
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the type of a definition of a Swagger schema and the response copy that the schema makes of it, asked for twice:
+# all three, or the error
+auto sub swagger_response(object schema, string name) {
+    try {
+        AbstractDataProviderType t = schema.definitions{name}.getDataType();
+        return {
+            'type': t,
+            'first': schema.getResponseDataType(t),
+            'second': schema.getResponseDataType(t),
+        };
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# sets an option of a type: 'set', or the error of the change
+string sub set_option(object t) {
+    try {
+        t.setOption('qore.no_null', True);
+        return 'set';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the output type of an operation over a schema, or the error of its build
+auto sub op_type(object schema, hash<RestSchemaActions::RestSchemaActionInfo> info) {
+    try {
+        return make_op(schema, info).getResponseType();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# adds a field to a hash type: its keys, or the error of the change
+auto sub add_field(object h, string name) {
+    try {
+        h.addField(new QoreDataField(name, 'a field', AbstractDataProviderType::get(StringType)));
+        return keys h.getFields();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a build of the output type of an operation that library code relays for the tenant
+auto sub relay_type(code relay, object o, string m) {
+    try {
+        return relay(o, m);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a type of the tenant whose methods that the build calls record the tenant build scope: in the thread that runs the
+# build, in a thread that they start, and an object that they create
+class ScopeProbeType inherits DataProvider::QoreIntDataType {
+    public {
+        static *hash<auto> seen;
+    }
+
+    private {
+        bool fail;
+    }
+
+    constructor(bool fail) {
+        self.fail = fail;
+    }
+
+    AbstractDataProviderType getOrNothingType() {
+        probe();
+        return QoreIntDataType::getOrNothingType();
+    }
+
+    AbstractDataProviderType getMandatoryType() {
+        probe();
+        return QoreIntDataType::getMandatoryType();
+    }
+
+    private probe() {
+        Queue q();
+        background q.push(AbstractDataProviderType::inTenantTypeBuild());
+        seen = {
+            'in_build': AbstractDataProviderType::inTenantTypeBuild(),
+            'in_thread': q.get(),
+            'created': new QoreStringDataType(),
+        };
+        if (fail) {
+            throw 'PROBE-ERROR', 'the tenant code of the build fails';
+        }
+    }
+}
+
+object sub make_probe_op(object schema, hash<RestSchemaActions::RestSchemaActionInfo> info, bool fail) {
+    info.response_fields = {'name': <RestSchemaActions::RestSchemaFieldOverlayInfo>{'type': new ScopeProbeType(fail)}};
+    return new RestSchemaActions::RestSchemaActionOperation(schema, info);
+}
+
+# the output type of an operation whose build fails in the tenant's code: the error
+string sub try_probe_type(object schema, hash<RestSchemaActions::RestSchemaActionInfo> info) {
+    try {
+        make_probe_op(schema, info, True).getResponseType();
+        return 'built';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+*hash<auto> sub probe_seen() {
+    return remove ScopeProbeType::seen;
+}
+
+# a type of the tenant whose methods that the build calls call other library code, which builds for itself in the
+# tenant's build scope: it relays the build of another operation ('build'), creates an operation, whose types the
+# schema modules build for it ('create'), or runs a type build of its own, nested in the tenant's build of the same
+# schema ('nested'); the result is what that code gets
+class RelayProbeType inherits DataProvider::QoreIntDataType {
+    public {
+        static *hash<auto> relay;
+        static auto got;
+    }
+
+    AbstractDataProviderType getOrNothingType() {
+        relayOnce();
+        return QoreIntDataType::getOrNothingType();
+    }
+
+    AbstractDataProviderType getMandatoryType() {
+        relayOnce();
+        return QoreIntDataType::getMandatoryType();
+    }
+
+    private relayOnce() {
+        *hash<auto> r = remove relay;
+        if (!r) {
+            return;
+        }
+        try {
+            # direct calls of the library code: no closure or call reference of the tenant
+            if (r.mode == 'build') {
+                got = RestSchemaBuildRelay::call_method(r.target, 'getResponseType');
+            } else if (r.mode == 'nested') {
+                got = RestSchemaBuildRelay::NestedBuild::getType(r.schema, '/nested-probe', 'integer');
+            } else {
+                object op = RestSchemaBuildRelay::new_object('RestSchemaActions::RestSchemaActionOperation',
+                    (r.schema, r.info));
+                got = RestSchemaBuildRelay::call_method(op, 'getResponseType');
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            got = ex.err + ': ' + ex.desc;
+        }
+    }
+}
+
+object sub make_relay_op(object schema, hash<RestSchemaActions::RestSchemaActionInfo> info, hash<auto> relay) {
+    RelayProbeType::relay = relay;
+    info.response_fields = {'name': <RestSchemaActions::RestSchemaFieldOverlayInfo>{'type': new RelayProbeType()}};
+    return new RestSchemaActions::RestSchemaActionOperation(schema, info);
+}
+
+auto sub relay_got() {
+    return remove RelayProbeType::got;
+}
+
+bool sub in_build() {
+    return AbstractDataProviderType::inTenantTypeBuild();
+}
+
+# a type build of the tenant's own code: whether it runs in a tenant build scope, or the error
+string sub own_build_scope(object schema) {
+    try {
+        return schema.runTypeBuild(auto sub () { return in_build(); }) ? 'in-scope' : 'no-scope';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a type build of the tenant's own code that asks the schema for a type: the type, or the error
+auto sub own_build_types(object schema, string path) {
+    try {
+        return schema.runTypeBuild(auto sub () { return schema.getType(path, 'integer'); });
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a type build of the tenant's own code that creates a type itself
+object sub own_build_new(object schema) {
+    return schema.runTypeBuild(auto sub () { return new DataProvider::QoreStringDataType(); });
+}
+
+# a type of the tenant's own schema whose items are a schema object of another schema (a schema object that another
+# schema shares, put into the tenant's build): the type, or the error
+auto sub graft_items(object own, object items) {
+    try {
+        return own.getType('/graft', 'array', NOTHING, items);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the type of a schema object of the tenant's own OpenAPI 3 schema, one of whose properties is a schema object of
+# another schema: the type, or the error
+auto sub graft_property(object own, object prop) {
+    object w = own.getSchemaObjectAt('#/components/schemas/Wrapper');
+    w.properties.thing = prop;
+    try {
+        return own.getTypeForReference('Wrapper');
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a type build of a schema that the tenant does not own (one that a loader created for it), whose closure runs the
+# tenant's build in a schema that it owns that reaches a schema object of the first schema: that schema's build is
+# then nested in its own build, within the tenant's build scope; the result, or the error
+auto sub nested_graft(object loaded, object own, object so) {
+    try {
+        return loaded.runTypeBuild(auto sub () { return graft_items(own, so); });
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the mandatory type of a schema object, or the error
+auto sub so_type(object so) {
+    try {
+        return so.getDataType();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    private {
+        #! the sandboxed Programs: the tenants of the domains "q8966-d" and "q8966-e", and a governed Program
+        #! without a domain
+        hash<string, Program> pgms = {};
+    }
+
+    constructor() : Test("RestSchemaTenantTypesTest", "1.0") {
+        pgms.d = RestSchemaTenantTypesTest::sandboxed("q8966-d");
+        pgms.e = RestSchemaTenantTypesTest::sandboxed("q8966-e");
+        pgms.governed = RestSchemaTenantTypesTest::sandboxed();
+
+        addTestCase("the tenant's build in a schema that it owns", \ownSchemaTest());
+        addTestCase("the tenant's build in a Swagger schema that it owns", \ownSwaggerTest());
+        addTestCase("the tenant's build in a schema that trusted code shares", \hostSchemaTest());
+        addTestCase("the tenant's build in a schema that a loader created for it", \loaderSchemaTest());
+        addTestCase("another tenant's build in the tenant's schema", \otherTenantSchemaTest());
+        addTestCase("a governed Program without a domain", \governedTest());
+        addTestCase("a build that other library code relays for the tenant", \relayedBuildTest());
+        addTestCase("the tenant build scope", \scopeTest());
+        addTestCase("library code that the tenant's code calls in its build builds for itself", \nestedRelayTest());
+        addTestCase("the tenant's own build closure", \ownClosureTest());
+        addTestCase("a sandboxed Program's own build closure for a schema that trusted code shares",
+            \sharedOwnClosureTest());
+        addTestCase("a schema object of a schema that trusted code shares in the tenant's build",
+            \graftedSharedSchemaTest());
+        addTestCase("a nested build of a schema that the tenant does not own in the tenant's build",
+            \nestedGraftTest());
+        set_return_value(main());
+    }
+
+    #! a Program that a sandbox governs that allows uncontrolled APIs, with an optional isolation domain
+    private static Program sandboxed(*string domain) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.parse(TenantSource, "tenant");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! the OpenAPI 3 document of the schemas
+    private static string doc() {
+        hash<auto> thing = {"type": "object", "properties": {
+            "id": {"type": "string"},
+            "name": {"type": "string"},
+        }};
+        return make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "Things", "version": "1"},
+            "servers": ({"url": "https://things.example.com/v1"},),
+            "components": {"schemas": {"Thing": thing}},
+            "paths": {
+                "/things/{id}": {"get": {"operationId": "getThing",
+                    "parameters": ({"name": "id", "in": "path", "required": True, "schema": {"type": "string"}},),
+                    "responses": {"200": {"description": "the thing",
+                        "content": {"application/json": {"schema": thing}}}}}},
+            },
+        });
+    }
+
+    #! the Swagger 2.0 document of the Swagger schemas
+    private static string swaggerDoc(*bool read_only) {
+        # a document with a read-only property gives response copies of its types
+        hash<auto> id = read_only ? {"type": "string", "readOnly": True} : {"type": "string"};
+        hash<auto> definitions = read_only
+            ? {"Thing": {"type": "object", "properties": {"id": id, "name": {"type": "string"}}}}
+            : {};
+        return make_json({
+            "definitions": definitions,
+            "swagger": "2.0",
+            "info": {"title": "Things", "version": "1"},
+            "host": "things.example.com",
+            "basePath": "/v1",
+            "schemes": ("https",),
+            "paths": {
+                "/things/{id}": {"get": {"operationId": "getThing",
+                    "produces": ("application/json",),
+                    "parameters": ({"name": "id", "in": "path", "required": True, "type": "string"},),
+                    "responses": {"200": {"description": "the thing", "schema": {"type": "object", "properties": {
+                        "id": id,
+                        "name": {"type": "string"},
+                    }}}}}},
+            },
+        });
+    }
+
+    #! the OpenAPI 3 document of the tenant's schema into which a schema object of another schema is put
+    private static string wrapperDoc() {
+        return make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "Wrappers", "version": "1"},
+            "components": {"schemas": {
+                "Wrapper": {"type": "object", "properties": {"name": {"type": "string"}}},
+            }},
+            "paths": {},
+        });
+    }
+
+    #! asserts that the caches of a schema object of a shared schema hold no type of a tenant
+    private checkNoTenantCache(object so, string label) {
+        foreach string m in ("dataType", "orNothingDataType") {
+            auto v = cast<Reflection::NormalMember>(Reflection::Class::forName(
+                "RestSchemaValidator::AbstractRestSchemaObject").getMember(m)).getValue(so);
+            if (!exists v) {
+                continue;
+            }
+            assertFalse(tenant_owned(v), label + ": the cached " + m + " is no tenant's");
+            assertTrue(SandboxManager::isSharedObject(v), label + ": the cached " + m + " is shared");
+            if (v instanceof HashDataType) {
+                foreach hash<auto> i in (cast<HashDataType>(v).getFields().pairIterator()) {
+                    assertFalse(field_tenant_owned(i.value), label + ": its field " + i.key + " is no tenant's");
+                }
+            }
+        }
+    }
+
+    #! a schema that trusted code creates, which it shares with every Program
+    private static OpenApi3Schema hostSchema() {
+        return OpenApi3Loader::fromString(doc(), True);
+    }
+
+    #! asserts that a type and its fields belong to the tenant, or that none of them does
+    private checkTenantOwned(AbstractDataProviderType t, bool owned, string label) {
+        assertEq(owned, tenant_owned(t), label + ": the type");
+        assertEq(("id", "name"), keys t.getFields(), label + ": the type that the schema defines");
+        foreach hash<auto> i in (t.getFields().pairIterator()) {
+            assertEq(owned, field_tenant_owned(i.value), label + ": its field " + i.key);
+        }
+    }
+
+    #! the tenant's build in a schema that it loaded is the tenant's: it changes the type, and the code of another
+    #! tenant or domain cannot; trusted code can
+    ownSchemaTest() {
+        object s = pgms.d.callFunction("new_schema", doc());
+        assertTrue(pgms.d.callFunction("owned", s), "the tenant owns the schema that it constructed");
+        object op = pgms.d.callFunction("make_op", s, Info);
+        AbstractDataProviderType t = pgms.d.callFunction("call_method", op, "getResponseType");
+        checkTenantOwned(t, True, "own schema");
+        assertFalse(SandboxManager::isSharedObject(t), "the tenant's type is not shared");
+        assertEq(("id", "name", "extra"), pgms.d.callFunction("add_field", t, "extra"), "the tenant changes it");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms.e.callFunction("add_field", t, "other"),
+            "another tenant cannot change it");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms.governed.callFunction("add_field", t, "other"),
+            "governed code without a domain cannot change it");
+        assertEq(("id", "name", "extra"), keys t.getFields(), "unchanged by the others");
+        cast<HashDataType>(t).addField(new QoreDataField("host", "a field",
+            AbstractDataProviderType::get(StringType)));
+        assertEq(("id", "name", "extra", "host"), keys t.getFields(), "trusted code changes it");
+        # the next build of the operation for the tenant gives the tenant's type again
+        assertTrue(tenant_owned(pgms.d.callFunction("call_method", op, "getResponseType")), "the next build");
+        # a type that the tenant asks the schema for directly is built in a type build, and is the tenant's
+        auto dt = pgms.d.callFunction("swagger_type", s, "/direct-probe");
+        assertTrue(dt instanceof AbstractDataProviderType, "a direct type: " + dt);
+        assertTrue(tenant_owned(dt), "the direct type is the tenant's");
+        assertTrue(pgms.d.callFunction("swagger_type", s, "/direct-probe") === dt, "the schema keeps it");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms.e.callFunction("set_option", dt),
+            "another tenant cannot change it");
+    }
+
+    #! the same for a Swagger schema, whose types are built in a type build of the schema's own (operations are
+    #! built from OpenAPI 3 schemas only)
+    ownSwaggerTest() {
+        object s = pgms.d.callFunction("new_swagger", swaggerDoc());
+        assertTrue(pgms.d.callFunction("owned", s), "the tenant owns the schema that it constructed");
+        auto t = pgms.d.callFunction("swagger_type", s, "/swagger-probe");
+        assertTrue(t instanceof AbstractDataProviderType, "the tenant's build gives a type: " + t);
+        assertTrue(tenant_owned(t), "the type is the tenant's");
+        assertTrue(pgms.d.callFunction("swagger_type", s, "/swagger-probe") === t, "the schema keeps it");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms.e.callFunction("set_option", t),
+            "another tenant cannot change it");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms.governed.callFunction("set_option", t),
+            "governed code without a domain cannot change it");
+        assertEq("set", pgms.d.callFunction("set_option", t), "the tenant changes it");
+        # the response copy of a type in a document with a read-only property, which the schema makes in a type
+        # build, as it does its types
+        object ro = pgms.d.callFunction("new_swagger", swaggerDoc(True));
+        auto r = pgms.d.callFunction("swagger_response", ro, "Thing");
+        assertEq(Type::Hash, r.type(), "the tenant's schema gives the response copy: " + r);
+        assertTrue(tenant_owned(r.type), "the type of the definition is the tenant's");
+        assertFalse(r.first === r.type, "the response copy is a copy");
+        assertTrue(tenant_owned(r.first), "the response copy is the tenant's");
+        assertTrue(r.second === r.first, "the schema keeps the response copy");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", pgms.e.callFunction("set_option", r.first),
+            "another tenant cannot change the response copy");
+    }
+
+    #! returns the unique hashes of the types in the type cache of a schema
+    private static hash<string, bool> cachedIds(object s) {
+        return map {$1.uniqueHash(): True}, cached_types(s);
+    }
+
+    #! asserts that a build failed closed and left nothing in the schema's type cache (\a before: cachedIds() before
+    #! the build)
+    private checkFailedClosed(object s, auto result, hash<string, bool> before, string label) {
+        assertEq("SANDBOX-REGISTRATION-ERROR", result, label + ": the build fails closed");
+        assertEq(before, cachedIds(s), label + ": the failed build left nothing in the schema's type cache");
+    }
+
+    #! the tenant's build in a schema that trusted code shares with every Program opens no tenant build scope: it
+    #! fails closed as before qore#8966 (the private copies of qore#8245 step 3d are expected to change this);
+    #! trusted code still builds the type, which is shared
+    hostSchemaTest() {
+        OpenApi3Schema s = hostSchema();
+        assertTrue(SandboxManager::isSharedObject(s), "the host's schema is shared");
+        hash<string, bool> before = cachedIds(s);
+        checkFailedClosed(s, pgms.d.callFunction("op_type", s, Info), before, "shared schema");
+        AbstractDataProviderType t = new RestSchemaActionOperation(s, Info).getResponseType();
+        checkTenantOwned(t, False, "trusted build");
+        assertTrue(SandboxManager::isSharedObject(t), "the trusted build's type is shared");
+    }
+
+    #! the tenant's build in a schema that it owns that reaches a schema object of a schema that trusted code shares
+    #! (as the items of an array type, or as a property of a schema object of the tenant's schema) builds that
+    #! schema's types outside of the tenant's build scope: the shared schema's caches never hold a type of the
+    #! tenant, which could change what every other caller validates with; trusted code and another tenant get the
+    #! shared schema's own types
+    graftedSharedSchemaTest() {
+        # OpenAPI 3: the items of an array type
+        OpenApi3Schema h = hostSchema();
+        OpenApi3::SchemaObject hso = h.getSchemaObjectAt("#/components/schemas/Thing");
+        object own = pgms.d.callFunction("new_schema", doc());
+        auto r = pgms.d.callFunction("graft_items", own, hso);
+        assertEq("SANDBOX-REGISTRATION-ERROR", r, "the tenant's build fails closed at the shared schema's type");
+        checkNoTenantCache(hso, "OpenAPI 3 items");
+        # a property of a schema object of the tenant's own schema
+        object wrap = pgms.d.callFunction("new_schema", wrapperDoc());
+        r = pgms.d.callFunction("graft_property", wrap, hso);
+        assertEq("SANDBOX-REGISTRATION-ERROR", r, "the tenant's build fails closed at the shared property");
+        checkNoTenantCache(hso, "OpenAPI 3 property");
+        # trusted code builds the shared schema's type, which is shared, and another tenant gets the same type
+        AbstractDataProviderType t = hso.getDataType();
+        checkTenantOwned(t, False, "trusted build of the shared schema object");
+        assertTrue(SandboxManager::isSharedObject(t), "the trusted build's type is shared");
+        checkNoTenantCache(hso, "OpenAPI 3 after the trusted build");
+        assertTrue(pgms.e.callFunction("so_type", hso) === t, "another tenant gets the shared type");
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgms.d.callFunction("set_option", t),
+            "the tenant cannot change the shared type");
+        # the tenant's build that reaches the built type now gives the tenant's own array type of it
+        r = pgms.d.callFunction("graft_items", own, hso);
+        assertTrue(r instanceof AbstractDataProviderType, "the tenant's build of the built type: " + r);
+        assertTrue(tenant_owned(r), "the tenant's array type is the tenant's");
+        checkNoTenantCache(hso, "OpenAPI 3 after the tenant's build");
+
+        # Swagger: the items of an array type
+        SwaggerSchema sh = SwaggerLoader::fromString(swaggerDoc(True), True);
+        assertTrue(SandboxManager::isSharedObject(sh), "the host's Swagger schema is shared");
+        Swagger::SchemaObject sso = sh.definitions.Thing;
+        object sown = pgms.d.callFunction("new_swagger", swaggerDoc());
+        r = pgms.d.callFunction("graft_items", sown, sso);
+        assertEq("SANDBOX-REGISTRATION-ERROR", r, "the tenant's Swagger build fails closed at the shared type");
+        checkNoTenantCache(sso, "Swagger items");
+        t = sso.getDataType();
+        assertFalse(tenant_owned(t), "the trusted build's Swagger type is no tenant's");
+        assertTrue(SandboxManager::isSharedObject(t), "the trusted build's Swagger type is shared");
+        checkNoTenantCache(sso, "Swagger after the trusted build");
+    }
+
+    #! a build of a schema that the tenant does not own that is nested in its own build within the tenant's build
+    #! scope (the tenant's build in its own schema, run by a closure of the first schema's build, reaches a schema
+    #! object of the first schema) runs outside of the scope: nothing of it is handed to the tenant, and the first
+    #! schema's caches never hold a type of the tenant
+    nestedGraftTest() {
+        object loaded = pgms.d.callFunction("load_schema", doc());
+        assertFalse(pgms.d.callFunction("owned", loaded), "the tenant does not own the loaded schema");
+        object so = pgms.d.callFunction("call_method", loaded, "getSchemaObjectAt", ("#/components/schemas/Thing",));
+        object own = pgms.d.callFunction("new_schema", doc());
+        hash<string, bool> before = cachedIds(loaded);
+        auto r = pgms.d.callFunction("nested_graft", loaded, own, so);
+        assertEq("SANDBOX-REGISTRATION-ERROR", r, "the nested build fails closed");
+        assertEq(before, cachedIds(loaded), "the loaded schema's type cache is unchanged");
+        foreach AbstractDataProviderType t in (cached_types(loaded)) {
+            assertFalse(tenant_owned(t), "no type of the tenant in the loaded schema's type cache");
+        }
+        foreach string m in ("dataType", "orNothingDataType") {
+            auto v = cast<Reflection::NormalMember>(Reflection::Class::forName(
+                "RestSchemaValidator::AbstractRestSchemaObject").getMember(m)).getValue(so);
+            assertFalse(exists v && tenant_owned(v), "the schema object's cached " + m + " is no tenant's");
+        }
+    }
+
+    #! a schema that a loader creates for a domain tenant is not handed to it (the tenant creates shared objects), so
+    #! the tenant's build in it opens no tenant build scope and fails closed as before qore#8966 (the private copies
+    #! of qore#8245 step 3d are expected to change this)
+    loaderSchemaTest() {
+        object s = pgms.d.callFunction("load_schema", doc());
+        assertFalse(pgms.d.callFunction("owned", s), "the tenant does not own the loaded schema");
+        hash<string, bool> before = cachedIds(s);
+        checkFailedClosed(s, pgms.d.callFunction("op_type", s, Info), before, "loaded schema");
+    }
+
+    #! another tenant's build in the tenant's schema is not handed to that tenant: the schema is not its own
+    otherTenantSchemaTest() {
+        object s = pgms.d.callFunction("new_schema", doc());
+        hash<string, bool> before = cachedIds(s);
+        checkFailedClosed(s, pgms.e.callFunction("op_type", s, Info), before, "another tenant's build");
+    }
+
+    #! the build of a governed Program without a domain in a schema that it loaded is classified as before
+    governedTest() {
+        object s = pgms.governed.callFunction("load_schema", doc());
+        AbstractDataProviderType t = pgms.governed.callFunction("op_type", s, Info);
+        checkTenantOwned(t, False, "governed");
+    }
+
+    #! a build in the tenant's own schema that other library code calls for it opens no tenant build scope, as that
+    #! code may keep what it gets for every caller: it is classified as before, and fails closed as before
+    #! qore#8966, leaving nothing in the schema's caches; the tenant's own call then builds the tenant's type
+    relayedBuildTest() {
+        object s = pgms.d.callFunction("new_schema", doc());
+        # the output type is built on the first call of getResponseType(), here the relayed one
+        object op = pgms.d.callFunction("make_lazy_op", s, Info);
+        hash<string, bool> before = cachedIds(s);
+        checkFailedClosed(s, pgms.d.callFunction("relay_type", \RestSchemaBuildRelay::call_method(), op,
+            "getResponseType"), before, "relayed build");
+        checkTenantOwned(pgms.d.callFunction("call_method", op, "getResponseType"), True, "the tenant's own build");
+    }
+
+    #! the build scope is open on the thread that runs the build only, not in a thread that code in it starts, and it
+    #! ends with the build, also with one that fails; what the tenant's own code creates in it is not handed over
+    scopeTest() {
+        object s = pgms.d.callFunction("new_schema", doc());
+        object probe_op = pgms.d.callFunction("make_probe_op", s, Info, False);
+        AbstractDataProviderType pt = pgms.d.callFunction("call_method", probe_op, "getResponseType");
+        assertEq("int", pt.getFieldType("name").getBaseTypeName(), "the tenant's type was applied");
+        assertTrue(tenant_owned(pt), "the build is the tenant's");
+        *hash<auto> seen = pgms.d.callFunction("probe_seen");
+        assertTrue(seen.in_build, "the tenant's code that the build calls runs in the scope");
+        assertFalse(seen.in_thread, "a thread that it starts does not inherit the scope");
+        assertFalse(tenant_owned(seen.created), "what the tenant's own code creates in the build is not handed over");
+        assertFalse(pgms.d.callFunction("in_build"), "the scope ended with the build");
+        assertFalse(AbstractDataProviderType::inTenantTypeBuild());
+
+        # a build that fails in the tenant's code
+        assertEq("PROBE-ERROR", pgms.d.callFunction("try_probe_type", s, Info));
+        seen = pgms.d.callFunction("probe_seen");
+        assertTrue(seen.in_build, "the failing code ran in the scope");
+        assertFalse(pgms.d.callFunction("in_build"), "the scope ended with the failed build");
+        assertFalse(AbstractDataProviderType::inTenantTypeBuild());
+        # and the next build of the tenant is the tenant's again
+        object op = pgms.d.callFunction("make_op", s, Info);
+        assertTrue(tenant_owned(pgms.d.callFunction("call_method", op, "getResponseType")),
+            "the next build is the tenant's");
+    }
+
+    #! in the tenant's build scope, the code of the tenant that the build calls back calls other library code, which
+    #! builds types for itself through the schema modules: the build of another operation that it relays, an
+    #! operation that it creates, or a build of its own nested in the tenant's build (of the tenant's schema, whose
+    #! build lock the tenant's build holds); what that code builds is not handed to the tenant (the scope is bound to
+    #! the frame of the tenant's build, reached through the schema modules alone), so it fails closed as before
+    #! qore#8966 and leaves nothing in the caches, while the tenant's own build completes
+    nestedRelayTest() {
+        foreach string mode in (("build", "create", "nested")) {
+            object s = pgms.d.callFunction("new_schema", doc());
+            OpenApi3Schema other = hostSchema();
+            # the relayed operation's output type is built by the relayed call
+            hash<auto> relay = mode == "build"
+                ? {"mode": mode, "target": new RestSchemaActionOperation(other, Info, NOTHING, True)}
+                : {"mode": mode, "schema": mode == "nested" ? s : other, "info": Info};
+            hash<string, bool> other_before = cachedIds(other);
+            object op = pgms.d.callFunction("make_relay_op", s, Info, relay);
+            AbstractDataProviderType t = pgms.d.callFunction("call_method", op, "getResponseType");
+            assertTrue(tenant_owned(t), mode + ": the tenant's own build is the tenant's");
+            # what the library code builds for itself is not handed to the tenant: the code of a domain tenant cannot
+            # complete a type that is not its own, so the build fails closed as before qore#8966
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: ", pgms.d.callFunction("relay_got"), mode + ": the library "
+                "code's build fails closed");
+            if (mode != "nested") {
+                assertEq(other_before, cachedIds(other), mode + ": nothing is left in the shared schema's caches");
+            } else {
+                # the nested build undid its writes: the tenant's schema keeps the tenant's types only
+                foreach AbstractDataProviderType ct in (cached_types(s)) {
+                    assertTrue(tenant_owned(ct), mode + ": the tenant's schema keeps no type of the library code's");
+                }
+            }
+        }
+    }
+
+    #! a type build that the tenant's own code gives to its own schema runs in the tenant's build scope, as the builds
+    #! of the schema modules do, but gains nothing from it: the scope is bound to the frame of the tenant's code that
+    #! called the build, so what the tenant's own build code creates, and what the schema modules create for that
+    #! code, is classified as before (a type that needs to complete a shared type fails closed, leaving nothing in the
+    #! caches); the scope ends with the build
+    ownClosureTest() {
+        object s = pgms.d.callFunction("new_schema", doc());
+        # the tenant's code creates shared objects: its schema is one, which it owns
+        assertTrue(SandboxManager::isSharedObject(s), "the tenant's schema is a shared object");
+        assertEq("in-scope", pgms.d.callFunction("own_build_scope", s));
+        assertFalse(pgms.d.callFunction("in_build"), "the scope ended with the build");
+        hash<string, bool> before = cachedIds(s);
+        checkFailedClosed(s, pgms.d.callFunction("own_build_types", s, "/own-closure"), before,
+            "the schema's build for the tenant's own build code");
+        AbstractDataProviderType own = pgms.d.callFunction("own_build_new", s);
+        assertFalse(tenant_owned(own), "what the tenant's own build code creates is not handed over");
+        assertFalse(pgms.d.callFunction("in_build"), "no scope is left open");
+        # the schema modules' own build for the tenant still gives the tenant's type
+        auto t = pgms.d.callFunction("swagger_type", s, "/own-closure");
+        assertTrue(t instanceof AbstractDataProviderType && tenant_owned(t), "the schema's build is the tenant's");
+    }
+
+    #! a type build that the code of a sandboxed Program gives to a schema that trusted code shares runs in no tenant
+    #! build scope (the schema is not the tenant's), and a type that it asks for there fails closed as before
+    #! qore#8966, leaving nothing in the shared caches
+    sharedOwnClosureTest() {
+        OpenApi3Schema s = hostSchema();
+        hash<string, bool> before = cachedIds(s);
+        assertEq("no-scope", pgms.d.callFunction("own_build_scope", s), "domain tenant");
+        assertEq("no-scope", pgms.governed.callFunction("own_build_scope", s), "governed Program");
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgms.d.callFunction("own_build_types", s, "/shared-closure"),
+            "the domain tenant's build of a type fails closed");
+        assertEq(before, cachedIds(s), "the shared caches are unchanged");
+        assertFalse(s.isTypeBuildActive(), "no build is left active");
+        assertFalse(pgms.d.callFunction("in_build"), "no scope is left open");
+    }
+}

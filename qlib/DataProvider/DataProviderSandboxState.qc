@@ -50,6 +50,20 @@ class DataProviderSandboxState {
         #! Incremented after each change of @ref uncontrolled_modules or @ref pending_modules, so that
         #! DataProviderSandboxCheck objects can cache their decision
         static int generation = 0;
+
+        #! The library modules whose code builds types for the tenant of the calling code in a tenant type build
+        /** See runTenantTypeBuild(); the types that the code of another module creates in the build are classified as
+            outside of it (qore#8966)
+        */
+        const TenantBuildModules = {
+            "RestSchemaValidator": True,
+            "OpenApi3": True,
+            "Swagger": True,
+            "RestSchemaActions": True,
+        };
+
+        #! The names of the @ref TenantBuildModules "schema modules", for the walks past their frames
+        const TenantBuildModuleList = keys TenantBuildModules;
     }
 
     private:internal {
@@ -192,6 +206,275 @@ class DataProviderSandboxState {
             || SandboxManager::isObjectOwnedByCaller(obj);
     }
 
+    #! Gives a type or field that is being created to the tenant of the calling code, if library code creates it for that tenant in a tenant build scope
+    /** A type or field that library code creates for code that the sandbox of an isolation domain governs (the
+        tenant boundary for process-wide state) in a static method or a function is owned by no sandbox (see
+        @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()"), so the tenant
+        could not change it.  It is handed to the tenant only where library code builds it for the tenant: in a
+        tenant build scope, which DataProvider alone opens on the current thread, in the static factories of
+        AbstractDataProviderType (openFactoryScope()) and in the type builds of the schema modules
+        (runTenantTypeBuild()).  A scope is bound to the frame of the code that it builds for: an object is handed
+        over only if the code that creates it is that code (see isInTenantBuild()), so the objects that other code,
+        such as a module that keeps types in a process-wide cache of its own, creates while the scope is open are
+        classified as outside of it.  Such a type or field is not a shared object: only its tenant (and code that no
+        sandbox governs) changes it (see AbstractDataProviderType::checkChange()), and it cannot be frozen (see
+        AbstractDataProviderType::freeze()) or published, as it records the provenance of the tenant's sandbox
+        (qore#8966).
+
+        It fails closed: outside of a scope, for code without a tenant (see callerHasTenant()), for an object that
+        other code than the code of the scope creates (such as the tenant's own code, whose objects are the tenant's
+        by the owner rule of the core and keep the classification that they had before, so that the tenant can freeze
+        them), and for an object that cannot be handed over (one that was not created while the caller was served,
+        such as a copy of another object), the object is not given to the tenant, and it is classified as before: a
+        shared object if the caller creates shared objects.  An object that the code of the scope creates in a method
+        of an object that the tenant owns is the tenant's by the owner rule already, and belongs to it as one that is
+        handed over does.
+
+        @param obj the type or field being created; called by its constructor and by its copy() method
+
+        @return @ref True if the tenant of the calling code owns \a obj as a type or field that library code created
+        for it, @ref False if not
+    */
+    static bool takeForCallerTenant(object obj) {
+        *hash<TenantBuildScope> scope = Priv::_tenant_build_scope;
+        if (!scope || !DataProviderSandboxState::isInTenantBuild(scope) || !callerHasTenant()) {
+            return False;
+        }
+        # created by the library code of the scope in a method of an object that the tenant owns, which made it the
+        # tenant's already
+        if (SandboxManager::isObjectOwnedByCaller(obj)) {
+            return True;
+        }
+        try {
+            SandboxManager::transferObjectToCaller(obj);
+        } catch (hash<ExceptionInfo> ex) {
+            # not created while the caller was served (such as a copy of another object): stays as before
+            if (ex.err == "SANDBOX-ACCESS-ERROR") {
+                return False;
+            }
+            rethrow;
+        }
+        return True;
+    }
+
+    #! Returns @ref True if the code that creates an object now is the code that the tenant build scope builds for
+    /** - a factory scope (see openFactoryScope()): the code that called the factory, in the same frame
+        - a build scope (see runTenantTypeBuild()): the library code of one of the
+          @ref TenantBuildModules "schema modules", called from the frame of runTenantTypeBuild() that runs the build
+          through the code of the schema modules alone
+          (@ref Qore::SandboxManager::isCalledPastModulesFrom() "SandboxManager::isCalledPastModulesFrom()"); the
+          frames below it, between it and the tenant's code, were checked when the scope was opened
+
+        Code of another %Program or module is not, nor is the code of the schema modules that such code calls in the
+        build: for example the code that the tenant's own code, called back in the build (a method of a type of the
+        tenant's that the build calls), calls through another module that keeps the types that it has built for
+        every caller.  The frames are not checked for the call references and closures that restricted code created:
+        one of the tenant's that calls the code of the schema modules directly has no frame of its own, and what that
+        code creates is handed to the tenant, as it is when the tenant's code calls the schema modules itself; a type
+        build of a schema that does not build types for the tenant (such as one that trusted code shares, whose schema
+        object the tenant reaches from a schema of its own) runs outside of the scope (see
+        AbstractDataProviderType::runNonTenantTypeBuild()), so that such a schema never caches what is handed over.
+        It fails closed: an unknown immediate caller is not
+
+        @param scope the scope of the current thread
+    */
+    private static bool isInTenantBuild(hash<TenantBuildScope> scope) {
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller) {
+            return False;
+        }
+        if (scope.factory) {
+            return caller.program_id == scope.program_id && caller.frame == scope.frame;
+        }
+        # the code of a schema module is library code, which is restricted only in a frame in which a closure that
+        # code serving the tenant created was called, such as the build or the update of a shared cache that the
+        # schema modules create while they serve the tenant; it is not checked for such closures, as the frames
+        # passed below are not (the walk checks that only the schema modules lie between the code and the frame of
+        # the build)
+        if (!caller.library || caller.frame <= scope.build_frame || !exists caller.module
+            || !TenantBuildModules{caller.module}) {
+            return False;
+        }
+        # only the schema modules lie between the code that creates the object and the frame of runTenantTypeBuild()
+        # that runs the build, below which the opening walk passed only the schema modules to the tenant's code: no
+        # other module, and no re-entry of the tenant's code, which could hand the object to other code.  The frames
+        # passed are not checked for callbacks of restricted code: the closures that the schema modules create while
+        # they serve the tenant (the build, the update of a shared cache) count as such, while a callback of another
+        # Program's code runs in a frame of its own, which ends the walk
+        return SandboxManager::isCalledPastModulesFrom(TenantBuildModuleList, scope.build_frame);
+    }
+
+    #! Opens a factory scope of a static factory of AbstractDataProviderType for the code that calls it (qore#8966)
+    /** A scope is opened only if the immediate caller of the factory is the tenant's code: the restricted code of a
+        %Program, not of a module (whose objects every %Program that imports the module shares), that the sandbox of
+        one isolation domain governs at the enforcement level of tenant isolation (see callerHasTenant()).  The
+        objects that the factory creates in the frame of that code are then handed to the tenant (see
+        takeForCallerTenant()); a factory that library code or the code of a module calls hands over nothing, so
+        what such code keeps for every caller is classified as before.  No scope is opened for a factory that the
+        code of this module calls for itself (Priv::get_data_type()): the calls within this module's %Program are
+        no frames, so its immediate caller is then the tenant's code too, and what it creates there, such as the
+        default field type of a hash type that the tenant's code creates, would be the tenant's, which the tenant
+        could then not freeze with its own type.  The scope is closed with
+        closeTenantBuildScope() on every path out of the factory, also an exception, and it is not inherited by a
+        thread that the factory starts (it is thread-local).
+
+        @param saved set to the scope of the current thread before the call
+
+        @return @ref True if a scope was opened, which the caller closes with closeTenantBuildScope()
+    */
+    static bool openFactoryScope(reference<*hash<TenantBuildScope>> saved) {
+        # a factory that the code of this module calls for itself, such as for the default field type of a hash
+        # type that the tenant's code creates: the immediate caller is the tenant's code then too, as the calls
+        # within this module's Program are no frames, but the factory does not build for it; a scope that is open
+        # already stays in force (see Priv::get_data_type())
+        if (Priv::_internal_factory_call || !SandboxManager::isSandboxed() || !callerHasTenant()) {
+            return False;
+        }
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller || caller.library || exists caller.module || !caller.restricted) {
+            return False;
+        }
+        saved = Priv::_tenant_build_scope;
+        Priv::_tenant_build_scope = <TenantBuildScope>{
+            "factory": True,
+            "program_id": caller.program_id,
+            "frame": caller.frame,
+        };
+        return True;
+    }
+
+    #! Closes a tenant build scope that openFactoryScope() opened, restoring the scope that it replaced
+    /** @param saved the scope that openFactoryScope() returned in its reference argument
+    */
+    static closeTenantBuildScope(*hash<TenantBuildScope> saved) {
+        Priv::_tenant_build_scope = saved;
+    }
+
+    #! Returns @ref True if a tenant build scope is open on the current thread
+    static bool inTenantBuildScope() {
+        return exists Priv::_tenant_build_scope;
+    }
+
+    #! Runs a type build of a schema module for the tenant of the calling code in a tenant build scope (qore#8966)
+    /** For code that a sandbox governs, only the unrestricted code of one of the @ref TenantBuildModules
+        "schema modules" can call it.  The build runs in a build scope only if the tenant's own code called it through
+        the code of the schema modules alone (Qore::SandboxManager::getImmediateCallerPast(): the restricted code of a
+        %Program, not of a module, that has a tenant, see callerHasTenant()): the scope is bound to the frame of that
+        code, and the types and fields that the code of the schema modules creates in the build above
+        that frame are handed to the tenant (see takeForCallerTenant()).  If the code of any other library or module
+        lies between them (such as a module that keeps the types that it has built for every caller), or a call
+        reference or closure of restricted code, or the caller is not known, the build runs without a scope, also
+        without one that an outer
+        build opened on the thread, and what it creates is classified as before (fail closed); so is what the code of
+        other modules and of the tenant creates in a scope, and what the code of the schema modules creates for such
+        code (see isInTenantBuild()).  The scope is closed on every path out of the build, also an exception, and it
+        is not inherited by a thread that the build starts.  Code that no sandbox governs runs the build directly
+
+        @param build the build
+
+        @return the value that \a build returns
+
+        @throw DATA-PROVIDER-TENANT-BUILD-ERROR the immediate caller is not the unrestricted code of a schema module
+    */
+    static auto runTenantTypeBuild(code build) {
+        if (!SandboxManager::isSandboxed()) {
+            return DataProviderSandboxState::runOutsideTenantBuildScope(build);
+        }
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller || !caller.library || caller.restricted || !exists caller.trusted_frame
+            || !exists caller.module || !TenantBuildModules{caller.module}) {
+            throw "DATA-PROVIDER-TENANT-BUILD-ERROR", sprintf("a tenant type build is run only by the unrestricted "
+                "code of the schema modules (%y), not by code that is sandboxed or acts for sandboxed code",
+                keys TenantBuildModules);
+        }
+        if (!callerHasTenant()) {
+            return DataProviderSandboxState::runOutsideTenantBuildScope(build);
+        }
+        # the tenant's own code, which called the build through the code of the schema modules only
+        *hash<ImmediateCallerInfo> tenant = SandboxManager::getImmediateCallerPast(TenantBuildModuleList);
+        if (!tenant || tenant.library || exists tenant.module || !tenant.restricted) {
+            return DataProviderSandboxState::runOutsideTenantBuildScope(build);
+        }
+        *hash<TenantBuildScope> saved = Priv::_tenant_build_scope;
+        Priv::_tenant_build_scope = <TenantBuildScope>{
+            "factory": False,
+            "program_id": tenant.program_id,
+            "frame": tenant.frame,
+            # the frame of this code, directly above its immediate caller (the code of this module calls the build:
+            # the calls within its Program are no frames); if this module's code had more than one frame there, the
+            # objects of the build would not be found to be called from it, and would not be handed over (fail closed)
+            "build_frame": caller.frame + 1,
+        };
+        on_exit Priv::_tenant_build_scope = saved;
+        return build();
+    }
+
+    #! Runs a type build that builds for no tenant: a tenant build scope that is open on the current thread is suspended for it
+    /** A build that runs without a scope of its own (see runTenantTypeBuild()) may run within the scope of another
+        build, when the code that the outer build calls back (such as a method of a type of the tenant's) calls other
+        library code that runs it, or when the outer build reaches a schema object of another schema, such as one
+        that the tenant took from a shared schema into its own: what it creates is not handed to the tenant of the
+        outer scope (fail closed).  The scope is restored on every path out of the build, also an exception; it can
+        only take objects away from a tenant, so any code can call it
+
+        @param build the build
+
+        @return the value that \a build returns
+    */
+    static auto runOutsideTenantBuildScope(code build) {
+        *hash<TenantBuildScope> saved = remove Priv::_tenant_build_scope;
+        on_exit Priv::_tenant_build_scope = saved;
+        return build();
+    }
+
+
+    #! Returns @ref True if the types and fields that library code creates for the calling code belong to its tenant
+    /** The calling code has a tenant if the sandbox of one isolation domain governs it at the enforcement level of
+        tenant isolation and it may create shared objects (it is not restricted); see takeForCallerTenant().  Decided
+        only by the state of the sandboxes that govern the calling code; it fails closed: code that no sandbox
+        governs, restricted code, code that sandboxes govern only for code safety, code without a domain, and code
+        that the sandboxes of more than one domain govern together have no tenant, and their objects are classified
+        as before (qore#8966)
+
+        @return @ref True if the calling code has a tenant, @ref False if not
+    */
+    static bool callerHasTenant() {
+        # restricted code's objects are not shared and stay its own; code that no sandbox governs has no tenant, and
+        # code that sandboxes govern only for code safety is not isolated from other tenants
+        if (!SandboxManager::createsSharedObjects() || !SandboxManager::isSandboxed()
+            || !SandboxManager::isTenantIsolated()) {
+            return False;
+        }
+        try {
+            return boolean(SandboxManager::getCallerIsolationDomain());
+        } catch (hash<ExceptionInfo> ex) {
+            # the sandboxes of more than one domain govern the caller together: it belongs to no tenant
+            if (ex.err == "SANDBOX-ISOLATION-ERROR") {
+                return False;
+            }
+            rethrow;
+        }
+    }
+
+    #! Raises an exception if the calling code cannot change a type or field that the tenant of an isolation domain owns
+    /** See takeForCallerTenant(); code that no sandbox governs, and the code of the tenant that owns \a obj, can change
+        it; other sandboxed code cannot: the code of another tenant or domain, code that the sandboxes of more than
+        one domain govern together, restricted code and code that acts for it, and code that a sandbox without an
+        isolation domain governs (qore#8966)
+
+        @param obj the type or field
+        @param what what is changed, for the error message
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the calling code's sandbox does not own \a obj
+    */
+    static checkTenantChange(object obj, string what) {
+        if (!SandboxManager::isObjectOwnedByCaller(obj)) {
+            throw "SANDBOX-OBJECT-ACCESS-ERROR", sprintf("code that is sandboxed or acts for sandboxed code cannot %s, "
+                "which belongs to the tenant of an isolation domain: only that tenant's code and code that no sandbox "
+                "governs can change it", what);
+        }
+    }
+
     #! Raises the error of a change of a shared type or field that mayChangeShared() refused
     /** @param what what the caller tried to do, for the error
 
@@ -326,4 +609,29 @@ class DataProviderSandboxState {
         return keys modules;
     }
 }
+}
+
+namespace Priv {
+#! A tenant build scope of the current thread; see DataProviderSandboxState::takeForCallerTenant()
+hashdecl TenantBuildScope {
+    #! @ref True for the scope of a static factory, @ref False for the scope of a type build
+    bool factory;
+    #! The ID of the %Program of the code that the scope builds for
+    int program_id;
+    #! The frame of the code that the scope builds for
+    int frame;
+    #! For the scope of a type build: the frame of the code of runTenantTypeBuild() that runs the build
+    /** The objects that the code of the schema modules creates in the frames above it, which it calls through the
+        code of the schema modules alone, are handed over (see DataProviderSandboxState::isInTenantBuild())
+    */
+    *int build_frame;
+}
+
+#! The tenant build scope of the current thread, if any (qore#8966); module-private, so that no other code can open,
+#! extend or forge it, and thread-local, so that a thread started in it does not inherit it
+thread_local *hash<TenantBuildScope> _tenant_build_scope;
+
+#! @ref True while the code of this module calls a static factory of AbstractDataProviderType for itself (see
+#! get_data_type()), in which no factory scope is opened (qore#8966); module-private and thread-local
+thread_local *bool _internal_factory_call;
 }

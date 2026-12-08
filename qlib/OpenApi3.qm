@@ -2125,14 +2125,16 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         @ref RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild() "AbstractRestSchemaValidator::runTypeBuild()"):
         a type asked for outside a type build of the document is taken from its type cache if it is there, and
         otherwise built with no type build and no cache write, and kept in the per-Program cache of the calling code
-        (qore#6843)
+        (qore#6843); the types that the tenant of an isolation domain asks for in a document that it owns are built in
+        a type build, as in a document that is not shared, so that they belong to the tenant (qore#8966; see
+        @ref RestSchemaValidator::AbstractRestSchemaValidator::buildsTenantTypes() "buildsTenantTypes()")
     */
     AbstractDataProviderType getType(string path, string typestr, *string format, *SchemaObject arrayItems,
             bool required = True, *bool strict) {
-        if (!isTypeBuildActive() && SandboxManager::isSharedObject(self)) {
+        if (!isTypeBuildActive() && SandboxManager::isSharedObject(self) && !buildsTenantTypes()) {
             return getCallerType(path, typestr, format, arrayItems, required, strict);
         }
-        if (!isTypeBuildActive()) {
+        if (needsTypeBuild()) {
             return runTypeBuild(AbstractDataProviderType sub () {
                 return getType(path, typestr, format, arrayItems, required, strict);
             });
@@ -2166,8 +2168,9 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         }
         AbstractDataProviderType rv = getTypeIntern(path, typestr, format, arrayItems, required, strict);
         # a value of a per-Program cache can be given to other code of the Program, also to trusted code that
-        # sandboxed code calls, so it cannot be changed (qore#6843)
-        rv.freeze();
+        # sandboxed code calls, so it cannot be changed (qore#6843), unless it belongs to the tenant of the Program
+        # (qore#8966)
+        rv.freezeForCaller();
         SandboxManager::setProgramCacheValue(self, key, rv, CallerTypeCacheSize);
         return rv;
     }
@@ -6818,7 +6821,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             return isPlainAlternative() ? getAlternativeDataType() : getDataType(True, rest);
         }
         *RestSchemaValidator::AbstractRestSchemaValidator schema = getTypeBuildSchema();
-        if (schema && !schema.isTypeBuildActive()) {
+        if (schema && schema.needsTypeBuild()) {
             return schema.runTypeBuild(AbstractDataProviderType sub () {
                 return getAlternativeDataType(rest);
             });
@@ -6942,7 +6945,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             if (*AbstractDataProviderType t = schema.getBuiltDataType(self, required)) {
                 return t;
             }
-            if (!schema.isTypeBuildActive()) {
+            if (schema.needsTypeBuild()) {
                 return schema.runTypeBuild(AbstractDataProviderType sub () {
                     return getDataType(required, rest);
                 });

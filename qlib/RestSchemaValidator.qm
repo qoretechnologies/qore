@@ -116,6 +116,12 @@ module RestSchemaValidator {
       9182</a>)
 
     @subsection restschemavalidator_2_5 RestSchemaValidator v2.5
+    - the types that the type builds of a schema that the tenant of an isolation domain owns (one that its own code
+      constructs) create for that tenant belong to it (see
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::buildsTenantTypes() "buildsTenantTypes()",
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::needsTypeBuild() "needsTypeBuild()" and
+      @ref sandbox_object_ownership;
+      <a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>)
     - the default validator decodes @ref resthandler_multipart_forms "multipart form requests" into named fields
     - @ref RestSchemaValidator::RestSchemaLoader::fromFile() "RestSchemaLoader::fromFile()" raises
       \c PERMISSION-DENIED for a file of code restricted from the file system (see @ref sandbox_caller_domains;
@@ -2047,7 +2053,7 @@ public namespace RestSchemaValidator {
                 if (*AbstractDataProviderType t = schema.getBuiltDataType(self, required)) {
                     return t;
                 }
-                if (!schema.isTypeBuildActive()) {
+                if (schema.needsTypeBuild()) {
                     return schema.runTypeBuild(AbstractDataProviderType sub () {
                         return getDataType(required, rest);
                     });
@@ -2236,8 +2242,9 @@ public namespace RestSchemaValidator {
             rv.setFieldList(fields);
             if (key) {
                 # a value of a per-Program cache can be given to other code of the Program, also to trusted code
-                # that sandboxed code calls, so it cannot be changed (qore#6843)
-                rv.freeze();
+                # that sandboxed code calls, so it cannot be changed (qore#6843), unless it belongs to the tenant of
+                # the Program (qore#8966)
+                rv.freezeForCaller();
                 hash<auto> entry = {"defaults": defaults, "type": rv};
                 *AbstractRestSchemaValidator schema = getTypeBuildSchema();
                 SandboxManager::setProgramCacheValue(self, key, entry, RestDefaultsCacheSize, schema);
@@ -2315,7 +2322,7 @@ public namespace RestSchemaValidator {
                 }
             }
             *AbstractRestSchemaValidator schema = getTypeBuildSchema();
-            if (schema && !schema.isTypeBuildActive()) {
+            if (schema && schema.needsTypeBuild()) {
                 schema.runTypeBuild(sub () {
                     replaceType(t);
                 });
@@ -2795,7 +2802,7 @@ public namespace RestSchemaValidator {
                 ? canonical
                 : getUseField(canonical, name, desc, required, default_value);
             # a value of a per-Program cache cannot be changed (see getRestDefaultsType())
-            rv.freeze();
+            rv.freezeForCaller();
             SandboxManager::setProgramCacheValue(self, key, rv, CallerFieldCacheSize, getTypeBuildSchema());
             return rv;
         }
@@ -2830,7 +2837,7 @@ public namespace RestSchemaValidator {
         private AbstractDataField getFieldForUse(string path, string name, *string desc, bool required,
                 *object rest, auto default_value) {
             *AbstractRestSchemaValidator schema = getTypeBuildSchema();
-            if (schema && !schema.isTypeBuildActive()) {
+            if (schema && schema.needsTypeBuild()) {
                 return schema.runTypeBuild(AbstractDataField sub () {
                     return getFieldForUse(path, name, desc, required, rest, default_value);
                 });
@@ -3640,6 +3647,16 @@ public namespace RestSchemaValidator {
             throws, the writes that it made are undone before the exception propagates (the writes of the enclosing
             build are kept), so the enclosing build can handle the exception.
 
+            The types and fields that the build of a schema that the tenant of an
+            @ref sandbox_isolation_domains "isolation domain" owns (see buildsTenantTypes()) creates for that tenant
+            belong to the tenant (see
+            @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild() "AbstractDataProviderType::runTenantTypeBuild()"),
+            so that its code can change them; they are kept only in the caches of that schema, and are not frozen
+            (qore#8966).  The types that a build of any other schema creates are classified as before.  A build that
+            the tenant's own code gives to a schema that it owns runs in the same scope, but the scope hands over only
+            what the code of the schema modules creates for the tenant's code that called the build: what the tenant's
+            own build creates, and what the schema modules create for it, is classified as before.
+
             @param build the code that builds types
 
             @return the value returned by @p build
@@ -3659,16 +3676,91 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             # the build of a shared schema runs only code of trusted library classes for a sandboxed caller, so that
             # sandboxed code cannot hold the schema's lock (qore#6843)
             SandboxManager::checkSharedObjectCallback(self, build, "run a type build");
+            # the types and fields that the build of this module's code creates for the tenant of an isolation domain
+            # in a schema that the tenant owns belong to the tenant, so that the build can complete them; they are
+            # kept only in the caches of this schema, which no other tenant reads (qore#8966)
+            bool tenant = buildsTenantTypes();
             if (type_build_lock.lockOwner()) {
                 # a nested build undoes its own writes if it fails, which the enclosing build can then handle
-                int mark = type_build_undo.size();
-                try {
-                    return build();
-                } catch (hash<ExceptionInfo> ex) {
-                    undoTypeBuildWrites(mark);
-                    rethrow;
-                }
+                code nested = auto sub () {
+                    int mark = type_build_undo.size();
+                    try {
+                        return build();
+                    } catch (hash<ExceptionInfo> ex) {
+                        undoTypeBuildWrites(mark);
+                        rethrow;
+                    }
+                };
+                # a nested build of a schema that does not build types for the calling tenant runs outside of the
+                # tenant build scope of a build that encloses it, such as the build of a schema of the tenant's that
+                # a callback of this schema's build ran (qore#8966)
+                return tenant ? nested() : AbstractDataProviderType::runNonTenantTypeBuild(nested);
             }
+            if (tenant) {
+                return AbstractDataProviderType::runTenantTypeBuild(auto sub () {
+                    return runTypeBuildIntern(build, True);
+                });
+            }
+            # the build of any other schema, such as a shared schema whose schema object the tenant reached from a
+            # schema that it owns, runs outside of the tenant build scope of an enclosing build: its caches never
+            # hold the types of a tenant (qore#8966)
+            return AbstractDataProviderType::runNonTenantTypeBuild(auto sub () {
+                return runTypeBuildIntern(build, False);
+            });
+        }
+
+        #! Returns @ref True if the types that the calling code builds from this schema belong to its tenant
+        /** They do if the sandbox of an @ref sandbox_isolation_domains "isolation domain" governs the calling code at
+            the enforcement level of tenant isolation (see
+            @ref DataProvider::AbstractDataProviderType::createsTenantTypes() "AbstractDataProviderType::createsTenantTypes()")
+            and the code owns this schema (by the owner rule of
+            @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()": a schema
+            that its own code constructs), so that the caches of the schema, which hold the types, are filled by the
+            builds of no other tenant.  The types that such code builds from any other schema, such as one that a
+            loader (@ref RestSchemaValidator::RestSchemaLoader "RestSchemaLoader", \c OpenApi3Loader or
+            \c SwaggerLoader) created for it or that trusted code shares, are classified as before, and a build of
+            such a type that needs to complete a shared type fails closed with \c SANDBOX-REGISTRATION-ERROR; a build of
+            such a schema that the tenant's build in a schema that it owns reaches (through a schema object of such a
+            schema that the tenant put into its own schema) runs outside of the tenant's build scope
+            (@ref DataProvider::AbstractDataProviderType::runNonTenantTypeBuild() "AbstractDataProviderType::runNonTenantTypeBuild()"),
+            and its caches never hold the tenant's types
+            (qore#8966; a later version builds them in a copy of the schema that is private to the calling %Program,
+            <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
+
+            @return @ref True if the types that the calling code builds from this schema belong to its tenant
+
+            @since RestSchemaValidator 2.5
+        */
+        bool buildsTenantTypes() {
+            return AbstractDataProviderType::createsTenantTypes() && SandboxManager::isObjectOwnedByCaller(self);
+        }
+
+        #! Returns @ref True if a build of this schema's types must start a type build with runTypeBuild() first
+        /** It must if no type build of this schema is in progress in the calling thread (see isTypeBuildActive()),
+            and also if one is, but a tenant build scope of a build of another schema is open (see
+            @ref DataProvider::AbstractDataProviderType::inTenantTypeBuild() "AbstractDataProviderType::inTenantTypeBuild()")
+            and this schema does not build the types of the calling tenant (see buildsTenantTypes()): the code of the
+            tenant's build in a schema that it owns reached this schema's code in this schema's build in progress,
+            such as through a schema object of this schema that the tenant put into its own schema; the nested build
+            then runs outside of that scope, so that the types that this schema caches never belong to that tenant
+            (qore#8966)
+
+            @return @ref True if a build of this schema's types must start a type build with runTypeBuild() first
+
+            @since RestSchemaValidator 2.5
+        */
+        bool needsTypeBuild() {
+            if (!isTypeBuildActive()) {
+                return True;
+            }
+            return AbstractDataProviderType::inTenantTypeBuild() && !buildsTenantTypes();
+        }
+
+        #! Runs the outermost type build of this schema in the calling thread; see runTypeBuild()
+        /** @param build the build
+            @param tenant @ref True if the build builds the types of the calling tenant (see buildsTenantTypes())
+        */
+        private:internal auto runTypeBuildIntern(code build, bool tenant) {
             # unlocked through the Mutex locked, which a schema destroyed by another thread meanwhile no longer gives
             Mutex build_lock = type_build_lock;
             build_lock.lock();
@@ -3686,11 +3778,18 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                 try {
                     auto rv = build();
                     # the types and fields that a build of a shared schema cached are shared as the schema is, also
-                    # when sandboxed code asked for them: sandboxed code cannot change them (qore#6843)
+                    # when sandboxed code asked for them: sandboxed code cannot change them (qore#6843); those of the
+                    # build of the tenant of an isolation domain in a schema that it owns belong to that tenant: they
+                    # are not shared, and cannot be frozen; in any other schema, a type of a tenant cannot be frozen
+                    # and fails the build (qore#8966)
                     if (type_build_cached) {
                         list<object> cached = type_build_cached;
                         type_build_cached = ();
-                        map $1.freeze(), cached;
+                        if (tenant) {
+                            map $1.freezeForCaller(), cached;
+                        } else {
+                            map $1.freeze(), cached;
+                        }
                     }
                     return rv;
                 } catch (hash<ExceptionInfo> ex) {

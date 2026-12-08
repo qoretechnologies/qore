@@ -46,7 +46,7 @@ public class HashDataType inherits QoreDataType {
 
         #! allow other fields
         *AbstractDataProviderType default_other_field_type =
-            AbstractDataProviderType::get(AbstractDataProviderType::anyType);
+            Priv::get_data_type(AbstractDataProviderType::anyType);
 
         #! default other field type set mamnually?
         bool manual_default_other_field_type = False;

@@ -1399,12 +1399,15 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         its own type builds (see
         @ref RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild() "AbstractRestSchemaValidator::runTypeBuild()"):
         a type asked for outside a type build of the document is taken from its type cache if it is there, and
-        otherwise built with no cache write, and kept in the per-Program cache of the calling code (qore#6843)
+        otherwise built with no cache write, and kept in the per-Program cache of the calling code (qore#6843); the
+        types that the tenant of an isolation domain asks for in a document that it owns are built in a type build, as
+        in a document that is not shared, so that they belong to the tenant (qore#8966; see
+        @ref RestSchemaValidator::AbstractRestSchemaValidator::buildsTenantTypes() "buildsTenantTypes()")
     */
     AbstractDataProviderType getType(string path, string typestr, *string format, *SchemaObject arrayItems,
             bool required = True) {
         string id;
-        if (SandboxManager::isSharedObject(self) && !isTypeBuildActive()) {
+        if (SandboxManager::isSharedObject(self) && !isTypeBuildActive() && !buildsTenantTypes()) {
             # outside a type build of a shared document: the document's cache is read, never written; the unique
             # hash of a schema object that the document did not build is the caller's, so its id is not looked up
             # there
@@ -1420,10 +1423,18 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             }
             AbstractDataProviderType rv = getTypeIntern(path, typestr, format, arrayItems, required);
             # a value of a per-Program cache can be given to other code of the Program, also to trusted code that
-            # sandboxed code calls, so it cannot be changed (qore#6843)
-            rv.freeze();
+            # sandboxed code calls, so it cannot be changed (qore#6843), unless it belongs to the tenant of the
+            # Program (qore#8966)
+            rv.freezeForCaller();
             SandboxManager::setProgramCacheValue(self, key, rv, CallerTypeCacheSize);
             return rv;
+        }
+        # any other document builds its types in a type build, so that the types belong to the tenant whose code
+        # builds them in a document that it owns (qore#8966), and a failed build undoes its cache writes
+        if (needsTypeBuild()) {
+            return runTypeBuild(AbstractDataProviderType sub () {
+                return getType(path, typestr, format, arrayItems, required);
+            });
         }
         if (*AbstractDataProviderType rv = checkType(path, typestr, format, arrayItems, required, \id)) {
             return rv;
@@ -1577,8 +1588,9 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         }
         # a type that is not a shared object is the caller's, and its unique hash is the caller's too: its copy is
         # made with the document's copies of the shared types that it refers to, and is kept for the calling
-        # Program only (qore#6843)
-        bool shared = SandboxManager::isSharedObject(self);
+        # Program only (qore#6843); the tenant of an isolation domain makes the copies in a document that it owns in
+        # a type build, as in a document that is not shared, so that they belong to it (qore#8966)
+        bool shared = SandboxManager::isSharedObject(self) && !buildsTenantTypes();
         if (shared && SandboxManager::isSharedObject(type)) {
             # the response copy of a type of the document that was made before
             if (*AbstractDataProviderType rv = response_types{type.uniqueHash()}) {
@@ -1592,15 +1604,33 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             hash<string, AbstractDataProviderType> copies = response_types;
             AbstractDataProviderType rv = SwaggerHashDataType::forResponse(type, \copies);
             # a value of a per-Program cache cannot be changed (see getType())
-            rv.freeze();
+            rv.freezeForCaller();
             SandboxManager::setProgramCacheValue(self, key, rv, CallerTypeCacheSize);
             return rv;
+        } else if (!shared && needsTypeBuild()) {
+            # made in a type build, as the types of the document are (see getType())
+            return runTypeBuild(AbstractDataProviderType sub () {
+                return getResponseDataType(type);
+            });
         }
-        # the response copies are a cache of the document, built from its types, and shared as the document is
+        # the response copies are a cache of the document, built from its types, and shared as the document is; in
+        # a document that does not build the types of the calling tenant, they are made outside of a tenant build
+        # scope, also one that the tenant's build in another document opened (qore#8966)
+        if (!buildsTenantTypes() && AbstractDataProviderType::inTenantTypeBuild()) {
+            return AbstractDataProviderType::runNonTenantTypeBuild(AbstractDataProviderType sub () {
+                return getResponseDataType(type);
+            });
+        }
         return update_shared_cache(self, AbstractDataProviderType sub () {
             AbstractDataProviderType rv = SwaggerHashDataType::forResponse(type, \response_types);
             if (SandboxManager::isSharedObject(self)) {
-                rv.freeze();
+                # the tenant of an isolation domain keeps its types only in a document that it owns (qore#8966; see
+                # buildsTenantTypes()); in any other document, they cannot be frozen
+                if (buildsTenantTypes()) {
+                    rv.freezeForCaller();
+                } else {
+                    rv.freeze();
+                }
             }
             return rv;
         });

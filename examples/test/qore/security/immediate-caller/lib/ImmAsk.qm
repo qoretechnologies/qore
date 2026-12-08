@@ -36,6 +36,46 @@ public *hash<ImmediateCallerInfo> sub ask_nested() {
     return SandboxManager::getImmediateCaller();
 }
 
+#! returns the caller of this module code past the frames of the given library modules (qore#8966)
+public *hash<ImmediateCallerInfo> sub ask_past(list<string> modules) {
+    return SandboxManager::getImmediateCallerPast(modules);
+}
+
+#! returns the caller of this module code past the given library modules in a thread that it starts
+public hash<auto> sub ask_past_in_background(list<string> modules) {
+    Queue q();
+    background q.push({"caller": SandboxManager::getImmediateCallerPast(modules)});
+    return q.get();
+}
+
+#! returns True if this module code is called from the frame of the given caller through the given modules only
+public bool sub from(list<string> modules, hash<ImmediateCallerInfo> c) {
+    return SandboxManager::isCalledPastModulesFrom(modules, c.frame);
+}
+
+#! finds the caller past the given library modules, and tells whether this module code is called from it (qore#8966)
+/** directly, for another frame or Program, in a thread that it starts, and when the code that it is given (which it
+    calls with the caller) asks again
+*/
+public hash<auto> sub ask_from(list<string> modules, *code cb) {
+    *hash<ImmediateCallerInfo> c = SandboxManager::getImmediateCallerPast(modules);
+    if (!c) {
+        return {};
+    }
+    hash<auto> rv = {
+        "direct": SandboxManager::isCalledPastModulesFrom(modules, c.frame),
+        "other_frame": SandboxManager::isCalledPastModulesFrom(modules, c.frame + 1),
+        "lower_frame": c.frame ? SandboxManager::isCalledPastModulesFrom(modules, c.frame - 1) : False,
+    };
+    Queue q();
+    background q.push(SandboxManager::isCalledPastModulesFrom(modules, c.frame));
+    rv.thread = q.get();
+    if (cb) {
+        rv.callback = cb(c);
+    }
+    return rv;
+}
+
 #! returns True if the immediate caller of this module code is the code of the given library module
 public bool sub is_module(string name) {
     return SandboxManager::isImmediateCallerModule(name);

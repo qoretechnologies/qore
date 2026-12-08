@@ -918,7 +918,7 @@ public class DpqlActionSession {
         hash<string, AbstractDataField> result;
         foreach string name in (keys fields_info) {
             hash<auto> info = fields_info{name};
-            AbstractDataProviderType type = AbstractDataProviderType::get(info.type ?? info."type.name" ?? "any");
+            AbstractDataProviderType type = Priv::get_data_type(info.type ?? info."type.name" ?? "any");
             result{name} = new QoreDataField(name, info.desc ?? info.short_desc, type);
         }
         return result;
