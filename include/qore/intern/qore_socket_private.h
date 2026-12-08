@@ -2578,7 +2578,11 @@ struct qore_socket_private : public QoreReferenceCounter {
     */
     DLLLOCAL void dbgWaitForCloseLockWait(int count, const std::function<bool()>& done) {
         std::unique_lock<std::mutex> g(dbg_close_lock_m);
-        dbg_close_lock_cond.wait(g, [&]() { return dbg_close_lock_waits > count || done(); });
+        // a loop, not wait() with a predicate: a lambda as a template argument of wait() makes libqore export that
+        // instance (qore#8563)
+        while (dbg_close_lock_waits <= count && !done()) {
+            dbg_close_lock_cond.wait(g);
+        }
     }
 
     //! Debug-only: wakes threads in @ref dbgWaitForCloseLockWait() after the condition they wait for changed

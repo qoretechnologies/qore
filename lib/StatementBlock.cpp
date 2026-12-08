@@ -271,7 +271,7 @@ StatementBlock::StatementBlock(int sline, int eline, AbstractStatement* s) : Abs
 }
 
 //! the entry of a block, or of the start of a frame's blocks, in the chain of the blocks that the thread runs while a
-//! debugger is attached (ThreadLocalProgramData::dbg_blocks, qore#5566)
+//! debugger is attached (ThreadLocalProgramData::dbg_block_chain, qore#5566)
 /** Nothing is done when no debugger is attached; an entry that cannot be allocated is left out, and a jump to its
     block is then refused
 */
@@ -284,14 +284,11 @@ public:
     //! adds the entry of the block, or of the start of a frame (\a block nullptr)
     DLLLOCAL void push(ThreadLocalProgramData* tlpd, const StatementBlock* block) {
         assert(!this->tlpd);
-        try {
-            tlpd->dbg_blocks.push_back({block, nullptr});
-        } catch (const std::bad_alloc&) {
+        if (!tlpd->dbgPushBlock(block, idx)) {
             return;
         }
         this->tlpd = tlpd;
         this->block = block;
-        idx = tlpd->dbg_blocks.size() - 1;
     }
 
     DLLLOCAL ~DbgBlockChainHelper() {
@@ -302,21 +299,13 @@ public:
 
     //! removes the entry; out of line, as it runs only while a debugger is attached
     DLLLOCAL __attribute__((noinline, cold)) void pop() {
-        if (tlpd->dbg_blocks.size() > idx) {
-            tlpd->dbg_blocks.resize(idx);
-        }
-        // a jump that its frame did not reach (an exception left the frame first) ends with the frame
-        if (tlpd->dbg_jump_target && ((!block && tlpd->dbg_jump_frame == idx) || tlpd->dbg_blocks.empty())) {
-            std::lock_guard<std::mutex> lg(tlpd->dbg_jump_lock);
-            tlpd->dbg_jump_target = nullptr;
-            tlpd->dbg_jump_frame = SIZE_MAX;
-        }
+        tlpd->dbgPopBlock(block, idx);
     }
 
     //! records the statement of the block that runs
     DLLLOCAL void setCurrent(const AbstractStatement* st) {
-        if (tlpd && idx < tlpd->dbg_blocks.size()) {
-            tlpd->dbg_blocks[idx].current = st;
+        if (tlpd) {
+            tlpd->dbgSetCurrentStatement(idx, st);
         }
     }
 
@@ -327,7 +316,7 @@ private:
     ThreadLocalProgramData* tlpd = nullptr;
     //! the block of the entry, or nullptr for the start of a frame (set by push())
     const StatementBlock* block;
-    //! the position of the entry in dbg_blocks (set by push())
+    //! the position of the entry in dbg_block_chain (set by push())
     size_t idx;
 };
 
