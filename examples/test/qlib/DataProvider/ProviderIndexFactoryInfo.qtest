@@ -123,27 +123,37 @@ public class ProviderIndexFactoryInfoTest inherits QUnit::Test {
 
     #! Restores the environment variables changed by setEnv(), and the index state of this process
     private restoreEnv() {
+        *hash<ExceptionInfo> first_err;
         on_exit {
             saved_env = {};
             resetIndexState();
         }
         foreach hash<auto> i in (saved_env.pairIterator()) {
-            if (i.key == ProviderIndexEnvVar) {
-                ProviderIndexTestHelper::restore_provider_index_dir(i.value);
+            try {
+                if (i.key == ProviderIndexEnvVar) {
+                    ProviderIndexTestHelper::restore_provider_index_dir(i.value);
+                    if (exists i.value) {
+                        ENV{i.key} = i.value;
+                    } else {
+                        remove ENV{i.key};
+                    }
+                    continue;
+                }
                 if (exists i.value) {
+                    setenv(i.key, i.value);
                     ENV{i.key} = i.value;
                 } else {
+                    unsetenv(i.key);
                     remove ENV{i.key};
                 }
-                continue;
+            } catch (hash<ExceptionInfo> ex) {
+                if (!first_err) {
+                    first_err = ex;
+                }
             }
-            if (exists i.value) {
-                setenv(i.key, i.value);
-                ENV{i.key} = i.value;
-            } else {
-                unsetenv(i.key);
-                remove ENV{i.key};
-            }
+        }
+        if (first_err) {
+            throw first_err.err, first_err.desc, first_err.arg;
         }
     }
 

@@ -11,6 +11,7 @@
 %requires Logger
 %requires DataProvider
 %requires ProviderIndex
+%requires ../../ProviderIndexTestHelper.qm
 
 %requires yaml
 
@@ -181,8 +182,8 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
 
     #! Checks the index of the fixture apps published in the given directory
     private checkFixtureIndex(string dir) {
-        ProviderIndexUtil::setEnvironmentVariable(dir);
-        resetIndexState();
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
 
         assertTrue(ProviderIndexUtil::hasIndexedFailureInfo());
         assertEq(ExpectedFailures, plain(ProviderIndexUtil::getIndexedFailures()),
@@ -312,7 +313,8 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         assertEq(ExpectedFailures, map $1, (foldl $1 + $2, serialized.index.failuremap.iterator()));
 
         # an index read with readSerializedDataProviderIndex() is written again with its failures
-        ProviderIndexUtil::setEnvironmentVariable(copy_dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(copy_dir);
+        on_exit restore_index_dir();
         hash<auto> maps = serialized.index - "actioninfomap";
         ProviderIndexUtil::writeDataProviderIndexByApp(maps, keys serialized.index.actioninfomap,
             *hash<auto> sub (string app) { return serialized.index.actioninfomap{app}; }, 0s, {});

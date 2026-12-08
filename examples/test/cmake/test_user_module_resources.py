@@ -111,6 +111,8 @@ qore_user_module("qlib/DocFixture" "extra file.txt")
                               '    author = "Qore";\n    url = "https://qore.org";\n    license = "MIT";\n}\n')
             for args, expected in (([], []), (["--dot-batch-size=1"], ["DOT_BATCH_SIZE         = 1"]),
                                    (["-B", "4"], ["DOT_BATCH_SIZE         = 4"]),
+                                   (["-B", "+5"], ["DOT_BATCH_SIZE         = 5"]),
+                                   (["-B", "007"], ["DOT_BATCH_SIZE         = 7"]),
                                    (["-B", "1000"], ["DOT_BATCH_SIZE         = 1000"])):
                 with self.subTest(args=args):
                     config = root / "Doxyfile"
@@ -125,15 +127,18 @@ qore_user_module("qlib/DocFixture" "extra file.txt")
                     self.assertEqual(expected, [line for line in text.splitlines()
                                                 if line.startswith("DOT_BATCH_SIZE")])
             bad_cases = (
-                (["-B", "0"], "between 1 and 1000", "(got 0)"),
-                (["--dot-batch-size=0"], "between 1 and 1000", "(got 0)"),
-                (["--dot-batch-size=-3"], "between 1 and 1000", "(got -3)"),
-                (["-B", "1001"], "between 1 and 1000", "(got 1001)"),
-                (["--dot-batch-size=1001"], "between 1 and 1000", "(got 1001)"),
-                (["-B", "abc"], "must be an integer", '"abc"'),
-                (["--dot-batch-size=abc"], "must be an integer", '"abc"'),
-                (["-B", "2.7"], "must be an integer", '"2.7"'),
-                (["--dot-batch-size="], "must be an integer", '""'),
+                (["-B", "0"], "between 1 and 1000", '(got "0")'),
+                (["--dot-batch-size=0"], "between 1 and 1000", '(got "0")'),
+                (["--dot-batch-size=-0"], "between 1 and 1000", '(got "-0")'),
+                (["--dot-batch-size=-3"], "between 1 and 1000", '(got "-3")'),
+                (["-B", "1001"], "between 1 and 1000", '(got "1001")'),
+                (["--dot-batch-size=1001"], "between 1 and 1000", '(got "1001")'),
+                (["--dot-batch-size=99999999999999999999"], "between 1 and 1000", '(got "99999999999999999999")'),
+                (["-B", "abc"], "must be an integer", '(got "abc")'),
+                (["--dot-batch-size=abc"], "must be an integer", '(got "abc")'),
+                (["-B", "2.7"], "must be an integer", '(got "2.7")'),
+                (["-B", "5\n"], "must be an integer", "OPTION-ERROR"),
+                (["--dot-batch-size="], "must be an integer", '(got "")'),
             )
             for bad_args, expected_reason, expected_got in bad_cases:
                 with self.subTest(bad_args=bad_args):
@@ -143,7 +148,8 @@ qore_user_module("qlib/DocFixture" "extra file.txt")
                         [qore, ROOT / "doxygen/qdx", f"-T{root}", f"-M={module}:{root / 'DotFixture.qm.dox.h'}",
                          *bad_args, ROOT / "doxygen/qlib/Doxyfile.cmake.tmpl", config],
                         capture_output=True, text=True, timeout=90, env=env)
-                    self.assertEqual(1, result.returncode, f"expected rc=1 for {bad_args}: {result.stdout}")
+                    self.assertEqual(1, result.returncode,
+                                     f"expected rc=1 for {bad_args}: {result.stdout + result.stderr}")
                     self.assertIn("OPTION-ERROR", result.stderr)
                     self.assertIn(expected_reason, result.stderr)
                     self.assertIn(expected_got, result.stderr)

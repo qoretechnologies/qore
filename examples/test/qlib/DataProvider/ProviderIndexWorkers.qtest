@@ -13,6 +13,7 @@
 %requires FsUtil
 %requires DataProvider
 %requires ProviderIndex
+%requires ../../ProviderIndexTestHelper.qm
 
 %requires yaml
 
@@ -140,7 +141,8 @@ public class ProviderIndexWorkersTest inherits QUnit::Test {
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
         # the variable is read from the environment of the ProviderIndexUtil module
-        ProviderIndexUtil::setEnvironmentVariable(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir);
+        on_exit restore_index_dir();
 
         ProviderIndexUtil::writeDataProviderIndex(<DataProviderIndexInfo>{
             "factorymap": {},
