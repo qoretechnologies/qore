@@ -1,0 +1,178 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - async happy-eyeballs races over QUIC and TLS connections driven by I/O controller watches and timers
+
+/*  RestClientIoAsyncRaceShare.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The polling ping of a REST connection shares the async happy-eyeballs race of its connection manager with the
+    other requests of the manager (qore#8913).  A ping that is aborted leaves the race to the manager, which drives it
+    to its end for the other requests; a ping whose candidate lost the race to another request is not charged a
+    failed connection attempt (qore#8922).
+
+    The server selects only HTTP/1.1 with ALPN and holds its TLS handshakes until the test opens its gate, and its UDP
+    port number never reads the HTTP/3 datagrams, so the race cannot end before the test lets it.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../HttpClientIo"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+# the gated server of the races
+%requires AsyncRaceTestServer
+
+%exec-class RestClientIoAsyncRaceShareTest
+
+#! A polling ping that gives the test the connection that it tracks and its client
+class TestPingOp inherits RestClientIoPingPollOperation {
+    constructor(RestClient::RestConnection conn, hash<auto> ping_opts)
+            : RestClientIoPingPollOperation(conn, ping_opts) {
+    }
+
+    #! Returns the connection whose readiness the ping waits for, if any
+    *HttpClientIo::HttpClientConnectionStatus getTrackedConnection() {
+        return connection_ready_conn;
+    }
+
+    #! Returns the client for the ping target
+    RestClientIo getClient() {
+        return rcio;
+    }
+}
+
+public class RestClientIoAsyncRaceShareTest inherits QUnit::Test {
+    public {
+        #! the bound of every wait, so that a race that is not driven to its end fails the test instead of hanging it
+        const GuardMs = 20000;
+    }
+
+    constructor() : Test("RestClientIoAsyncRaceShareTest", "1.0") {
+        addTestCase("an aborted ping leaves its race to the other requests that wait for it", \testAbortedPing());
+        addTestCase("a ping whose candidate lost the race is not charged a failed attempt (qore#8922)",
+            \testLostLeg());
+        set_return_value(main());
+    }
+
+    #! A ping that is aborted while its race is in flight leaves the race to the other requests that wait for it
+    /** The ping starts the race of its connection manager; a request that allows no failed connection attempt and
+        an asynchronous REST request join it, and the ping is aborted.  Before the fix, the abort tore the race down
+        (abandonAsyncHEForUrl()): the request failed with \c HTTPCLIENT-CONNECT-ERROR, as its connection was closed
+    */
+    testAbortedPing() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        TestPingOp op = newPing(server);
+        on_exit op.abort();
+        RestClientIo rest = op.getClient();
+        HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+        checkRace(op, mgr);
+
+        HttpClientIo::HttpClientRequestPollOperation req(mgr, server.getUrl() + "/", "GET", NOTHING, NOTHING,
+            <HttpClientIo::HttpClientRequestPollOptions>{"max_connect_retries": 0});
+        HttpClientIo::HttpCancellableFuture f = req.startAsync();
+        RestClientIo other({"url": server.getUrl(), "data": "text"}, mgr);
+        on_exit other.close();
+        auto rf = other.restGetAsync("/");
+
+        op.abort();
+        server.open();
+
+        hash<auto> resp = f.get(GuardMs);
+        assertEq(200, resp.status_code, "the request gets its response");
+        assertEq("h1", resp.protocol);
+        assertEq(200, rf.get(GuardMs).status_code, "the REST request gets its response");
+        assertFalse(op.goalReached(), "the aborted ping did not ping");
+        assertEq(2, server.getRequestCount());
+    }
+
+    #! A ping whose candidate lost the race to another request is not charged a failed connection attempt
+    /** The ping (driven by the test, so that it does not run until the test lets it) starts the race and tracks its
+        HTTP/3 candidate; another request takes the race to its end and is answered, and the losing HTTP/3 candidate
+        is closed.  The ping allows no failed connection attempt: before the fix, it counted the closed candidate as
+        one and failed although the winner was pooled; now it is made on the winner
+    */
+    testLostLeg() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        TestPingOp op = newPing(server);
+        on_exit op.abort();
+        HttpClientIo::HttpClientConnectionManager mgr = op.getClient().getConnectionManager();
+        HttpClientIo::HttpClientConnectionStatus h3 = checkRace(op, mgr);
+
+        server.open();
+        HttpClientIo::HttpClientRequestPollOperation req(mgr, server.getUrl() + "/", "GET");
+        assertEq(200, req.startAsync().get(GuardMs).status_code, "the other request gets its response");
+        assertTrue(h3.isClosed(), "the HTTP/3 candidate lost the race");
+
+        *hash<ExceptionInfo> ex = drive(op);
+        assertEq(NOTHING, ex, sprintf("the ping succeeds; error: %s: %s", ex.err, ex.desc));
+        assertTrue(op.goalReached(), "the ping succeeds");
+        assertTrue(h3.lostRace(), "the HTTP/3 candidate's outcome is a lost race");
+        assertEq(2, server.getRequestCount(), "the ping was made on the winner");
+    }
+
+    #! Returns a ping of a connection to the server; its constructor starts the race
+    private TestPingOp newPing(GatedHttp1Server server) {
+        RestConnection rc("race-share", "race-share", server.getUrl(), {}, {
+            "connect_timeout": 60s,
+            # the server's certificate is self-signed: the test is not about its verification
+            "ssl_verify_cert": False,
+        });
+        return new TestPingOp(rc, {"ping_method": "GET", "ping_path": "/"});
+    }
+
+    #! Skips the case if there is no race; returns the connection that the ping tracks, a candidate of the race
+    private HttpClientIo::HttpClientConnectionStatus checkRace(TestPingOp op,
+            HttpClientIo::HttpClientConnectionManager mgr) {
+        *HttpClientIo::HttpClientConnectionStatus h3 = op.getTrackedConnection();
+        if (!h3 || h3.getProtocol() != "h3") {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+        }
+        assertTrue(h3.isUnresolvedRaceLeg(mgr), "the ping waits for the race of its connection manager");
+        return h3;
+    }
+
+    #! Drives the ping until it ends
+    /** @return the exception that ended the ping, if any
+    */
+    private *hash<ExceptionInfo> drive(TestPingOp op) {
+        int deadline = clock_get_monotonic_us() + GuardMs * 1000;
+        try {
+            while (True) {
+                *hash<SocketPollInfo> info = op.continuePoll();
+                if (!info) {
+                    return;
+                }
+                int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+                if (remaining <= 0) {
+                    throw "TEST-TIMEOUT", "the ping did not end in time";
+                }
+                # the ping handles a wakeup without a notification like its own poll timeout
+                Socket::poll((info,), min(remaining, info.poll_timeout_ms ?? remaining));
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}
