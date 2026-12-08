@@ -5321,6 +5321,40 @@ std::atomic<int64> qore_dbg_publication_walk_count_val{0};
 //! walks follow from a reference that the value holds (qore#9043)
 constexpr size_t QoreRegisteredGraphMarkerMaxReferenceChain = 256;
 
+//! The bound of a walk of the registration, publication and change checks that refused a value (qore#6947)
+enum QoreWalkBound : int {
+    //! no bound was reached
+    QWB_NONE = 0,
+    //! the nesting of the value
+    QWB_DEPTH,
+    //! the graph nodes of the value (lists, hashes, objects, closures and call references)
+    QWB_NODES,
+    //! the values that the walk visited (scalars included, a node reached again counted again)
+    QWB_VALUES,
+};
+
+//! Returns the refusal of a value at the bound \a bound of \a walk, whose active value is \a limit: a description of
+//! its own for each bound, which the error of the refusal quotes (qore#6947); may throw std::bad_alloc
+std::string qore_walk_bound_desc(QoreWalkBound bound, size_t limit, const char* walk) {
+    assert(bound != QWB_NONE);
+    std::string rv;
+    switch (bound) {
+        case QWB_DEPTH:
+            rv = "a value nested more than " + std::to_string(limit) + " levels deep, the depth bound of ";
+            break;
+        case QWB_NODES:
+            rv = "a value that holds more than " + std::to_string(limit) + " graph nodes (lists, hashes, objects, "
+                "closures and call references), the node bound of ";
+            break;
+        default:
+            rv = "a value that holds more than " + std::to_string(limit) + " values (scalars included, a node "
+                "reached again counted again), the value bound of ";
+            break;
+    }
+    rv += walk;
+    return rv;
+}
+
 class QoreDetachedValueCheck {
 public:
     //! the deepest nesting that is checked
@@ -5343,11 +5377,10 @@ public:
 
     //! the most values (scalars included) that a walk visits in all, a node visited again included
     /** An absolute bound of the work of every walk, independent of the limits of the calling code's sandbox; the
-        checkpoint of check(), every 4096 values, applies it with those limits, so a walk is refused, as a value that
-        holds too many values to be checked, at the first checkpoint past it.  16,000,000 is 16 times the largest
-        walk of a real graph that a publication makes, the eager action set of a large REST schema (1,000,667 values,
-        of which 118,340 graph nodes), so that such graphs pass with headroom while MaxNodes bounds the nodes
-        (qore#6947)
+        checkpoint of check(), every 4096 values, applies it with those limits, so a walk is refused, with an error
+        that names this bound, at the first checkpoint past it.  16,000,000 is 16 times the largest walk of a real
+        graph that a publication makes, the eager action set of a large REST schema (1,000,667 values, of which
+        118,340 graph nodes), so that such graphs pass with headroom while MaxNodes bounds the nodes (qore#6947)
     */
     static constexpr size_t MaxSteps = 16000000;
 
@@ -5423,7 +5456,7 @@ public:
     //! returns true if the value passes; may throw std::bad_alloc
     bool check(const QoreValue v, size_t depth) {
         if (depth > MaxDepth) {
-            return fail("a value that is nested too deeply to be checked");
+            return failBound(QWB_DEPTH, MaxDepth);
         }
         size_t& s = shared_steps ? *shared_steps : steps;
         // the checkpoint of every walk, every 4096 values that it visits
@@ -5431,7 +5464,7 @@ public:
             // every walk is bounded by the values that it visits in all, whatever the limits of the calling code are
             // (qore#6947)
             if (s > maxSteps()) {
-                return fail("a value that holds too many values to be checked");
+                return failBound(QWB_VALUES, maxSteps());
             }
             if (shared_count) {
                 if (qore_check_cancel(nullptr, "registered object check")) {
@@ -5643,9 +5676,18 @@ private:
     bool countNode() {
         size_t& n = shared_count ? *shared_count : count;
         if (++n > maxNodes()) {
-            return fail("a value that holds too many graph nodes to be checked");
+            return failBound(QWB_NODES, maxNodes());
         }
         return true;
+    }
+
+    //! a value refused at the bound \a b of the check, whose active value is \a limit; may throw std::bad_alloc
+    bool failBound(QoreWalkBound b, size_t limit) {
+        bound_hit = b;
+        if (desc) {
+            *desc = qore_walk_bound_desc(b, limit, "the registration and publication checks");
+        }
+        return false;
     }
 
     //! a value that fails: refused
@@ -5874,7 +5916,15 @@ public:
         return private_data_not_walked;
     }
 
+    //! Returns the bound of the check that refused the value (its depth, its graph nodes or the values visited), or
+    //! QWB_NONE (qore#6947)
+    QoreWalkBound bound() const {
+        return bound_hit;
+    }
+
 private:
+    //! the bound that refused the value, if any
+    QoreWalkBound bound_hit = QWB_NONE;
     //! set when the value is refused for the private data of a builtin class that declares no rule
     bool private_data_not_walked = false;
 
@@ -6466,6 +6516,20 @@ private:
             setFailure(QRMR_CANCELLED, nullptr);
             return false;
         }
+        // a bound of the check, which the walk shares (qore#6947)
+        switch (queue_check->bound()) {
+            case QWB_NONE:
+                break;
+            case QWB_DEPTH:
+                setFailure(QRMR_TOO_DEEP, nullptr);
+                return false;
+            case QWB_NODES:
+                setFailure(QRMR_TOO_MANY_NODES, nullptr);
+                return false;
+            case QWB_VALUES:
+                setFailure(QRMR_TOO_MANY_VALUES, nullptr);
+                return false;
+        }
         setFailure(QRMR_NOT_DETACHED, obj);
         try {
             fail.class_name = queue_desc;
@@ -6563,11 +6627,7 @@ private:
         }
         // a checked walk is bounded as a governed registration is: by the graph nodes that it visits in all
         if (checked && nodes > QoreDetachedValueCheck::maxNodes()) {
-            setFailure(QRMR_NOT_DETACHED, nullptr);
-            try {
-                fail.class_name = "a value that holds too many graph nodes to be checked";
-            } catch (...) {
-            }
+            setFailure(QRMR_TOO_MANY_NODES, nullptr);
             return true;
         }
         if (++steps % 4096) {
@@ -6576,11 +6636,7 @@ private:
         // and, at its checkpoints, by the values that it visits in all, the contents of the queues that it checks
         // included (qore#6947)
         if (checked && steps > QoreDetachedValueCheck::maxSteps()) {
-            setFailure(QRMR_NOT_DETACHED, nullptr);
-            try {
-                fail.class_name = "a value that holds too many values to be checked";
-            } catch (...) {
-            }
+            setFailure(QRMR_TOO_MANY_VALUES, nullptr);
             return true;
         }
         if (governed ? qore_check_cancel(nullptr, "registered object marking")
@@ -7303,8 +7359,10 @@ bool qore_caller_under_isolation_domain() {
 //! The decision of the process-wide registration checks (qore#7745): 0 allowed, 1 refused to restricted code, 2
 //! refused under an isolation domain, 3 a value refused (\a desc set), 4 the sandboxes cannot be resolved, 5 a value
 //! refused for the private data of a builtin class that declares no rule, which cannot be walked (\a desc set;
-//! qore#7882); with \a publication (qore_freeze_published_objects(), qore#6945) the check of the values waits for no
-//! lock: 7 a lock held by another thread (\a desc set), 8 the check was stopped (\a desc set)
+//! qore#7882), 10 a value refused at a bound of the check, its depth, its graph nodes or the values that it visited
+//! (\a desc set, a description of its own for each bound; qore#6947); with \a publication
+//! (qore_freeze_published_objects(), qore#6945) the check of the values waits for no lock: 7 a lock held by another
+//! thread (\a desc set), 8 the check was stopped (\a desc set)
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
         QoreRegisteredObjectList* collect, bool* governed, bool publication) {
     assert(values || !count);
@@ -7346,6 +7404,9 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
                 if (check->stopped()) {
                     return 8;
                 }
+                if (check->bound()) {
+                    return 10;
+                }
                 return check->privateDataNotWalked() ? 5 : 3;
             }
         }
@@ -7357,11 +7418,15 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
 }
 }
 
-bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool deep, bool* stopped) {
+bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool deep, bool* stopped,
+        bool* bounded) {
     QoreDetachedValueCheck check(desc, deep);
     bool rv = check.check(v, 0);
     if (stopped) {
         *stopped = !rv && check.stopped();
+    }
+    if (bounded) {
+        *bounded = !rv && check.bound() != QWB_NONE;
     }
     return rv;
 }
@@ -7445,8 +7510,12 @@ public:
     //! returns true if \a v passes as data; each list and hash is visited once over all the values that the check is
     //! given (the caller keeps them referenced while it runs), and MaxValues bounds them all together
     bool check(const QoreValue v, size_t depth) {
-        if (depth > MaxDepth || ++count > MaxValues) {
-            return fail("a value that is nested too deeply or holds too many values to be checked");
+        // each bound with a description of its own (qore#6947)
+        if (depth > MaxDepth) {
+            return failBound(QWB_DEPTH, MaxDepth);
+        }
+        if (++count > MaxValues) {
+            return failBound(QWB_VALUES, MaxValues);
         }
         if (xsink && !(count % 4096)) {
 #ifdef DEBUG
@@ -7558,6 +7627,14 @@ private:
         }
         return false;
     }
+
+    //! a value refused at the bound \a b of the check, whose value is \a limit; may throw std::bad_alloc
+    bool failBound(QoreWalkBound b, size_t limit) {
+        if (desc) {
+            *desc = qore_walk_bound_desc(b, limit, "the check of the values of a change of a registered object");
+        }
+        return false;
+    }
 };
 
 //! Collects the objects (strongly held) and code that a value holds, also in its lists and hashes, for the drop rule
@@ -7565,9 +7642,10 @@ private:
 /** Each list and hash is visited once (a value whose lists are shared would otherwise cost one visit for each path
     to them), and the values visited are bounded as for the check of the new value (MaxValues), over all the
     collections that share a count; with a sink, the caller's sandbox limits and the cancellation of the thread are
-    checked every 4096 values.  A value that is too deep or too
-    large to be compared, or whose collection is stopped, is taken as one that drops what it held (nullptr in the
-    set; fails closed).  The caller holds the value referenced while it runs, so no address that it visits is reused.
+    checked every 4096 values.  A value that is too deep or too large to be compared (see bound()), or whose collection
+    is stopped, is taken as one that drops what it held (nullptr in the set; fails closed), and the change is refused
+    with a description of the bound (qore#6947).  The caller holds the value referenced while it runs, so no address
+    that it visits is reused.
 */
 class QoreRegisteredHeldCollector {
 public:
@@ -7583,8 +7661,14 @@ public:
         return stopped_by_limit;
     }
 
+    //! the bound that stopped the collection, or QWB_NONE (qore#6947)
+    QoreWalkBound bound() const {
+        return bound_hit;
+    }
+
     void collect(const QoreValue v, size_t depth) {
         if (depth > QoreRegisteredValueCheck::MaxDepth || ++count > QoreRegisteredValueCheck::MaxValues) {
+            bound_hit = depth > QoreRegisteredValueCheck::MaxDepth ? QWB_DEPTH : QWB_VALUES;
             nodes.insert(nullptr);
             stopped = true;
             return;
@@ -7663,7 +7747,19 @@ private:
     size_t& count;
     bool stopped = false;
     bool stopped_by_limit = false;
+    //! the bound that stopped the collection, if any
+    QoreWalkBound bound_hit = QWB_NONE;
 };
+
+//! Sets \a desc to the refusal of a change at the bound \a b of the comparison of the old and new values of its
+//! members (qore#6947); may throw std::bad_alloc
+void qore_registered_held_bound_desc(QoreWalkBound b, std::string* desc) {
+    if (desc) {
+        *desc = qore_walk_bound_desc(b, b == QWB_DEPTH ? QoreRegisteredValueCheck::MaxDepth
+            : QoreRegisteredValueCheck::MaxValues, "the comparison of the new values of the members with the values "
+            "that they replace");
+    }
+}
 
 #ifdef DEBUG
 //! the code that the next registration check of the thread runs between its walk and its mark, or the next walk of
@@ -7779,6 +7875,11 @@ int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* 
             if (c.stoppedByLimit()) {
                 return -2;
             }
+            // the old values are collected only to be compared: a bound refuses the change (fails closed)
+            if (c.bound()) {
+                qore_registered_held_bound_desc(c.bound(), desc);
+                return -1;
+            }
         }
         if (old_nodes.empty()) {
             continue;
@@ -7790,12 +7891,20 @@ int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* 
             if (c.stoppedByLimit()) {
                 return -2;
             }
+            // a bound of the collection of the new value refuses the change, rather than taking what it did not
+            // collect as dropped
+            if (c.bound()) {
+                qore_registered_held_bound_desc(c.bound(), desc);
+                return -1;
+            }
         }
         for (const void* n : old_nodes) {
+            // a bound or a stop of either collection returned above
+            assert(n);
             if (!n) {
+                // fails closed
                 if (desc) {
-                    *desc = "a value that is nested too deeply or holds too many values to be compared with the new "
-                        "value";
+                    *desc = "a value that cannot be compared with the value that it replaces";
                 }
                 return -1;
             }
@@ -7817,6 +7926,11 @@ void qore_private_data_values_busy() {
 QoreRegisteredMarkWalk* qore_registered_mark_walk_new(bool governed, bool checked, const char* what,
         const char* class_name) {
     return new QoreRegisteredGraphMarker(governed, checked, what, class_name);
+}
+
+namespace {
+//! the walk whose bounds qore_registered_mark_failure_desc() names (qore#6947)
+constexpr const char* QoreRegisteredMarkWalkDesc = "the walk that marks the value as registered";
 }
 
 std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& fail) {
@@ -7856,6 +7970,12 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
                 "a reference that a closure captured), which cannot be marked as registered, so a later write to it "
                 "would not be checked; only a reference to a local variable, or to a member of an object, can be "
                 "registered";
+        case QRMR_TOO_DEEP:
+            return qore_walk_bound_desc(QWB_DEPTH, QoreDetachedValueCheck::MaxDepth, QoreRegisteredMarkWalkDesc);
+        case QRMR_TOO_MANY_NODES:
+            return qore_walk_bound_desc(QWB_NODES, QoreDetachedValueCheck::maxNodes(), QoreRegisteredMarkWalkDesc);
+        case QRMR_TOO_MANY_VALUES:
+            return qore_walk_bound_desc(QWB_VALUES, QoreDetachedValueCheck::maxSteps(), QoreRegisteredMarkWalkDesc);
         case QRMR_LVALUE_LOCKED:
             return "the object was registered while the change was set up, with the lock of the lvalue that holds it "
                 "taken, which the walk cannot run with; the change can be made again";
@@ -7878,6 +7998,19 @@ void qore_registered_raise_mark_error(const QoreRegisteredMarkFailure& fail, con
             return;
         }
         std::string desc = qore_registered_mark_failure_desc(fail);
+        // a bound of the walk, which applies whatever the limits of the calling code are: the error names the bound
+        // (qore#6947)
+        if (qore_registered_mark_failure_is_bound(fail.reason)) {
+            if (class_name) {
+                xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s an object of class '%s' with %s: the "
+                    "change was not made, as a process-wide registration accepted the object", what, class_name,
+                    desc.c_str());
+            } else {
+                xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s; nothing was registered", what,
+                    desc.c_str());
+            }
+            return;
+        }
         // a lock that another thread holds: the change can be made again once it is released
         if (fail.reason == QRMR_BUSY) {
             desc += "; the change was not made and can be made again";
@@ -8108,8 +8241,8 @@ struct QorePublication {
 };
 
 //! The check of a publication (qore#6945): returns 0 if \a values pass, else a code of
-//! qore_process_wide_registration_decision() (3, 5, 7, 8 or 4), with \a desc set; collects the objects that it visits
-//! in \a collect if not nullptr
+//! qore_process_wide_registration_decision() (3, 5, 7, 8, 10 or 4), with \a desc set; collects the objects that it
+//! visits in \a collect if not nullptr
 int qore_publication_check(const QoreValue* values, size_t count, bool governed, QoreRegisteredObjectList* collect,
         std::string& desc) {
 #ifdef DEBUG
@@ -8126,6 +8259,9 @@ int qore_publication_check(const QoreValue* values, size_t count, bool governed,
                 }
                 if (check->stopped()) {
                     return 8;
+                }
+                if (check->bound()) {
+                    return 10;
                 }
                 return check->privateDataNotWalked() ? 5 : 3;
             }
@@ -8187,6 +8323,12 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s: the check of the value was stopped: %s; "
                 "%s", what, desc.c_str(), publication ? "nothing was marked as shared" : "nothing was registered");
             return;
+        case 10:
+            // a bound of the check, which applies whatever the limits of the calling code are: the error names the
+            // bound (qore#6947)
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s; %s", what, desc.c_str(),
+                publication ? "nothing was marked as shared" : "nothing was registered");
+            return;
         case 9:
             // a governed publication of a detached object that it can neither freeze nor leave to another tenant
             // (qore#8574)
@@ -8234,6 +8376,16 @@ int qore_publication_host(const char* what, const QoreValue* values, size_t coun
             case QRMR_CONCURRENT:
                 try {
                     qore_registration_raise(7, what, qore_registered_mark_failure_desc(fail), true, xsink);
+                } catch (...) {
+                    xsink->outOfMemory();
+                }
+                break;
+            // a bound of the walk (qore#6947)
+            case QRMR_TOO_DEEP:
+            case QRMR_TOO_MANY_NODES:
+            case QRMR_TOO_MANY_VALUES:
+                try {
+                    qore_registration_raise(10, what, qore_registered_mark_failure_desc(fail), true, xsink);
                 } catch (...) {
                     xsink->outOfMemory();
                 }

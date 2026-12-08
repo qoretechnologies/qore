@@ -159,10 +159,10 @@ class PublishedObjectsFu3Test inherits QUnit::Test {
 
         # 2. > 10 graph nodes fails host publication (hashes AND objects)
         list<hash<auto>> big_nodes = makeBigNodes(15);
-        assertThrows("SANDBOX-REGISTRATION-ERROR", "too many graph nodes",
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "holds more than 10 graph nodes .*the node bound of",
             sub () { SandboxManager::freezePublishedObjects(big_nodes, ("PubHolder",)); });
         list<PubHolder> big_objs = map new PubHolder($1), xrange(15);
-        assertThrows("SANDBOX-REGISTRATION-ERROR", "too many graph nodes",
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "holds more than 10 graph nodes .*the node bound of",
             sub () { SandboxManager::freezePublishedObjects(big_objs, ("PubHolder",)); });
 
         # 3. > 10 graph nodes fails governed publication (trusted sandbox, detached value)
@@ -187,7 +187,7 @@ sub run_big() {
 }
 ", "gov-node-limit");
             gov.callFunction("run_scalar");
-            assertThrows("SANDBOX-REGISTRATION-ERROR", "too many graph nodes",
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "holds more than 10 graph nodes .*the node bound of",
                 sub () { gov.callFunction("run_big"); });
         }
 
@@ -212,7 +212,7 @@ sub run_big() {
 auto sub read_lsv(LazySharedValue lsv) { return lsv.get(); }
 ", "reader-node-limit");
             assertEq(100, reader.callFunction("read_lsv", lsv_ok).size());
-            assertThrows("SANDBOX-REGISTRATION-ERROR", "too many graph nodes",
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "holds more than 10 graph nodes .*the node bound of",
                 sub () { reader.callFunction("read_lsv", lsv_big); });
         }
 
@@ -238,7 +238,8 @@ LazySharedValue sub make_lsv(bool big) {
             LazySharedValue ok_pre = gov_b.callFunction("make_lsv", False);
             assertEq(100, ok_pre.get().size());
             LazySharedValue big_pre = gov_b.callFunction("make_lsv", True);
-            assertThrows("SHARED-INIT-ERROR", "too many graph nodes", sub () { big_pre.get(); });
+            assertThrows("SHARED-INIT-ERROR", "holds more than 10 graph nodes .*the node bound of",
+                sub () { big_pre.get(); });
         }
 %else
         testSkip("requires DEBUG build (dbg_publication_node_limit)");

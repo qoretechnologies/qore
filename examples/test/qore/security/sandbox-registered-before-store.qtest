@@ -57,6 +57,15 @@ list<auto> sub host_box_list(int n) {
     return l;
 }
 
+#! a list nested \a n levels deep: each level a list with one element, an integer at the bottom
+list<auto> sub nested_list(int n) {
+    list<auto> rv = (1,);
+    for (int i = 1; i < n; ++i) {
+        rv = (rv,);
+    }
+    return rv;
+}
+
 #! a lazy value of the host with a list of objects, each of which holds another object
 /** The list is made here, so that the builder, which runs in the call of the code that reads the value first, takes
     no time of that call's budget
@@ -475,6 +484,7 @@ int sub decision_of(code c) {
         addModeCases("the read on demand for governed code is bounded as a governed registration is",
             \checkedReadBoundTest());
         addModeCases("every walk has an absolute bound of the values that it visits", \stepBoundTest());
+        addTestCase("each bound refuses a value with a description of its own", \boundMessagesTest());
         addModeCases("a governed registration whose check is stopped registers nothing", \registrationStopTest());
         addModeCases("the read on demand for governed code keeps the queue contents that it read",
             \checkedReadQueueHeldTest());
@@ -1635,13 +1645,17 @@ int sub decision_of(code c) {
         {
             call_function("dbg_publication_node_limit", 1000);
             on_exit call_function("dbg_publication_node_limit", 0);
-            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*holds too many graph nodes",
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*what it holds was refused as a value that holds more than 1000 "
+                "graph nodes \\(lists, hashes, objects, closures and call references\\), the node bound of the walk "
+                "that marks the value as registered: a process-wide registration accepted the object",
                 p.callFunction("push_desc", rq, hobj));
             assertEq(0, rq.size());
             assertTrue(call_function("dbg_registered_pending", hobj), "still pending");
             # and a governed registration of the same value is refused too
             string rk = key("checked-bound-reg");
-            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*holds too many graph nodes",
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot .* with a value that holds more than 1000 graph nodes "
+                "\\(lists, hashes, objects, closures and call references\\), the node bound of the registration and "
+                "publication checks; nothing was registered$",
                 p.callFunction("call_desc", sub () { set_app_registry(rk, ql); }));
             assertEq(NOTHING, get_app_registry(rk));
             # one queue of 600 lists passes
@@ -1698,21 +1712,27 @@ int sub decision_of(code c) {
             call_function("dbg_registration_step_limit", 100000);
             on_exit call_function("dbg_registration_step_limit", 0);
             # the read on demand: the contents of both queues together are too many values
-            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*holds too many values to be checked",
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*what it holds was refused as a value that holds more than "
+                "100000 values \\(scalars included, a node reached again counted again\\), the value bound of the walk "
+                "that marks the value as registered: a process-wide registration accepted the object",
                 p.callFunction("push_desc", rq, hobj));
             assertEq(0, rq.size());
             assertTrue(call_function("dbg_registered_pending", hobj), "still pending");
             # the read on demand of an object that holds a list of scalars
-            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*holds too many values to be checked",
-                p.callFunction("push_desc", rq_list, hlist));
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*what it holds was refused as a value that holds more than "
+                "100000 values .*the value bound of the walk that marks the value as registered: a process-wide "
+                "registration accepted the object", p.callFunction("push_desc", rq_list, hlist));
             assertEq(0, rq_list.size());
             assertTrue(call_function("dbg_registered_pending", hlist), "the list holder is still pending");
             # a governed registration of a value of scalars only
-            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*holds too many values to be checked",
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot .* with a value that holds more than 100000 values "
+                "\\(scalars included, a node reached again counted again\\), the value bound of the registration and "
+                "publication checks; nothing was registered$",
                 p.callFunction("call_desc", sub () { set_app_registry(rk, big); }));
             assertEq(NOTHING, get_app_registry(rk));
             # the check of the value of a lazy build of the tenant
-            assertRegex("^SHARED-INIT-ERROR: .*holds too many values to be checked",
+            assertRegex("^SHARED-INIT-ERROR: the builder of .* returned a value that holds more than 100000 values "
+                ".*the value bound of the registration and publication checks; it is not published$",
                 p.callFunction("lazy_build_desc", 120000));
             # values within the bound pass
             assertEq("built 50000", p.callFunction("lazy_build_desc", 50000));
@@ -1730,6 +1750,62 @@ int sub decision_of(code c) {
         assertEq("changed", p.callFunction("call_desc", sub () { set_app_registry(rk, big); }));
         assertEq(120000, get_app_registry(rk).size());
         assertEq("built 120000", p.callFunction("lazy_build_desc", 120000));
+    }
+
+    #! each bound of the checks refuses a value with a description of its own, which names the bound, its value and the
+    #! check: the depth, the graph nodes (checkedReadBoundTest()) and the values (stepBoundTest())
+    boundMessagesTest() {
+        Program p = tenant();
+        list<auto> deep = nested_list(300);
+        # the depth bound of the check of a governed registration
+        string rk = key("bound-messages");
+        set_app_registry(rk, NOTHING);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot .* with a value nested more than 256 levels deep, the depth "
+            "bound of the registration and publication checks; nothing was registered$",
+            p.callFunction("call_desc", sub () { set_app_registry(rk, deep); }));
+        assertEq(NOTHING, get_app_registry(rk));
+        # the depth bound and the value bound of the check of the new value of a governed change of a registered object
+        HostHolder h();
+        set_app_registry(key("bound-messages-holder"), h);
+        p.callFunction("keep", "bound-messages", h);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot .* an object of class "
+            "'HostHolder' with a value nested more than 256 levels deep, the depth bound of the check of the values of "
+            "a change of a registered object: ", p.callFunction("set_desc", "bound-messages", "v", deep));
+        # the list and 1,000,000 integers: one value more than the bound
+        list<int> big = map $1, xrange(1000000);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot .* an object of class "
+            "'HostHolder' with a value that holds more than 1000000 values \\(scalars included, a node reached again "
+            "counted again\\), the value bound of the check of the values of a change of a registered object: ",
+            p.callFunction("set_desc", "bound-messages", "v", big));
+        assertEq(NOTHING, h.v);
+        # the bounds of the comparison of the old value of a member with its new value: the host stores the value,
+        # which the walk of the host marks (it has no depth bound), and the tenant replaces it
+        h.v = deep;
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot .* an object of class "
+            "'HostHolder' with a value nested more than 256 levels deep, the depth bound of the comparison of the new "
+            "values of the members with the values that they replace: ",
+            p.callFunction("set_desc", "bound-messages", "v", 1));
+        assertEq(deep, h.v);
+        h.v = big;
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot .* an object of class "
+            "'HostHolder' with a value that holds more than 1000000 values .*the value bound of the comparison of the "
+            "new values of the members with the values that they replace: ",
+            p.callFunction("set_desc", "bound-messages", "v", 1));
+        assertEq(1000000, h.v.size());
+        # values within the bounds pass
+        h.v = nested_list(200);
+        assertEq("changed", p.callFunction("set_desc", "bound-messages", "v", nested_list(200)));
+        assertEq(nested_list(200), h.v);
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            # the read on demand of a pending object needs the debug hooks
+            return;
+        }
+        # the depth bound of the check of the contents of a queue in the read on demand of a pending object
+        HostQueue q();
+        q.push(deep);
+        checkedRefusal(p, "bound-messages-queue", q, "what it holds was refused as a value nested more than 256 levels "
+            "deep, the depth bound of the walk that marks the value as registered: a process-wide registration "
+            "accepted the object");
     }
 
     #! the check of a governed registration has a cancellation point, where a cancellation or an interrupt of the

@@ -805,8 +805,10 @@ lazy build), independent of the limits of the calling code's sandbox; the walk's
 applies it together with those limits and the cancellation and interrupts of the thread (qore#6947), so that it costs
 nothing per value: code that no sandbox limits still cannot drive a walk without bound, and a walk that no limit of
 the caller would stop still ends.  16M is 16 times the largest walk of a real graph, the eager action set of a large
-REST schema (1,000,667 values, of which 118,340 graph nodes); reaching it refuses the value with the existing error,
-as a value that holds too many values to be checked.  A stop at a checkpoint refuses the value before anything is
+REST schema (1,000,667 values, of which 118,340 graph nodes); reaching it refuses the value.  Each bound of a walk
+(the depth, 256 levels; the nodes; the values) refuses a value with an error of its own, which names the bound, its
+value and the walk that reached it (`qore_walk_bound_desc()`: rc 10 of the registration decision, the marker's
+`QRMR_TOO_DEEP`, `QRMR_TOO_MANY_NODES` and `QRMR_TOO_MANY_VALUES`).  A stop at a checkpoint refuses the value before anything is
 registered: it is not a C++ exception in the walk, the decision returns the stopped code, and every caller raises it
 before it changes any state.
 

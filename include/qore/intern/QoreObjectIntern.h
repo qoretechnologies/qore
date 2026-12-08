@@ -134,7 +134,19 @@ enum QoreRegisteredMarkReason : int {
     //! be registered (a global variable; QoreRegisteredMarkFailure::reference_storage describes it), whose later writes
     //! would not be checked (qore#9043)
     QRMR_REFERENCE,
+    //! the contents of a queue that a checked walk checks are nested more deeply than the depth bound of the check
+    //! (qore#6947)
+    QRMR_TOO_DEEP,
+    //! a checked walk visited more graph nodes than the node bound of a governed registration (qore#6947)
+    QRMR_TOO_MANY_NODES,
+    //! a checked walk visited more values than the value bound of a governed registration (qore#6947)
+    QRMR_TOO_MANY_VALUES,
 };
+
+//! Returns true if a marking walk failed at one of its bounds (qore#6947)
+static inline bool qore_registered_mark_failure_is_bound(QoreRegisteredMarkReason reason) {
+    return reason == QRMR_TOO_DEEP || reason == QRMR_TOO_MANY_NODES || reason == QRMR_TOO_MANY_VALUES;
+}
 
 //! The reason why a marking walk could not mark the whole graph of a value (qore#7882)
 struct QoreRegisteredMarkFailure {

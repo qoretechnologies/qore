@@ -251,7 +251,8 @@ int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, Exce
     try {
         std::string desc;
         bool stopped = false;
-        if (qore_sandbox_value_is_detached(v, &desc, deep, &stopped)) {
+        bool bounded = false;
+        if (qore_sandbox_value_is_detached(v, &desc, deep, &stopped, &bounded)) {
             return 0;
         }
         // the check was stopped at a checkpoint (a cancellation or an interrupt of the thread, or a limit of the
@@ -259,6 +260,13 @@ int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, Exce
         if (stopped) {
             xsink->raiseException("SHARED-INIT-ERROR", "the check of the value that the builder of %s returned was "
                 "stopped: %s; it is not published", what, desc.c_str());
+            return -1;
+        }
+        // a bound of the check, which applies whatever the limits of the calling code are: the error names the bound
+        // (qore#6947)
+        if (bounded) {
+            xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s; it is not published", what,
+                desc.c_str());
             return -1;
         }
         xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s that code that is sandboxed or "
