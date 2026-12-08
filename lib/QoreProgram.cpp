@@ -2873,8 +2873,13 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
     inheritExecMode(p_pgm->priv);
 
     // copy parent feature list; this Program is not visible to other threads yet, but the parent's list gains
-    // entries while a module is loaded into the parent in another thread
-    {
+    // entries while a module is loaded into the parent in another thread; a feature of a binary module stands for the
+    // module's namespace in this Program (a load of the module returns when the feature is present), so the features
+    // are not inherited when the namespace copy above skipped the builtin namespaces (PO_NO_SYSTEM_API, see
+    // QoreNamespaceList::QoreNamespaceList()): a load of a module in this Program then merges its namespace, as for a
+    // module that the parent has not loaded (qore#8863).  With only some of the system options set, the copy has
+    // the namespace of the module with what the options keep out left out, and the module cannot be merged over it
+    if ((n_parse_options & PO_NO_SYSTEM_API) != PO_NO_SYSTEM_API) {
         QoreSafeRWReadLocker rl(p_pgm->priv->featureLock);
         for (auto& i : p_pgm->priv->featureList) {
             assert(featureList.find(i) == featureList.end());
@@ -4153,22 +4158,54 @@ int qore_program_private::liftImportSystemOptions(const QoreParseOptions& option
 // the options that keep the definitions from the Program were lifted before (liftImportSystemOptions()); they are not
 // checked here, as Program::setParseOptions() may set them again in another thread meanwhile, which does not keep the
 // definitions from being imported
+namespace {
+//! The Program that a run-time import of the system API runs for, in this thread (see
+//! qore_import_is_own_module_definition())
+thread_local const qore_program_private* import_target_pgm = nullptr;
+
+class QoreImportTargetHelper {
+public:
+    QoreImportTargetHelper(const qore_program_private* pgm) : prev(import_target_pgm) {
+        import_target_pgm = pgm;
+    }
+
+    ~QoreImportTargetHelper() {
+        import_target_pgm = prev;
+    }
+
+    QoreImportTargetHelper(const QoreImportTargetHelper&) = delete;
+    QoreImportTargetHelper& operator=(const QoreImportTargetHelper&) = delete;
+
+private:
+    const qore_program_private* prev;
+};
+}
+
+bool qore_import_is_own_module_definition(const char* source_module, const char* target_module) {
+    return source_module && target_module && !strcmp(source_module, target_module) && import_target_pgm
+        && import_target_pgm->hasCommittedFeature(source_module);
+}
+
 void qore_program_private::runtimeImportSystemClassesIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
+    QoreImportTargetHelper ith(this);
     assert(&spgm != pgm->priv);
     qore_root_ns_private::runtimeImportSystemClasses(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemHashDeclsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
+    QoreImportTargetHelper ith(this);
     assert(&spgm != pgm->priv);
     qore_root_ns_private::runtimeImportSystemHashDecls(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemConstantsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
+    QoreImportTargetHelper ith(this);
     assert(&spgm != pgm->priv);
     qore_root_ns_private::runtimeImportSystemConstants(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemFunctionsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
+    QoreImportTargetHelper ith(this);
     assert(&spgm != pgm->priv);
     qore_root_ns_private::runtimeImportSystemFunctions(*RootNS, *spgm.RootNS, xsink);
 }

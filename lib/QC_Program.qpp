@@ -4167,6 +4167,14 @@ int Program::getProgramId() [flags=CONSTANT] {
 //! Loads a %Qore module into the Program object at run-time
 /** If a feature with the same name already exists, then this feature's code is imported into the current Program object if necessary and no further action is taken.
 
+    A Program that is not given the system API (@ref Qore::PO_NO_SYSTEM_API "PO_NO_SYSTEM_API") does not inherit the
+    features of the parent Program that provide system API, so a binary module that the process has loaded already is
+    merged into it by this method and by \c %requires as one that the process has not loaded (the module's namespaces,
+    classes, functions and constants are then present in the Program); a Program that does not keep part of the system
+    API out inherits the module with the rest of it, and a Program that keeps only part of it out keeps the part that
+    its options keep out (see @ref Qore::PO_NO_INHERIT_SYSTEM_CLASSES "PO_NO_INHERIT_SYSTEM_CLASSES" and the related
+    options).
+
     Note that modules providing objects resolved at parse time (classes, constants, functions, etc) must be loaded prior to parsing.
 
     @param module_name either a feature name (a module will be searched with this feature name) or a path to a module to load

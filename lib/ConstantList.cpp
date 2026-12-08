@@ -1329,6 +1329,12 @@ int ConstantList::importSystemConstants(const ConstantList& src, ExceptionSink* 
             continue;
 
         if (inList(i->first)) {
+            // a constant of a binary module that the Program loaded itself, imported from the parent that has the
+            // module too, is the constant to import (qore#8863)
+            const ConstantEntry* ce = findEntry(i->first);
+            if (ce && qore_import_is_own_module_definition(i->second->getModuleName(), ce->getModuleName())) {
+                continue;
+            }
             xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "cannot import system constant %s due to an existing " \
                 "constant with the same name in the target namespace", i->first);
             return -1;

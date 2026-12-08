@@ -271,6 +271,12 @@ int QoreClassList::importSystemClasses(const QoreClassList& source, qore_ns_priv
         if (i->second.cls->isSystem()) {
             hm_qc_t::const_iterator ci = hm.find(i->second.cls->getName());
             if (ci != hm.end()) {
+                // a class of a binary module that the Program loaded itself, imported from the parent that has the
+                // module too, is the class to import (qore#8863)
+                if (qore_import_is_own_module_definition(i->second.cls->getModuleName(),
+                        ci->second.cls->getModuleName())) {
+                    continue;
+                }
                 if (!qore_class_private::injected(*ci->second.cls)) {
                     xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "cannot import system class %s::%s due to the " \
                         "presence of an existing class without the injection flag set", ns->name.c_str(),

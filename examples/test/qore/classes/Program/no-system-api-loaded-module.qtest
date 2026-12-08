@@ -1,0 +1,150 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/no-system-api-loaded-module"
+%requires QUnit
+# the C++ API test module, a binary module that the process has loaded before the child Programs below load it
+%requires cppapiuser
+%requires reflection
+%requires json
+%requires yaml
+%requires NoSysUserMod
+
+%exec-class NoSystemApiLoadedModuleTest
+
+#! a child Program that is not given the system API gets the API of a binary module that it loads (qore#8863)
+/** The child inherits the parent's list of features, but not the namespaces of the parent's binary modules
+    (PO_NO_SYSTEM_API): a binary module that the process has loaded already must be merged into the child by
+    Program::loadModule() and by \c %requires as one that the process has not, and a module that the child inherits
+    completely must not be merged again
+*/
+class NoSystemApiLoadedModuleTest inherits QUnit::Test {
+    private {
+        #! the namespace that cppapiuser adds
+        const NsPath = "Qore::CppApiTest";
+
+        #! a function of cppapiuser's dependency that proves that the module's functions are present
+        const FuncName = "cpp_api_add";
+    }
+
+    constructor() : QUnit::Test("NoSystemApiLoadedModuleTest", "1.0", \ARGV) {
+        addTestCase("loadModule() of a loaded binary module", \loadTest());
+        addTestCase("%requires of a loaded binary module", \requiresTest());
+        addTestCase("a user module", \userModuleTest());
+        addTestCase("the same module loaded twice into the child", \twiceTest());
+        addTestCase("importSystemApi() after the load", \importAfterTest());
+        addTestCase("importSystemApi() before the load", \importBeforeTest());
+        addTestCase("importSystemApi() after the load of modules with constants and hashdecls", \importConstantsTest());
+        addTestCase("a child of a child", \grandchildTest());
+        addTestCase("a child that inherits the system API has the module and the feature", \inheritedTest());
+        addTestCase("a child that keeps part of the system API out keeps the inherited module", \partialTest());
+        set_return_value(main());
+    }
+
+    private bool hasNamespace(Program pgm) {
+        try {
+            Namespace::forName(pgm, NsPath);
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "UNKNOWN-NAMESPACE") {
+                rethrow;
+            }
+            return False;
+        }
+    }
+
+    loadTest() {
+        Program pgm(PO_NO_SYSTEM_API);
+        pgm.loadModule("cppapiuser");
+        assertTrue(hasNamespace(pgm));
+        assertEq(NsPath, Namespace::forName(pgm, NsPath).getPathName());
+    }
+
+    requiresTest() {
+        Program pgm(PO_NO_SYSTEM_API);
+        pgm.parse("%requires cppapiuser\n", "child");
+        assertTrue(hasNamespace(pgm));
+    }
+
+    private bool hasClass(Program pgm) {
+        return hasNamespace(pgm)
+            && inlist("SharedObjectProbe", (map $1.getName(), Namespace::forName(pgm, NsPath).getClasses()));
+    }
+
+    userModuleTest() {
+        Program pgm(PO_NO_SYSTEM_API);
+        pgm.loadModule("NoSysUserMod");
+        assertTrue(inlist("NoSysUserMod", pgm.getFeatureList()));
+        assertEq("NoSysUserMod", Namespace::forName(pgm, "NoSysUserMod").getPathName());
+        pgm.parse("%requires NoSysUserMod\n", "user");
+    }
+
+    twiceTest() {
+        Program pgm(PO_NO_SYSTEM_API);
+        pgm.loadModule("cppapiuser");
+        pgm.loadModule("cppapiuser");
+        pgm.parse("%requires cppapiuser\n", "again");
+        assertTrue(hasClass(pgm));
+        assertEq(1, (map $1, pgm.getFeatureList(), $1 == "cppapiuser").size());
+    }
+
+    importAfterTest() {
+        Program pgm(PO_NO_SYSTEM_API | PO_NO_CHILD_PO_RESTRICTIONS);
+        pgm.loadModule("cppapiuser");
+        pgm.importSystemApi();
+        assertTrue(hasClass(pgm));
+        assertEq(1, (map $1, pgm.getFeatureList(), $1 == "cppapiuser").size());
+        # a load after the import is a no-op
+        pgm.loadModule("cppapiuser");
+        assertTrue(hasClass(pgm));
+    }
+
+    importConstantsTest() {
+        # json and yaml add constants and reflection adds constants and classes; the parent has all of them loaded
+        foreach string mod in ("json", "yaml", "reflection") {
+            Program pgm(PO_NO_SYSTEM_API | PO_NO_CHILD_PO_RESTRICTIONS);
+            pgm.loadModule(mod);
+            pgm.importSystemApi();
+            assertTrue(inlist(mod, pgm.getFeatureList()), mod);
+            assertEq(1, (map $1, pgm.getFeatureList(), $1 == mod).size(), mod);
+        }
+    }
+
+    importBeforeTest() {
+        Program pgm(PO_NO_SYSTEM_API | PO_NO_CHILD_PO_RESTRICTIONS);
+        pgm.importSystemApi();
+        pgm.loadModule("cppapiuser");
+        assertTrue(hasClass(pgm));
+    }
+
+    grandchildTest() {
+        Program child(0);
+        child.parse("Program sub make_grand() { return new Program(PO_NO_SYSTEM_API); }\n", "child");
+        assertTrue(hasClass(child));
+        Program grand = child.callFunction("make_grand");
+        grand.loadModule("cppapiuser");
+        assertTrue(hasClass(grand));
+    }
+
+    inheritedTest() {
+        Program pgm(0);
+        assertTrue(inlist("cppapiuser", pgm.getFeatureList()));
+        assertTrue(hasClass(pgm));
+        # the module is not merged again
+        pgm.loadModule("cppapiuser");
+        assertTrue(hasClass(pgm));
+    }
+
+    partialTest() {
+        Program pgm(PO_NO_INHERIT_SYSTEM_FUNC_VARIANTS);
+        assertTrue(inlist("cppapiuser", pgm.getFeatureList()));
+        # the namespace that the child inherited is not merged over
+        pgm.loadModule("cppapiuser");
+        assertTrue(hasClass(pgm));
+    }
+}
