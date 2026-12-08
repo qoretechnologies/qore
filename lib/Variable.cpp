@@ -4450,8 +4450,14 @@ void LValueHelper::finishRegisteredCellWrite() {
     if (ok) {
         QoreValue nv = rw.temp;
         rw.temp = QoreValue();
-        // the value replaced is released after the scan, as any value that a write replaced
-        if (AbstractQoreNode* old = rw.cell->val.assign(nv)) {
+        if (nv.isNothing() && rw.cell->val.fixed_type) {
+            // remove or delete of a variable of a fixed scalar type (int, float or bool): the variable is left with no
+            // value, as without the registered cell; assign() would store 0, 0.0 or False (qore#7937).  The value
+            // removed is a scalar, so there is nothing to release
+            bool was_static_assignment = false;
+            rw.cell->val.remove(was_static_assignment);
+        } else if (AbstractQoreNode* old = rw.cell->val.assign(nv)) {
+            // the value replaced is released after the scan, as any value that a write replaced
             tvec.push_back(old);
         }
         // the lvalue's own storage is now the variable

@@ -1,6 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: parent - most checks run Programs in the test's own process
 
 %modern
 %no-child-restrictions
@@ -10,6 +11,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
 
 %exec-class SandboxRegisteredClosureCapturesTest
 
@@ -246,6 +248,28 @@ list<code> sub make_holding(string key, auto init) {
         },
     };
     return (reg,);
+}
+
+#! closures that remove or delete a variable of the fixed scalar type given; the host registers the first
+list<code> sub make_typed_holding(string key, string tname, auto init) {
+    switch (tname) {
+        case 'int': {
+            int v = init;
+            kept{key} = {'remove': sub (auto x) { remove v; }, 'delete': sub (auto x) { delete v; }};
+            return (auto sub () { return v; },);
+        }
+        case 'float': {
+            float v = init;
+            kept{key} = {'remove': sub (auto x) { remove v; }, 'delete': sub (auto x) { delete v; }};
+            return (auto sub () { return v; },);
+        }
+        case 'bool': {
+            bool v = init;
+            kept{key} = {'remove': sub (auto x) { remove v; }, 'delete': sub (auto x) { delete v; }};
+            return (auto sub () { return v; },);
+        }
+    }
+    throw 'TEST-ERROR', sprintf('unknown type %y', tname);
 }
 
 #! runs the closure of kind what that make_holding() kept, and returns what it returns or the error
@@ -497,6 +521,8 @@ string sub register_ref_in(string key, bool ref) {
         addTestCase("a registration by governed code of a reference as an element", \governedReferenceInValueTest());
         addTestCase("a chain of references whose variable is busy", \referenceChainBusyTest());
         addTestCase("a host write through a reference to a registered variable", \hostWriteThroughReferenceTest());
+        addTestCase("remove and delete of a captured variable of a fixed scalar type in every execution mode",
+            \typedRemovalModesTest());
         set_return_value(main());
     }
 
@@ -515,6 +541,36 @@ string sub register_ref_in(string key, bool ref) {
         sm.setNetworkDefaultPolicy(True);
         sm.setUncontrolledApiPolicy(True);
         return sm;
+    }
+
+    #! runs typed-removal.q in every execution mode and on the IR tier (qore#7937)
+    /** The IR interpreter and native code remove a captured variable through its lvalue, whose registered write is
+        committed when the lvalue ends, and left a variable of a fixed scalar type with 0, 0.0 or False; the AST
+        interpreter removes it directly.  ExecModeHarness runs the script so that its closures run on the tier of each
+        execution mode whatever the thresholds of the environment are
+    */
+    typedRemovalModesTest() {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string cmd = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s %%s %s/%s", libqore_dir,
+            libqore_dir, libqore_dir, qore_bin, get_script_dir(), "sandbox-registered-closure-captures/typed-removal.q");
+        # every row of the script: the tenant's and the host's closures for each type and kind of removal
+        list<string> rows;
+        foreach string type in ("int", "float", "bool", "*int", "list", "auto", "object") {
+            foreach string what in ("remove", "delete", "value") {
+                # the host only removes an object from a registered variable
+                foreach string who in (type == "object" ? ("host",) : ("tenant", "host")) {
+                    rows += sprintf("%s %s %s: ok", who, what, type);
+                }
+            }
+        }
+        string expected = foldl $1 + "\n" + $2, rows;
+        expected += "\n";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected, ExecModeHarness::run(sprintf(cmd, "--exec-mode=" + mode)), mode);
+        }
+        assertEq(expected, ExecModeHarness::run_ir_tier(sprintf(cmd, "--exec-mode=tiered")),
+            ExecModeHarness::IRTierName);
     }
 
     private static Program tenant(*string domain) {
@@ -621,6 +677,31 @@ string sub register_ref_in(string key, bool ref) {
             set_app_registry(k, lp[0]);
             assertEq(sprintf("%y", NOTHING), p.callFunction("use_kept", k, what, NOTHING), what + " plain data");
             assertEq(NOTHING, get_app_registry(k)(), what + ": the variable is cleared");
+        }
+        # a variable of a fixed scalar type is left with no value (NOTHING), not 0, 0.0 or False; the IR interpreter and
+        # native code are tested by typedRemovalModesTest()
+        foreach string type in ("int", "float", "bool") {
+            foreach string what in ("remove", "delete") {
+                string k = key("rm-" + type + "-" + what);
+                list<code> lt = p.callFunction("make_typed_holding", k, type, type == "bool" ? True : 5);
+                set_app_registry(k, lt[0]);
+                assertEq(sprintf("%y", NOTHING), p.callFunction("use_kept", k, what, NOTHING), what + " " + type);
+                assertEq(NOTHING, get_app_registry(k)(), what + " " + type + ": the variable has no value");
+            }
+        }
+        # the same in code that no sandbox governs
+        foreach string type in ("int", "float", "bool") {
+            string k = key("rm-host-" + type);
+            code rm;
+            code reg;
+            switch (type) {
+                case "int": { int v = 5; reg = auto sub () { return v; }; rm = sub () { remove v; }; break; }
+                case "float": { float v = 2.5; reg = auto sub () { return v; }; rm = sub () { remove v; }; break; }
+                case "bool": { bool v = True; reg = auto sub () { return v; }; rm = sub () { remove v; }; break; }
+            }
+            set_app_registry(k, reg);
+            rm();
+            assertEq(NOTHING, get_app_registry(k)(), "host remove " + type + ": the variable has no value");
         }
     }
 
