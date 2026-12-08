@@ -495,6 +495,13 @@ TenantBox sub tenant_box() {
             "cap:SANDBOX-CAPABILITY-ERROR,ser:SHARED-OBJECT-ERROR,info:settings,spc:SANDBOX-CAPABILITY-ERROR,"
             "systhread:SANDBOX-CAPABILITY-ERROR,govcall:SANDBOX-CALL-GOVERNED-ERROR,scope:THREAD-CAPABILITY-ERROR,"
             "childpo:restricted,modcmd:RUNTIME-COMMAND-ERROR,inject:CLASS-IMPORT-ERROR,refl:REFLECTION-ACCESS-ERROR";
+        #! what it gets for restricted callers whose sandbox governs it through the call stack or the thread that it
+        #! runs in: the capability builtins are uncontrolled APIs, which are refused to it first (qore#8947)
+        const RestrictedCaller = "change:SHARED-OBJECT-ERROR,copy:SHARED-OBJECT-ERROR,creates:0,"
+            "cache:PERMISSION-DENIED,cap:INVALID-FUNCTION-ACCESS,ser:SHARED-OBJECT-ERROR,info:settings,"
+            "spc:INVALID-FUNCTION-ACCESS,systhread:INVALID-FUNCTION-ACCESS,govcall:INVALID-FUNCTION-ACCESS,"
+            "scope:THREAD-CAPABILITY-ERROR,childpo:restricted,modcmd:RUNTIME-COMMAND-ERROR,inject:CLASS-IMPORT-ERROR,"
+            "refl:REFLECTION-ACCESS-ERROR";
         #! the module command of trusted code fails only because the module does not exist
         const TrustedModCmd = "LOAD-MODULE-ERROR";
     }
@@ -593,11 +600,11 @@ TenantBox sub tenant_box() {
     #! the thread inherits the restricting sandbox of the caller; the governed code that it calls (a Program that the
     #! host created with a trusted manager of its own, before any tenant ran) acts for it
     threadTest() {
-        check("bg", Trusted, Restricted);
+        check("bg", Trusted, RestrictedCaller);
     }
 
     threadClosureTest() {
-        check("bg_closure", Trusted, Restricted);
+        check("bg_closure", Trusted, RestrictedCaller);
     }
 
     nestedThreadTest() {
@@ -695,7 +702,7 @@ TenantBox sub tenant_box() {
     }
 
     directTest() {
-        check("direct", Trusted, Restricted);
+        check("direct", Trusted, RestrictedCaller);
     }
 
     #! a callback or call reference that the governed code creates while it acts for restricted code is restricted:

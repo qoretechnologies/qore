@@ -63,6 +63,21 @@ public const DpqlSandboxDenialErrorCodes = {
     "YAML-TAG-REGISTRATION-DENIED": True,
 };
 
+# returns True if err is a typed sandbox or security policy denial exception code: one of
+# DpqlSandboxDenialErrorCodes, or a code matching -(ACCESS|REGISTRATION)-DENIED$ or -SANDBOX-ERROR$ (qore#8594); such
+# a denial is raised unchanged by DPQL action sessions and by the record update and delete methods of
+# AbstractDataProvider (qore#8947)
+/* takes auto because hash<ExceptionInfo>.err is auto: a string parameter would raise RUNTIME-TYPE-ERROR if a provider
+   throws a non-string error value, and False for a non-string value avoids implicit string conversion
+*/
+bool sub dp_is_sandbox_denial_error(auto err) {
+    if (err.typeCode() != NT_STRING) {
+        return False;
+    }
+    return DpqlSandboxDenialErrorCodes{err} || (err =~ /-(ACCESS|REGISTRATION)-DENIED$/)
+        || (err =~ /-SANDBOX-ERROR$/);
+}
+
 #! Indicates that @ref DpqlActionSession preserves typed sandbox and security policy denial exceptions
 /** When @ref True "True", any exception raised during app-action connection resolution, scheme lookup,
     provider acquisition, or child-provider traversal in @ref DpqlActionSession whose string \c err code is in
@@ -1086,11 +1101,7 @@ public class DpqlActionSession {
         non-string values also avoids implicit string conversion on lookup/regex matching.
     */
     private static bool isSandboxDenialError(auto err) {
-        if (err.typeCode() != NT_STRING) {
-            return False;
-        }
-        return DpqlSandboxDenialErrorCodes{err} || (err =~ /-(ACCESS|REGISTRATION)-DENIED$/)
-            || (err =~ /-SANDBOX-ERROR$/);
+        return dp_is_sandbox_denial_error(err);
     }
 
     #! Returns a data provider for a connection or factory string

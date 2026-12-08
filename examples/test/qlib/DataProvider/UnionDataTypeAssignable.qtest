@@ -1,0 +1,87 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# QoreUnionDataType::isAssignableFrom() accepts the types of its alternatives, of Qore types and of data provider
+# types, also of another union whose alternatives it accepts, and refuses other types; an expression argument of a
+# union type accepts the values of its alternatives (qore#8947).
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires DataProvider
+
+%exec-class UnionDataTypeAssignableTest
+
+class UnionAssignableTestBase {
+}
+
+class UnionAssignableTestChild inherits UnionAssignableTestBase {
+}
+
+class UnionDataTypeAssignableTest inherits QUnit::Test {
+    constructor() : Test("QoreUnionDataType assignability", "1.0") {
+        addTestCase("Qore types", \qoreTypeTest());
+        addTestCase("data provider types", \providerTypeTest());
+        addTestCase("expression arguments of a union type", \expressionArgTest());
+        set_return_value(main());
+    }
+
+    private static QoreUnionDataType stringOrObject() {
+        return new QoreUnionDataType((AbstractDataProviderTypeMap."string",
+            AbstractDataProviderType::get(new Type("object<UnionAssignableTestBase>"))));
+    }
+
+    qoreTypeTest() {
+        QoreUnionDataType t = stringOrObject();
+        assertTrue(t.isAssignableFrom(StringType));
+        assertTrue(t.isAssignableFrom(Type::getType(new UnionAssignableTestBase())));
+        assertTrue(t.isAssignableFrom(Type::getType(new UnionAssignableTestChild())));
+        assertFalse(t.isAssignableFrom(IntType));
+        assertFalse(t.isAssignableFrom(Type::getType(new Mutex())));
+        assertFalse(t.isAssignableFrom(Type::getType(NOTHING)));
+        assertFalse(t.isAssignableFrom(HashType));
+    }
+
+    providerTypeTest() {
+        QoreUnionDataType t = stringOrObject();
+        assertTrue(t.isAssignableFrom(AbstractDataProviderTypeMap."string"));
+        assertFalse(t.isAssignableFrom(AbstractDataProviderTypeMap."int"));
+        # a union whose alternatives this union accepts, and one with an alternative that it does not accept
+        assertTrue(t.isAssignableFrom(new QoreUnionDataType((AbstractDataProviderTypeMap."string",
+            AbstractDataProviderType::get(new Type("object<UnionAssignableTestChild>"))))));
+        assertFalse(t.isAssignableFrom(new QoreUnionDataType((AbstractDataProviderTypeMap."string",
+            AbstractDataProviderTypeMap."int"))));
+        assertTrue(t.isAssignableFrom(t));
+    }
+
+    expressionArgTest() {
+        hash<DataProviderExpressionInfo> info = <DataProviderExpressionInfo>{
+            "type": DET_Operator,
+            "name": "test_union",
+            "display_name": "test_union",
+            "short_desc": "test",
+            "desc": "test",
+            "symbol": "test_union",
+            "groups": "Comparison",
+            "args": (
+                DataProviderSignatureFieldType,
+                <DataProviderSignatureTypeInfo>{"type": stringOrObject(), "type_code": ST_Value},
+            ),
+            "return_type": AbstractDataProviderTypeMap."bool",
+        };
+        AbstractDataProvider::verifyExpressionArgValue(ER_Search, 0, info,
+            (<DataProviderFieldReference>{"field": "a"}, "x"), 1);
+        AbstractDataProvider::verifyExpressionArgValue(ER_Search, 0, info,
+            (<DataProviderFieldReference>{"field": "a"}, new UnionAssignableTestChild()), 1);
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "argument 2 expects type",
+            \AbstractDataProvider::verifyExpressionArgValue(), (ER_Search, 0, info,
+            (<DataProviderFieldReference>{"field": "a"}, 1), 1));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "argument 2 expects type",
+            \AbstractDataProvider::verifyExpressionArgValue(), (ER_Search, 0, info,
+            (<DataProviderFieldReference>{"field": "a"}, new Mutex()), 1));
+    }
+}

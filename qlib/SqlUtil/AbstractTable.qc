@@ -7819,13 +7819,18 @@ string sql = table.getSelectSql(sh, \args);
         description of every referenced table.  Register
         @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()" to use the cache provided by this module instead.
 
-        Code that a sandbox governs (also a trusted sandbox), code that is restricted or acts for restricted code,
-        and code restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") gets no table from the
-        name of a table of a connection that it does not own: such code can be given a table, for example through a
-        @ref dbdataproviderintro "DbDataProvider", whose connection it has no access to, and a name would give it any
-        other table of that connection.  For such code:
-        - this table's own name (ignoring case) gives this table
-        - on a connection that its sandbox created, for code that is not restricted from database access (see
+        Code that has no access of its own to the application's data gets no table from the name of a table of a
+        connection that it does not own (see @ref sqlutil_sandbox_table_names): code that is restricted or acts for
+        restricted code (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), and code
+        restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also without a sandbox; a
+        trusted (governed) sandbox and other parse options, such as those of thread or process control, do not limit
+        which tables a name reaches.  Such code can be given a table,
+        for example through a @ref dbdataproviderintro "DbDataProvider", whose connection it has no access to, and a
+        name would give it any other table of that connection.  For such code:
+        - this table's own name gives this table: a name that the database resolves to this table as the table's own
+          driver resolves names, without a query of another table (see isOwnTableName())
+        - on a connection that its sandbox created (not one that the host created and lent it, such as a datasource
+          or a data provider of the host), for restricted code that is not restricted from database access (see
           @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"), a name is
           resolved with the \c "tablecode" option, if present, or with a new table object, never with the resolver
           that the application registered, which such code does not get either (see
@@ -7839,9 +7844,9 @@ string sql = table.getSelectSql(sh, \args);
 
         @return the table for the given name
 
-        @throw TABLE-ACCESS-DENIED the caller is code that a sandbox governs, that is restricted or acts for
-        restricted code, or that is restricted from database access, the name is not this table's own name, and the
-        table's connection was not created by the caller's sandbox
+        @throw TABLE-ACCESS-DENIED the caller is code that is restricted or acts for restricted code, or that is
+        restricted from database access, the name is not this table's own name, and the table's connection was not
+        created by the caller's sandbox
 
         @note No table object is retained by this object; whoever resolves the name owns the object's lifecycle,
         so a table whose definition changes is discarded by the same code that cached it
@@ -7851,19 +7856,18 @@ string sql = table.getSelectSql(sh, \args);
         - @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()"
     */
     AbstractTable getSubtableFromString(string table, *hash<auto> opt) {
-        # the policy of sqlutil_get_table_resolver(): code that a sandbox governs, that is restricted or that may not
-        # access a database gets no table of a connection that it does not own from a name (qore#8947)
-        bool no_database = SandboxManager::isCallerRestricted(DOM_DATABASE);
-        if (no_database || !SandboxManager::isProcessWideRegistrationAllowed() || SandboxManager::isRestricted()) {
-            if (table.lwr() == getName().lwr()) {
+        # the policy of sqlutil_get_table_resolver(): code without access of its own to the application's data gets
+        # no table of a connection that it does not own from a name (qore#8947)
+        if (sqlutil_caller_lacks_host_data_access()) {
+            if (isOwnTableName(table)) {
                 return self;
             }
-            # code that may not access a database has no connection of its own; code without a sandbox owns every
-            # object
-            if (no_database || !SandboxManager::isObjectOwnedByCaller(ds)) {
-                throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is governed by a sandbox or restricted, "
-                    "so it cannot resolve the table name %y on a connection that it did not create; give a table "
-                    "object instead", getDesc(), table);
+            # code that may not access a database has no connection of its own; otherwise the code is restricted, and
+            # its sandbox tells the connections that it created from those that it was given
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE) || !SandboxManager::isObjectOwnedByCaller(ds)) {
+                throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is restricted or may not access a "
+                    "database, so it cannot resolve the table name %y on this connection; give a table object instead",
+                    getDesc(), table);
             }
             # its own connection: the name is resolved as the code could resolve it itself, not by the application's
             # resolver
@@ -7873,6 +7877,59 @@ string sql = table.getSelectSql(sh, \args);
             return opt.tablecode(ds, table);
         }
         return sqlutil_resolve_table(ds, table);
+    }
+
+    #! Returns @ref True if the given name is this table's own name
+    /** A name is the table's own name if the database resolves it to this table as the driver of the table resolves
+        a name for a new table object, also with the schema of the table where the driver supports one, without a
+        query of another table; code without access of its own to the application's data gets this table from it in
+        getSubtableFromString(), and the host code gets the same table from it.
+
+        The default implementation compares the name without a schema, ignoring case, as the identifiers of most
+        databases are not case-sensitive unless they are quoted, and a name with a schema with the name of the schema
+        that getOwnTableSchemaName() returns; a driver whose names resolve otherwise overrides isOwnTableNameImpl().
+
+        @param table the table name
+
+        @return @ref True if \a table is this table's own name
+
+        @since %SqlUtil 3.11.0
+    */
+    bool isOwnTableName(string table) {
+        return isOwnTableNameImpl(table);
+    }
+
+    #! Returns @ref True if the given name is this table's own name; see isOwnTableName()
+    /** @param table the table name
+
+        @return @ref True if \a table is this table's own name
+
+        @since %SqlUtil 3.11.0
+    */
+    private bool isOwnTableNameImpl(string table) {
+        string own = getName().lwr();
+        if (table.lwr() == own) {
+            return True;
+        }
+        # a name with the schema of the table, given as an ordinary identifier
+        *list<*string> l = (table =~ x/^(\w+)\.(.+)$/);
+        if (!l || l[1].lwr() != own) {
+            return False;
+        }
+        *string schema = getOwnTableSchemaName();
+        return exists schema && l[0].lwr() == schema.lwr();
+    }
+
+    #! Returns the name of the schema of the table that a name of the table can be given with, if any
+    /** The default implementation returns @ref nothing: a name with a schema is then not the table's own name (see
+        isOwnTableName())
+
+        @return the name of the schema of the table, or @ref nothing if the driver does not support a schema in a
+        table name
+
+        @since %SqlUtil 3.11.0
+    */
+    private *string getOwnTableSchemaName() {
     }
 
     private ensureColumnsForDpql() {
