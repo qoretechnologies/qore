@@ -36,7 +36,7 @@
 %define NoProcess
 %endtry
 
-%requires(reexport) ProviderIndexUtil >= 1.2
+%requires(reexport) ProviderIndexUtil >= 1.3
 %requires Util
 %requires DataProvider >= 3.8
 %requires ConnectionProvider
@@ -46,7 +46,7 @@ module ProviderIndex {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # and starts the index worker threads of ProviderIndex::createDataProviderIndex(), which declares PROCESS
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -63,6 +63,19 @@ module ProviderIndex {
     on-demand initialization.
 
     @section providerindex_relnotes Release Notes
+
+    @subsection providerindex_v1_5 ProviderIndex v1.5
+    - the result of
+      @ref ProviderIndex::ProviderIndex::createDataProviderIndex() "ProviderIndex::createDataProviderIndex()" has a
+      \c diagnostics member with the structured warnings and errors of the build (see
+      @ref ProviderIndexUtil::ProviderIndexDiagnosticsInfo "ProviderIndexDiagnosticsInfo" and
+      @ref providerindexutil_diagnostics): the apps and actions that could not be initialized, the discovery failures
+      that block the build, the option types whose descriptions do not restore an equivalent type, and the warnings of
+      the build such as the fallback to a build in the calling process; the records of the worker processes come back
+      with their results; their number is limited by
+      @ref ProviderIndex::ProviderIndexCreateOptions::diagnostics_limit "ProviderIndexCreateOptions::diagnostics_limit"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
+    - requires ProviderIndexUtil 1.3 or later
 
     @subsection providerindex_v1_4 ProviderIndex v1.4
     - only code that may change the index that the host published builds an index or runs an index worker:

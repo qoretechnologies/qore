@@ -3220,7 +3220,10 @@
     - @ref providerindexintro "ProviderIndex" module
       - indexes can be built with worker processes, which
         @ref ProviderIndex::ProviderIndex::cancelWorkers() "ProviderIndex::cancelWorkers()" stops
-      - see @ref providerindex_v1_4 for all changes
+      - the result of @ref ProviderIndex::ProviderIndex::createDataProviderIndex() "createDataProviderIndex()" has the
+        structured diagnostics of the build (see @ref providerindexutil_diagnostics;
+        <a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
+      - see @ref providerindex_v1_5 for all changes
 
     - @ref qdxintro "Qdx" module
       - the @ref Qdx::QoreTokenizer "QoreTokenizer" class for the lexical analysis of %Qore code
@@ -3249,6 +3252,11 @@
       - last-resort errors on @ref Qore::stderr "stderr" are left out for code without terminal I/O
         (@ref sandbox_terminal_io; <a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>)
+      - @ref ProviderIndexUtil::ProviderIndexUtil::inspect() "ProviderIndexUtil::inspect()" returns the warnings and
+        errors of an inspection as bounded structured records with closed reason codes and without error descriptions,
+        paths or URLs (see @ref providerindexutil_diagnostics;
+        <a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
+      - see @ref providerindexutil_v1_3 for all changes
 
     - @ref restclientintro "RestClient" module
       - data providers make API calls with an asynchronous @ref restclientiointro "RestClientIo" client
