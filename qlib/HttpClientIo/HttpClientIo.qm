@@ -144,7 +144,9 @@ module HttpClientIo {
     @ref Qore::HTTPClient "HTTPClient" replaces a caller's \c Content-Length with its own; this client refuses one
     that differs instead, as a silent replacement would hide a request whose declared framing does not match its
     body.  \c Host (sent as \c :authority over HTTP/2 and HTTP/3) and \c Trailer are end-to-end fields and are sent
-    as given.
+    as given, but \c Host is given once (RFC 9112 section 3.2): a \c Host field given more than once (in another case,
+    or as a list of more than one value) or as an empty list is refused, as servers and proxies that take the first
+    or the last one would send the request to different hosts.
 
     @section httpclientio_components Components
 
@@ -1325,8 +1327,9 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
                     (prefix ?? "").length());
             }
             string lkey = key.lwr();
-            if (exists present{lkey} && FramingFields{lkey}) {
-                # a field that frames the message is given once
+            if (exists present{lkey} && (FramingFields{lkey} || lkey == "host")) {
+                # a field that frames the message, and Host, which says where it goes (RFC 9112 section 3.2), are
+                # given once
                 throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y is given more than once",
                     key);
             }
@@ -1337,6 +1340,14 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             auto v = i.value;
             bool ok = False;
             switch (i.key.lwr()) {
+                case "host":
+                    # a list would be sent as more than one field, and servers and proxies that take the first or the
+                    # last one would send the request to different hosts; an empty list would send none
+                    if (v.typeCode() == NT_LIST && v.size() != 1) {
+                        throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y is not given "
+                            "once: it has %d values", i.key, v.size());
+                    }
+                    continue;
                 case "content-length":
                     # only the length that the client sends itself
                     ok = !body_streaming && (v.typeCode() == NT_INT || (v.typeCode() == NT_STRING
