@@ -1080,6 +1080,8 @@ void ConstantList::clearIntern(ExceptionSink* xsink) {
     }
 
     cnemap.clear();
+    // the entries that the names referred to are gone
+    exported_inherited.clear();
 }
 
 ConstantReleaseList::ConstantReleaseList(ExceptionSink* xsink, ConstantReleaseList** active) : xsink(xsink),

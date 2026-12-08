@@ -65,8 +65,11 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             "}\n", name);
     }
 
-    #! A module that only declares a constant of its own
-    private static string hostSource(string name) {
+    #! A module that declares a constant of its own, and declares the given namespace public if any
+    /** The namespace that a Program inherited is not public in it; only a module's declaration of it makes it public,
+        and its declarations can then be exported by the module
+    */
+    private static string hostSource(string name, *string public_ns) {
         return sprintf("module %s {\n"
             "    version = \"1.0\";\n"
             "    desc = \"reinjected module export test host\";\n"
@@ -79,7 +82,8 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             "\n"
             "public namespace %s {\n"
             "    public const Loaded = True;\n"
-            "}\n", name, name);
+            "}\n"
+            "%s", name, name, public_ns ? sprintf("public namespace %s {\n}\n", public_ns) : "");
     }
 
     #! A module that requires the given module and uses the declarations of the API module
@@ -177,10 +181,10 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         assertThrows("PARSE-EXCEPTION", "reinjected_module_exports_no_such_function", \container.parse(),
             (redeclaration(api, True), "redeclaration"));
 
-        # a module loaded into the Program exports the Program's declarations; the inherited ones are not, as the
-        # parse that declared them was rolled back
+        # a module loaded into the Program exports the Program's declarations in the namespace that it declares
+        # public; the inherited ones are not, as the parse that declared them was rolled back
         string host = "ReinjectedRollbackHost";
-        string host_path = writeModule(host, hostSource(host));
+        string host_path = writeModule(host, hostSource(host, api));
         container.loadApplyToUserModule(host_path);
         string user = "ReinjectedRollbackUser";
         assertThrows("PARSE-EXCEPTION", api, \load_module(),
@@ -197,9 +201,10 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         Program container = inheritingProgram();
         container.parsePending(redeclaration(api, False), "redeclaration");
 
-        # a module loaded into the Program exports the Program's declarations, which include those it declared
+        # a module loaded into the Program exports the Program's declarations in the namespace that it declares
+        # public, which include those that the Program declared
         string host = "ReinjectedCommitHost";
-        string host_path = writeModule(host, hostSource(host));
+        string host_path = writeModule(host, hostSource(host, api));
         container.loadApplyToUserModule(host_path);
         string user = "ReinjectedCommitUser";
         load_module(writeModule(user, userSource(user, host_path, api)));
