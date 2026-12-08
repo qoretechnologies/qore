@@ -1744,7 +1744,10 @@ hash<UrlInfo> h = parse_url(url_string, True);
       to @ref Qore::parse_url() "parse_url()", @ref Qore::get_safe_url() "get_safe_url()",
       @ref Qore::resolve_url() "resolve_url()" (the message names the argument, ex: \c "URI reference"), and the
       @ref Qore::HTTPClient "HTTPClient" and @ref Qore::FtpClient "FtpClient" URLs, proxy URLs and redirect
-      locations (\c "<masked>" where a message names a location that cannot be parsed); %Qore 2 gave the URL in such
+      locations (\c "<masked>" where a message names a location that cannot be parsed); the
+      @ref Qore::HTTPClient "HTTPClient" and @ref Qore::FtpClient "FtpClient" errors for a URL or a proxy URL that is
+      refused give the message of @ref Qore::parse_url() "parse_url()", after \c "proxy " for a proxy URL (ex:
+      <tt>proxy URL has an invalid empty port specification</tt>); %Qore 2 gave the URL in such
       a message (ex: <tt>URL '...' has an invalid empty port specification</tt>), release 2.2.1 with its password; a
       URL that is parsed is still given with its password masked where a message names it;
       @ref Qore::get_masked_url() "get_masked_url()", with which modules give a URL in a message or a log, returns
@@ -1758,15 +1761,22 @@ hash<UrlInfo> h = parse_url(url_string, True);
     @since %Qore 3.0 a URL with a NUL character raises \c PARSE-URL-ERROR; previously the URL was cut at the NUL
     character; all that follows the \c ":" after an IPv6 address in brackets is its port, and anything but digits
     there raises \c PARSE-URL-ERROR (ex: <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously part or all of
-    the text after the address was dropped; the user information, the host and the port end at the first \c "#", and the
-    fragment that follows is given at the end of the path (ex: <tt>http://host:8080\#frag</tt> is the host \c "host",
-    the port \c 8080 and the path \c "\#frag"); a URL with an ambiguous authority, which ends at a raw \c "#", \c "?"
-    or \c "/" before an \c "\@" that %Qore 2 took for the end of the user information, raises \c PARSE-URL-ERROR with
-    a message that gives no text of the URL, as the text before the \c "#", \c "?" or \c "/" can be user information
-    that would be taken as the host and the port, and the text after it a path, a query or a fragment that would give
-    another host; a \c "#", \c "?" or \c "/" in user information must be given as \c "%23", \c "%3F" or \c "%2F", and
-    an \c "\@" in a path, a query or a fragment as \c "%40"; previously the user information ended at the last
-    \c "\@" before the path, also after a \c "#"; the host ends at a \c "?" also when a \c "/" follows in the query;
+    the text after the address was dropped; the user information, the host and the port end at the first \c "/",
+    \c "?" or \c "#" (RFC 3986 section 3.2), and a fragment is given at the end of the path (ex:
+    <tt>http://host:8080\#frag</tt> is the host \c "host", the port \c 8080 and the path \c "\#frag"); a URL with
+    an ambiguous authority, which ends at a raw \c "#", \c "?" or \c "/" before an \c "\@" that %Qore 2 took for
+    the end of the user information, raises \c PARSE-URL-ERROR with a message that gives no text of the URL, as the
+    text before the \c "#", \c "?" or \c "/" can be user information that would be taken as the host and the port,
+    and the text after it a path, a query or a fragment that would give another host; a \c "#", \c "?" or \c "/" in
+    user information must be given as \c "%23", \c "%3F" or \c "%2F", and an \c "\@" in a path, a query or a
+    fragment as \c "%40", also in a URL without user information (ex: <tt>https://host/p?at=12:00,by=a\@b.com</tt>,
+    in which %Qore 2 read the user information <tt>host/p?at=12:00,by=a</tt> and the host \c "b.com"), and a \c "/"
+    or \c "?" in a password, which %Qore 2 read up to the \c "\@" (ex: <tt>https://user:pa/ss\@host</tt>), as \c "%2F"
+    or \c "%3F"; a URL with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
+    after a \c ":": it has no host, and all after the \c "//" is its path; previously the user information ended at
+    the last \c "\@" before the path, also after a
+    \c "#", and it was taken up to an \c "\@" after a \c "/" or a \c "?" when a \c ":" came before it, so that the
+    text after that \c "\@" was the host; the host ends at a \c "?" also when a \c "/" follows in the query;
     an IPv6 address must be enclosed in brackets, and a host and port with more than one \c ":" raises
     \c PARSE-URL-ERROR
     (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last \c ":"
@@ -1838,15 +1848,22 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     @since %Qore 3.0 a URL with a NUL character raises \c PARSE-URL-ERROR; previously the URL was cut at the NUL
     character; all that follows the \c ":" after an IPv6 address in brackets is its port, and anything but digits
     there raises \c PARSE-URL-ERROR (ex: <tt>mongodb://[::1]:27017,[::2]:27018/db</tt>); previously part or all of
-    the text after the address was dropped; the user information, the host and the port end at the first \c "#", and the
-    fragment that follows is given at the end of the path (ex: <tt>http://host:8080\#frag</tt> is the host \c "host",
-    the port \c 8080 and the path \c "\#frag"); a URL with an ambiguous authority, which ends at a raw \c "#", \c "?"
-    or \c "/" before an \c "\@" that %Qore 2 took for the end of the user information, raises \c PARSE-URL-ERROR with
-    a message that gives no text of the URL, as the text before the \c "#", \c "?" or \c "/" can be user information
-    that would be taken as the host and the port, and the text after it a path, a query or a fragment that would give
-    another host; a \c "#", \c "?" or \c "/" in user information must be given as \c "%23", \c "%3F" or \c "%2F", and
-    an \c "\@" in a path, a query or a fragment as \c "%40"; previously the user information ended at the last
-    \c "\@" before the path, also after a \c "#"; the host ends at a \c "?" also when a \c "/" follows in the query;
+    the text after the address was dropped; the user information, the host and the port end at the first \c "/",
+    \c "?" or \c "#" (RFC 3986 section 3.2), and a fragment is given at the end of the path (ex:
+    <tt>http://host:8080\#frag</tt> is the host \c "host", the port \c 8080 and the path \c "\#frag"); a URL with
+    an ambiguous authority, which ends at a raw \c "#", \c "?" or \c "/" before an \c "\@" that %Qore 2 took for
+    the end of the user information, raises \c PARSE-URL-ERROR with a message that gives no text of the URL, as the
+    text before the \c "#", \c "?" or \c "/" can be user information that would be taken as the host and the port,
+    and the text after it a path, a query or a fragment that would give another host; a \c "#", \c "?" or \c "/" in
+    user information must be given as \c "%23", \c "%3F" or \c "%2F", and an \c "\@" in a path, a query or a
+    fragment as \c "%40", also in a URL without user information (ex: <tt>https://host/p?at=12:00,by=a\@b.com</tt>,
+    in which %Qore 2 read the user information <tt>host/p?at=12:00,by=a</tt> and the host \c "b.com"), and a \c "/"
+    or \c "?" in a password, which %Qore 2 read up to the \c "\@" (ex: <tt>https://user:pa/ss\@host</tt>), as \c "%2F"
+    or \c "%3F"; a URL with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
+    after a \c ":": it has no host, and all after the \c "//" is its path; previously the user information ended at
+    the last \c "\@" before the path, also after a
+    \c "#", and it was taken up to an \c "\@" after a \c "/" or a \c "?" when a \c ":" came before it, so that the
+    text after that \c "\@" was the host; the host ends at a \c "?" also when a \c "/" follows in the query;
     an IPv6 address must be enclosed in brackets, and a host and port with more than one \c ":" raises
     \c PARSE-URL-ERROR
     (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last \c ":"
@@ -2320,9 +2337,15 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
     not account for also has the text between that \c ':' and the last \c '@' masked, as the \c ':' can end a
     user name whose password a raw \c '#', \c '?' or \c '/' hides from the parser.  The \c ':' characters that
     the parser's reading accounts for are those of the password that it finds (also an empty one), those in a host
-    in brackets (an IPv6 address), and the one before the port of the host that it finds; a \c ':' in a path, a
-    query or a fragment that comes before an \c '@' is not, so such a URL is masked although it can have no
-    password.  A URL without an \c '@', or without a \c ':' before its last \c '@', is never masked when the parser
+    in brackets (an IPv6 address), and the one before the port of the host that it finds.  A URL with an authority
+    in which %Qore 2 read user information across a path, a query or a fragment up to a later \c '@' (most URLs with
+    a \c ':' and a later \c '@' after the authority) cannot be parsed (see @ref parse_url()), so it is returned as
+    \c "<masked>"; a URL with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is parsed with no host and all
+    after the \c "//" as its path, and the password that %Qore 2 read in it is masked in place, as above; in any
+    other URL, a \c ':' in a path, a query or a fragment that comes before an \c '@' (as a
+    \c ':' followed by digits and a \c '/' in a path) is not accounted for, so such a URL is masked by this
+    fail-safe rule although it can have no password.  A URL without an \c '@', or without a \c ':' before its last
+    \c '@', is never masked when the parser
     finds no password in it.  The result is for display only: code that needs the parts of a URL (its host, its path
     or its user information) uses @ref parse_url(), as the masked text can be masked more than the user information
     of the URL.  Any other URL in which the parser finds no password is returned unchanged

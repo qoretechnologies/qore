@@ -2621,9 +2621,10 @@ public string sub http_mask_data(string msg) {
     # a quantifier here must be possessive, because a value can be many megabytes long; a value already masked is kept,
     # with what follows it
     msg =~ s/((?:(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[-_]?key|authorization|cookie|credentials?|private[-_]?key|bearer|jwt|auth|sensitive(?:_data)?)\\*["']?\s*[=:>]+|pass(?:word)?\s)\s*+)(?!"?<masked>(?:\.\.\.)?(?:"|[,;&})\]\s]|$))(?:\\*"[^"\\\n]*+(?:\\.[^"\\\n]*+)*+"(?=\s*(?:[,;&})\]\n]|$))|'[^'\\\n]*+(?:\\.[^'\\\n]*+)*+'(?=\s*(?:[,;&})\]\n]|$))|.*)/$1<masked>.../gi;
-    # the password of a URL, which can have "/" and ":" (as parse_url() accepts), in two passes, so that the time
-    # taken is linear in the size of the string; it was quadratic, as each URL start scanned to the end of the
-    # password run (#8498)
+    # the password of a URL, masked up to the "@" also across a "/" and a ":", as a message can give a URL that
+    # parse_url() refuses (a raw "/" or "?" in a password, which Qore 2 accepted; qore#8827), and masking more than
+    # the password is harmless here; in two passes, so that the time taken is linear in the size of the string; it was
+    # quadratic, as each URL start scanned to the end of the password run (#8498)
     # 1: a URL whose user part has no quote: a password run that does not end at "@" ends at white space, a quote or
     # the end of the string, where a URL of this pass that starts in it cannot have a password end either, so the next
     # attempt starts at the end of the run ((*SKIP))

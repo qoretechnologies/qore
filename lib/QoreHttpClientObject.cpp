@@ -2771,19 +2771,18 @@ struct qore_httpclient_priv {
     }
 
     DLLLOCAL int setUrlUnlocked(const char* str, ExceptionSink* xsink) {
-        QoreURL url(str);
+        ExceptionSink parse_sink;
+        QoreURL url(&parse_sink, str, 0);
 
         if (!url.isValid()) {
             // a URL that is refused is not given in any form, also not with its password masked, as the credentials
             // in it cannot be found reliably; a URL whose text before "://" is not a scheme is not read as a URL
-            // without a scheme, which would connect without TLS to the host after the "://" (qore#8959)
-            if (q_url_has_invalid_scheme(str)) {
-                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL cannot be parsed: %s", q_url_invalid_scheme_text);
-            } else {
-                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL cannot be parsed");
-            }
+            // without a scheme, which would connect without TLS to the host after the "://" (qore#8959); the
+            // parser's message, which gives no text of the URL, says why it is refused (qore#8827)
+            q_raise_url_refused(xsink, "HTTP-CLIENT-URL-ERROR", "", parse_sink);
             return -1;
         }
+        assert(!parse_sink);
 
         con_info next;
         bool port_set = false;
@@ -2836,18 +2835,16 @@ struct qore_httpclient_priv {
     }
 
     DLLLOCAL int setProxyUrlUnlocked(const char* pstr, ExceptionSink* xsink) {
-        QoreURL url(pstr);
+        ExceptionSink parse_sink;
+        QoreURL url(&parse_sink, pstr, 0);
 
         if (!url.isValid()) {
-            // a proxy URL that is refused is not given in any form, as for setUrlUnlocked() (qore#8959)
-            if (q_url_has_invalid_scheme(pstr)) {
-                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL cannot be parsed: %s",
-                    q_url_invalid_scheme_text);
-            } else {
-                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL cannot be parsed");
-            }
+            // a proxy URL that is refused is not given in any form, as for setUrlUnlocked() (qore#8959); the parser's
+            // message, which gives no text of the URL, says why it is refused (qore#8827)
+            q_raise_url_refused(xsink, "HTTP-CLIENT-URL-ERROR", "proxy ", parse_sink);
             return -1;
         }
+        assert(!parse_sink);
 
         // the proxy URL is set only if it is valid: a URL that is refused leaves the proxy URL as it was (qore#8710)
         con_info next;

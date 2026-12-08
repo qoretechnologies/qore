@@ -119,9 +119,10 @@ class GetMaskedUrlTest inherits QUnit::Test {
         map assertEq($1.value, get_masked_url(replace($1.key, "SECRET", secret)), $1.key), {
             "https://user:SECRET@host:8080/p?q=1": "https://user:<masked>@host:8080/p?q=1",
             "ftp://:SECRET@host/f": "ftp://:<masked>@host/f",
-            "pgsql:user/SECRET@db%host": "pgsql:<masked>@db%host",
-            # a password with the separators of a path and of the user information
-            "http://user:a/b@c" + "SECRET@host/x": "http://user:<masked>@host/x",
+            # a raw "/" before the "@" that release 2.2.1 took for the end of the user information makes the
+            # authority ambiguous, so the URL cannot be parsed and is not given (qore#8827)
+            "pgsql:user/SECRET@db%host": "<masked>",
+            "http://user:a/b@c" + "SECRET@host/x": "<masked>",
         }.pairIterator();
         # a URL that parse_url() refuses is not given in any form, as the user information in it cannot be found
         # reliably (qore#8959)
@@ -162,9 +163,8 @@ class GetMaskedUrlTest inherits QUnit::Test {
                 "http://user:" + secret + "@host:12a": "URL has an invalid non-numeric character in the port "
                     "specification",
                 "http://user:" + secret + "@[::1]x": "URL has invalid characters after the IPv6 address",
-                # a ']' after the fragment or the '@' does not close an IPv6 address in brackets
-                "http://[#user:" + secret + "@proxy]": "URL has an IPv6 address without a closing ']'",
-                "http://[bad#user:" + secret + "@h]x": "URL has an IPv6 address without a closing ']'",
+                # a host in brackets without a ']'
+                "http://[" + secret + "/x": "URL has an IPv6 address without a closing ']'",
             }.pairIterator()) {
             string url = i.key;
             *hash<ExceptionInfo> ex = getException(\parse_url(), (url,));
@@ -178,17 +178,32 @@ class GetMaskedUrlTest inherits QUnit::Test {
             assertEq(i.value, ex.desc, url);
             assertEq(-1, ex.desc.find("user"), url);
         }
+        # a raw '#' before the '@' in brackets ends the authority before a ']': the authority is checked before the
+        # host, and the message says how to give the '#' (qore#8827)
+        string ambiguous = "URL has an ambiguous authority: it ends at a raw '#', '?' or '/' before an '@' that can "
+            "end user information; a '#', '?' or '/' in a user name or a password must be given as \"%23\", \"%3F\" "
+            "or \"%2F\", and an '@' in a path, a query or a fragment as \"%40\"";
+        foreach string url in ("http://[#user:" + secret + "@proxy]", "http://[bad#user:" + secret + "@h]x") {
+            *hash<ExceptionInfo> ex = getException(\parse_url(), (url,));
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(ambiguous, ex.desc, url);
+            ex = getException(\get_safe_url(), (url,));
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(ambiguous, ex.desc, url);
+            assertEq("<masked>", get_masked_url(url), url);
+        }
     }
 
     clientErrorTest() {
         HTTPClient hc();
         *hash<ExceptionInfo> ex = getException(\hc.setURL(), ("http://user:" + secret + "@[bad",));
         assertEq("HTTP-CLIENT-URL-ERROR", ex.err);
-        # a URL that cannot be parsed is not given in any form (qore#8959)
-        assertEq("URL cannot be parsed", ex.desc);
+        # a URL that cannot be parsed is not given in any form (qore#8959); the message is the one of the parser,
+        # which gives no text of the URL (qore#8827)
+        assertEq("URL has an IPv6 address without a closing ']'", ex.desc);
         ex = getException(\hc.setProxyURL(), ("http://user:" + secret + "@[bad",));
         assertEq("HTTP-CLIENT-URL-ERROR", ex.err);
-        assertEq("proxy URL cannot be parsed", ex.desc);
+        assertEq("proxy URL has an IPv6 address without a closing ']'", ex.desc);
 
         FtpClient fc();
         ex = getException(\fc.setURL(), ("ftp://user:" + secret + "@/x",));

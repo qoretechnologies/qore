@@ -3597,10 +3597,10 @@ DLLLOCAL bool q_url_is_ip_literal(const char* p, size_t len);
 DLLLOCAL bool q_url_authority_is_ambiguous(const std::string& url, size_t authority_end);
 
 //! Returns true if parse_url() reads a user name or a password in a URL, also in one that it then refuses
-/** A parser that ends the authority at the first '/', '?' or '#' and that finds no '@' before it reads another host
-    than parse_url() in such a URL (parse_url() reads a password with a raw '?' up to the '@', as release 2.2.1 did
-    with a '/'), so that URL is ambiguous for it too; a URL that parse_url() refuses for its host or port after it
-    has read the user information is ambiguous as well (qore#8827).
+/** parse_url() ends the authority, with its user information, at the first '/', '?' or '#', as the proxy URL parser
+    does, and refuses a URL in which release 2.2.1 read user information that ends after it; a URL that parse_url()
+    refuses for its host or port after it has read the user information is ambiguous for such a parser as well, as
+    its user name and password would be taken for the host and the port (qore#8827).
 
     @param url the URL as given, without a NUL character
 */
@@ -3654,6 +3654,18 @@ DLLLOCAL extern const char q_url_invalid_scheme_text[];
 //! The fixed text of the error for a URL with an ambiguous authority (see q_url_authority_is_ambiguous()); it follows
 //! the name of the URL ("URL ", "the proxy URL ") and gives no text of the URL
 DLLLOCAL extern const char q_url_ambiguous_authority_text[];
+
+//! Raises an exception for a URL that the URL parser refused, with the parser's message
+/** Every message of the parser is fixed text that gives no text of the URL, so it is given as it is, after
+    \a prefix ("proxy " for a proxy URL); without one, the message is "URL cannot be parsed" (qore#8827, qore#8959).
+
+    @param xsink the exception is raised here
+    @param err the error code of the exception
+    @param prefix the text before the parser's message, which starts with "URL"
+    @param parse_sink the ExceptionSink given to the parser; it is cleared
+*/
+DLLLOCAL void q_raise_url_refused(ExceptionSink* xsink, const char* err, const char* prefix,
+        ExceptionSink& parse_sink);
 
 DLLLOCAL extern QoreString& YamlNullString;
 
