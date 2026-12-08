@@ -1,0 +1,49 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# a library module of the records-creation-provenance-paths test (it is found in the module path, so it is library code)
+
+%modern
+%requires DataProvider
+
+module RecordsProvenanceProbe {
+    version = "1.0";
+    desc = "qore#8245 test fixture: a library module";
+    author = "Qore Technologies";
+    license = "MIT";
+    # the initialization of a library module that restricted code loads is not a call by that code
+    init = sub () {
+        RecordsProvenanceProbe::Probe::record("library_init", RecordsProvenanceProbe::Probe::probe());
+    };
+}
+
+public namespace RecordsProvenanceProbe {
+public class Probe {
+    private:internal {
+        static hash<auto> results;
+    }
+
+    #! returns the answer of the query with objects of a module's class and of a builtin class created on the same path
+    static hash<auto> probe() {
+        return {
+            "q": !SandboxManager::recordsCreationProvenance(),
+            "value": (new DataProvider::HashDataType("records-provenance-probe"), new StringOutputStream()),
+        };
+    }
+
+    #! records the result of a module initialization
+    static record(string key, hash<auto> h) {
+        results{key} = h;
+    }
+
+    #! returns and removes the result of a module initialization
+    static *hash<auto> take(string key) {
+        return remove results{key};
+    }
+
+    #! a method of a library object that the host lends to restricted code
+    hash<auto> lentProbe() {
+        return Probe::probe();
+    }
+}
+}
