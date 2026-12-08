@@ -139,7 +139,7 @@ enum QoreRegisteredMarkReason : int {
     QRMR_TOO_DEEP,
     //! a checked walk visited more graph nodes than the node bound of a governed registration (qore#6947)
     QRMR_TOO_MANY_NODES,
-    //! a checked walk visited more values than the value bound of a governed registration (qore#6947)
+    //! a walk visited more values than the value bound of every walk (qore#6947)
     QRMR_TOO_MANY_VALUES,
 };
 
@@ -162,8 +162,10 @@ struct QoreRegisteredMarkFailure {
 
 //! The walk that marks the whole graph of values as registered, each object before it reads what it holds, before
 //! host code stores them in a registered object or registers them (QoreRegisteredGraphMarker; qore#7882)
-/** It is not bounded: it fails at the first part of the graph that it cannot read (see QoreRegisteredMarkReason),
-    and the objects that it marked stay marked (over-marking).  Created with qore_registered_mark_walk_new().
+/** It is bounded only by the values that it visits in all (QRMR_TOO_MANY_VALUES; a checked walk also by its graph
+    nodes, QRMR_TOO_MANY_NODES): it fails at the first part of the graph that it cannot read (see
+    QoreRegisteredMarkReason), and the objects that it marked stay marked (over-marking).  Created with
+    qore_registered_mark_walk_new().
 */
 class QoreRegisteredMarkWalk {
 public:

@@ -484,6 +484,7 @@ int sub decision_of(code c) {
         addModeCases("the read on demand for governed code is bounded as a governed registration is",
             \checkedReadBoundTest());
         addModeCases("every walk has an absolute bound of the values that it visits", \stepBoundTest());
+        addTestCase("the walks of host code have the absolute bound of the values too", \hostStepBoundTest());
         addTestCase("each bound refuses a value with a description of its own", \boundMessagesTest());
         addModeCases("a governed registration whose check is stopped registers nothing", \registrationStopTest());
         addModeCases("the read on demand for governed code keeps the queue contents that it read",
@@ -1752,8 +1753,69 @@ int sub decision_of(code c) {
         assertEq("built 120000", p.callFunction("lazy_build_desc", 120000));
     }
 
+    #! the walks that mark a value of code that no sandbox governs as registered (its registration, a store in a
+    #! registered object, the hand-out of a value of a registered object) have the absolute bound of the values that
+    #! every walk visits too, whatever the limits of the calling code are; the bound is lowered here
+    hostStepBoundTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        string rk = key("host-step-bound");
+        # (the key is the same in each run of the case)
+        set_app_registry(rk, NOTHING);
+        list<int> big = map $1, xrange(120000);
+        list<int> small = map $1, xrange(50000);
+        HostHolder h();
+        set_app_registry(key("host-step-bound-holder"), h);
+        # a registered lazy value, built before the bound is lowered; each read hands its value out
+        LazySharedValue lv(list<int> sub () { return map $1, xrange(120000); });
+        set_app_registry(key("host-step-bound-lazy"), lv);
+        assertEq(120000, lv.get().size());
+        {
+            call_function("dbg_registration_step_limit", 100000);
+            on_exit call_function("dbg_registration_step_limit", 0);
+            # the registration of the host
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* with a value that holds more than 100000 values "
+                "\\(scalars included, a node reached again counted again\\), the value bound of the walk that marks "
+                "the value as registered; nothing was registered$", sub () { set_app_registry(rk, big); });
+            assertEq(NOTHING, get_app_registry(rk));
+            # a store of the host in a registered object
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* an object of class 'HostHolder' with a value that "
+                "holds more than 100000 values .*the value bound of the walk that marks the value as registered: the "
+                "change was not made, as a process-wide registration accepted the object$", sub () { h.v = big; });
+            assertEq(NOTHING, h.v);
+            # the hand-out of the value of a registered object
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^an object of class 'LazySharedValue' that a process-wide "
+                "registration accepted cannot hand out a value that holds more than 100000 values .*the value bound of "
+                "the walk that marks the value as registered$", sub () { lv.get(); });
+            # a publication of the host: the check before the marks refuses it
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* with a value that holds more than 100000 values "
+                ".*the value bound of the registration and publication checks; nothing was marked as shared$",
+                sub () { SandboxManager::freezePublishedObjects(big, ()); });
+            # a publication of the host whose value grows between that check and the marks: the walk that marks it
+            # refuses it at its bound, and nothing is marked as shared
+            HostHolder ph();
+            call_function("dbg_registration_mark_hook", sub () { ph.v = big; });
+            assertThrows("SANDBOX-REGISTRATION-ERROR", "^cannot .* with a value that holds more than 100000 values "
+                ".*the value bound of the walk that marks the value as registered; nothing was marked as shared$",
+                sub () { SandboxManager::freezePublishedObjects(ph, ("HostHolder",)); });
+            assertFalse(SandboxManager::isSharedObject(ph));
+            # values within the bound pass
+            set_app_registry(rk, small);
+            assertEq(50000, get_app_registry(rk).size());
+            h.v = small;
+            assertEq(50000, h.v.size());
+        }
+        # with the default bound, all of them pass
+        set_app_registry(rk, big);
+        assertEq(120000, get_app_registry(rk).size());
+        h.v = big;
+        assertEq(120000, h.v.size());
+        assertEq(120000, lv.get().size());
+    }
+
     #! each bound of the checks refuses a value with a description of its own, which names the bound, its value and the
-    #! check: the depth, the graph nodes (checkedReadBoundTest()) and the values (stepBoundTest())
+    #! check: the depth, the graph nodes (checkedReadBoundTest()) and the values (stepBoundTest(), hostStepBoundTest())
     boundMessagesTest() {
         Program p = tenant();
         list<auto> deep = nested_list(300);

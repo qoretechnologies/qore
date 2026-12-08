@@ -5377,10 +5377,13 @@ public:
 
     //! the most values (scalars included) that a walk visits in all, a node visited again included
     /** An absolute bound of the work of every walk, independent of the limits of the calling code's sandbox; the
-        checkpoint of check(), every 4096 values, applies it with those limits, so a walk is refused, with an error
-        that names this bound, at the first checkpoint past it.  16,000,000 is 16 times the largest walk of a real
-        graph that a publication makes, the eager action set of a large REST schema (1,000,667 values, of which
-        118,340 graph nodes), so that such graphs pass with headroom while MaxNodes bounds the nodes (qore#6947)
+        checkpoint of check(), every 4096 values, applies it with those limits, and so does the checkpoint of the
+        walk that marks a value as registered (QoreRegisteredGraphMarker::cancelled()), also for code that no sandbox
+        governs, so a walk is refused, with an error that names this bound, at the first checkpoint past it.
+        16,000,000 is 16 times the largest walk of a real graph that a publication makes, the eager action set of a
+        large REST schema (1,000,667 values, of which 118,340 graph nodes, for the check; 1,029,730 values for the
+        walk that marks the same graph as registered), so that such graphs pass with headroom while MaxNodes bounds
+        the nodes (qore#6947)
     */
     static constexpr size_t MaxSteps = 16000000;
 
@@ -6237,8 +6240,12 @@ bool QoreDetachedValueCheck::hostSkipsBoundObject(const QoreValue v, const Resol
     they hold, through lists, hashes, closures and call references, is marked and read in turn.  An object that is
     registered and still pending (being walked by another thread, or left by a walk that failed) is read again.
 
-    The walk is not bounded: it ends when the graph is marked, or fails at the first part that it cannot read, and the
+    The walk ends when the graph is marked, or fails at the first part that it cannot read or at its bound, and the
     caller then does not make the change (SANDBOX-REGISTRATION-ERROR):
+    - more values visited in all than QoreDetachedValueCheck::MaxSteps (16,000,000, scalars included, a node reached
+      again counted again), at the first checkpoint past it, for every walk, also one of code that no sandbox governs
+      (a registration, a store in a registered object, a hand-out of one of its values: qore#6947); a checked walk is
+      also bounded by its graph nodes (QoreDetachedValueCheck::MaxNodes), as the check of a governed registration is;
     - a lock that the thread holds itself (the members of an object, or a variable that a closure captured);
     - private data whose visitor cannot read it now (the visitors of the logger classes, whose locks are held while
       Qore code runs, do not wait for them; the visitors that wait for a lock are those whose lock is held only
@@ -6633,9 +6640,11 @@ private:
         if (++steps % 4096) {
             return false;
         }
-        // and, at its checkpoints, by the values that it visits in all, the contents of the queues that it checks
-        // included (qore#6947)
-        if (checked && steps > QoreDetachedValueCheck::maxSteps()) {
+        // every walk, also one of code that no sandbox governs (a registration, a store in a registered object, the
+        // hand-out of a value of a registered object), is bounded at its checkpoints by the values that it visits in
+        // all, the contents of the queues that a checked walk checks included, as the check of a registration is
+        // (qore#6947)
+        if (steps > QoreDetachedValueCheck::maxSteps()) {
             setFailure(QRMR_TOO_MANY_VALUES, nullptr);
             return true;
         }

@@ -813,7 +813,13 @@ registered: it is not a C++ exception in the walk, the decision returns the stop
 before it changes any state.
 
 A registration of code that no sandbox governs marks its graph with `QoreRegisteredGraphMarker`, which does not walk
-a `Queue`'s contents at all (it checks them with the non-collecting walk), so the order does not arise there.  A mark
+a `Queue`'s contents at all (it checks them with the non-collecting walk), so the order does not arise there.  Every
+walk of the marker, also one of code that no sandbox governs (a registration, a store in a registered object, the
+hand-out of a value of a registered object such as `LazySharedValue::get()`), has the value bound `MaxSteps` at its
+checkpoint, every 4096 values: such an operation on a value that holds more than 16M values (scalars included) is
+refused with `SANDBOX-REGISTRATION-ERROR` (qore#6947).  The largest walk of the marker in the tests of the tree is the
+mark of the eager action set of a large REST schema by its publication (1,029,730 values), about a sixteenth of the
+bound; the walks of the host's registrations, stores and hand-outs there are far smaller.  A mark
 set by a check whose registration then fails for another reason stays set (fails closed).
 
 The rule (qore#7882), decided with the registration classification (`qore_registered_caller_decision()`), not the

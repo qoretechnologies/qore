@@ -1287,7 +1287,10 @@ authenticate();
     code's sandbox are, and checks those limits and the cancellation and interrupts of the thread every 4096 values;
     reaching the bound or a stop refuses the registration (\c SANDBOX-REGISTRATION-ERROR), and nothing is registered.
     Each bound of the check (the nesting depth, 256 levels; the graph nodes, 1,000,000; the values visited) refuses a
-    value with an error that names it, its value and the check that reached it.
+    value with an error that names it, its value and the check that reached it.  The walks that mark a value of code
+    that no sandbox governs as registered (its registration, a store in a registered object, and the hand-out of a
+    value of a registered object, such as a \c LazySharedValue::get() call) have the same bound of the values that
+    they visit, 16,000,000, which refuses the operation with \c SANDBOX-REGISTRATION-ERROR.
     The no-value form
     @ref Qore::SandboxManager::checkProcessWideRegistration() "SandboxManager::checkProcessWideRegistration()"
     (\c qore_check_process_wide_registration(), \c QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION) refuses code that any
