@@ -200,7 +200,7 @@ Program ProgramControl::createEvalProgram(softint parse_options = PO_DEFAULT) [f
     }
     // no Program is made in a lent call, which would inherit all of the code of the Program that it copies, the
     // Program of the call or any other (qore#8782)
-    if (qore_lent_call_check_program_control("createEvalProgram", xsink)) {
+    if (qore_lent_call_check_program_control("ProgramControl::createEvalProgram", xsink)) {
         return QoreValue();
     }
     // the namespace of this Program is copied when the new Program is created: the Program is held while it is
@@ -477,7 +477,7 @@ bool ProgramControl::cancelThread(int tid, *string reason) [dom=THREAD_CONTROL] 
         return QoreValue();
     }
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
-    if (qore_lent_call_check_program_control("cancelThread", xsink)) {
+    if (qore_lent_call_check_program_control("ProgramControl::cancelThread", xsink)) {
         return QoreValue();
     }
    if (tid <= 0 || tid > INT_MAX) {
@@ -537,7 +537,7 @@ auto ProgramControl::getGlobalVariable(string variable_name, *reference<bool> fo
         return QoreValue();
     }
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
-    if (qore_lent_call_check_program_control("getGlobalVariable", xsink)) {
+    if (qore_lent_call_check_program_control("ProgramControl::getGlobalVariable", xsink)) {
         return QoreValue();
     }
     if (!p->checkAllowDebugging(xsink))
@@ -590,7 +590,7 @@ hash<auto> ProgramControl::getGlobalVars() [flags=CONSTANT] {
         return QoreValue();
     }
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
-    if (qore_lent_call_check_program_control("getGlobalVars", xsink)) {
+    if (qore_lent_call_check_program_control("ProgramControl::getGlobalVars", xsink)) {
         return QoreValue();
     }
    if (!p->checkAllowDebugging(xsink))
@@ -623,7 +623,7 @@ nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [fla
         return QoreValue();
     }
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
-    if (qore_lent_call_check_program_control("setGlobalVarValue", xsink)) {
+    if (qore_lent_call_check_program_control("ProgramControl::setGlobalVarValue", xsink)) {
         return QoreValue();
     }
     // the name is looked up as a C string, which would be cut at a NUL character and name another variable
@@ -646,7 +646,7 @@ nothing ProgramControl::assignBreakpoint(Breakpoint[QoreBreakpoint] breakpoint) 
         return QoreValue();
     }
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
-    if (qore_lent_call_check_program_control("assignBreakpoint", xsink)) {
+    if (qore_lent_call_check_program_control("ProgramControl::assignBreakpoint", xsink)) {
         return QoreValue();
     }
    if (!p->checkAllowDebugging(xsink))
@@ -665,7 +665,7 @@ nothing ProgramControl::deleteAllBreakpoints() {
         return QoreValue();
     }
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
-    if (qore_lent_call_check_program_control("deleteAllBreakpoints", xsink)) {
+    if (qore_lent_call_check_program_control("ProgramControl::deleteAllBreakpoints", xsink)) {
         return QoreValue();
     }
    if (!p->checkAllowDebugging(xsink))
@@ -684,7 +684,7 @@ list<Breakpoint> ProgramControl::getBreakpoints() {
         return QoreValue();
     }
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
-    if (qore_lent_call_check_program_control("getBreakpoints", xsink)) {
+    if (qore_lent_call_check_program_control("ProgramControl::getBreakpoints", xsink)) {
         return QoreValue();
     }
     if (!p->checkAllowDebugging(xsink))
@@ -725,7 +725,7 @@ hash<auto> ProgramControl::getTopLevelLocalVars() [dom=DEBUGGER] {
         return QoreValue();
     }
     // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
-    if (qore_lent_call_check_program_control("getTopLevelLocalVars", xsink)) {
+    if (qore_lent_call_check_program_control("ProgramControl::getTopLevelLocalVars", xsink)) {
         return QoreValue();
     }
    if (!p->checkAllowDebugging(xsink)) {
@@ -746,11 +746,18 @@ hash<auto> ProgramControl::getTopLevelLocalVars() [dom=DEBUGGER] {
 
    @return a hash of statement info
 
+   @throw PROGRAM-ERROR \a list_breakpoints is @ref True in a call of a Program for code restricted from external
+   information (see @ref sandbox_lent_program_information; since %Qore 3.0)
+
    @see
       @ref Qore::ProgramControl::findStatementId "ProgramControl::findStatementId()"
       @ref Qore::ProgramControl::findFunctionStatementId "ProgramControl::findFunctionStatementId()"
 */
 hash<StatementInfo> ProgramControl::getStatementIdInfo(int statement_id, bool list_breakpoints = False) [flags=NAMED_ARGS] {
+    // the breakpoints of a Program are not listed in a lent call (qore#8782): see getBreakpoints()
+    if (list_breakpoints && qore_lent_call_check_program_control("ProgramControl::getStatementIdInfo", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();

@@ -178,8 +178,15 @@ int Breakpoint::getPolicy() {
 /**
  *
  *  @param program the program to assign to the breakpoint
+ *
+ *  @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+ *  @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 nothing Breakpoint::assignProgram(ProgramControl[QoreProgram] program) [flags=NAMED_ARGS] {
+    // as ProgramControl::assignBreakpoint(): no breakpoint is assigned to a Program in a lent call (qore#8782)
+    if (qore_lent_call_check_program_control("Breakpoint::assignProgram", xsink)) {
+        return QoreValue();
+    }
     // the Program of another tenant that the breakpoint is assigned to is not used in a trusted build that a tenant
     // called (qore#6958)
     if (check_breakpoint_isolation(bkpt, xsink)) {

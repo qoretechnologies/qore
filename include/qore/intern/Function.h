@@ -1681,6 +1681,14 @@ private:
     DLLLOCAL AbstractQoreFunctionVariant& operator=(AbstractQoreFunctionVariant& orig) = delete;
 };
 
+//! the functional domains of a builtin variant that are decided when the call is made, whatever the parse options
+/** check_sandbox_uncontrolled_api() in Function.cpp: the uncontrolled API domain (by the sandbox that governs the
+    calling code), and the external-information and debugger domains of the code of a Program called for a borrower
+    (qore#7678, qore#8782).  A call made without a CodeEvaluationHelper, which makes that check, is never made for a
+    variant of any of them (BuiltinConstructorValueVariant::getDirectBuiltinConstructor())
+*/
+static constexpr int64 QORE_CALL_DECIDED_DOMAINS = QDOM_UNCONTROLLED_API | QDOM_EXTERNAL_INFO | QDOM_DEBUGGER;
+
 //! see qore_get_variant_denied_domains(); \a vflags is the variant's functionality, which is not QDOM_DEFAULT
 /** @param caller_code_pgm the Program of the code making the call, whose runtime parse options \a ppo are, if known:
     the domains that its module declares are allowed to a builtin variant if the call runs in that Program

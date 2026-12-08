@@ -1171,9 +1171,10 @@ public:
     //! see ConstructorMethodVariant::getDirectBuiltinConstructor()
     /** Only a variant without parameters (so no argument conversion and no default argument), with no flag that
         the variant search tests at run time (QCF_NOOP, QCF_RUNTIME_NOOP), without QCF_NO_DOMAIN_THROW (which a debug
-        build's CodeEvaluationHelper verifies), without the uncontrolled API domain (which
-        CodeEvaluationHelper checks against the sandbox), and public (so the access check of the variant search
-        cannot refuse it); the functional domains are checked by the caller (see
+        build's CodeEvaluationHelper verifies), without the domains that the call decides (QORE_CALL_DECIDED_DOMAINS,
+        which CodeEvaluationHelper checks against the sandbox and the borrower of a lent call, qore#8782), and public
+        (so the access check of the variant search cannot refuse it); the functional domains are checked by the
+        caller (see
         ConstructorMethodFunction::evalConstructor())
     */
     DLLLOCAL const BuiltinConstructorValueVariant* getDirectBuiltinConstructor() const override;

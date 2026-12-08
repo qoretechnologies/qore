@@ -13486,7 +13486,7 @@ int qore_lent_call_check_program_control(const char* method, ExceptionSink* xsin
     if (!td || !qore_lent_program_record(td)) {
         return 0;
     }
-    xsink->raiseException("PROGRAM-ERROR", "cannot call ProgramControl::%s() in a call of a Program for code "
+    xsink->raiseException("PROGRAM-ERROR", "cannot call %s() in a call of a Program for code "
         "restricted from external information (see Program::callFunction()): it would give the code, the data or the "
         "control of a Program to the code of the call", method);
     return -1;

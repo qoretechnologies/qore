@@ -60,20 +60,33 @@ of the walk.
   could not be pushed).
 - The DEBUGGER domain of the target's code is decided for the borrowers (`qore_lent_program_refuses_debugger_builtin()`,
   checked with the external-information domain in `check_sandbox_restricted_builtin()` for every call of a builtin,
-  and in `qore_check_builtin_member_code_domain()`): a builtin of the domain (all of `ProgramControl` and
-  `Breakpoint`) that the target's own code calls (not module code that it calls) raises `INVALID-FUNCTION-ACCESS`
-  unless every borrower of the lent calls on the thread's stack allows the debugger (`PO_ALLOW_DEBUGGER`); a record
-  that could not be pushed refuses it (fails closed).  Otherwise a target that allows the debugger would give a
-  borrower that does not the `ProgramControl` of any Program (`resolveProgramId()`, `getAllPrograms()`), whose
-  `createEvalProgram()` makes a child that runs that Program's code with its rights outside of any call, and whose
-  `setGlobalVarValue()` writes its globals (qore#8782).
+  and in `qore_check_builtin_member_code_domain()`): a builtin of the domain (the functions and methods declared with
+  it, such as `get_thread_vars()`, `get_local_vars()` and `Program::getThreadVars()`, and every method and
+  constructor of the classes of the domain, `ProgramControl`, `Breakpoint` and `DebugProgram`, whose variants take
+  the domain of their class) that the target's own code calls (not module code that it calls) raises
+  `INVALID-FUNCTION-ACCESS` unless every borrower of the lent calls on the thread's stack allows the debugger
+  (`PO_ALLOW_DEBUGGER`); a record that could not be pushed refuses it (fails closed).  Otherwise a target that allows
+  the debugger would give a borrower that does not the `ProgramControl` of any Program (`resolveProgramId()`,
+  `getAllPrograms()`), whose `createEvalProgram()` makes a child that runs that Program's code with its rights outside
+  of any call, and whose `setGlobalVarValue()` writes its globals (qore#8782).  The domains that a call decides
+  (`QORE_CALL_DECIDED_DOMAINS`: these two and the uncontrolled API domain) keep a builtin constructor off the call
+  without a `CodeEvaluationHelper` (`getDirectBuiltinConstructor()`), which would not make the check.  A closure or a
+  call reference that the target's own code makes and hands to the borrower, called after the call, is the target's
+  grant (decision C) and uses its debugger: a Program that allows the debugger must not hand out such code.
 - No `ProgramControl` operation that gives the code, the data or the control of a Program runs while a lent record
   applies to the calling code (`qore_lent_call_check_program_control()`, `PROGRAM-ERROR`), whatever Program it is
   made on and whether the borrower allows the debugger or not: `createEvalProgram()`, `getGlobalVariable()`,
   `getGlobalVars()`, `setGlobalVarValue()`, `getTopLevelLocalVars()`, `cancelThread()`, `assignBreakpoint()`,
-  `deleteAllBreakpoints()` and `getBreakpoints()`.  A borrower that allows the debugger can call them with its own
-  debugger, but not with the code of the Program that it was lent.  The methods that only describe a Program (its
-  options, script path, time zone, defines, thread list, statement IDs and function variants) are not refused.
+  `deleteAllBreakpoints()`, `getBreakpoints()`, `getStatementIdInfo()` with its breakpoints, and
+  `Breakpoint::assignProgram()`, which assigns a breakpoint as `assignBreakpoint()` does.  A borrower that allows the
+  debugger can call them with its own debugger, but not with the code of the Program that it was lent.  The methods
+  that only describe a Program (its options, script path, time zone, defines, thread list, statement IDs and function
+  variants) are not refused, nor are the other methods of a `Breakpoint`, which act on the breakpoint, whose
+  statements are of the Program that it is assigned to, and the methods that get the `ProgramControl` of a Program
+  (`getProgram()`, `resolveProgramId()`, `getAllPrograms()`), whose operations are refused as above.  Unlike the
+  DEBUGGER domain above, the rule also applies to module code that the target's code calls in the call (such as
+  `DebugProgramControl::evaluateExpression()`, which makes an eval Program): the operation is refused whatever code
+  makes it while the record applies.
 
 ## Work and callables
 

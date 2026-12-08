@@ -2041,7 +2041,7 @@ static QORE_INTERN_ALWAYS_INLINE int check_sandbox_uncontrolled_api(const QoreFu
         return 0;
     }
     int64 functionality = variant->getFunctionality();
-    if (!(functionality & (QDOM_UNCONTROLLED_API | QDOM_EXTERNAL_INFO | QDOM_DEBUGGER))) {
+    if (!(functionality & QORE_CALL_DECIDED_DOMAINS)) {
         return 0;
     }
     return check_sandbox_restricted_builtin(func, variant, functionality, xsink);

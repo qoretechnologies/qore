@@ -18336,8 +18336,9 @@ const BuiltinConstructorValueVariant* BuiltinConstructorValueVariant::getDirectB
     // arguments, other than the functional domains, cannot refuse the variant
     if (signature.numParams() || signature.declaresTypeParameters() || signature.needsTypeParameterSubstitution()
             || (getFlags() & (QCF_NOOP | QCF_RUNTIME_NOOP | QCF_NO_DOMAIN_THROW))
-            // (the external-information domain, which a call for a borrower restricted from it refuses, qore#7678)
-            || (getFunctionality() & (QDOM_UNCONTROLLED_API | QDOM_EXTERNAL_INFO))
+            // (the domains that the call decides: the external-information and the debugger domains, which a call of
+            // a Program for a borrower refuses, qore#7678, qore#8782)
+            || (getFunctionality() & QORE_CALL_DECIDED_DOMAINS)
             || getAccess() != Public) {
         return nullptr;
     }
@@ -19246,10 +19247,10 @@ static bool qore_eval_direct_user_constructor(const ConstructorMethodFunction* f
       CodeEvaluationHelper, which raises the error
     - the variant: a function with one variant only and no inherited variants, and the variant resolved at parse time,
       if any, is that one; the search could select no other
-    - the parameters, the flags that the search tests (QCF_NOOP, QCF_RUNTIME_NOOP), the uncontrolled API domain
-      (check_sandbox_uncontrolled_api()), the type parameters and the access of the variant: see
-      BuiltinConstructorValueVariant::getDirectBuiltinConstructor(); a variant without parameters has no argument
-      to convert or to default (CodeEvaluationHelper::prepareCallArgumentsImpl(), processDefaultArgs())
+    - the parameters, the flags that the search tests (QCF_NOOP, QCF_RUNTIME_NOOP), the domains that the call decides
+      (QORE_CALL_DECIDED_DOMAINS, check_sandbox_uncontrolled_api()), the type parameters and the access of the
+      variant: see BuiltinConstructorValueVariant::getDirectBuiltinConstructor(); a variant without parameters has no
+      argument to convert or to default (CodeEvaluationHelper::prepareCallArgumentsImpl(), processDefaultArgs())
     - the functional domains of a variant resolved at run time (runtimeFindVariantImpl()): checked here with the same
       function and the same runtime parse options; a variant that they refuse is called through CodeEvaluationHelper,
       which raises the error (keep this in sync with runtimeFindVariantImpl() in lib/Function.cpp)

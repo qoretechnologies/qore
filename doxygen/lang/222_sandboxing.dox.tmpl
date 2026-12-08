@@ -2658,10 +2658,14 @@ pgm.setTempDir(tmp);
     from is not known (fails closed).
 
     The debugger of a lent %Program that allows it (@ref PO_ALLOW_DEBUGGER) is decided for the borrower in such a call:
-    a function or a class of the \c DEBUGGER domain (@ref Qore::ProgramControl "ProgramControl",
-    @ref Qore::Breakpoint "Breakpoint") that the lent %Program's own code uses in the call raises
-    \c INVALID-FUNCTION-ACCESS unless the borrower (and the borrower of each such call that the call was made in)
-    allows the debugger too, as it would otherwise give the borrower the control of any %Program of the process.  And
+    a function or a class of the \c DEBUGGER domain (such as @ref Qore::get_thread_vars() "get_thread_vars()",
+    @ref Qore::ProgramControl "ProgramControl", @ref Qore::Breakpoint "Breakpoint" and
+    @ref Qore::DebugProgram "DebugProgram", also their constructors) that the lent %Program's own code uses in the
+    call raises \c INVALID-FUNCTION-ACCESS unless the borrower (and the borrower of each such call that the call was
+    made in) allows the debugger too, as it would otherwise give the borrower the control of any %Program of the
+    process.  A closure or a call reference that the lent %Program's own code makes and gives to the borrower is the
+    %Program's own grant, which uses its debugger also after the call: a %Program that allows the debugger must not
+    give such code to code that may not use it.  And
     no @ref Qore::ProgramControl "ProgramControl" method that gives the code, the data or the control of a %Program
     (@ref Qore::ProgramControl::createEvalProgram() "createEvalProgram()",
     @ref Qore::ProgramControl::getGlobalVariable() "getGlobalVariable()",
@@ -2671,8 +2675,11 @@ pgm.setTempDir(tmp);
     @ref Qore::ProgramControl::cancelThread() "cancelThread()",
     @ref Qore::ProgramControl::assignBreakpoint() "assignBreakpoint()",
     @ref Qore::ProgramControl::deleteAllBreakpoints() "deleteAllBreakpoints()",
-    @ref Qore::ProgramControl::getBreakpoints() "getBreakpoints()") can be called in such a call, on any %Program,
-    also for a borrower that allows the debugger: it raises \c PROGRAM-ERROR (qore#8782).
+    @ref Qore::ProgramControl::getBreakpoints() "getBreakpoints()",
+    @ref Qore::ProgramControl::getStatementIdInfo() "getStatementIdInfo()" with breakpoints, and
+    @ref Qore::Breakpoint::assignProgram() "Breakpoint::assignProgram()") can be called in such a call, on any
+    %Program, also for a borrower that allows the debugger and also by module code: it raises \c PROGRAM-ERROR
+    (qore#8782).
 
     @anchor sandbox_lent_program_callables
     A callable that a builtin makes from a name in such a call is part of the call, not a hand-out: a call reference
