@@ -928,7 +928,8 @@ class HttpIoSupport {
 
         @return an \c HttpClientIo::HttpClientConnectionManager object
 
-        @throw LOCATION-ERROR invalid \c http_version value
+        @throw LOCATION-ERROR invalid \c http_version value; \c ssl_verify_cert is not a boolean value (a \c bool, an
+        \c int or a boolean string, as for \c HttpClientIo::http_client_bool_option())
     */
     static object createManager(*hash<auto> opts) {
         load_module(ModuleName);
@@ -942,9 +943,13 @@ class HttpIoSupport {
             "redirect_passthru": True,
             "enable_cookies": False,
         };
-        # like HTTPClient, without ssl_verify_cert the process-wide TLS verification mode applies (qore#8721)
+        # like HTTPClient, without ssl_verify_cert the process-wide TLS verification mode applies (qore#8721); the
+        # callers give options that checkOptions() has made strict (qore#8857, qore#8897), and the value is read
+        # with the rule of the other HTTP clients too, so that a bool option of another form never turns
+        # verification off whatever the caller (qore#8875)
         if (exists opts.ssl_verify_cert) {
-            mgr_opts.ssl_verify_mode = opts.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
+            mgr_opts.ssl_verify_mode = call_function(ModuleName + "::http_client_bool_option", "ssl_verify_cert",
+                opts.ssl_verify_cert, "LOCATION-ERROR") ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
         }
         # the certificate pinned for the server takes precedence over ssl_verify_cert (qore#8723)
         if (exists opts.ssl_pinned_cert) {
