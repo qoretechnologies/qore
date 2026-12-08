@@ -531,7 +531,10 @@ the value when the constant has it:
 
 `examples/test/ir/AOTLazyContextConstantRelease.qtest` checks with
 `QORE_TEARDOWN_REPORT=1` (debug builds) that no Program declaration is left after
-`qore_cleanup()`, for the source module and for an AOT image whose methods, static
-methods and functions are called first (these fail without the change), and, as
-regression checks of the changed readers, whose member defaults, static member
-defaults and parameter defaults are used first (these hold with and without it).
+`qore_cleanup()`, for the source module and for an AOT image whose methods and static
+methods are called first (these fail without the change), and, as regression checks of
+the changed readers, whose functions are called first and whose same-module and
+cross-module member defaults, static member defaults and parameter defaults are used
+first (these hold with and without it; the cross-module defaults read a constant of
+another already-loaded module and therefore exercise the changed `wrap = true` branch,
+with static member defaults deferred to first access).
