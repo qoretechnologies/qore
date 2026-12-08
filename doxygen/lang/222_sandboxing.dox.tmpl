@@ -2473,7 +2473,11 @@ authenticate();
       such code may neither set nor get its process-wide logger, which receives the module's diagnostics that name
       them, nor write, replace or hide the index that the host published (see
       @ref providerindexutil_published_index); such code still looks up apps, actions, factories and schemes in the
-      index (see @ref providerindexutil_external_info "the ProviderIndexUtil module")
+      index (see @ref providerindexutil_external_info "the ProviderIndexUtil module").  In
+      @ref DataProvider::DpqlActionSession "DpqlActionSession", sandboxed callers resolve \c \@app/action contexts only
+      from already-registered applications or a host-configured provider index: when no index is configured, a lookup
+      miss does not load data provider modules on demand and raises \c CONTEXT-ERROR explaining that the application's
+      module is not loaded
     - the process-wide logger of the data providers: such code neither gets
       (@ref DataProvider::DataProvider::getGlobalLogger() "DataProvider::getGlobalLogger()" returns @ref nothing) nor
       sets it (\c INVALID-FUNCTION-ACCESS), as it receives the messages of every caller, which name host information
