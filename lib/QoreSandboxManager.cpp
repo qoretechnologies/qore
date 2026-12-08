@@ -499,14 +499,14 @@ struct QoreFilesystemRules : public QoreSandboxRulesBase {
 //! what made a canonicalization fail, for a caller that handles the cause itself (qore#8548)
 /** Returned through the call, not kept in the policy object, which threads checking with the same policy share
 */
-struct QoreCanonFailure {
+struct DLLLOCAL QoreCanonFailure {
     //! the error of the operating system, else 0
     int os_err = 0;
     //! true if the path reaches a descriptor whose file has no path (a procfs descriptor link of a pipe or socket)
     bool descriptor = false;
 };
 
-struct qore_fs_security_private {
+struct DLLLOCAL qore_fs_security_private {
     //! the members of a composition, or none: set only before the manager is shared (QoreSandboxComposition::combine(),
     //! QoreSandboxManager::copy()), and never changed afterwards
     std::shared_ptr<const QoreSandboxMembers> composition;

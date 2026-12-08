@@ -52883,35 +52883,71 @@ struct DbgEmbedderThreadArg {
     //! 1 if the code returned True, 0 if False, -1 otherwise
     int result = -1;
     std::string error;
+    const char* fallback_error = nullptr;
 };
 
-// internal linkage: a function with C language linkage is external even in an unnamed namespace, so it would be
-// exported from libqore; pthread_create() takes a function with C++ linkage here as everywhere in the library
-static void* dbg_embedder_thread(void* arg) {
+// internal linkage via the unnamed namespace: a function with C language linkage is external even in an unnamed
+// namespace, so it would be exported from libqore; pthread_create() takes a function with C++ linkage here as
+// everywhere in the library; nothing may leave the thread
+void* dbg_embedder_thread(void* arg) {
     DbgEmbedderThreadArg* a = static_cast<DbgEmbedderThreadArg*>(arg);
-    a->register_rc = q_register_foreign_thread();
-    if (a->register_rc != QFT_OK) {
-        return nullptr;
-    }
-    if (a->mark) {
-        a->mark_rc = qore_embedder_mark_thread_clean();
-    }
-    {
-        ExceptionSink xsink;
-        ValueHolder rv(a->call->invoke(nullptr, &xsink), &xsink);
-        if (rv->getType() == NT_BOOLEAN) {
-            a->result = rv->getAsBool() ? 1 : 0;
+    bool registered = false;
+    try {
+        a->register_rc = q_register_foreign_thread();
+        if (a->register_rc != QFT_OK) {
+            return nullptr;
         }
-        if (xsink) {
-            QoreStringValueHelper err(xsink.getExceptionErr());
-            a->error = err->c_str();
-            xsink.clear();
+        registered = true;
+        if (a->mark) {
+            a->mark_rc = qore_embedder_mark_thread_clean();
         }
-        // Qore code has run on the thread: it can no longer be marked clean
-        a->mark_after_rc = qore_embedder_mark_thread_clean();
-        xsink.clear();
+        {
+            ExceptionSink xsink;
+            struct ClearXsink {
+                ExceptionSink& xs;
+                ~ClearXsink() {
+                    if (xs) {
+                        try {
+                            xs.clear();
+                        } catch (...) {
+                        }
+                    }
+                }
+            } clear_xsink{xsink};
+            ValueHolder rv(a->call->invoke(nullptr, &xsink), &xsink);
+            if (rv->getType() == NT_BOOLEAN) {
+                a->result = rv->getAsBool() ? 1 : 0;
+            }
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                a->error = err->c_str();
+            }
+            // Qore code has run on the thread: it can no longer be marked clean
+            a->mark_after_rc = qore_embedder_mark_thread_clean();
+        }
+    } catch (const std::exception& e) {
+        const char* msg = e.what();
+        if (!msg || !*msg) {
+            msg = "std::exception";
+        }
+        try {
+            a->error = msg;
+        } catch (...) {
+            a->fallback_error = "std::exception";
+        }
+    } catch (...) {
+        try {
+            a->error = "unknown exception";
+        } catch (...) {
+            a->fallback_error = "unknown exception";
+        }
     }
-    q_deregister_foreign_thread();
+    if (registered) {
+        try {
+            q_deregister_foreign_thread();
+        } catch (...) {
+        }
+    }
     return nullptr;
 }
 }
@@ -52936,7 +52972,8 @@ static QoreValue f_dbg_attest_embedder_thread(const QoreListNode* params, Runtim
     h->setKeyValue("mark_rc", a.mark_rc, xsink);
     h->setKeyValue("mark_after_rc", a.mark_after_rc, xsink);
     h->setKeyValue("result", a.result < 0 ? QoreValue() : QoreValue(a.result == 1), xsink);
-    h->setKeyValue("error", a.error.empty() ? QoreValue() : QoreValue(new QoreStringNode(a.error)), xsink);
+    const char* err_str = !a.error.empty() ? a.error.c_str() : a.fallback_error;
+    h->setKeyValue("error", err_str ? QoreValue(new QoreStringNode(err_str)) : QoreValue(), xsink);
     return h.release();
 }
 
