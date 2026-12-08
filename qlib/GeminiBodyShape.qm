@@ -2615,6 +2615,11 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
     abstract string getDefaultModel();
 
     #! Builds the configured REST client for this provider's transport
+    /** @note A provider that supports @ref QoreLlmUtils::LlmBackendConfig::tls_options
+        (@ref QoreLlmUtils::AbstractLlmProvider::supportsTlsOptions() "supportsTlsOptions()" returns @ref True) gives
+        the options of @ref QoreLlmUtils::AbstractLlmProvider::getClientTlsOptions() "getClientTlsOptions()" to the
+        client, and so must an override of its implementation, or the TLS options are silently dropped
+    */
     abstract RestClientIo::RestClientIo createRestClient();
 
     #! Returns the generateContent REST path for the given request

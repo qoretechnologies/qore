@@ -144,11 +144,12 @@ hash<ChatResponse> r = p.chat((<ChatMessage>{"role": "user", "content": "hi"},))
     no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
     and \c SSL_CERT_DIR environment variables.
 
-    The Microsoft Entra token exchange of the \c entra_client_credentials mode verifies the token endpoint with the
-    trust options of the client (or of the provider's
-    @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options" or \c provider_options) and
-    their \c ssl_verify_cert @ref True "True" only; it has no opt-out, and it takes neither a pinned certificate nor
-    a client certificate.
+    The Microsoft Entra token exchange of the \c entra_client_credentials mode, of the clients and of the provider,
+    takes the options that @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" gives of
+    the TLS options of the client (or of the provider's
+    @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options" or \c provider_options): the
+    trust options and a setting that turns verification on; it has no opt-out, and it takes neither a pinned
+    certificate nor a client certificate.
 
     @section azureopenairestclientrelnotes Release Notes
 
@@ -191,7 +192,11 @@ public class AzureOpenAiRestClientBase {
         #! Immutable authentication and deployment configuration
         hash<auto> azure_options;
 
-        #! The trust options that verify the Entra token endpoint, if any
+        #! The TLS options of the Entra token exchange, if any
+        /** The options that @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" gives of
+            the client's options: the trust options (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path) and
+            \c ssl_verify_cert @ref True "True" for a setting that turns verification on
+        */
         *hash<auto> tls_trust;
 
         #! Default audience for this client's endpoint; recalculated when a client is copied to another URL
@@ -202,7 +207,9 @@ public class AzureOpenAiRestClientBase {
     /** @param options Azure client options */
     constructor(hash<auto> options) {
         azure_options = options{AzureOptions};
-        tls_trust = options{RestClient::ServiceTlsTrustOptions};
+        # the Entra token exchange carries the client secret to another server: it takes the trust options and a
+        # setting that turns verification on, never an opt-out, the pin or the client certificate (qore#8724)
+        tls_trust = RestClient::rest_credential_tls_options(options);
         default_entra_scope = options.url.val() && AzureOpenAiRestClientBase::getProjectPath(options.url).val()
             ? DefaultFoundryEntraScope : DefaultEntraScope;
     }

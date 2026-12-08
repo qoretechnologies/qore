@@ -1247,9 +1247,15 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
     another server than the client's: it has no opt-out, and it is given the options of
     @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" for a URL of another origin of a pinned
     client, whether or not the client is pinned:
-    - the client's trust options (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions")
+    - the client's trust options (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions") that have a
+      value: one with an empty string gives no trust, as for
+      @ref RestClient::rest_service_tls_options() "rest_service_tls_options()"
     - \c ssl_verify_cert @ref True "True" if the client has a setting that turns verification on (a
-      \c ssl_verify_mode other than \c SSL_VERIFY_NONE, or \c ssl_verify_cert @ref True "True"); without one, the
+      \c ssl_verify_mode other than \c SSL_VERIFY_NONE, or a \c ssl_verify_cert that is true under Qore's boolean
+      conversion, as for @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" and
+      @ref Qore::HTTPClient "HTTPClient": any value other than @ref False "False", \c 0, @ref nothing "NOTHING" and
+      an empty string or \c "0", so that a non-empty string such as \c "false" or \c "no" turns verification on
+      and an option given as text fails closed); without one, the
       exchange follows the process-wide TLS verification mode (see set_global_tls_verify_mode())
     - never the pinned certificate, the client certificate and key, or a setting that turns verification off, which
       are those of the client's own server
@@ -1275,13 +1281,17 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
 public *hash<auto> sub rest_credential_tls_options(*hash<auto> opts) {
     # the result has values of different types (a trust store, strings and a bool)
     hash<auto!> rv = {};
+    # a trust option counts only with a value, as for rest_service_tls_options(): one with an empty string (ex: an
+    # empty form field) gives no trust, so that it cannot take the place of the trust of another source
     foreach string opt in (ServiceTlsTrustOptions) {
-        if (exists opts{opt}) {
+        if (rest_service_tls_trust_value(opts{opt})) {
             rv{opt} = opts{opt};
         }
     }
-    if (opts.ssl_verify_cert === True
-            || (exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE)) {
+    # the settings are converted as in rest_tls_options_for_url(): an ssl_verify_mode other than SSL_VERIFY_NONE, or
+    # else a true ssl_verify_cert (ex: 1 or "1" from a configuration)
+    if ((exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE)
+            || opts.ssl_verify_cert.toBool()) {
         rv.ssl_verify_cert = True;
     }
     return rv ?* NOTHING;

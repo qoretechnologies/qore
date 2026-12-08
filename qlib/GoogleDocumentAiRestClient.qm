@@ -110,8 +110,9 @@ printf("Text: %s\n", resp.body.document.text);
     no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
     and \c SSL_CERT_DIR environment variables.
 
-    The token exchange of the credential verifies its token endpoint with the client's trust options, without an
-    opt-out (see @ref gcpauthintro "GcpAuth").
+    The token exchange of the credential verifies its token endpoint with the client's trust options and a setting
+    of the client that turns verification on, without an opt-out, the pin or the client certificate (see
+    @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" and @ref gcpauthintro "GcpAuth").
 
     @section GoogleDocumentAiRestClientRelnotes Release Notes
 
@@ -157,7 +158,7 @@ public class GoogleDocumentAiRestClientBase {
         *string credential_location;
         *string quota_project;
         string credential_origin;
-        # the trust options that verify the token endpoint, if any
+        # the TLS options of the token exchange (see RestClient::rest_credential_tls_options()), if any
         *hash<auto> tls_trust;
     }
 
@@ -165,7 +166,9 @@ public class GoogleDocumentAiRestClientBase {
         credential_location = opts.gcp_sa_json_path;
         quota_project = opts.gcp_quota_project_id;
         credential_origin = getOptions(opts).url;
-        tls_trust = opts{RestClient::ServiceTlsTrustOptions};
+        # the token exchange carries credentials to another server: it takes the trust options and a setting that
+        # turns verification on, never an opt-out, the pin or the client certificate (qore#8724)
+        tls_trust = RestClient::rest_credential_tls_options(opts);
     }
 
     #! Builds the per-region Document AI URL
