@@ -99,7 +99,14 @@ public hashdecl HttpFileResourceInfo {
 public hashdecl FileResourceInfo {
     #! The location as requested, without any location options and without user information
     /** This is a location string as accepted by this module, not necessarily an absolute URI; for example, a
-        local file can be requested with a relative path
+        local file can be requested with a relative path.
+
+        It is \c "<masked>" for a location that @ref Qore::parse_url() "parse_url()" refuses or that could still hold
+        a password without its user information (see
+        @ref FileLocationHandler::AbstractFileLocationHandler::removeUserInfo() "removeUserInfo()"), also when the
+        location has no user information, such as one with a \c ":" before an \c "@" in its fragment; it is for
+        display, and code that needs the location, for example as a base for relative references when
+        \c effective_location is not set, uses the location that it requested
     */
     string requested_location;
 
@@ -667,7 +674,9 @@ public class AbstractFileLocationHandler {
     /** @param scheme the scheme being used
         @param location the location string without the scheme or options
 
-        @return the location with its scheme and without any user information
+        @return the location with its scheme and without any user information, or \c "<masked>" for a location that
+        @ref Qore::parse_url() "parse_url()" refuses or that could still hold a password without its user information,
+        also when it has no user information (see removeUserInfo())
 
         @since FileLocationHandler 3.0
     */
