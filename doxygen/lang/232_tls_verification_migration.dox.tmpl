@@ -1,0 +1,320 @@
+/** @page tls_verification_migration Migrating to Strict TLS Verification
+
+    @tableofcontents
+
+    @section tls_migration_overview Overview
+
+    Starting with %Qore 3.0, every TLS client connection that does not configure peer verification explicitly
+    follows the process-wide TLS verification mode (see @ref Qore::set_global_tls_verify_mode()
+    "set_global_tls_verify_mode()"), which defaults to @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict".  Under
+    \c TlsVerifyMode::Strict, a TLS client verifies both the server's certificate chain (against the configured CA
+    certificates or the system default CA trust store, which honors \c SSL_CERT_FILE and \c SSL_CERT_DIR) and the
+    target host name, and fails closed with \c SOCKET-SSL-ERROR if verification fails.
+
+    Before %Qore 3.0, client connections did not verify server certificates unless the caller opted in.  When an
+    application that embeds %Qore upgrades to 3.0, connections to internal services whose certificates are signed
+    by a private CA or self-signed — or TLS connections without a target host name, such as over a UNIX domain
+    socket — can begin failing with \c SOCKET-SSL-ERROR (for example OpenSSL \c verify \c error \c 20:
+    \c unable \c to \c get \c local \c issuer \c certificate).
+
+    Choose the migration path in this order of preference:
+    -# <b>Configure the right CA (preferred):</b> keep \c TlsVerifyMode::Strict so connections fail closed, and give
+       each client the CA certificate(s) that issued the server's certificate (or pin the server's leaf
+       certificate).  See @ref tls_migration_ca.
+    -# <b>Per-connection opt-out (last resort):</b> disable verification on a single connection only where
+       verification is genuinely impossible.  See @ref tls_migration_opt_out.
+    -# <b>Process-wide \c TlsVerifyMode::Tolerant (temporary stopgap only):</b> restore pre-3.0 defaults in trusted
+       host code while fixing individual clients, then remove it.  See @ref tls_migration_tolerant.
+
+    @section tls_migration_ca Preferred: Configure the Right CA (Fail Closed)
+
+    The right fix for a server signed by a private or cluster-local CA is to keep
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict" enabled and supply that CA to the client.  The connection
+    then verifies both the certificate chain against the supplied CA and the server's host name, and continues to
+    fail closed on any unexpected, expired, or mismatched certificate.
+
+    The examples below use a common container scenario: a client running inside a Kubernetes pod that connects to
+    the in-cluster Kubernetes API server (<tt>https://kubernetes.default.svc</tt>) and verifies it with the mounted
+    service-account CA file (<tt>/var/run/secrets/kubernetes.io/serviceaccount/ca.crt</tt>).
+
+    @subsection tls_migration_ca_socket Socket
+
+    Call @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()" with the CA file (or a hashed CA
+    directory prepared by \c openssl \c rehash), or load an in-memory @ref Qore::SSLTrustStore "SSLTrustStore"
+    once with @ref Qore::SSLTrustStore::fromFile() "SSLTrustStore::fromFile()" and pass it to
+    @ref Qore::Socket::setSslTrustStore() "Socket::setSslTrustStore()":
+
+    @code{.py}
+%modern
+
+# Option A: set a PEM CA file directly on the socket
+Socket sock();
+sock.setSslCaLocations("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt");
+sock.connectSSL("kubernetes.default.svc:443");
+
+# Option B: load an in-memory SSLTrustStore once and reuse it across sockets
+SSLTrustStore k8s_ca = SSLTrustStore::fromFile("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt");
+Socket sock2();
+sock2.setSslTrustStore(k8s_ca);
+sock2.connectSSL("kubernetes.default.svc:443");
+    @endcode
+
+    To pin a single server leaf certificate instead of verifying against a CA chain, call
+    @ref Qore::Socket::setSslPinnedCertificate() "Socket::setSslPinnedCertificate()" with an
+    @ref Qore::SSLCertificate "SSLCertificate" object, a PEM string, or a DER binary value; the handshake then
+    accepts the server if and only if its leaf certificate has the exact same DER bytes.
+
+    @subsection tls_migration_ca_httpclient HTTPClient
+
+    Pass \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store, or \c ssl_pinned_cert in the option hash of
+    @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient::constructor()" (or call the inherited
+    @ref Qore::Socket "Socket" setters before connecting):
+
+    @code{.py}
+%modern
+
+string token = trim(ReadOnlyFile::readTextFile("/var/run/secrets/kubernetes.io/serviceaccount/token"));
+HTTPClient hc({
+    "url": "https://kubernetes.default.svc",
+    "ssl_ca_file": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+    "headers": {"Authorization": "Bearer " + token},
+});
+*data body = hc.get("/api/v1/namespaces");
+    @endcode
+
+    @subsection tls_migration_ca_qlib Async and Sync HTTP, REST, and WebSocket Clients
+
+    @ref restclientiointro "RestClientIo", @ref HttpClientIo::HttpClientConnectionManager
+    "HttpClientConnectionManager", @ref restclientintro "RestClient", and
+    @ref WebSocketClient::WebSocketClient "WebSocketClient" accept the same \c ssl_ca_file, \c ssl_ca_path,
+    \c ssl_trust_store, and \c ssl_pinned_cert options:
+
+    @code{.py}
+%modern
+%requires RestClientIo
+
+string token = trim(ReadOnlyFile::readTextFile("/var/run/secrets/kubernetes.io/serviceaccount/token"));
+RestClientIo k8s({
+    "url": "https://kubernetes.default.svc",
+    "ssl_ca_file": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+    "headers": {"Authorization": "Bearer " + token},
+});
+hash<auto> resp = k8s.restGet("/api/v1/namespaces");
+    @endcode
+
+    With @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" directly:
+
+    @code{.py}
+%modern
+%requires HttpClientIo
+
+string token = trim(ReadOnlyFile::readTextFile("/var/run/secrets/kubernetes.io/serviceaccount/token"));
+HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+    "ssl_ca_file": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+});
+hash<auto> resp = mgr.request("https://kubernetes.default.svc", "GET", "/api/v1/namespaces", {
+    "Authorization": "Bearer " + token,
+});
+    @endcode
+
+    For a synchronous @ref RestClient::RestClient "RestClient" (and the cloud/AI REST clients built on
+    @ref restclient_service_tls), pass the same \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store, or
+    \c ssl_pinned_cert option in the constructor hash:
+
+    @code{.py}
+%modern
+%requires RestClient
+
+string token = trim(ReadOnlyFile::readTextFile("/var/run/secrets/kubernetes.io/serviceaccount/token"));
+RestClient k8s({
+    "url": "https://kubernetes.default.svc",
+    "ssl_ca_file": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
+    "headers": {"Authorization": "Bearer " + token},
+});
+hash<auto> resp = k8s.get("/api/v1/namespaces");
+    @endcode
+
+    @subsection tls_migration_ca_connections ConnectionProvider Connections
+
+    @ref ConnectionProvider::HttpConnection "HttpConnection", @ref RestClient::RestConnection "RestConnection",
+    and @ref WebSocketClient::WebSocketConnectionObject "WebSocketConnectionObject" accept \c ssl_pinned_cert (PEM
+    string or DER binary) in their connection options to pin a server's leaf certificate directly, and
+    \c ssl_verify_cert to control verification explicitly.
+
+    When configuring a private CA for a connection object that does not expose \c ssl_ca_file directly:
+    - <b>Process/container CA bundle:</b> add the private CA (for example the Kubernetes service-account CA) to the
+      container's system CA bundle (such as \c update-ca-certificates / \c update-ca-trust), or point OpenSSL's
+      \c SSL_CERT_FILE or \c SSL_CERT_DIR environment variable at a bundle that contains both the system CAs and
+      the private CA.  Note that setting \c SSL_CERT_FILE to a single private CA file alone replaces the default
+      system CA bundle for the whole process, which will cause connections to public HTTPS endpoints to fail;
+      prefer either a combined CA bundle or per-client \c ssl_ca_file / \c ssl_trust_store.
+    - <b>Certificate pinning:</b> if the connection talks to a single endpoint with a known leaf certificate, set
+      \c ssl_pinned_cert on the connection (remember to update the pin when the server certificate rotates).
+
+    @subsection tls_migration_ca_summary Per-Connection CA and Verification API Summary
+
+    |!Client / Connection|!Private CA / Trust Store|!Certificate Pinning|!Per-Connection Opt-Out
+    |@ref Qore::Socket "Socket"|@ref Qore::Socket::setSslCaLocations() "setSslCaLocations()", @ref Qore::Socket::setSslTrustStore() "setSslTrustStore()"|@ref Qore::Socket::setSslPinnedCertificate() "setSslPinnedCertificate()"|@ref Qore::Socket::acceptAllCertificates() "acceptAllCertificates(True)", @ref Qore::Socket::setSslVerifyMode() "setSslVerifyMode(SSL_VERIFY_NONE)"
+    |@ref Qore::HTTPClient "HTTPClient"|\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store (and inherited \c Socket setters)|\c ssl_pinned_cert (and \c setSslPinnedCertificate())|\c ssl_verify_cert: \c False (or inherited \c Socket setters)
+    |@ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager"|\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store|\c ssl_pinned_cert|\c ssl_verify_mode: \c SSL_VERIFY_NONE or \c accept_all_certs: \c True
+    |@ref RestClient::RestClient "RestClient"|\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store|\c ssl_pinned_cert|\c ssl_verify_cert: \c False
+    |@ref restclientiointro "RestClientIo"|\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store|\c ssl_pinned_cert|\c ssl_verify_cert: \c False (or \c ssl_verify_mode: \c SSL_VERIFY_NONE / \c accept_all_certs: \c True)
+    |@ref WebSocketClient::WebSocketClient "WebSocketClient"|\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store|\c ssl_pinned_cert|\c ssl_verify_cert: \c False (or \c ssl_verify_mode: \c SSL_VERIFY_NONE / \c accept_all_certs: \c True)
+    |@ref ConnectionProvider::HttpConnection "HttpConnection", @ref RestClient::RestConnection "RestConnection", @ref WebSocketClient::WebSocketConnectionObject "WebSocketConnectionObject"|system trust store (\c SSL_CERT_FILE / \c SSL_CERT_DIR)|\c ssl_pinned_cert|\c ssl_verify_cert: \c False
+    |@ref Qore::FtpClient "FtpClient" / @ref ConnectionProvider::FtpConnection "FtpConnection"|system trust store (\c SSL_CERT_FILE / \c SSL_CERT_DIR)|—|@ref Qore::FtpClient::setSslVerifyCert() "setSslVerifyCert(False)" / \c ssl_verify_cert: \c False
+
+    @note Reading a CA file or directory with \c ssl_ca_file, \c ssl_ca_path, or
+    @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()" requires
+    @ref Qore::DOM_FILESYSTEM "DOM_FILESYSTEM" rights (refused under @ref Qore::PO_NO_FILESYSTEM
+    "PO_NO_FILESYSTEM").  In a sandboxed application, trusted host code can pre-load an
+    @ref Qore::SSLTrustStore "SSLTrustStore" with @ref Qore::SSLTrustStore::fromFile()
+    "SSLTrustStore::fromFile()" or @ref Qore::SSLTrustStore::fromDirectory() "SSLTrustStore::fromDirectory()" and
+    pass it via \c ssl_trust_store so that no filesystem access occurs when connections are established.
+
+    @section tls_migration_opt_out Per-Connection Opt-Out
+
+    @warning Disabling TLS verification on a connection turns off both certificate-chain validation and
+    host-name checking for that connection.  An active network attacker can intercept, read, or modify all
+    traffic (including credentials and bearer tokens) without detection.  Use a per-connection opt-out <b>only</b>
+    when verification is genuinely impossible (for example a disposable local test server with an unmanaged
+    self-signed certificate).
+
+    Pass \c ssl_verify_cert set to @ref False "False" on @ref Qore::HTTPClient "HTTPClient",
+    @ref RestClient::RestClient "RestClient", @ref restclientiointro "RestClientIo",
+    @ref ConnectionProvider::HttpConnection "HttpConnection", @ref RestClient::RestConnection "RestConnection",
+    @ref WebSocketClient::WebSocketClient "WebSocketClient", or the protocol clients/connections that take
+    \c ssl_verify_cert (FTP, SMTP, POP3, IMAP, Redis, Memcached, MLLP):
+
+    @code{.py}
+%modern
+%requires HttpClientIo
+
+# Opt out on a single HTTPClient connection (last resort only)
+HTTPClient hc({
+    "url": "https://127.0.0.1:8443",
+    "ssl_verify_cert": False,
+});
+
+# Equivalent on a raw Socket
+Socket sock();
+sock.acceptAllCertificates(True);   # or: sock.setSslVerifyMode(SSL_VERIFY_NONE)
+sock.connectSSL("127.0.0.1:8443");
+
+# Equivalent on HttpClientConnectionManager
+HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+    "ssl_verify_mode": SSL_VERIFY_NONE,   # or: "accept_all_certs": True
+});
+
+# Equivalent on FtpClient
+FtpClient ftp("ftps://127.0.0.1:2121");
+ftp.setSslVerifyCert(False);
+    @endcode
+
+    Notes on per-connection opt-out:
+    - Always prefer a \c bool (\c True / \c False) for \c ssl_verify_cert and \c accept_all_certs.  HTTP, REST, and
+      WebSocket client option hashes accept a \c bool, an \c int, or a recognized boolean string (see
+      @ref httpclient_bool_strings); @ref connectionproviderintro "ConnectionProvider" connection options accept a
+      \c bool or a recognized boolean string, not an \c int (see @ref connectionprovider_bool_options); and raw
+      protocol clients (SMTP, POP3, IMAP, Redis, Memcached, MLLP) require a \c bool.  Empty or malformed strings
+      raise an option error rather than silently disabling verification.
+    - Calling @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()" clears an explicit
+      @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" setting so the socket returns to
+      following the process-wide mode.
+    - In @ref RestClient::RestClient "RestClient" and @ref restclientiointro "RestClientIo",
+      \c oauth2_sealed_credentials (\c SealedOAuth2Credentials), cloud credential exchanges
+      (@ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()"), and cross-origin requests
+      from pinned clients (@ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()", including
+      non-blocking \c RestClientIo token refreshes) do not inherit verification opt-outs; however, on an unpinned
+      client without \c oauth2_sealed_credentials, an opt-out on the client can also apply to its own OAuth2 token
+      requests.
+
+    @section tls_migration_tolerant Process-Wide TlsVerifyMode::Tolerant (Temporary Stopgap Only)
+
+    @warning @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" is <b>not a fix</b>.  It disables default TLS
+    certificate and host-name verification for every unconfigured client connection in the entire process.  Use
+    it only as a temporary migration stopgap during an upgrade while you audit connections and supply the proper
+    CA certificates, and remove it once migration is complete.
+
+    Trusted host startup code with @ref Qore::DOM_PROCESS_CONTROL "DOM_PROCESS_CONTROL" rights can restore the
+    pre-3.0 default for connections that do not configure verification themselves:
+
+    @code{.py}
+%modern
+
+# Temporary migration stopgap in trusted host startup code only — remove once CAs are configured
+%ifdef HAVE_GLOBAL_TLS_VERIFY_MODE
+set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+%endif
+    @endcode
+
+    Important constraints:
+    - <b>Process-control domain only:</b> @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"
+      requires @ref Qore::DOM_PROCESS_CONTROL "DOM_PROCESS_CONTROL" (unavailable under
+      @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL") and raises \c PROCESS-ACCESS-DENIED if called by
+      sandboxed code or code acting on behalf of a sandbox (see @ref sandbox_process_control).
+    - <b>Explicit per-connection settings still win:</b> any connection that sets \c ssl_verify_cert: \c True,
+      \c SSL_VERIFY_PEER, the \c ssl_trust_store option on HTTP/REST/WebSocket clients, or \c ssl_pinned_cert still
+      verifies its peer even when the process-wide mode is \c TlsVerifyMode::Tolerant.  Note that raw
+      @ref Qore::Socket::setSslTrustStore() "Socket::setSslTrustStore()",
+      @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()", and \c ssl_ca_file / \c ssl_ca_path do
+      not turn verification on by themselves under \c TlsVerifyMode::Tolerant: set \c SSL_VERIFY_PEER /
+      \c ssl_verify_cert: \c True explicitly or remove \c TlsVerifyMode::Tolerant.
+    - <b>Only new setups are affected:</b> changing the mode affects connections established afterward (and
+      established sockets whose verification settings are explicitly changed); already-established connections
+      are not re-verified.
+    - <b>Cross-version guard:</b> @ref Qore::Option::HAVE_GLOBAL_TLS_VERIFY_MODE "HAVE_GLOBAL_TLS_VERIFY_MODE" is
+      defined as both a constant and a parse define so code that runs on both %Qore 2.x and 3.0+ can guard the
+      call with \c \%ifdef.
+
+    @section tls_migration_unix Connections Without a Target Host Name (UNIX Domain Sockets)
+
+    Under @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", a TLS client connection that has no target host name
+    — such as @ref Qore::Socket::connectUNIXSSL() "Socket::connectUNIXSSL()",
+    @ref Qore::Socket::upgradeClientToSSL() "Socket::upgradeClientToSSL()" on a UNIX domain socket or an
+    accepted socket, or a QUIC client without a host name — is refused with \c SOCKET-SSL-ERROR if it does not
+    configure verification explicitly.  Because there is no target host name, \c Strict cannot perform the
+    host-name check it requires.
+
+    Set the socket's verification explicitly before connecting or upgrading:
+
+    @code{.py}
+%modern
+
+# Preferred: verify the peer certificate chain against a CA (no host name to check on UNIX sockets)
+Socket sock();
+sock.setSslCaLocations("/etc/pki/local-service-ca.pem");
+sock.setSslVerifyMode(SSL_VERIFY_PEER);
+sock.connectUNIXSSL("/run/myservice/tls.sock");
+
+# Alternative: pin the exact leaf certificate of the local peer
+Socket sock2();
+sock2.setSslPinnedCertificate(new SSLCertificate(ReadOnlyFile::readTextFile("/etc/pki/peer.pem")));
+sock2.connectUNIXSSL("/run/myservice/tls.sock");
+
+# Last resort (only if peer identity is enforced by UNIX socket permissions and cert verification is impossible)
+Socket sock3();
+sock3.setSslVerifyMode(SSL_VERIFY_NONE);
+sock3.connectUNIXSSL("/run/myservice/tls.sock");
+    @endcode
+
+    Calling @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode(SSL_VERIFY_PEER)" explicitly on a
+    UNIX domain socket verifies the peer's certificate chain against the configured (or system) CA store without
+    failing for the absence of a host name.
+
+    @section tls_migration_troubleshooting Troubleshooting
+
+    When TLS certificate verification fails, \c SOCKET-SSL-ERROR includes the OpenSSL error text (or a Qore
+    verification message, such as for certificate pinning) in the exception description and sets
+    \c ex.arg.ssl_verify_error to the numeric OpenSSL \c X509_V_ERR_* verify result code.
+
+    |!Error|!Cause|!Fix
+    |\c SOCKET-SSL-ERROR: \c verify \c error \c 20 (\c unable \c to \c get \c local \c issuer \c certificate)|The server certificate was signed by a private or cluster CA (for example Kubernetes) not in the system trust store, or the server omitted an intermediate CA certificate.|Pass the issuing CA via \c ssl_ca_file, \c ssl_ca_path, or \c ssl_trust_store (or @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()" / @ref Qore::Socket::setSslTrustStore() "Socket::setSslTrustStore()"), add the CA to the container/system trust bundle, or fix the server's certificate chain.
+    |\c SOCKET-SSL-ERROR: \c verify \c error \c 18 (\c self-signed \c certificate) or \c verify \c error \c 19 (\c self-signed \c certificate \c in \c certificate \c chain)|The server presents a self-signed certificate or a chain rooted at an untrusted private CA.|Supply the private CA with \c ssl_ca_file / \c ssl_trust_store, or pin the leaf certificate with \c ssl_pinned_cert / @ref Qore::Socket::setSslPinnedCertificate() "Socket::setSslPinnedCertificate()"; use \c ssl_verify_cert: \c False only as a last resort on disposable test endpoints.
+    |\c SOCKET-SSL-ERROR: \c verify \c error \c 62 (\c hostname \c mismatch) or \c verify \c error \c 64 (\c IP \c address \c mismatch)|The host name or IP address being connected to is not in the server certificate's Subject Alternative Name (SAN).|Connect using a host name covered by the certificate, or reissue the certificate with the required DNS/IP SAN; if connecting by alias/IP to a fixed leaf certificate, pin it with \c ssl_pinned_cert.
+    |\c SOCKET-SSL-ERROR: \c verify \c error \c 10 (\c certificate \c has \c expired) or \c verify \c error \c 9 (\c certificate \c is \c not \c yet \c valid)|The server certificate is expired or the client/server clock is skewed.|Renew the server certificate or synchronize clocks (NTP).
+    |\c SOCKET-SSL-ERROR: \c the \c certificate \c of \c the \c peer \c does \c not \c match \c the \c pinned \c certificate (\c ex.arg.ssl_verify_error \c == \c 50)|A pinned certificate (\c ssl_pinned_cert / @ref Qore::Socket::setSslPinnedCertificate() "Socket::setSslPinnedCertificate()") did not match the server's leaf certificate.|Verify that you are connecting to the expected server; if the server rotated its certificate, update the pinned certificate (or switch to verifying against the issuing CA).
+    |\c SOCKET-SSL-ERROR: \c the \c TLS (or \c QUIC) \c client \c connection \c has \c no \c target \c host \c name|A TLS or QUIC client connected over a UNIX domain socket (or other nameless transport) without explicit verification while \c TlsVerifyMode::Strict is active.|Call @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode(SSL_VERIFY_PEER)" (with a CA via \c setSslCaLocations() / \c setSslTrustStore()), @ref Qore::Socket::setSslPinnedCertificate() "Socket::setSslPinnedCertificate()", or \c setSslVerifyMode(SSL_VERIFY_NONE) before connecting.  See @ref tls_migration_unix.
+    |\c HTTP-CLIENT-OPTION-ERROR, \c HTTPCLIENT-OPTION-ERROR, \c CONNECTION-OPTION-ERROR, \c RESTCLIENTIO-OPTION-ERROR, \c RESTCLIENT-ERROR, \c WEBSOCKET-ERROR, \c SMTPCLIENT-OPTION-ERROR, \c IMAP-CONFIG-ERROR, \c POP3-CONFIG-ERROR, \c REDIS-OPTION-ERROR, \c MEMCACHED-OPTION-ERROR, or \c MLLP-OPTION-ERROR on \c ssl_verify_cert / \c accept_all_certs|An invalid type or non-boolean string (such as \c "", \c NULL, \c 0.0, an \c int on a \c ConnectionProvider connection, or a misspelled string) was passed to \c ssl_verify_cert or \c accept_all_certs.|Pass \c True or \c False (or a recognized boolean string; HTTP/REST/WebSocket client option hashes also accept \c int — see @ref httpclient_bool_strings and @ref connectionprovider_bool_options), or omit the option to follow @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()".
+    |\c PROCESS-ACCESS-DENIED or parse error (\c PO_NO_PROCESS_CONTROL) calling \c set_global_tls_verify_mode()|Sandboxed or restricted code tried to change the process-wide TLS verification mode.|Configure the CA or verification mode per connection instead; only trusted host code with @ref Qore::DOM_PROCESS_CONTROL "DOM_PROCESS_CONTROL" may call @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()".
+    |\c ILLEGAL-FILESYSTEM-ACCESS, \c FILESYSTEM-ACCESS-DENIED, or \c PERMISSION-DENIED using \c ssl_ca_file / \c ssl_ca_path, or parse error (\c PO_NO_FILESYSTEM) calling @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()"|Restricted or sandboxed code supplied a CA file/directory path that its filesystem policy or domain restrictions do not permit (\c ssl_ca_file / \c ssl_ca_path raise runtime \c ILLEGAL-FILESYSTEM-ACCESS under \c PO_NO_FILESYSTEM, while \c Socket::setSslCaLocations() is refused at parse time).|Pre-load an @ref Qore::SSLTrustStore "SSLTrustStore" in trusted host code and pass \c ssl_trust_store, or grant read access to the CA file in the sandbox filesystem policy.
+*/

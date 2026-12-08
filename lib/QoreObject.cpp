@@ -5291,6 +5291,14 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
                             if (rsh.failed()) {
                                 return;
                             }
+                            // the scan was deferred: the object has a real reference again, taken since this
+                            // dereference took its count (a thread that got the object from a Queue into a local
+                            // variable, for example).  The release of the last real reference makes the deferred scan
+                            // and decides then; deciding again here would find the set as invalid as before and defer
+                            // the scan again, for as long as the real reference is held
+                            if (rsh.deferred()) {
+                                return;
+                            }
                             // a scan another thread made instead can predate an edge the set is marked for
                             if (!rsh.skipped()) {
                                 rescanned = true;

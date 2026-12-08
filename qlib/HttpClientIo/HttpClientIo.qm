@@ -939,9 +939,10 @@ public namespace HttpClientIo {
         - an \c int is converted with @ref Qore::boolean() "boolean()": \c 0 is @ref False "False", any other value
           @ref True "True"
         - a string is converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()"; any other string,
-          including an empty or whitespace-only string, raises an exception
-        - a value of any other type (such as a list, a hash, a float, a number, a binary, a date, an object or
-          @ref NULL) raises an exception; before, it was converted as with \c toBool(), so that, for example, an
+          including an empty or whitespace-only string and a string that is not valid in its encoding, raises an
+          exception
+        - a value of any other type (such as a list, a hash, a float, a number, a binary, a date, an object, a closure
+          or @ref NULL) raises an exception; before, it was converted as with \c toBool(), so that, for example, an
           empty list or hash or \c 0.0 turned the TLS verification of an \c ssl_verify_cert option off
 
         This is the rule of a \c bool location option of the FileLocationHandler module

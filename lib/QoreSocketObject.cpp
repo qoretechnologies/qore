@@ -4301,6 +4301,8 @@ static QoreHashNode* qore_socket_object_exec_read_http_chunked_body(QoreSocketOb
     // the total size of the chunk data read; the body is not accumulated in callback or output stream mode, so
     // the limit is applied to this total
     int64 body_size = 0;
+    bool chunk_text_started = false;
+    const QoreEncoding* chunk_text_enc = nullptr;
     unsigned cancel_check = 0;
     while (true) {
         if (!(cancel_check++ % 100) && qore_check_cancel(xsink, "socket chunked body read")) {
@@ -4396,8 +4398,10 @@ static QoreHashNode* qore_socket_object_exec_read_http_chunked_body(QoreSocketOb
                     return nullptr;
                 }
             } else {
+                const QoreEncoding* str_enc = qore_socket_resolve_text_encoding(s->getEncoding(),
+                    chunk_text_started, chunk_text_enc, static_cast<const char*>(chunk->getPtr()), chunk->size());
                 SimpleRefHolder<QoreStringNode> chunk_str(new QoreStringNode(
-                    static_cast<const char*>(chunk->getPtr()), chunk->size(), s->getEncoding()));
+                    static_cast<const char*>(chunk->getPtr()), chunk->size(), str_enc));
                 if (qore_socket_object_exec_run_http_recv_data_callback(recv_callback, **chunk_str, xsink)) {
                     return nullptr;
                 }

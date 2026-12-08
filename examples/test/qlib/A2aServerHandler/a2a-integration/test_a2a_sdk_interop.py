@@ -26,9 +26,9 @@ This requires: pip install 'a2a-sdk[sqlite,http-server]' uvicorn
 Usage:
     python test_a2a_sdk_interop.py <qore_server_url> --sdk-port <port>
 
-The Qore A2aClient case runs the Qore of QORE_BINARY (run_integration_test.sh sets it to the Qore of its servers), or
-else of the build of the source tree, never the qore on PATH (examples/test/runner/qore_executable.py); with neither,
-it is skipped.
+The Qore A2aClient case runs the Qore of QORE_TEST_BUILD_DIR, else QORE_BINARY (run_integration_test.sh sets it to
+the Qore of its servers), else the build of the source tree, never the qore on PATH
+(examples/test/runner/qore_executable.py); with none, it is skipped.
 """
 
 import importlib.util
@@ -62,7 +62,6 @@ except ImportError as e:
     print(f"ERROR: a required package is not installed ({e})")
     print("Install with: pip install 'a2a-sdk[sqlite,http-server]' uvicorn")
     sys.exit(1)
-
 
 
 def load_qore_executable():
@@ -168,6 +167,7 @@ class InteropTest:
             self.results.append({"name": f"{category}/{name}", "passed": True})
         except unittest.SkipTest as e:
             print(f"  [SKIP] {name}: {e}")
+            self.results.append({"name": f"{category}/{name}", "passed": True, "skipped": True, "message": str(e)})
         except Exception as e:
             print(f"  [\033[91mFAIL\033[0m] {name}: {e}")
             self.results.append({"name": f"{category}/{name}", "passed": False, "message": str(e)})
@@ -703,17 +703,19 @@ class InteropTest:
         self._test("qore-client→sdk", "Qore A2aClient round-trip", test_qore_client)
 
     def summary(self):
-        passed = sum(1 for r in self.results if r["passed"])
+        skipped = sum(1 for r in self.results if r.get("skipped"))
+        passed = sum(1 for r in self.results if r["passed"] and not r.get("skipped"))
+        failed = [r for r in self.results if not r["passed"]]
         total = len(self.results)
         print(f"\n{'=' * 60}")
-        print(f"SDK INTEROP SUMMARY: {passed}/{total} tests passed")
-        if passed < total:
+        suffix = f" ({skipped} skipped)" if skipped else ""
+        print(f"SDK INTEROP SUMMARY: {passed}/{total - skipped} tests passed{suffix}")
+        if failed:
             print("FAILURES:")
-            for r in self.results:
-                if not r["passed"]:
-                    print(f"  - {r['name']}: {r.get('message', '')}")
+            for r in failed:
+                print(f"  - {r['name']}: {r.get('message', '')}")
         print(f"{'=' * 60}")
-        return passed == total
+        return not failed
 
 
 def main():

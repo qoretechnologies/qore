@@ -19,6 +19,14 @@
 class FdStreambufStdDescriptorTest inherits QUnit::Test {
     public {
         const Modes = ("ast", "ir", "jit", "tiered");
+
+        # the keys of the seek_checks hash of cpp_api_fd_streambuf_test() (qore#8639), as the child reports them
+        const SeekChecks = (
+            "content_large_enough", "read_five", "tellg_partial", "tellg_keeps_buffer", "seek_cur_forward",
+            "seek_cur_back", "seek_beg_zero", "seek_beg_middle", "seek_end", "seekpos", "failed_seek_sets_failbit",
+            "failed_seek_errno", "failed_seek_keeps_position", "out_seek_refused", "fifo_created", "fifo_writer",
+            "fifo_open", "fifo_tellg_unsupported", "fifo_first_byte", "fifo_seek_fails", "fifo_next_byte",
+        );
     }
 
     constructor() : QUnit::Test("FdStreambufStdDescriptorTest", "1.0") {
@@ -55,6 +63,16 @@ class FdStreambufStdDescriptorTest inherits QUnit::Test {
         return rv;
     }
 
+    # the seek and tell checks of a read stream with a partly consumed get area, an output-area seek, a write stream
+    # and a FIFO
+    private checkSeeks(hash<string, string> r, string label) {
+        assertEq("1", r.write_seek_refused, label + ": a write stream refuses every seek");
+        foreach string k in (SeekChecks) {
+            assertTrue(r.hasKey("seek_" + k), label + ": result has seek_" + k);
+            assertEq("1", r{"seek_" + k}, label + ": seek check " + k);
+        }
+    }
+
     noSandboxTest() {
         foreach string mode in (Modes) {
             string label = "no-sandbox/" + mode;
@@ -65,6 +83,7 @@ class FdStreambufStdDescriptorTest inherits QUnit::Test {
             assertEq("1", r.read_cloexec, label + ": read_fd has FD_CLOEXEC");
             assertEq("1", r.write_stdout_ebadf, label + ": write(1) gets EBADF while QoreFdOStream is open");
             assertEq("1", r.tell_unsupported, label + ": tellp() returns -1 and read tellg()/seekg() work");
+            checkSeeks(r, label);
             assertEq("1", r.write_ok, label + ": write_ok");
             assertEq("1", r.putback_ok, label + ": putback_ok");
             assertEq("1", r.content_eq, label + ": round-trip content matches");
@@ -75,7 +94,9 @@ class FdStreambufStdDescriptorTest inherits QUnit::Test {
             assertEq(string(ENOENT), r.missing_errno, label + ": missing file errno is ENOENT");
             assertEq("closed", r.stdout_after, label + ": fd 1 stays closed without sandbox");
             if (Option::HAVE_LIBRARY_DEBUGGING) {
-                assertEq(3, r.moves_delta.toInt(), label + ": all three valid open calls moved off fd 1");
+                # the valid opens: the output file, the read-back, the seek checks and the FIFO checks (each lands on closed
+                # fd 1 and moves off it), and the verification read after the rejected opens
+                assertEq(5, r.moves_delta.toInt(), label + ": all five valid open calls moved off fd 1");
             }
         }
     }
@@ -89,6 +110,7 @@ class FdStreambufStdDescriptorTest inherits QUnit::Test {
             assertEq("1", r.write_cloexec, label + ": write_fd has FD_CLOEXEC");
             assertEq("1", r.read_cloexec, label + ": read_fd has FD_CLOEXEC");
             assertEq("1", r.tell_unsupported, label + ": tellp() returns -1 and read tellg()/seekg() work");
+            checkSeeks(r, label);
             assertEq("1", r.write_ok, label + ": write_ok");
             assertEq("1", r.putback_ok, label + ": putback_ok");
             assertEq("1", r.content_eq, label + ": round-trip content matches");

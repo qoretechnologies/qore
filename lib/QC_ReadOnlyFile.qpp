@@ -911,10 +911,9 @@ while (exists (*string line = f.readLine(False))) {
     @ref Qore::StreamReader::readLine() "StreamReader::readLine()"; this byte order applies to the lines read after
     it, also after the position in the file is changed, until the file is opened again, closed or redirected (see
     File::redirect()) or its @ref character_encoding "character encoding" is set.  The start of the file is offset 0
-    of a regular file; a byte order mark at the start of the data of a pipe, a socket or a device is part of the
-    line read.  ReadOnlyFile::read() and ReadOnlyFile::getchar() resolve a byte order mark at the start of a regular
-    file and use its byte order in the same way; they also resolve one at the start of the data of a pipe, a FIFO or
-    stdin, which a line read does not.
+    of a regular file, and the first data read from a pipe, a FIFO or stdin, as with ReadOnlyFile::read() and
+    ReadOnlyFile::getchar(), which resolve a byte order mark there and use its byte order in the same way; this
+    applies to lines read with or without the \a eol argument
 
     @see
     - @ref Qore::FileLineIterator

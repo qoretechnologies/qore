@@ -496,36 +496,49 @@ DLLLOCAL int windows_set_errno();
 #define QORE_SOCKET_ERROR -1
 #endif
 
-//! Marks a descriptor close-on-exec, so that no program started by the process inherits it
-/** Does nothing on Windows, where sockets are not inherited unless explicitly requested
-*/
-DLLLOCAL inline void qore_set_cloexec(int fd) {
 #ifndef _Q_WINDOWS
-    int fl = fcntl(fd, F_GETFD);
-    if (fl != -1 && !(fl & FD_CLOEXEC)) {
-        fcntl(fd, F_SETFD, fl | FD_CLOEXEC);
+//! Returns true if the library creates and accepts sockets with \c SOCK_CLOEXEC and \c accept4() where the platform
+//! has them; false in a test that takes the path of a system without them (qore_dbg_sock_cloexec_fallback)
+DLLLOCAL inline bool qore_sock_cloexec_atomic() {
+#ifdef DEBUG
+    return !qore_dbg_sock_cloexec_fallback.load(std::memory_order_relaxed);
+#else
+    return true;
+#endif
+}
+#endif
+
+//! Creates a socket that is close-on-exec without moving it; returns QORE_INVALID_SOCKET on error (errno set)
+/** A socket created by the library is never inherited by a program the process starts (with system(), backquote(),
+    fork() and exec(), or a module); where the platform supports it (\c SOCK_CLOEXEC), the flag is set atomically, so
+    that a fork() in another thread cannot take the socket into a child between its creation and the flag; elsewhere
+    (macOS) qore_socket_cloexec_fallback() sets it within the close-on-exec window, which fork() and the library's own
+    program starts wait for (qore#8844).  On Windows sockets are not inherited unless
+    explicitly requested.
+*/
+DLLLOCAL inline int qore_socket_cloexec_unmoved(int family, int type, int protocol) {
+#ifdef _Q_WINDOWS
+    return socket(family, type, protocol);
+#else
+#ifdef SOCK_CLOEXEC
+    if (qore_sock_cloexec_atomic()) {
+        int fd = socket(family, type | SOCK_CLOEXEC, protocol);
+        if (fd != QORE_INVALID_SOCKET || errno != EINVAL) {
+            return fd;
+        }
+        // a kernel without SOCK_CLOEXEC
     }
+#endif
+    return qore_socket_cloexec_fallback(family, type, protocol);
 #endif
 }
 
 //! Creates a socket that is close-on-exec; returns QORE_INVALID_SOCKET on error (errno set)
-/** A socket created by the library is never inherited by a program the process starts (with system(), backquote(),
-    fork() and exec(), or a module); where the platform supports it (\c SOCK_CLOEXEC), the flag is set atomically, so
-    that a fork() in another thread cannot take the socket into a child between its creation and the flag
+/** See qore_socket_cloexec_unmoved(); the socket never takes a standard descriptor number
+    (qore_move_from_standard_descriptor())
 */
 DLLLOCAL inline int qore_socket_cloexec(int family, int type, int protocol) {
-#ifdef SOCK_CLOEXEC
-    int fd = socket(family, type | SOCK_CLOEXEC, protocol);
-    if (fd != QORE_INVALID_SOCKET || errno != EINVAL) {
-        return qore_move_from_standard_descriptor(fd);
-    }
-    // a kernel without SOCK_CLOEXEC
-#endif
-    int fd2 = socket(family, type, protocol);
-    if (fd2 != QORE_INVALID_SOCKET) {
-        qore_set_cloexec(fd2);
-    }
-    return qore_move_from_standard_descriptor(fd2);
+    return qore_move_from_standard_descriptor(qore_socket_cloexec_unmoved(family, type, protocol));
 }
 
 //! Creates a socket that the library uses for itself, close-on-exec; returns QORE_INVALID_SOCKET on error (errno set)
@@ -534,18 +547,7 @@ DLLLOCAL inline int qore_socket_cloexec(int family, int type, int protocol) {
     (qore_move_internal_descriptor(); qore#8540)
 */
 DLLLOCAL inline int qore_socket_cloexec_internal(int family, int type, int protocol) {
-#ifdef SOCK_CLOEXEC
-    int fd = socket(family, type | SOCK_CLOEXEC, protocol);
-    if (fd != QORE_INVALID_SOCKET || errno != EINVAL) {
-        return qore_move_internal_descriptor(fd);
-    }
-    // a kernel without SOCK_CLOEXEC
-#endif
-    int fd2 = socket(family, type, protocol);
-    if (fd2 != QORE_INVALID_SOCKET) {
-        qore_set_cloexec(fd2);
-    }
-    return qore_move_internal_descriptor(fd2);
+    return qore_move_internal_descriptor(qore_socket_cloexec_unmoved(family, type, protocol));
 }
 
 //! Creates a socket that is close-on-exec and non-blocking; returns QORE_INVALID_SOCKET on error (errno set)
@@ -555,11 +557,13 @@ DLLLOCAL inline int qore_socket_cloexec_internal(int family, int type, int proto
 */
 DLLLOCAL inline int qore_socket_cloexec_nonblock(int family, int type, int protocol) {
 #if defined(SOCK_CLOEXEC) && defined(SOCK_NONBLOCK)
-    int fd = socket(family, type | SOCK_CLOEXEC | SOCK_NONBLOCK, protocol);
-    if (fd != QORE_INVALID_SOCKET || errno != EINVAL) {
-        return qore_move_from_standard_descriptor(fd);
+    if (qore_sock_cloexec_atomic()) {
+        int fd = socket(family, type | SOCK_CLOEXEC | SOCK_NONBLOCK, protocol);
+        if (fd != QORE_INVALID_SOCKET || errno != EINVAL) {
+            return qore_move_from_standard_descriptor(fd);
+        }
+        // a kernel without SOCK_CLOEXEC / SOCK_NONBLOCK
     }
-    // a kernel without SOCK_CLOEXEC / SOCK_NONBLOCK
 #endif
     int fd2 = qore_socket_cloexec(family, type, protocol);
     if (fd2 == QORE_INVALID_SOCKET) {
@@ -584,18 +588,23 @@ DLLLOCAL inline int qore_socket_cloexec_nonblock(int family, int type, int proto
 }
 
 //! Accepts a connection on a socket as a close-on-exec socket without moving it; QORE_INVALID_SOCKET on error
+/** With \c accept4() where the platform has it; elsewhere (macOS) qore_accept_cloexec_fallback() sets the flag within
+    the close-on-exec window (qore#8844); \a fd must then be non-blocking
+*/
 DLLLOCAL inline int qore_accept_cloexec_unmoved(int fd, struct sockaddr* addr, socklen_t* size) {
+#ifdef _Q_WINDOWS
+    return ::accept(fd, addr, size);
+#else
 #if defined(__linux__) && defined(SOCK_CLOEXEC)
-    int rc = ::accept4(fd, addr, size, SOCK_CLOEXEC);
-    if (rc != QORE_INVALID_SOCKET || errno != ENOSYS) {
-        return rc;
+    if (qore_sock_cloexec_atomic()) {
+        int rc = ::accept4(fd, addr, size, SOCK_CLOEXEC);
+        if (rc != QORE_INVALID_SOCKET || errno != ENOSYS) {
+            return rc;
+        }
     }
 #endif
-    int rc2 = ::accept(fd, addr, size);
-    if (rc2 != QORE_INVALID_SOCKET) {
-        qore_set_cloexec(rc2);
-    }
-    return rc2;
+    return qore_accept_cloexec_fallback(fd, addr, size);
+#endif
 }
 
 //! Accepts a connection on a socket as a close-on-exec socket; returns QORE_INVALID_SOCKET on error (errno set)
@@ -619,9 +628,11 @@ DLLLOCAL inline int qore_accept_cloexec_internal(int fd, struct sockaddr* addr, 
 */
 DLLLOCAL inline int qore_accept_nonblock(int fd, struct sockaddr* addr, socklen_t* size) {
 #if defined(__linux__) && defined(SOCK_CLOEXEC) && defined(SOCK_NONBLOCK)
-    int rc = ::accept4(fd, addr, size, SOCK_CLOEXEC | SOCK_NONBLOCK);
-    if (rc != QORE_INVALID_SOCKET || errno != ENOSYS) {
-        return qore_move_from_standard_descriptor(rc);
+    if (qore_sock_cloexec_atomic()) {
+        int rc = ::accept4(fd, addr, size, SOCK_CLOEXEC | SOCK_NONBLOCK);
+        if (rc != QORE_INVALID_SOCKET || errno != ENOSYS) {
+            return qore_move_from_standard_descriptor(rc);
+        }
     }
 #endif
     int rc2 = qore_accept_cloexec(fd, addr, size);
@@ -2153,6 +2164,31 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! changed and read by any thread that uses the socket
     std::atomic<const QoreEncoding*> enc;
 
+    //! Per-connection text-start state for generic UTF-16/UTF-32 encodings (qore#8761).
+    //! Leaf lock: never acquires another lock, allocates, or throws while held.
+    QoreThreadLock recv_text_enc_m;
+    const QoreEncoding* recv_text_enc = nullptr;
+    bool recv_text_started = false;
+    uint64_t recv_text_enc_gen = 0;
+
+    DLLLOCAL void resetRecvTextEncoding() {
+        AutoLocker al(recv_text_enc_m);
+        recv_text_enc = nullptr;
+        recv_text_started = false;
+        ++recv_text_enc_gen;
+    }
+
+    DLLLOCAL void setEncoding(const QoreEncoding* id) {
+        AutoLocker al(recv_text_enc_m);
+        enc.store(id, std::memory_order_release);
+        recv_text_enc = nullptr;
+        recv_text_started = false;
+        ++recv_text_enc_gen;
+    }
+
+    DLLLOCAL const QoreEncoding* resolveRecvStringEncoding(const QoreEncoding* target_enc, const char* data,
+            size_t len);
+
     std::string socketname;
     //! the directory of the socket file of a UNIX socket bound under a sandbox policy, and its name there, from
     //! which the socket file is removed on close (qore#7518); -1 if none
@@ -3639,35 +3675,22 @@ public:
             errno = EMFILE;
         } else
 #endif
-#ifdef SOCK_CLOEXEC
-        inert = qore_move_internal_descriptor(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
-#else
-        inert = qore_move_internal_descriptor(::socket(AF_UNIX, SOCK_STREAM, 0));
-#endif
+        inert = qore_socket_cloexec_internal(AF_UNIX, SOCK_STREAM, 0);
         if (inert < 0) {
             inertFallback(fd, "no inert socket");
             return false;
         }
-        // the number keeps the close-on-exec flag of the socket's descriptors, which dup2() clears
+        // the number keeps the close-on-exec flag of the socket's descriptors, which dup2() clears: set again without
+        // a window in which a program that another thread starts inherits it (qore#8844)
         int rc;
-        while (true) {
 #ifdef DEBUG
-            if (qore_dbg_inert_dup_fails.load(std::memory_order_relaxed)) {
-                // as if the number could not be taken: nothing is replaced
-                rc = -1;
-                errno = EBADF;
-                break;
-            }
+        if (qore_dbg_inert_dup_fails.load(std::memory_order_relaxed)) {
+            // as if the number could not be taken: nothing is replaced
+            rc = -1;
+            errno = EBADF;
+        } else
 #endif
-#ifdef __linux__
-            rc = ::dup3(inert, fd, O_CLOEXEC);
-#else
-            rc = ::dup2(inert, fd);
-#endif
-            if (rc >= 0 || errno != EINTR) {
-                break;
-            }
-        }
+        rc = qore_dup2_cloexec(inert, fd);
         if (rc < 0) {
             int err = errno;
             ::close(inert);
@@ -3675,9 +3698,6 @@ public:
             inertFallback(fd, "the inert socket cannot take the number");
             return false;
         }
-#ifndef __linux__
-        ::fcntl(fd, F_SETFD, FD_CLOEXEC);
-#endif
         ::close(inert);
         return true;
     }
@@ -3773,6 +3793,7 @@ public:
         // retrying on a dead fd.
         ++fd_generation;
         fd_nonblocking.store(false, std::memory_order_relaxed);
+        resetRecvTextEncoding();
         if (buflen) {
             buflen = 0;
         }
@@ -6206,8 +6227,8 @@ public:
                     // way (qore_get_http_content_type_info(), qore#6318)
                     QoreHttpContentTypeInfo cti = qore_get_http_content_type_info(t,
                         QEM.findCreate(assume_http_encoding_resolved.c_str()));
-                    enc = cti.enc;
-                    senc = enc.load()->getCode();
+                    setEncoding(cti.enc);
+                    senc = cti.enc->getCode();
                     if (info) {
                         info->setKeyValue("charset", new QoreStringNode(cti.charset.c_str(), cti.charset.size(),
                             QCS_DEFAULT), nullptr);
@@ -6268,7 +6289,7 @@ public:
 
         if ((flags & CHF_PROCESS)) {
             if (!senc) {
-                enc = QEM.findCreate(assume_http_encoding_resolved.c_str());
+                setEncoding(QEM.findCreate(assume_http_encoding_resolved.c_str()));
             }
             if (info && have_accept_charset) {
                 acceptcharset = do_accept_charset(accept_charset_list.c_str(), *info);

@@ -227,8 +227,9 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     followed by more letters, and ASCII letters are compared without regard to case); or a decimal integer with an
     optional sign, which is @ref True "True" if it is not zero.  These are the spellings that \c parse_boolean_strict()
     of the \c Util module accepts.  Any other string, including an empty or whitespace-only string, a string with
-    surrounding whitespace and a number in another format (ex: \c "1.0"), and a value of any other type (such as a
-    list, a hash, a float, a number, a binary, a date, an object or @ref NULL) raise \c HTTP-CLIENT-OPTION-ERROR,
+    surrounding whitespace, a number in another format (ex: \c "1.0") and a string that is not valid in its encoding,
+    and a value of any other type (such as a list, a hash, a float, a number, a binary, a date, an object, a closure
+    or @ref NULL) raise \c HTTP-CLIENT-OPTION-ERROR,
     which names the option and, for a value of another type, the type, but not the value, as it can be a credential.
     This is the rule of a \c bool location option of the \c FileLocationHandler module and of
     \c HttpClientIo::http_client_bool_option(), which the clients of the \c HttpClientIo, \c RestClientIo,
@@ -237,9 +238,11 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
 
     Before %Qore 3.0, the value was converted leniently, which could set the verification of the server other than
     intended (issue #8875): @ref NULL, an empty string, \c 0.0 or an empty list, hash or binary was
-    @ref False "False", and every other non-empty string, also \c "false", \c "no" and \c "off", was
-    @ref True "True".  A configuration that gave such a value gives a \c bool or one of the spellings above, or leaves
-    the option out.
+    @ref False "False", and, under the default @ref perl-bool-eval "%perl-bool-eval", every other non-empty string,
+    also \c "false", \c "no" and \c "off", was @ref True "True" (under @ref strict-bool-eval "%strict-bool-eval",
+    a string was converted as a number, so that \c "false" and \c "no" were @ref False "False" and \c "1abc"
+    @ref True "True").  A configuration that gave such a value gives a \c bool or one of the spellings above, or
+    leaves the option out.
 
     @anchor httpclient_proxy_connect
     An HTTPS server is reached through a proxy with a \c CONNECT tunnel, which is made when the final response of the

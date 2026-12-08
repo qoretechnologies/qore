@@ -96,6 +96,18 @@ class TestBedrockDataProvider inherits BedrockDataProvider::BedrockDataProvider 
     }
 }
 
+#! gives the test the control-plane client of a Bedrock router
+class TestBedrockRouter inherits BedrockDataProvider::BedrockEndpointRestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr,
+            *AwsRestClient::AwsRestClientIo source_client)
+            : BedrockDataProvider::BedrockEndpointRestClientIo(opts, shared_mgr, source_client) {
+    }
+
+    *AwsRestClient::AwsRestClientIo controlClient() {
+        return control;
+    }
+}
+
 #! captures the messages logged
 class CaptureLogAppender inherits LoggerAppenderWithLayout {
     private {
@@ -191,6 +203,7 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
         addTestCase("the logs of a derived client are masked", \logTest());
         addTestCase("a subclass logs with the mask but cannot get it", \subclassLoggerTest());
         addTestCase("the log masks of a new connection manager", \managerInitialMasksTest());
+        addTestCase("Bedrock: the control-plane client has the mask from its construction", \bedrockControlTest());
 
         set_return_value(main());
     }
@@ -364,6 +377,43 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
             "aws_region": "us-east-1",
             "aws_service": "bedrock",
         }), mask);
+    }
+
+    #! the control-plane client of a Bedrock router derived from a masked client has the mask of the router when it
+    #! is created, without a call of setUrlPathMask() on the router, on the runtime's manager and on a manager of its
+    #! own (a pinned runtime)
+    bedrockControlTest() {
+        string path = "/links/" + sec + "/x";
+        SSLCertificate pin(ReadOnlyFile::readTextFile(get_script_dir() + "/../ConnectionProvider/mycert.pem"));
+        foreach string kind in (Masks) {
+            # the control plane shares the manager of the runtime
+            AwsRestClient::AwsRestClientIo src = getAwsClient(kind);
+            TestBedrockRouter rc(src.getConstructorOptions(), src.getConnectionManager(), src);
+            *AwsRestClient::AwsRestClientIo control = rc.controlClient();
+            assertTrue(exists control, kind + ": premise: the router has a control-plane client");
+            assertTrue(control.getConnectionManager() == src.getConnectionManager(), kind + ": premise: the control "
+                "plane shares the runtime's manager");
+            assertEq("/links/<masked>/x", control.maskDiagnosticPath(path), kind + ": the control-plane client's mask "
+                "on the runtime's manager");
+
+            # a pinned runtime: the control plane of another origin has a manager of its own
+            AwsRestClient::AwsRestClientIo pinned = setMask(new AwsRestClient::AwsRestClientIo({
+                "url": sprintf("https://127.0.0.1:%d/links/%s/api", port, sec),
+                "bedrock_control_url": sprintf("https://localhost:%d/links/%s/control", port, sec),
+                "ssl_pinned_cert": pin,
+                "aws_keyid": "key",
+                "aws_secret": "secret",
+                "aws_region": "us-east-1",
+                "aws_service": "bedrock",
+            }), kind);
+            TestBedrockRouter prc(pinned.getConstructorOptions(), pinned.getConnectionManager(), pinned);
+            control = prc.controlClient();
+            assertTrue(exists control, kind + ": premise: the pinned router has a control-plane client");
+            assertTrue(control.getConnectionManager() != pinned.getConnectionManager(), kind + ": premise: the "
+                "control plane of a pinned runtime has a manager of its own");
+            assertEq("/links/<masked>/x", control.maskDiagnosticPath(path), kind + ": the control-plane client's mask "
+                "on a manager of its own");
+        }
     }
 
     #! returns True if the value has the secret, at any depth

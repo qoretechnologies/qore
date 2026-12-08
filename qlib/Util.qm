@@ -2370,7 +2370,9 @@ const string RE_FLOAT = '^\s*[-+]?('
       \c "enabled"), or a decimal integer (with an optional sign and of any size) other than zero
     - @ref False "False" for \c "false", \c "off", \c "no", \c "n", \c "disable" followed by ASCII letters only (ex:
       \c "disabled"), or a decimal integer (with an optional sign) equal to zero
-    - @ref nothing for any other string, including an empty string
+    - @ref nothing for any other string, including an empty string and a string that is not valid in its encoding
+      (see @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()"), such as a UTF-8 string with an
+      invalid byte sequence; no exception is raised for it, so that the caller raises its own error
 
     @note unlike @ref Qore::parse_boolean() "parse_boolean()", which converts a number with the C library's
     \c atoi(), a decimal integer of any size other than zero is @ref True "True"
@@ -2381,11 +2383,17 @@ const string RE_FLOAT = '^\s*[-+]?('
 b = parse_boolean_strict("0");              # False
 b = parse_boolean_strict("verify");         # NOTHING
 b = parse_boolean_strict("");               # NOTHING
+b = parse_boolean_strict(binary_to_string(<ff>, "UTF-8"));  # NOTHING
     @endcode
 
     @since Util 3.0
 */
 public *bool sub parse_boolean_strict(string str) {
+    # a string that is not valid in its encoding is not a boolean value: a regular expression match would raise
+    # INVALID-ENCODING for it instead of the caller's own error (qore#8875)
+    if (!str.isEncodingValid()) {
+        return;
+    }
     # \z and not $, which also matches before a newline at the end of the string; explicit ASCII character classes
     # and not /i, as a caseless match of a UTF-8 string also folds non-ASCII letters to ASCII ones, such as LATIN
     # SMALL LETTER LONG S (U+017F) to "s" and KELVIN SIGN (U+212A) to "k" (qore#8744)

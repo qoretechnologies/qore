@@ -92,13 +92,14 @@ CONSTRUCTOR_CALLS = {
     "DataStreamClientIo::addDefaultHeaders": "sets an option",
     "DataStreamClientIo::setProtocol": "sets an option",
     "RestClientIo::getDefaultHeaders": "returns options",
-    "RestClientIo::getConnectionManager": "returns the connection manager",
     "BedrockRestConnection::getControlPlaneUrl": "computes a URL",
+    "RestClientIo::getCredentialTlsOptions": "returns the TLS options of a credential exchange",
+    "UnstructuredRestClientBase::normalizeTransportUrl": "rewrites the scheme of a URL",
+    "BedrockEndpointRestClientIo::createControl": "creates the control-plane client, with url_path_mask_source (its "
+    "construction is masked with the mask of the router), and a copy of the connection manager; no request",
     # functions and objects
     "ds_process_opts": "computes options",
     "ds_get_ds_accept_enc_header": "computes a header",
-    "new AwsRestClientIo": "the control-plane client of the Bedrock router, created with url_path_mask_source, whose "
-    "construction is masked",
     "parse_url": "parses a URL",
     "new AsyncJobPoller": "creates a poller, which makes no request in its constructor (its callbacks run later, "
     "through the request methods of the client)",
@@ -194,7 +195,7 @@ def resolve_call(m, cls, parents, defined):
     return (qual + "::" + name) if qual else name
 
 
-def find_constructor_requests(files, root=QLIB, allowed=None):
+def find_constructor_requests(files, root=QLIB, allowed=None, used=None):
     """Returns the calls in the constructor bodies of the subclasses of RestClientIo that may make a request without
     constructorLogin(): every call must be listed in CONSTRUCTOR_CALLS by the class that defines the method that it
     runs, so that a method of a subclass with the name of a listed method is not taken for it"""
@@ -211,8 +212,11 @@ def find_constructor_requests(files, root=QLIB, allowed=None):
                 continue
             # a declaration with constructor arguments creates an object of its type
             body = re.sub(r"\b([A-Z][\w:]*)(?:<[^>;]*>)?\s+[a-z_]\w*\s*\(", r"new \1(", strip_closures(body))
-            calls = sorted({resolve_call(m, cls, parents, defined) for m in CALL_RE.finditer(body)
-                            if m.group(4) not in NOT_CALLS} - set(allowed))
+            keys = {resolve_call(m, cls, parents, defined) for m in CALL_RE.finditer(body)
+                    if m.group(4) not in NOT_CALLS}
+            if used is not None:
+                used.update(keys & set(allowed))
+            calls = sorted(keys - set(allowed))
             calls += sorted({"." + m.group(1) for m in OTHER_REQUEST_RE.finditer(body)})
             for call in calls:
                 found.append(f"qlib/{rel}:{line}: {cls}::constructor(): {call}()")
@@ -625,8 +629,11 @@ class DerivedClientUrlPathMaskTest(unittest.TestCase):
     def test_constructor_requests_are_masked(self):
         # a subclass constructor makes a request only through constructorLogin()
         files = qlib_sources()
-        self.assertEqual([], find_constructor_requests(files), "make the request of a constructor with "
+        used = set()
+        self.assertEqual([], find_constructor_requests(files, used=used), "make the request of a constructor with "
                          "constructorLogin(), or list a call that makes no request in CONSTRUCTOR_CALLS")
+        self.assertEqual([], sorted(set(CONSTRUCTOR_CALLS) - used), "entries of CONSTRUCTOR_CALLS that no "
+                         "constructor body calls")
         classes = rest_client_io_classes(files)
         self.assertIn("EmpathicBuildingRestClientIo", classes)
         self.assertIn("LlamaParseRestClientIo", classes)

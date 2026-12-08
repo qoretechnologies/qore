@@ -54,6 +54,7 @@ public class ParseBooleanStrictTest inherits QUnit::Test {
         addTestCase("false values", \falseValues());
         addTestCase("other values", \otherValues());
         addTestCase("ASCII letters in any case", \caseValues());
+        addTestCase("strings that are not valid in their encoding", \invalidValues());
         set_return_value(main());
     }
 
@@ -96,5 +97,36 @@ public class ParseBooleanStrictTest inherits QUnit::Test {
         assertFalse(parse_boolean(""));
         assertFalse(parse_boolean("verify"));
         assertFalse(parse_boolean(" true"));
+    }
+    #! Returns a label for a value: a string that is not valid in its encoding cannot be written with %y
+    static string lbl(auto v) {
+        if (v.typeCode() == NT_STRING && !v.isEncodingValid()) {
+            return sprintf("invalid %s string %y", v.encoding(), binary(v));
+        }
+        return sprintf("%y", v);
+    }
+
+    #! Returns strings that are not valid in their encoding; the sentinel is in those that can hold it (qore#8875)
+    static list<string> invalidStrings() {
+        return (
+            # UTF-8 with an invalid byte, an overlong form and an encoded surrogate
+            binary_to_string(binary("SENTINEL-8875-VALUE") + <ff>, "UTF-8"),
+            binary_to_string(<c0af>, "UTF-8"),
+            binary_to_string(<eda080>, "UTF-8"),
+            # UTF-16LE with a lone surrogate
+            binary_to_string(binary(convert_encoding("SENTINEL-8875-VALUE", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+
+    #! A string that is not valid in its encoding is not a boolean value, and no exception is raised for it, so that
+    #! the caller raises its own error (qore#8875)
+    invalidValues() {
+        foreach string str in (invalidStrings()) {
+            assertFalse(str.isEncodingValid(), lbl(str));
+            assertEq(NOTHING, parse_boolean_strict(str), lbl(str));
+        }
+        # a valid string in another encoding is read
+        assertEq(True, parse_boolean_strict(convert_encoding("yes", "UTF-16LE")));
+        assertEq(False, parse_boolean_strict(convert_encoding("off", "UTF-16BE")));
     }
 }

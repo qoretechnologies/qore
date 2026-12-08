@@ -480,6 +480,7 @@ list l = db.getAlignSql(schema_hash);
         it would not reference a unique key; raised before any SQL
         @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
         @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
+        @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
     */
     list<auto> getAlignSql(hash schema_hash, *hash<auto> opt, *Tables table_cache) {
         validateOptionsIntern("SCHEMA-DESCRIPTION-ERROR", getSchemaDescriptionOptions(), \schema_hash);
