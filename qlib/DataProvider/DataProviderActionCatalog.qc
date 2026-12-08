@@ -1279,12 +1279,18 @@ hashdecl DataProviderDiscoveryStateInfo {
     it while it waits, as it runs deferred registrations (an interrupt or limit of the reader ends only its wait), so
     that the type that every reader of the catalog gets records no reader's sandbox.  The worker attempts a callback
     once for such readers, and a reader whose callback a job attempts already waits for that job instead of queuing
-    another one; a getter that returns the actions of an application or one action throws the retained failure of a
-    callback that failed, and only a reader that may publish what it builds attempts it again, so that sandboxed
-    readers cannot keep the shared worker busy with a callback.  Such a reader that is loading a module cannot wait
-    for the worker, which could need that module: the getters that return the actions of an application or one
-    action throw \c DATA-PROVIDER-LAZY-INIT-ERROR for an output type that has not been built, as for a deferred
-    registration (see @ref dataprovider_lazy_actions), and getAllActions(), searchActionRegex() and
+    another one.  A getter that returns the actions of an application or one action throws the retained failure of a
+    callback that failed, and has the worker attempt the callback again only when its retry is due: the first retry
+    is due one second after the failure, and each failure doubles the time, up to one minute, so that the callback
+    is attempted at most once in that time, however many readers there are and in whichever threads they run, and
+    no sandboxed reader can keep the shared worker busy with a callback; a process whose readers are all sandboxed
+    recovers from a callback that failed for a transient reason (an unavailable connection, for example) when a
+    reader asks after the retry is due.  There is no timer: only a reader asks the worker to attempt a callback, and
+    getAllActions(), searchActionRegex() and searchActionSubstr() never ask it for one that failed.  A reader that
+    may publish what it builds attempts a callback that failed at every call, as before.  Such a reader that is
+    loading a module cannot wait for the worker, which could need that module: the getters that return the actions of
+    an application or one action throw \c DATA-PROVIDER-LAZY-INIT-ERROR for an output type that has not been built, as
+    for a deferred registration (see @ref dataprovider_lazy_actions), and getAllActions(), searchActionRegex() and
     searchActionSubstr() return such actions with \c get_output_type and no \c output_type.  Like for a deferred
     registration, a reader waiting for the worker can get \c DATA-PROVIDER-LAZY-INIT-ERROR (no worker),
     \c DATA-PROVIDER-LAZY-WORKER-STOPPED or \c SHARED-INIT-CYCLE.
@@ -1489,6 +1495,15 @@ public class DataProviderActionCatalog {
             "short_desc": True,
             "desc": True,
         };
+
+        #! The shortest time, in microseconds, after which the catalog worker attempts an output-type callback that
+        #! failed again for a reader that may not publish what it builds; it doubles with each failure up to
+        #! @ref OutputTypeRetryMaxUs (see @ref dataprovider_deferred_output_types)
+        const OutputTypeRetryBaseUs = 1000000;
+
+        #! The longest time, in microseconds, between two attempts of an output-type callback that failed by the
+        #! catalog worker for readers that may not publish what they build
+        const OutputTypeRetryMaxUs = 60000000;
     }
 
     private:internal static reportModuleDiagnostic(LoggerLevel level, string fmt, ...) {
@@ -1601,6 +1616,14 @@ public class DataProviderActionCatalog {
             and failed; an action leaves the map when its output type is resolved
         */
         static hash<string, hash<string, bool>> resolve_output_types = {};
+
+        #! The retries of the output-type callbacks that failed: app -> action -> \c attempts and \c due_us
+        /** \c attempts is the number of failures since the callback was registered or last resolved, and \c due_us is
+            the time on the monotonic clock, in microseconds, from which the catalog worker attempts the callback
+            again for a reader that may not publish what it builds (see resolveOutputTypes()); set and removed with the
+            failure that is retained (see recordOutputTypeFailure()), under the catalog lock
+        */
+        static hash<string, hash<string, hash<auto>>> output_type_retry = {};
 
         #! The callbacks that resolved output types: app -> action -> callback
         /** A registration of an action carrying the callback that resolved its output type is the same action
@@ -1791,6 +1814,10 @@ public class DataProviderActionCatalog {
 
         #! Signalled when a job is queued for the catalog worker; for tests (debug builds only)
         static Condition lazy_queue_cond();
+
+        #! Replaces the clock that retries of output-type callbacks are measured by, in microseconds; for tests (debug
+        #! builds only)
+        static *code retry_clock;
 
         #! The number of waits of readers for output types that another job attempts, since the process started; for
         #! tests (debug builds only)
@@ -4192,6 +4219,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         remove initmap{name};
         DataProviderSandboxState::clearAppPending(name);
         remove initialization_failure_map{name};
+        remove output_type_retry{name};
         remove expected_initialization_map{name};
         remove unregistered_init_map{name};
         # remove the app's actions from both maps together; removing app_actionmap{name} on its
@@ -6721,10 +6749,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         on the reader's thread would record the reader's sandbox (qore#7745) or restrictions, and be published for
         every reader of the catalog (qore#8804).
         The catalog worker resolves and publishes the output types for it, as it runs deferred registrations (see
-        initPending()), and the reader waits for it.  The worker attempts only callbacks that have not been attempted
-        yet: such a reader gets the retained failure of a callback that failed, which only a reader that no sandbox
-        governs attempts again, and a callback that a job attempts already is waited for, not attempted again, so that
-        no sandboxed reader can keep the shared worker busy with a callback.  A reader that is loading a module cannot
+        initPending()), and the reader waits for it.  The worker attempts the callbacks that have not been attempted
+        yet, and, if @p scoped, a callback that failed only when its retry is due (see isOutputTypeRetryDue(): the
+        first retry is due @ref OutputTypeRetryBaseUs microseconds after the failure, and each failure doubles the
+        time, up to @ref OutputTypeRetryMaxUs): such a reader gets the retained failure of a callback that failed
+        before then, and a callback that a job attempts already is waited for, not attempted again, so that no
+        sandboxed reader can keep the shared worker busy with a callback.  A reader that is loading a module cannot
         wait for the worker: if @p scoped, it is refused, otherwise the actions are returned without their output
         types.
 
@@ -6749,7 +6779,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             # each action is attempted once for this call, as by a reader that no sandbox governs
             hash<string, bool> attempted_keys = {};
             while (*list<string> unattempted = (map $1, DataProviderActionCatalog::getUnattemptedOutputTypes(
-                    scope_apps, scope_action), !attempted_keys{$1})) {
+                    scope_apps, scope_action, scoped), !attempted_keys{$1})) {
                 DataProviderActionCatalog::checkFork();
                 # the worker could need the module that this thread is loading (see initPending())
                 if (get_module_context_path()) {
@@ -6766,8 +6796,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 # attempting its keys (its worker ended), and they are attempted again in the next round
                 map attempted_keys{$1} = True, DataProviderActionCatalog::resolveOutputTypesOnWorker(unattempted);
             }
-            # a callback that failed is not attempted again for it: it gets the retained failure, also of a callback
-            # that failed for another reader while it waited
+            # a callback that failed is not attempted again for it before its retry is due: it gets the retained
+            # failure, also of a callback that failed for another reader while it waited
             if (scoped) {
                 if (list<hash<DataProviderInitializationFailureInfo>> failures
                         = DataProviderActionCatalog::getOutputTypeFailures(scope_apps, scope_action)) {
@@ -6795,6 +6825,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                         }
                         # a callback that failed is called again only for a caller that asked for its action
                         if (!j.value && !retry) {
+                            continue;
+                        }
+                        # the worker attempts one that failed for a reader only when its retry is due, however many
+                        # readers ask: the attempt of another job moved the time of the next one
+                        if (!j.value && key_filter && !DataProviderActionCatalog::isOutputTypeRetryDue(i.key, j.key)) {
                             continue;
                         }
                         string key = i.key + "/" + j.key;
@@ -6989,9 +7024,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 : ""), failures;
     }
 
-    #! Returns the \c "app/action" keys of the actions in scope whose output-type callbacks have not been attempted
+    #! Returns the \c "app/action" keys of the actions in scope whose output-type callbacks the catalog worker attempts
+    /** The callbacks that have not been attempted, and, if @p scoped, those that failed whose retry is due (see
+        isOutputTypeRetryDue())
+    */
     private:internal static *list<string> getUnattemptedOutputTypes(*softlist<string> scope_apps,
-            *string scope_action) {
+            *string scope_action, bool scoped = False) {
         list<string> rv = ();
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         foreach hash<auto> i in (resolve_output_types.pairIterator()) {
@@ -7003,12 +7041,35 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     continue;
                 }
                 string key = i.key + "/" + j.key;
-                if (j.value && app_actionmap{i.key}{j.key}.get_output_type && top_actionmap{key}) {
+                if ((j.value || (scoped && DataProviderActionCatalog::isOutputTypeRetryDue(i.key, j.key)))
+                        && app_actionmap{i.key}{j.key}.get_output_type && top_actionmap{key}) {
                     rv += key;
                 }
             }
         }
         return rv;
+    }
+
+    #! Returns @ref True if the catalog worker attempts an output-type callback that failed again for a reader that
+    #! may not publish what it builds; the catalog lock must be held
+    /** The retry is due when the time that follows its last failure has passed (see @ref output_type_retry): the time
+        doubles with each failure, from @ref OutputTypeRetryBaseUs to @ref OutputTypeRetryMaxUs, so the callback is
+        attempted at most once in that time, however many readers there are and whichever threads they run in.  A
+        failure with no retry state is due.
+    */
+    private:internal static bool isOutputTypeRetryDue(string app, string action) {
+        *int due_us = output_type_retry{app}{action}.due_us;
+        return !exists due_us || DataProviderActionCatalog::getRetryClockUs() >= due_us;
+    }
+
+    #! Returns the time that retries of output-type callbacks are measured by: the monotonic clock, in microseconds
+    private:internal static int getRetryClockUs() {
+%ifdef QoreDebug
+        if (*code clock = retry_clock) {
+            return clock();
+        }
+%endif
+        return clock_get_monotonic_us();
     }
 
     #! Returns the retained failures of the output-type callbacks in scope that failed and have not been attempted
@@ -7139,6 +7200,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             "module_context": owners ? owners[0] : NOTHING,
         };
         resolve_output_types{app}{action} = False;
+        # the next attempt of the catalog worker for a reader that may not publish what it builds is due after a
+        # time that doubles with each failure, up to a maximum
+        int attempts = (output_type_retry{app}{action}.attempts ?? 0) + 1;
+        output_type_retry{app}{action} = {
+            "attempts": attempts,
+            "due_us": DataProviderActionCatalog::getRetryClockUs()
+                + min(OutputTypeRetryBaseUs << min(attempts - 1, 16), OutputTypeRetryMaxUs),
+        };
         # a retry that fails the same way changes nothing a discovery generation can observe
         if (initialization_failure_map{app}{action} != failure) {
             initialization_failure_map{app}{action} = failure;
@@ -7175,6 +7244,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         remove lazy_action_regs{name};
         remove app_serials{name};
         remove initialization_failure_map{name};
+        remove output_type_retry{name};
         remove expected_initialization_map{name};
         remove unregistered_init_map{name};
         remove resolve_output_types{name};
@@ -7298,6 +7368,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 remove initialization_failure_map{app};
             }
             changed = True;
+        }
+        # the retry state belongs to the failure that is retained
+        if (exists action) {
+            remove output_type_retry{app}{action};
+            if (!output_type_retry{app}) {
+                remove output_type_retry{app};
+            }
+        } else {
+            remove output_type_retry{app};
         }
         if (!changed) {
             return;
@@ -7839,6 +7918,28 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return True;
     }
 
+    #! Replaces the clock that the retries of failed output-type callbacks are measured by (debug builds only)
+    /** For tests of the retry of the catalog worker (see @ref dataprovider_deferred_output_types): a test advances the
+        time without waiting
+
+        @param clock a call that returns the time in microseconds, or @ref nothing for the monotonic clock
+
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
+    */
+    static setOutputTypeRetryClock(*code clock) {
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot change the clock of the catalog's retries from a context with "
+                "restricted process control";
+        }
+        # test hooks are for trusted test code only
+        if (SandboxManager::isSandboxed()) {
+            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
+        }
+        DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        retry_clock = clock;
+    }
+
     #! Waits until a thread waits for the initialization of an app (debug builds only)
     /** For tests of the cycles of waits: a test knows that a thread waits for an app that another thread initializes
 
@@ -8116,7 +8217,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             try {
                 if (job.output_types) {
-                    DataProviderActionCatalog::resolveOutputTypes(NOTHING, NOTHING, False, False, job.output_keys);
+                    # a callback that failed is attempted again if its retry is due (see resolveOutputTypes())
+                    DataProviderActionCatalog::resolveOutputTypes(NOTHING, NOTHING, False, True, job.output_keys);
                     result = {};
                 } else if (job.static_init) {
                     # on the worker, the initializers run on this thread (see runStaticInitOnWorker())
