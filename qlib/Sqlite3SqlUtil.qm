@@ -1706,6 +1706,28 @@ string sql = pk.getTableConstraintSql();
                 "`") ?? (alias =~ /\A\[[^\]]+\]\z/ ? alias.substr(1, -1) : NOTHING);
         }
 
+        #! returns a column alias for SQL, as an identifier that names the result key exactly as given
+        /** An alias given as one complete delimited identifier (see getDelimitedAliasName()) names the key that its
+            name gives, and is given in double quotes, with each double quote doubled, whatever delimiters it was
+            given in, as the sqlite3 driver reads no placeholder in double quotes; any other alias is given as
+            getColumnSqlName() gives a name
+
+            @param alias the alias, as for @ref SqlUtil::cop_as() "cop_as()"
+
+            @return the alias as an SQL identifier
+
+            @throw IDENTIFIER-ERROR the alias cannot be an identifier
+
+            @since Sqlite3SqlUtil 1.2
+        */
+        string getAliasSqlName(string alias) {
+            *string name = getDelimitedAliasName(alias);
+            if (exists name) {
+                return AbstractSqlUtilBase::getDelimitedIdentifier(name, "\"", "\"", "SQLite");
+            }
+            return sqlite3_get_sql_identifier(alias);
+        }
+
         #! returns the column operator map for this object
         private hash getColumnOperatorMapImpl() {
             return Sqlite3CopMap;
@@ -2534,37 +2556,6 @@ string str = table.getSqlValue(date);
         private *hash<auto> doReturningImpl(hash<auto> opt, reference<string> sql, list<auto> args) {
             throw "RETURNING-ERROR", sprintf("table %s: the sqlite3 driver does not support the returning clause "
                 "in an insert statement", getSqlName());
-        }
-
-        private list<auto> getGroupOrderByListUnlocked(hash<QueryInfo> info, string key, list<auto> coll) {
-            list<auto> ce = ();
-            foreach auto cv in (info.query_hash{key}) {
-                switch (cv.typeCode()) {
-                    case NT_STRING: {
-                        if (cv.toInt() == cv) {
-                            ce += cv;
-                        } else {
-                            ce += getColumnNameIntern(info, cv);
-                        }
-                        break;
-                    }
-
-                    case NT_HASH: {
-                        ce += doColumnOperatorIntern(\info, cv);
-                        break;
-                    }
-
-                    case NT_INT: {
-                        ce += cv.toString();
-                        break;
-                    }
-
-                    default:
-                        throw "SELECT-ERROR", sprintf("%s: don't know how to parse argument type %y (value: %y) in "
-                            "%s list, expecting \"string\" or \"hash\"", getDesc(), cv.type(), cv, key);
-                }
-            }
-            return ce;
         }
 
         #! returns @ref True "True" if the current database driver supports the \c "returning" clause in insert statements, @ref False "False" if not

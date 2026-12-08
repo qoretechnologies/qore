@@ -4466,37 +4466,6 @@ string str = table.getSqlValue(date);
                 "insert statement", getMessageName());
         }
 
-        private list<auto> getGroupOrderByListUnlocked(hash<QueryInfo> info, string key, list<auto> coll) {
-            list<auto> ce = ();
-            foreach auto cv in (info.query_hash{key}) {
-                switch (cv.typeCode()) {
-                    case NT_STRING: {
-                        if (cv.toInt() == cv) {
-                            ce += cv;
-                        } else {
-                            ce += getColumnNameIntern(info, cv);
-                        }
-                        break;
-                    }
-
-                    case NT_HASH: {
-                        ce += doColumnOperatorIntern(\info, cv);
-                        break;
-                    }
-
-                    case NT_INT: {
-                        ce += cv.toString();
-                        break;
-                    }
-
-                    default:
-                        throw "SELECT-ERROR", sprintf("%s: don't know how to parse argument type %y (value: %y) in "
-                            "%s list, expecting \"string\" or \"hash\"", getDesc(), cv.type(), cv, key);
-                }
-            }
-            return ce;
-        }
-
         #! returns @ref True "True" if the current driver supports the \c "returning" clause in insert statements
         bool hasReturningImpl() {
             return False;
