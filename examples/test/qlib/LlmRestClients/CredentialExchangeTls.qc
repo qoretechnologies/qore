@@ -1,48 +1,8 @@
-#!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - TLS chain verification of the token exchanges of cloud clients under the process-wide mode
-# test-loopback: localhost - TLS host name verification needs a DNS name the certificates are issued for; the TLS servers listen on both loopback addresses with the same port
+# Copyright (C) 2026 Qore Technologies, s.r.o.
 
-/*  CredentialExchangeTls.qtest Copyright 2026 Qore Technologies, s.r.o.
-    MIT License
-
-    The credential exchanges of the cloud clients (token endpoints, the IAM endpoint of signed URLs) take the options
-    of RestClient::rest_credential_tls_options(): the trust options and a setting that turns verification on, never
-    the pin, the client certificate or an opt-out (qoretechnologies/qore#8724); so do the instance and container
-    credential endpoints (AWS IMDS and ECS, the GCP metadata server and the Azure managed-identity endpoint) when they
-    are reached over https, while with plain HTTP they take no TLS options (qoretechnologies/qore#9007)
-*/
-
-%modern
-%no-child-restrictions
-
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
-%requires QUnit
-%requires Util
-%requires FsUtil
-%requires Mime
-%requires json
-%requires Logger
-%requires HttpServerUtil
-%requires HttpServer
-%requires RestClient
-%requires RestClientIo
-# removes the ambient credentials of the cloud clients from the environment unless live calls are enabled; the
-# test talks only to its own local TLS servers
-%requires ../../LiveProviderTest.qm
-%requires GcpAuth
-%requires AzureAuth
-%requires AwsRestClient
-%requires AzureOpenAiRestClient
-%requires GoogleCloudStorageRestClient
-%requires GoogleCloudStorageDataProvider
-%requires GoogleDocumentAiRestClient
-%requires GoogleDocumentAiDataProvider
-%requires VertexAiDataProvider
-%requires ../../TestCertificates.qm
-%requires ../../ServiceTlsTestPki.qm
-
-%exec-class CredentialExchangeTlsTest
+# The cases of the CredentialExchangeTls-<n>.qtest tests: each runs one part of them, so that each takes a short
+# time, and together they run every case (see addPartCase())
 
 #! The code of a sandboxed borrower that creates providers from the clients that the host lends it
 const BorrowerCode = "%modern
@@ -247,7 +207,7 @@ class DocumentAiProbe inherits GoogleDocumentAiDataProvider::GoogleDocumentAiDat
     }
 }
 
-class CredentialExchangeTlsTest inherits QUnit::Test {
+class CredentialExchangeTlsBase inherits QUnit::Test {
     private {
         *TmpDir tmp;
         *ServiceTlsPki pki;
@@ -267,31 +227,42 @@ class CredentialExchangeTlsTest inherits QUnit::Test {
         *CredentialEndpoint cred_redirect;
         #! the number of credential files written by credentialFile()
         int cred_files = 0;
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
     }
 
-    constructor() : Test("CredentialExchangeTlsTest", "1.0", \ARGV) {
-        addTestCase("the options of a credential exchange", \optionsTest());
-        addTestCase("the direct Azure OpenAI client", \azureClientTest());
-        addTestCase("the IAM client of the signed-URL provider", \signedUrlTest());
-        addTestCase("the IAM client of a signed-URL provider with a given credential context",
+    constructor(string name, int part) : Test(name, "1.0", \ARGV) {
+        self.part = part;
+
+        addPartCase(1, "the options of a credential exchange", \optionsTest());
+        addPartCase(1, "the direct Azure OpenAI client", \azureClientTest());
+        addPartCase(1, "the IAM client of the signed-URL provider", \signedUrlTest());
+        addPartCase(1, "the IAM client of a signed-URL provider with a given credential context",
             \signedUrlContextTest());
-        addTestCase("the Document AI token exchange under the Tolerant mode", \documentAiTest());
-        addTestCase("the Cloud Storage and Vertex AI token exchanges under the Tolerant mode", \gcsVertexTest());
-        addTestCase("the Cloud Storage and Vertex AI token exchanges of a pinned client are verified",
+        addPartCase(1, "the Document AI token exchange under the Tolerant mode", \documentAiTest());
+        addPartCase(1, "the Cloud Storage and Vertex AI token exchanges under the Tolerant mode", \gcsVertexTest());
+        addPartCase(1, "the Cloud Storage and Vertex AI token exchanges of a pinned client are verified",
             \gcsPinTest());
-        addTestCase("the client and the credential context of a signed-URL provider are combined",
+        addPartCase(1, "the client and the credential context of a signed-URL provider are combined",
             \signedUrlCombinedTest());
-        addTestCase("a sandboxed borrower creates providers from lent clients", \borrowerTest());
-        addTestCase("the instance and container credential endpoints over https", \credentialEndpointTest());
-        addTestCase("the instance and container credential endpoints of the AWS clients over https",
+        addPartCase(1, "a sandboxed borrower creates providers from lent clients", \borrowerTest());
+        addPartCase(1, "the instance and container credential endpoints over https", \credentialEndpointTest());
+        addPartCase(2, "the instance and container credential endpoints of the AWS clients over https",
             \awsCredentialEndpointClientTest());
-        addTestCase("the instance and container credential endpoints over plain HTTP", \plainCredentialEndpointTest());
-        addTestCase("a credential endpoint URL without a scheme is reached over https",
+        addPartCase(1, "the instance and container credential endpoints over plain HTTP", \plainCredentialEndpointTest());
+        addPartCase(2, "a credential endpoint URL without a scheme is reached over https",
             \noSchemeCredentialEndpointTest());
-        addTestCase("the instance and container credential endpoints do not follow redirects",
+        addPartCase(1, "the instance and container credential endpoints do not follow redirects",
             \redirectCredentialEndpointTest());
-        addTestCase("the credential and token exchanges do not follow redirects", \redirectTokenExchangeTest());
+        addPartCase(1, "the credential and token exchanges do not follow redirects", \redirectTokenExchangeTest());
         set_return_value(main());
+    }
+
+    #! adds a case if it is in the part that this test runs: each case is in one part, and each part is a test
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
     }
 
     globalSetUp() {
