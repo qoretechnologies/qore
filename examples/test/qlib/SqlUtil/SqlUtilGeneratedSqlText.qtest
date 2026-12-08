@@ -105,6 +105,12 @@ class SqlUtilGeneratedSqlTextTest inherits QUnit::Test {
 
         #! the alias of a column given as an expression
         const ExpressionAlias = "n as m";
+
+        #! a value and an alias with the keywords of the clauses of a select in them
+        const WhereValue = "a where b";
+        const WhereAlias = "x where y";
+        const FromValue = "a from b";
+        const FromAlias = "x from y";
     }
 
     constructor() : Test("SqlUtil generated SQL text", "1.0", \ARGV) {
@@ -118,6 +124,9 @@ class SqlUtilGeneratedSqlTextTest inherits QUnit::Test {
         addTestCase("comment and hint texts with quotes", \commentQuotes());
         addTestCase("SQLite: aliases in other delimiters", \sqliteAliases());
         addTestCase("date format literals with a NUL character", \dateFormatLiterals());
+        addTestCase("Oracle: rows limited without a row limiting clause", \oracleRownum());
+        addTestCase("Oracle: locked pages", \oracleLockedPage());
+        addTestCase("SQL Server: create-as-select", \mssqlCreateAsSelect());
         addTestCase("PostgreSQL: queries", \pgsqlLive());
         addTestCase("MySQL: queries", \mysqlLive());
         addTestCase("SQL Server: queries", \mssqlLive());
@@ -275,6 +284,171 @@ class SqlUtilGeneratedSqlTextTest inherits QUnit::Test {
         assertEq("'YYYY-MM'", OracleTable::getDateFormatLiteral("YYYY-MM"));
     }
 
+    oracleRownum() {
+%ifdef NoOracle
+        testSkip("oracle module unavailable");
+%endif
+        foreach string version in ("11.2.0.4.0", "19.0.0.0.0") {
+            OracleTable t = new OracleTable(new PositionsRecordingDatasource("oracle", version), "pos_items");
+            setupColumns(t);
+            string table = t.getSqlName();
+            string name = t.getColumnSqlName("name");
+            string id = t.getColumnSqlName("id");
+            string col = sprintf("%s as %s", t.getSqlValue(WhereValue), t.getAliasSqlName(WhereAlias));
+            # before 12c the limit is given by ROWNUM; on 12c and later only with "forupdate"
+            bool forupdate = version !~ /^11/;
+            string lock = forupdate ? " for update" : "";
+
+            # a where condition, which comes before the limit
+            list<auto> args;
+            string sql = t.getSelectSql({
+                "columns": ("name", cop_as(cop_value(WhereValue), WhereAlias)),
+                "where": {"id": 1},
+                "limit": 2,
+                "forupdate": forupdate,
+            }, \args);
+            assertEq(sprintf("select /*+ first_rows(2) */ %s, %s from %s where (%s = %%v) and rownum <= %%v%s", name,
+                col, table, id, lock), sql, version);
+            assertEq((1, 2), args, version);
+            checkQuotes(sql, version);
+
+            # a where condition with more than one comparison
+            sql = t.getSelectSql({
+                "columns": (cop_as(cop_value(WhereValue), WhereAlias),),
+                "where": ({"id": 1}, {"id": 2}),
+                "limit": 3,
+                "forupdate": forupdate,
+            }, \args);
+            assertEq(sprintf("select /*+ first_rows(3) */ %s from %s where ((%s = %%v) or (%s = %%v)) and "
+                "rownum <= %%v%s", col, table, id, id, lock), sql, version);
+            assertEq((1, 2, 3), args, version);
+
+            # no where condition
+            sql = t.getSelectSql({
+                "columns": (cop_as(cop_value(WhereValue), WhereAlias),),
+                "limit": 2,
+                "forupdate": forupdate,
+            }, \args);
+            assertEq(sprintf("select /*+ first_rows(2) */ %s from %s where rownum <= %%v%s", col, table, lock), sql,
+                version);
+            assertEq((2,), args, version);
+
+            # the rows of a grouped select are limited by a select from it
+            if (!forupdate) {
+                sql = t.getSelectSql({
+                    "columns": ("name", cop_as(cop_value(WhereValue), WhereAlias)),
+                    "where": {"id": op_gt(0)},
+                    "groupby": (1, 2),
+                    "having": {"id": (COP_COUNT, op_gt(1))},
+                    "limit": 2,
+                }, \args);
+                assertEq(sprintf("select /*+ first_rows(2) */ * from (select %s, %s from %s where %s > %%v group by "
+                    "%s, %s having count(%s) > %%v) where rownum <= %%v", name, col, table, id, name,
+                    t.getSqlValue(WhereValue), id), sql, version);
+                assertEq((0, 1, 2), args, version);
+            }
+        }
+    }
+
+    oracleLockedPage() {
+%ifdef NoOracle
+        testSkip("oracle module unavailable");
+%endif
+        foreach string version in ("11.2.0.4.0", "19.0.0.0.0") {
+            OracleTable t = new OracleTable(new PositionsRecordingDatasource("oracle", version), "pos_items");
+            setupColumns(t);
+            string table = t.getSqlName();
+            string name = t.getColumnSqlName("name");
+            string id = t.getColumnSqlName("id");
+            string col = sprintf("%s as %s", t.getSqlValue(FromValue), t.getAliasSqlName(FromAlias));
+            string page = sprintf("(select qore_fu_rid from (select /*+ first_rows(2) */ qore_fu_rid, rownum rnum "
+                "from (select rowid qore_fu_rid from %s where %s > %%v order by %s) where rownum <= %%v) "
+                "where rnum > %%v) qore_fu_p where qore_fu_t.rowid = qore_fu_p.qore_fu_rid order by %s "
+                "for update of qore_fu_t.%s", table, id, id, id, id);
+
+            # a select list with the from keyword in a value and in an alias
+            list<auto> args;
+            string sql = t.getSelectSql({
+                "columns": ("name", cop_as(cop_value(FromValue), FromAlias)),
+                "where": {"id": op_gt(0)},
+                "orderby": "id",
+                "limit": 2,
+                "offset": 1,
+                "forupdate": True,
+            }, \args);
+            assertEq(sprintf("select %s, %s from %s qore_fu_t, %s", name, col, table, page), sql, version);
+            assertEq((0, 3, 1), args, version);
+            checkQuotes(sql, version);
+
+            # all columns: the columns of the base table
+            sql = t.getSelectSql({
+                "where": {"id": op_gt(0)},
+                "orderby": "id",
+                "limit": 2,
+                "offset": 1,
+                "forupdate": True,
+            }, \args);
+            assertEq(sprintf("select qore_fu_t.* from %s qore_fu_t, %s", table, page), sql, version);
+            assertEq((0, 3, 1), args, version);
+
+            # a select that is not a page is locked by a plain for update, whatever its select list has in it
+            sql = t.getSelectSql({
+                "columns": ("name", cop_as(cop_value(OracleTable::ForUpdatePageJoin), FromAlias)),
+                "forupdate": True,
+            }, \args);
+            assertEq(sprintf("select %s, %s as %s from %s for update", name,
+                t.getSqlValue(OracleTable::ForUpdatePageJoin), t.getAliasSqlName(FromAlias), table), sql, version);
+            checkQuotes(sql, version);
+        }
+    }
+
+    mssqlCreateAsSelect() {
+        AbstractDatasource ds = new MssqlPositionsRecordingDatasource();
+        MssqlTable source(ds, "pos_items");
+        setupColumns(source);
+        string src = source.getSqlName();
+        string name = source.getColumnSqlName("name");
+        string col = sprintf("%s as %s", source.getSqlValue(FromValue), source.getAliasSqlName(FromAlias));
+        MssqlTable target(ds, "pos_copy");
+        string dst = target.getSqlName();
+
+        # the table is in the into clause after the select list, which has the from keyword in a value and an alias
+        list<auto> args;
+        string sql = target.getCreateAsSelectSql(source, {
+            "columns": ("name", cop_as(cop_value(FromValue), FromAlias)),
+            "where": {"id": op_gt(0)},
+        }, \args);
+        assertEq(sprintf("select %s, %s into %s from %s where %s > %%v", name, col, dst, src,
+            source.getColumnSqlName("id")), sql);
+        assertEq((0,), args);
+        checkQuotes(sql, "mssql");
+
+        # a superquery: its select has the into clause
+        sql = target.getCreateAsSelectSql(source, {
+            "columns": ("name", cop_as(cop_value(FromValue), FromAlias)),
+            "superquery": {"columns": ("name",)},
+        }, \args);
+        assertEq(sprintf("select %s into %s from (select %s, %s from %s) subquery", name, dst, name, col, src), sql);
+
+        # a set operation: the rows are selected from it
+        sql = target.getCreateAsSelectSql(source, {
+            "columns": (cop_as(cop_value(FromValue), FromAlias),),
+            "union": {"columns": (cop_as(cop_value(FromValue), FromAlias),)},
+        }, \args);
+        assertEq(sprintf("select * into %s from (select %s from %s union select %s from %s) qore_setop_into", dst,
+            col, src, col, src), sql);
+        checkQuotes(sql, "mssql");
+
+        # the select of other tables has no into clause
+        assertEq(sprintf("select %s, %s from %s", name, col, src),
+            getSql(source, {"columns": ("name", cop_as(cop_value(FromValue), FromAlias))}));
+
+        # an option that SQL Server has not
+        assertThrows("OPTION-ERROR", "replace", sub () {
+            target.getCreateAsSelectSql(source, {"columns": ("name",)}, \args, {"replace": True});
+        });
+    }
+
     pgsqlLive() {
         *string connstr = ENV.QORE_DB_CONNSTR_PGSQL;
         if (!connstr.val()) {
@@ -332,10 +506,7 @@ class SqlUtilGeneratedSqlTextTest inherits QUnit::Test {
 
     #! checks the SQL of numeric references on a table described in memory
     private checkSql(AbstractTable t, string db, bool has_seq) {
-        t.setupTable({"columns": {
-            "id": {"qore_type": "integer", "notnull": True},
-            "name": {"qore_type": "string", "size": 20},
-        }});
+        setupColumns(t);
         string name = t.getColumnSqlName("name");
 
         # a string value with " as " in it is a value of the column; another one is a value of the group by
@@ -414,6 +585,18 @@ class SqlUtilGeneratedSqlTextTest inherits QUnit::Test {
             assertEq(" order by " + seq, getTail(sql, " order by "), db);
         }
 
+        # a subselect of an in operator, with string values with " as " in its select list and its group by
+        sql = getSql(t, {
+            "columns": ("id",),
+            "where": {"name": op_in_select(t, {
+                "columns": (cop_value(Value1),),
+                "groupby": (1, cop_value(Value2)),
+            })},
+        });
+        assertEq(sprintf(" group by %s, %s)", t.getSqlValue(Value1), t.getSqlValue(Value2)),
+            getTail(sql, " group by "), db);
+        checkQuotes(sql, db);
+
         # a position outside the select list
         assertThrows("SELECT-ERROR", sub () {
             getSql(t, {"columns": ("name", cop_value(Value1)), "groupby": (3,)});
@@ -454,6 +637,14 @@ class SqlUtilGeneratedSqlTextTest inherits QUnit::Test {
         foreach hash<auto> row in (rows) {
             assertEq(0, (map $1, row.values(), $1.typeCode() == NT_STRING && $1 =~ /hunter2/).size(), db);
         }
+    }
+
+    #! sets up the columns of the table of the generated SQL
+    private static setupColumns(AbstractTable t) {
+        t.setupTable({"columns": {
+            "id": {"qore_type": "integer", "notnull": True},
+            "name": {"qore_type": "string", "size": 20},
+        }});
     }
 
     #! creates the tables of the test
