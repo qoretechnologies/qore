@@ -7276,6 +7276,96 @@ static void ut_superseded_snapshot_lock_free_release(UnitTestCounters& c) {
 }
 
 namespace {
+//! the object of ut_deferred_scan_real_ref_taken(), while its dereference is tested
+QoreObject* ut_defer_obj = nullptr;
+//! the number of scans that the dereference of ut_defer_obj was about to make
+int ut_defer_scans = 0;
+//! true once the hook released the real reference that it took
+bool ut_defer_real_released = false;
+//! the number of scans after which the hook releases the real reference, so that a dereference that does not stop
+//! ends and the test reports it
+constexpr int UtDeferMaxScans = 100;
+
+void ut_real_ref_before_scan(RObject* o) {
+    if (!ut_defer_obj || o != qore_object_private::get(*ut_defer_obj)) {
+        return;
+    }
+    QoreObject* obj = ut_defer_obj;
+    ExceptionSink xsink;
+    if (++ut_defer_scans == 1) {
+        // another holder of a reference turns it into a real one (a thread that gets the object from a Queue into a
+        // local variable, for example): the count stays as the dereference took it, and the object has a real
+        // reference, so that the scan is deferred
+        obj->realRef();
+        obj->deref(&xsink);
+    } else if (ut_defer_scans == UtDeferMaxScans) {
+        // the dereference has not stopped: the real reference is released, which ends it
+        ut_defer_obj = nullptr;
+        ut_defer_real_released = true;
+        obj->realDeref(&xsink);
+    }
+    xsink.clear();
+}
+}
+
+//! Tests that a dereference whose scan is deferred by a real reference taken meanwhile stops
+/** A dereference that finds the recursive set of the object invalid scans; a real reference taken by another thread
+    after the dereference took its count defers the scan (RObject::checkDeferScan()), and the set stays invalid.  The
+    dereference decided again after the deferred scan, found the set invalid, scanned and was deferred again, for as
+    long as the real reference was held: a thread that released a local variable holding an SSE connection spun while
+    the thread that had got the connection from a Queue held it in a local variable.  The scan is made when the last
+    real reference is released, which decides then; the dereference stops.  The hook takes the real reference at
+    exactly that point, and releases it after a number of scans if the dereference does not stop.
+*/
+static void ut_deferred_scan_real_ref_taken(UnitTestCounters& c) {
+    ExceptionSink xsink;
+    Queue* q = new Queue;
+    QoreObject* obj = new QoreObject(QC_QUEUE, getProgram(), q);
+    // a weak reference keeps the object allocated, so the test can see that it was collected
+    obj->tRef();
+    // the other holder's reference
+    obj->ref();
+    // the Queue holds itself, and the push marks a scan due at the next dereference
+    q->push(&xsink, obj, obj->refSelf());
+    UT_ASSERT(c, !xsink, "the Queue takes the value");
+    // a dereference makes the scan, which gives the object its recursive set
+    obj->ref();
+    obj->deref(&xsink);
+    RSet* rs = qore_object_private::get(*obj)->rset.load(std::memory_order_acquire);
+    UT_ASSERT(c, rs != nullptr, "the scan gives the Queue a recursive set");
+    // the graph changes: the set no longer describes it
+    if (rs) {
+        rs->invalidate();
+    }
+
+    ut_defer_scans = 0;
+    ut_defer_real_released = false;
+    ut_defer_obj = obj;
+    RObject::dbg_before_deref_scan.store(ut_real_ref_before_scan);
+    // the reference returned by the constructor
+    obj->deref(&xsink);
+    RObject::dbg_before_deref_scan.store(nullptr);
+    ut_defer_obj = nullptr;
+
+    UT_ASSERT_EQ(c, 1, ut_defer_scans, "the dereference stops when its scan is deferred");
+    UT_ASSERT(c, obj->isValid() || ut_defer_real_released, "the object is held by the real reference");
+    if (!ut_defer_real_released) {
+        // the release of the last real reference makes the deferred scan
+        obj->realDeref(&xsink);
+    }
+    UT_ASSERT(c, !obj->isValid(), "the Queue that only holds itself is collected when the real reference goes");
+    if (obj->isValid()) {
+        // a failure leaks nothing: the cycle is broken with a reference of the test's own, which then goes
+        obj->ref();
+        q->clear(&xsink, obj);
+        obj->deref(&xsink);
+    }
+    UT_ASSERT(c, !xsink, "releasing the Queue raises no exception");
+    xsink.clear();
+    obj->tDeref();
+}
+
+namespace {
 //! The interleaving of a push that holds a Queue's lock and a scan of the Queue's object
 struct UtContendedScan {
     std::mutex m;
@@ -41829,6 +41919,7 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     Http3ServerPollStateTest::run(c);
     ut_fast_real_deref_releases_last(c);
     ut_superseded_snapshot_lock_free_release(c);
+    ut_deferred_scan_real_ref_taken(c);
     ut_contended_queue_scan(c);
     ut_contended_queue_scan_window(c);
     ut_fast_release_during_member_scan(c);
