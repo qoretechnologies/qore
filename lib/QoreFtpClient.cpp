@@ -810,20 +810,17 @@ struct qore_ftp_private {
         if (q_check_line_text(url_str->c_str(), url_str->size(), "URL", "URLs", "FTP-URL-ERROR", true, xsink)) {
             return;
         }
-        QoreURL url(url_str);
-        // a URL whose text before "://" is not a scheme is refused without its text, which can hold the user
-        // information before the "://"; it is not read as a URL without a scheme, which would connect with plain FTP
-        // to the host after the "://" (qore#8959)
-        if (q_url_has_invalid_scheme(std::string(url_str->c_str(), url_str->size()))) {
-            xsink->raiseException("FTP-URL-ERROR", "URL cannot be parsed: %s", q_url_invalid_scheme_text);
-            return;
-        }
+        ExceptionSink parse_sink;
+        QoreURL url(&parse_sink, url_str->c_str(), 0);
         // a URL that the parser refuses is not given in any form, also not with its password masked, as the
-        // credentials in it cannot be found reliably (qore#8959)
+        // credentials in it cannot be found reliably; a URL whose text before "://" is not a scheme is refused, and
+        // not read as a URL without a scheme, which would connect with plain FTP to the host after the "://"
+        // (qore#8959); the parser's message, which gives no text of the URL, says why it is refused (qore#8827)
         if (!url.isValid()) {
-            xsink->raiseException("FTP-URL-ERROR", "URL cannot be parsed");
+            q_raise_url_refused(xsink, "FTP-URL-ERROR", "", parse_sink);
             return;
         }
+        assert(!parse_sink);
         if (!url.getHost()) {
             xsink->raiseException("FTP-URL-ERROR", "no hostname given in URL '%s'",
                 q_mask_url_password(url_str->c_str()).c_str());

@@ -198,11 +198,12 @@ class GetMaskedUrlTest inherits QUnit::Test {
         HTTPClient hc();
         *hash<ExceptionInfo> ex = getException(\hc.setURL(), ("http://user:" + secret + "@[bad",));
         assertEq("HTTP-CLIENT-URL-ERROR", ex.err);
-        # a URL that cannot be parsed is not given in any form (qore#8959)
-        assertEq("URL cannot be parsed", ex.desc);
+        # a URL that cannot be parsed is not given in any form (qore#8959); the message is the one of the parser,
+        # which gives no text of the URL (qore#8827)
+        assertEq("URL has an IPv6 address without a closing ']'", ex.desc);
         ex = getException(\hc.setProxyURL(), ("http://user:" + secret + "@[bad",));
         assertEq("HTTP-CLIENT-URL-ERROR", ex.err);
-        assertEq("proxy URL cannot be parsed", ex.desc);
+        assertEq("proxy URL has an IPv6 address without a closing ']'", ex.desc);
 
         FtpClient fc();
         ex = getException(\fc.setURL(), ("ftp://user:" + secret + "@/x",));

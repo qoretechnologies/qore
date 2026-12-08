@@ -743,6 +743,19 @@ bool q_url_authority_is_ambiguous(const std::string& url, size_t authority_end) 
     return q_url_legacy_userinfo(url, at, pw_pos, pw_len) && at >= authority_end;
 }
 
+void q_raise_url_refused(ExceptionSink* xsink, const char* err, const char* prefix, ExceptionSink& parse_sink) {
+    if (parse_sink) {
+        {
+            // the helper can refer to the description in the exception, so the exception is cleared after it
+            QoreStringValueHelper desc(parse_sink.getExceptionDesc());
+            xsink->raiseException(err, "%s%s", prefix, desc->c_str());
+        }
+        parse_sink.clear();
+        return;
+    }
+    xsink->raiseException(err, "%sURL cannot be parsed", prefix);
+}
+
 bool q_url_parser_reads_user_info(const std::string& url) {
     qore_url_private url_priv;
     url_priv.parse(url.c_str());

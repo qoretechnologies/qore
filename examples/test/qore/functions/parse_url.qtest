@@ -626,15 +626,21 @@ public class parseUrlTest inherits QUnit::Test {
             *hash<ExceptionInfo> ex = getException(\get_safe_url(), (url,));
             assertEq("PARSE-URL-ERROR", ex.err, url);
             assertEq(-1, ex.desc.find(secret), url);
-            # the HTTP client refuses it and keeps its URL and its proxy URL
+            # the HTTP client refuses it with the message of the parser and keeps its URL and its proxy URL
             HTTPClient hc({"url": "http://host:8080/p", "proxy": "http://proxy:3128"});
             ex = getException(\hc.setURL(), (url,));
             assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
-            assertEq(-1, ex.desc.find(secret), url);
+            assertEq(msg, ex.desc, url);
             assertEq("http://host:8080/p", hc.getURL(), url);
             ex = getException(\hc.setProxyURL(), (url,));
             assertEq("HTTP-CLIENT-URL-ERROR", ex.err, url);
+            assertEq("proxy " + msg, ex.desc, url);
             assertEq("http://proxy:3128", hc.getProxyURL(), url);
+            # and so does the FTP client
+            FtpClient fc();
+            ex = getException(\fc.setURL(), (url,));
+            assertEq("FTP-URL-ERROR", ex.err, url);
+            assertEq(msg, ex.desc, url);
         }
 
         # an '@' in a path or a query that release 2.2.1 did not read as the end of user information: the host is the
@@ -846,7 +852,9 @@ public class parseUrlTest inherits QUnit::Test {
                 } catch (hash<ExceptionInfo> ex) {
                     threw = True;
                     assertEq("HTTP-CLIENT-URL-ERROR", ex.err, c.name + " error code");
-                    assertTrue(binary(ex.desc).find(binary("cannot be parsed")) >= 0, c.name + " desc");
+                    # the message of the parser, which gives no text of the URL (qore#8827)
+                    assertEq("URL has an invalid non-numeric character in the port specification", ex.desc,
+                        c.name + " desc");
                 }
                 assertTrue(threw, c.name + " threw");
             }

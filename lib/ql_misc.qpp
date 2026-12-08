@@ -1744,7 +1744,10 @@ hash<UrlInfo> h = parse_url(url_string, True);
       to @ref Qore::parse_url() "parse_url()", @ref Qore::get_safe_url() "get_safe_url()",
       @ref Qore::resolve_url() "resolve_url()" (the message names the argument, ex: \c "URI reference"), and the
       @ref Qore::HTTPClient "HTTPClient" and @ref Qore::FtpClient "FtpClient" URLs, proxy URLs and redirect
-      locations (\c "<masked>" where a message names a location that cannot be parsed); %Qore 2 gave the URL in such
+      locations (\c "<masked>" where a message names a location that cannot be parsed); the
+      @ref Qore::HTTPClient "HTTPClient" and @ref Qore::FtpClient "FtpClient" errors for a URL or a proxy URL that is
+      refused give the message of @ref Qore::parse_url() "parse_url()", after \c "proxy " for a proxy URL (ex:
+      <tt>proxy URL has an invalid empty port specification</tt>); %Qore 2 gave the URL in such
       a message (ex: <tt>URL '...' has an invalid empty port specification</tt>), release 2.2.1 with its password; a
       URL that is parsed is still given with its password masked where a message names it;
       @ref Qore::get_masked_url() "get_masked_url()", with which modules give a URL in a message or a log, returns

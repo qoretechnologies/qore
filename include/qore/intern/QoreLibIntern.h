@@ -3613,6 +3613,18 @@ DLLLOCAL extern const char q_url_invalid_scheme_text[];
 //! the name of the URL ("URL ", "the proxy URL ") and gives no text of the URL
 DLLLOCAL extern const char q_url_ambiguous_authority_text[];
 
+//! Raises an exception for a URL that the URL parser refused, with the parser's message
+/** Every message of the parser is fixed text that gives no text of the URL, so it is given as it is, after
+    \a prefix ("proxy " for a proxy URL); without one, the message is "URL cannot be parsed" (qore#8827, qore#8959).
+
+    @param xsink the exception is raised here
+    @param err the error code of the exception
+    @param prefix the text before the parser's message, which starts with "URL"
+    @param parse_sink the ExceptionSink given to the parser; it is cleared
+*/
+DLLLOCAL void q_raise_url_refused(ExceptionSink* xsink, const char* err, const char* prefix,
+        ExceptionSink& parse_sink);
+
 DLLLOCAL extern QoreString& YamlNullString;
 
 DLLLOCAL extern bool q_disable_gc;
