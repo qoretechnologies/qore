@@ -1728,13 +1728,14 @@
     @par TLS Client Connections Verify the Server by Default
     A TLS client connection that does not set verification itself verifies the certificate chain and the host name of
     the server and fails if they are not valid; @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"
-    with @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" restores the previous behavior for such connections
-    (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+    with @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" restores the previous behavior for such connections (see
+    @ref tls_verification_migration; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
 
     @par A TLS Client Connection Without a Target Host Name Must Set Verification
     With @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", a TLS client connection that has no target host name (over a
     UNIX domain socket, for example) and does not set verification itself is refused with \c SOCKET-SSL-ERROR (see
-    @ref Qore::TlsVerifyMode "TlsVerifyMode"; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
+    @ref Qore::TlsVerifyMode "TlsVerifyMode" and @ref tls_migration_unix;
+    <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
 
     @par HTTPClient Honors ssl_verify_cert False
     The \c ssl_verify_cert option of @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" set to
