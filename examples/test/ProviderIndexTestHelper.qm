@@ -1,0 +1,90 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file ProviderIndexTestHelper.qm shared helper for saving and restoring the provider index directory in tests
+
+/*  ProviderIndexTestHelper.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires ProviderIndexUtil
+
+module ProviderIndexTestHelper {
+    version = "1.0";
+    desc    = "shared helper for saving and restoring the provider index directory in tests";
+    author  = "Qore Technologies, s.r.o.";
+    url     = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace ProviderIndexTestHelper {
+#! Discards cached provider index state so the next lookup reads from the configured index directory
+public nothing sub reset_provider_index_state() {
+    ProviderIndexUtil::setBuildMode(True);
+    ProviderIndexUtil::setBuildMode(False);
+}
+
+#! Saves the current process provider index directory (@ref nothing if unset)
+public *string sub save_provider_index_dir() {
+    return getenv(ProviderIndexUtil::ProviderIndexEnvVar);
+}
+
+#! Restores both ProviderIndexUtil's module-local ENV hash and the process environment to @p saved
+/** Always updates ProviderIndexUtil's module-local ENV hash via
+    ProviderIndexUtil::setEnvironmentVariable(saved ?? "") so that clearing an initially unset
+    variable does not leave ProviderIndexUtil pointing at a deleted temporary directory, which
+    tryGetIndexDirIntern() would otherwise re-create on the next lookup (qore#8989).
+
+    @param saved the original value from @ref save_provider_index_dir(), or @ref nothing if unset
+    @param reset_state if @ref True, also discards cached index state via
+        @ref reset_provider_index_state()
+*/
+public nothing sub restore_provider_index_dir(*string saved, bool reset_state = False) {
+    on_exit {
+        if (exists saved) {
+            setenv(ProviderIndexUtil::ProviderIndexEnvVar, saved);
+        } else {
+            unsetenv(ProviderIndexUtil::ProviderIndexEnvVar);
+        }
+        if (reset_state) {
+            reset_provider_index_state();
+        }
+    }
+    ProviderIndexUtil::setEnvironmentVariable(saved ?? "");
+}
+
+#! Points ProviderIndexUtil at @p dir and returns a restore closure for use with @c on_exit
+/** @param dir the temporary index directory to activate
+    @param reset_state if @ref True, discards cached index state on entry and on restore
+
+    @return a closure that restores both the process environment and ProviderIndexUtil's module ENV
+*/
+public code<nothing()> sub use_provider_index_dir(string dir, bool reset_state = False) {
+    *string saved = save_provider_index_dir();
+    on_error restore_provider_index_dir(saved, reset_state);
+    ProviderIndexUtil::setEnvironmentVariable(dir);
+    if (reset_state) {
+        reset_provider_index_state();
+    }
+    return nothing sub () {
+        restore_provider_index_dir(saved, reset_state);
+    };
+}
+}

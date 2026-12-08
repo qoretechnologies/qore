@@ -20,11 +20,13 @@
 */
 
 #include "linenoise-module.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 // Global variable definitions
 QoreNamespace LinenoiseNS("Qore::Linenoise");
 
-QoreRecursiveThreadLock lock;
+static QoreNeverDestroyed<QoreRecursiveThreadLock> lock_storage;
+QoreRecursiveThreadLock& lock = lock_storage.value;
 thread_local constinit int linenoise_lock_depth = 0;
 
 //! the fork handler of the module lock (see QoreForkHandler.h)
@@ -47,9 +49,11 @@ ResolvedCallReferenceNode* syntaxCallbackNode = nullptr;
 QoreObject* historyProviderObj = nullptr;
 HistoryProviderPriv* historyProviderPriv = nullptr;
 
-std::map<int, ResolvedCallReferenceNode*> keyBindingCallbacks;
+static QoreNeverDestroyed<std::map<int, ResolvedCallReferenceNode*>> keyBindingCallbacks_storage;
+std::map<int, ResolvedCallReferenceNode*>& keyBindingCallbacks = keyBindingCallbacks_storage.value;
 
-std::map<int64_t, linenoiseState*> activeSessions;
+static QoreNeverDestroyed<std::map<int64_t, linenoiseState*>> activeSessions_storage;
+std::map<int64_t, linenoiseState*>& activeSessions = activeSessions_storage.value;
 int64_t nextSessionId = 1;
 
 // Key code constants matching linenoise internal encoding

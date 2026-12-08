@@ -250,8 +250,8 @@ class HttpClientIpv6HostHeaderTest inherits QUnit::Test {
         }
         on_exit proxy.stop();
         # the C++ connection manager of HTTPClient refuses a proxy URL with user information or with an IPv6 host
-        # without brackets (qore#8674); HTTPClient accepts both forms in its own proxy URL: it gives the credentials
-        # to the manager separately and the host in brackets, so the CONNECT reaches the proxy with the credentials
+        # without brackets (qore#8674); HTTPClient accepts user information in its own proxy URL: it gives the
+        # credentials to the manager separately, so the CONNECT reaches the proxy with the credentials
         HTTPClient hc({"url": "https://[2001:db8::1]:8446", "proxy": sprintf("http://user:secret@[::1]:%d",
             proxy.port)});
         assertThrows("HTTP1-CONNECT-ERROR", "403", sub () { hc.send(NOTHING, "GET", "/m"); });
@@ -259,7 +259,12 @@ class HttpClientIpv6HostHeaderTest inherits QUnit::Test {
         assertEq("CONNECT [2001:db8::1]:8446 HTTP/1.1", req.line);
         assertEq("Basic " + make_base64_string("user:secret"), req.proxy_authorization);
 
-        hc = new HTTPClient({"url": "https://[2001:db8::1]:8447", "proxy": sprintf("http://::1:%d", proxy.port)});
+        # an IPv6 host without brackets is refused by HTTPClient too, as parse_url() refuses it: the end of the
+        # address and the start of the port cannot be told apart (qore#8827)
+        assertThrows("HTTP-CLIENT-URL-ERROR", sub () {
+            new HTTPClient({"url": "https://[2001:db8::1]:8447", "proxy": sprintf("http://::1:%d", proxy.port)});
+        });
+        hc = new HTTPClient({"url": "https://[2001:db8::1]:8447", "proxy": sprintf("http://[::1]:%d", proxy.port)});
         assertThrows("HTTP1-CONNECT-ERROR", "403", sub () { hc.send(NOTHING, "GET", "/n"); });
         req = proxy.get();
         assertEq("CONNECT [2001:db8::1]:8447 HTTP/1.1", req.line);

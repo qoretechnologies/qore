@@ -459,8 +459,10 @@ public class LlamaParseRestConnection inherits RestClient::RestConnection {
         Listing projects is a cheap authenticated read that returns \c 401 when the key is not
         accepted, so the credentials are actually verified.
 
-        When the configured region rejects the key, the other regions in @ref KnownApiUrls are
-        tried, and the connection moves to whichever one accepts it; see @ref adoptWorkingApiUrl().
+        When the configured region is one of @ref KnownApiUrls and rejects the key, the other
+        regions in @ref KnownApiUrls are tried, and the connection moves to whichever one accepts
+        it; see @ref adoptWorkingApiUrl().  Connections configured for any other (e.g., custom or
+        self-hosted) URL are never retried against or moved to another region.
 
         Set both the \c ping_method and \c ping_path options to use the standard
         @ref RestClient::RestConnection "RestConnection" ping instead.  Note that such a ping cannot
@@ -503,6 +505,34 @@ public class LlamaParseRestConnection inherits RestClient::RestConnection {
             && (ex.arg.status_code == 401 || ex.arg.status_code == 403);
     }
 
+    #! Normalizes an endpoint URL for comparison against @ref KnownApiUrls
+    /** Maps \c llamaparse:// to \c https://, strips @ref LegacyUrlPath, lowercases scheme and
+        host, strips default ports (\c :443 for \c https, \c :80 for \c http), and strips trailing
+        slashes from the path.
+    */
+    private static string normalizeEndpointUrl(string u) {
+        string norm = u;
+        norm =~ s/^llamaparse:\/\//https:\/\//i;
+        norm = LlamaParseRestConnection::normalizeUrl(norm);
+        hash<UrlInfo> info = parse_url(norm);
+        string scheme = (info.protocol ?? "").lwr();
+        string host = (info.host ?? "").lwr();
+        if (host =~ /:/) {
+            host = "[" + host + "]";
+        }
+        string userinfo = "";
+        if (info.username.val() || info.password.val()) {
+            userinfo = (info.username ?? "") + (info.password.val() ? ":" + info.password : "") + "@";
+        }
+        *int port = info.port;
+        if ((scheme == "https" && port == 443) || (scheme == "http" && port == 80)) {
+            remove port;
+        }
+        string path = info.path ?? "";
+        path =~ s/\/+$//;
+        return sprintf("%s://%s%s%s%s", scheme, userinfo, host, port ? ":" + port : "", path);
+    }
+
     #! Moves the connection to the known region that accepts its API key
     /** A LlamaIndex Cloud API key is issued for one region and rejected by the other, and the
         rejection says only "check your region" without saying which one the key belongs to, so a
@@ -511,19 +541,42 @@ public class LlamaParseRestConnection inherits RestClient::RestConnection {
         authentication error that reads as a bad key rather than a bad URL, which is exactly the
         wrong thing to go looking at.
 
+        Only connections whose configured URL matches an entry in @ref getKnownApiUrls() are
+        retried; a custom or self-hosted deployment's credentials are never sent to another origin.
+
         @param client the client whose requests failed
 
         @return @ref True if the connection was moved to a region that accepts the key
     */
     private bool adoptWorkingApiUrl(reference<LlamaParseRestClientIo> client) {
         *softlist<string> urls = getKnownApiUrls();
+        if (!urls) {
+            return False;
+        }
+        string current_norm = LlamaParseRestConnection::normalizeEndpointUrl(real_url);
+        list<hash<auto>> candidates = ();
+        bool is_known = False;
         foreach string candidate in (urls) {
-            if (candidate == url) {
+            string candidate_url = AbstractConnection::getRealUrl(candidate,
+                getConnectionSchemeInfo(), getType());
+            string candidate_norm = LlamaParseRestConnection::normalizeEndpointUrl(candidate_url);
+            if (candidate_norm == current_norm) {
+                is_known = True;
                 continue;
             }
+            candidates += {
+                "candidate": candidate,
+                "candidate_url": candidate_url,
+            };
+        }
+        if (!is_known) {
+            # Never send a custom or self-hosted deployment's credentials to other origins
+            return False;
+        }
+        foreach hash<auto> entry in (candidates) {
             # for restricted code that was lent the connection, from its creator's file and location options (qore#7499)
             LlamaParseRestClientIo probe(getLentTargetSource().getConnectionOptions() + {
-                "url": LlamaParseRestConnection::normalizeUrl(candidate),
+                "url": LlamaParseRestConnection::normalizeUrl(entry.candidate_url),
             });
             try {
                 probe.restGet(PingPath);
@@ -534,8 +587,8 @@ public class LlamaParseRestConnection inherits RestClient::RestConnection {
                 # a region that is unreachable is not evidence about the key
                 continue;
             }
-            setRealUrl(candidate);
-            doUpdateOptions(self, {"url": candidate});
+            setRealUrl(entry.candidate);
+            doUpdateOptions(self, {"url": entry.candidate});
             client = probe;
             return True;
         }

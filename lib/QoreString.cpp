@@ -1213,7 +1213,7 @@ unsigned int qore_string_private::getUnicodePointFromBytePos(size_t offset, unsi
     // QoreEncoding::getUnicode() returns 0 with a length of 0 there and reads no byte, so the loops over the
     // characters of a string pay no check of their own
     const char* b = effective_buf();
-    return getEncoding()->getUnicode(b + offset, b + len, clen, xsink);
+    return getEffectiveEncoding()->getUnicode(b + offset, b + len, clen, xsink);
 }
 
 int qore_string_private::concatEncode(ExceptionSink* xsink, const QoreString& str, unsigned code) {
@@ -1444,7 +1444,7 @@ int qore_string_private::concat(const QoreString* str, ExceptionSink* xsink) {
     if (!str || !str->priv->len)
         return 0;
 
-    TempEncodingHelper cstr(str, getEncoding(), xsink);
+    TempEncodingHelper cstr(str, getEffectiveEncoding(), xsink);
     if (*xsink)
         return -1;
 
@@ -1462,7 +1462,7 @@ int qore_string_private::concatRaising(const QoreString* str, ExceptionSink* xsi
     if (!str || !str->priv->len)
         return 0;
 
-    TempEncodingHelper cstr(str, getEncoding(), xsink);
+    TempEncodingHelper cstr(str, getEffectiveEncoding(), xsink);
     if (*xsink)
         return -1;
 
@@ -1487,7 +1487,7 @@ int qore_string_private::concatUnicode(unsigned code) {
 
     ExceptionSink xsink;
 
-    TempString ns(tmp.convertEncoding(getEncoding(), &xsink));
+    TempString ns(tmp.convertEncoding(getEffectiveEncoding(), &xsink));
     if (xsink) {
         // ignore exceptions
         xsink.clear();
@@ -1496,7 +1496,9 @@ int qore_string_private::concatUnicode(unsigned code) {
 
     // note: "*ns" and not "ns"; TempString has an implicit operator bool(), so passing the holder
     // itself here selects concat(char) and appends a 0x01 byte instead of the character
-    concat(*ns);
+    if (ns->size()) {
+        concat_intern(ns->c_str(), ns->size());
+    }
     return 0;
 }
 
@@ -1527,6 +1529,7 @@ int qore_string_private::trimLeading(ExceptionSink* xsink, const intvec_t& cvec)
     if (view_parent) {
         materialize();
     }
+    const QoreEncoding* eff_enc = getEffectiveEncoding();
     size_t i = 0;
 
     // trim default whitespace
@@ -1545,6 +1548,7 @@ int qore_string_private::trimLeading(ExceptionSink* xsink, const intvec_t& cvec)
     memmove(ownedBuffer(), ownedBuffer() + i, len + 1 - i);
     len -= i;
     resetOwnedAsciiPrefix();
+    resolveSwappedBomAfterMutation(eff_enc);
     return 0;
 }
 
@@ -1713,6 +1717,7 @@ int qore_string_private::substr_complex(QoreString* ns, qore_offset_t offset, qo
     if (*xsink)
         return -1;
 
+    ns->priv->encoding = getSliceEncoding(start, end);
     ns->concat(data + start, end);
     return 0;
 }
@@ -1745,6 +1750,7 @@ int qore_string_private::substr_complex(QoreString* ns, qore_offset_t offset, Ex
     }
 
     // calculate byte offset
+    ns->priv->encoding = getSliceEncoding(start, len - start);
     ns->concat(data + start, len - start);
     return 0;
 }
@@ -1927,7 +1933,7 @@ int qore_string_private::concatStateful(const qore_string_private& str, qore_off
 }
 
 bool qore_string_private::containsText(const QoreString& needle, ExceptionSink* xsink) const {
-    assert(needle.getEncoding() == getEncoding());
+    assert(needle.getEncoding() == getEncoding() || needle.getEncoding() == getEffectiveEncoding());
     if (isStateful()) {
         ExceptionSink local_xsink;
         ExceptionSink* xs = xsink ? xsink : &local_xsink;
@@ -1994,14 +2000,18 @@ void qore_string_private::splice_complex(qore_offset_t offset, ExceptionSink* xs
         }
     }
 
+    const QoreEncoding* eff_enc = getEffectiveEncoding();
     // add to extract string if any
-    if (extract && n_offset < len)
-        extract->concat(ownedBuffer() + n_offset);
+    if (extract && n_offset < len) {
+        extract->priv->encoding = getSliceEncoding(n_offset, len - n_offset);
+        extract->concat(ownedBuffer() + n_offset, len - n_offset);
+    }
 
     // truncate string at offset
     len = n_offset;
     ownedBuffer()[len] = '\0';
     lowerOwnedAsciiPrefix(n_offset);
+    resolveSwappedBomAfterMutation(eff_enc);
 }
 
 void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num, ExceptionSink* xsink,
@@ -2087,9 +2097,12 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
     // the bytes before the offset do not change
     lowerOwnedAsciiPrefix(byte_offset);
 
+    const QoreEncoding* eff_enc = getEffectiveEncoding();
     // add to extract string if any
-    if (extract && byte_num)
+    if (extract && byte_num) {
+        extract->priv->encoding = getSliceEncoding(byte_offset, byte_num);
         extract->concat(ownedBuffer() + byte_offset, byte_num);
+    }
 
     // move down entries if necessary
     if (byte_end != len)
@@ -2100,6 +2113,7 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
 
     // set last entry to NULL
     ownedBuffer()[len] = '\0';
+    resolveSwappedBomAfterMutation(eff_enc);
 }
 
 void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num, const QoreString* str,
@@ -2202,9 +2216,12 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
     // the bytes before the offset do not change
     lowerOwnedAsciiPrefix(byte_offset);
 
+    const QoreEncoding* eff_enc = getEffectiveEncoding();
     // add to extract string if any
-    if (extract && byte_num)
+    if (extract && byte_num) {
+        extract->priv->encoding = getSliceEncoding(byte_offset, byte_num);
         extract->concat(ownedBuffer() + byte_offset, byte_num);
+    }
 
     // get number of entries to insert
     if (src_len > byte_num) { // make bigger
@@ -2228,6 +2245,7 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
 
     // set last entry to NULL
     ownedBuffer()[len] = '\0';
+    resolveSwappedBomAfterMutation(eff_enc);
 }
 
 void qore_string_private::setRegexBaseOpts(QoreRegexBase& re, int opts) {
@@ -2589,7 +2607,7 @@ int QoreString::compare(const QoreString* str) const {
     if (str->priv->getEncoding() != priv->getEncoding())
         return 1;
 
-    if (priv->isStateful()) {
+    if (priv->isStateful() || priv->hasSwappedBom() || str->priv->hasSwappedBom()) {
         StatefulCompareHelper ch(*this, *str, nullptr);
         if (ch) {
             return ch.compare();
@@ -2691,7 +2709,8 @@ bool QoreString::equalSoft(const QoreString& str, ExceptionSink* xsink) const {
     if (!str.priv->len)
         return false;
 
-    if (priv->isStateful() || str.priv->isStateful()) {
+    if (priv->isStateful() || str.priv->isStateful()
+            || priv->hasSwappedBom() || str.priv->hasSwappedBom()) {
         StatefulCompareHelper ch(*this, str, xsink);
         return ch && !ch.compare();
     }
@@ -2727,7 +2746,8 @@ bool QoreString::equalPartialSoft(const QoreString& str, ExceptionSink* xsink) c
     if (!str.priv->len)
         return false;
 
-    if (priv->isStateful() || str.priv->isStateful()) {
+    if (priv->isStateful() || str.priv->isStateful()
+            || priv->hasSwappedBom() || str.priv->hasSwappedBom()) {
         StatefulCompareHelper ch(*this, str, xsink);
         return ch && ch.startsWith();
     }
@@ -3099,15 +3119,18 @@ void QoreString::replace(size_t offset, size_t dlen, const QoreString* str, Exce
     if (offset > priv->len) {
         offset = priv->len;
     }
+    const QoreEncoding* eff_enc = priv->getEffectiveEncoding();
     if (str && str->strlen()) {
-        TempEncodingHelper tmp(str, priv->getEncoding(), xsink);
+        TempEncodingHelper tmp(str, eff_enc, xsink);
         if (!tmp)
             return;
         priv->splice_simple(offset, dlen, tmp->c_str(), tmp->strlen());
+        priv->resolveSwappedBomAfterMutation(eff_enc);
         return;
     }
 
     priv->splice_simple(offset, dlen);
+    priv->resolveSwappedBomAfterMutation(eff_enc);
 }
 
 void QoreString::replaceChar(size_t offset, char c) {
@@ -3161,7 +3184,7 @@ void QoreString::splice(qore_offset_t offset, qore_offset_t num, const QoreStrin
         priv->statefulSplice(offset, num, false, &str, nullptr, xsink);
         return;
     }
-    TempEncodingHelper tmp(&str, priv->getEncoding(), xsink);
+    TempEncodingHelper tmp(&str, priv->getEffectiveEncoding(), xsink);
     if (!tmp)
         return;
 
@@ -3227,7 +3250,7 @@ QoreString* QoreString::extract(qore_offset_t offset, qore_offset_t num, Excepti
 
 QoreString* QoreString::extract(qore_offset_t offset, qore_offset_t num, QoreValue strn, ExceptionSink* xsink) {
     QORE_ASSERT_MUTABLE(this);
-    QoreStringValueHelper tmp(strn, priv->encoding, xsink);
+    QoreStringValueHelper tmp(strn, priv->getEffectiveEncoding(), xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -3319,7 +3342,7 @@ int QoreString::regexSubstInPlace(QoreString& match, QoreString& subst, int opts
     @return true if the character was found and removed
  */
 static bool qore_chomp_char(QoreString& str, unsigned cp, size_t& removed) {
-    QoreString eol(str.getEncoding());
+    QoreString eol(qore_string_private::get(str)->getEffectiveEncoding());
     if (eol.concatUnicode(cp)) {
         // the character cannot be represented in the string's encoding, so it cannot be present
         return false;
@@ -3867,7 +3890,7 @@ void QoreString::concat(const QoreString* str, size_t size, ExceptionSink* xsink
     assert(xsink);
     // if it's not a null string
     if (str && str->priv->len) {
-        TempEncodingHelper cstr(str, priv->getEncoding(), xsink);
+        TempEncodingHelper cstr(str, priv->getEffectiveEncoding(), xsink);
         if (*xsink)
             return;
 
@@ -3910,7 +3933,7 @@ int QoreString::concat(const QoreString& str, qore_offset_t pos, ExceptionSink* 
         return 0;
     }
 
-    TempEncodingHelper cstr(str, priv->getEncoding(), xsink);
+    TempEncodingHelper cstr(str, priv->getEffectiveEncoding(), xsink);
     if (*xsink) {
         return -1;
     }
@@ -3925,7 +3948,7 @@ int QoreString::concat(const QoreString& str, qore_offset_t pos, qore_offset_t l
         return 0;
     }
 
-    TempEncodingHelper cstr(str, priv->getEncoding(), xsink);
+    TempEncodingHelper cstr(str, priv->getEffectiveEncoding(), xsink);
     if (*xsink) {
         return -1;
     }
@@ -3964,7 +3987,8 @@ int QoreString::compareSoft(const QoreString* str, ExceptionSink* xsink) const {
         return 1;
     }
 
-    if (priv->isStateful() || str->priv->isStateful()) {
+    if (priv->isStateful() || str->priv->isStateful()
+            || priv->hasSwappedBom() || str->priv->hasSwappedBom()) {
         StatefulCompareHelper ch(*this, *str, xsink);
         return ch ? ch.compare() : 1;
     }
@@ -4037,7 +4061,7 @@ void QoreString::concatEscape(const QoreString* str, char c, char esc_char, Exce
 
     // if it's not a null string
     if (str && str->priv->len) {
-        TempEncodingHelper cstr(str, priv->getEncoding(), xsink);
+        TempEncodingHelper cstr(str, priv->getEffectiveEncoding(), xsink);
         if (xsink && *xsink)
             return;
 
@@ -4320,7 +4344,8 @@ size_t qore_string_private::characterCount(const QoreString& str, ExceptionSink*
         }
         return prefix + count;
     }
-    const qore_encoding_private* ep = qore_encoding_private::get(*enc);
+    const QoreEncoding* eff_enc = p->getEffectiveEncoding();
+    const qore_encoding_private* ep = qore_encoding_private::get(*eff_enc);
     if (!p->len || enc == QCS_ISO_8859_1 || ep->opaque_single_byte) {
         return p->len;
     }
@@ -4377,7 +4402,7 @@ size_t qore_string_private::characterCount(const QoreString& str, ExceptionSink*
 }
 
 size_t qore_string_private::getLengthCountingInvalidBytes(const char* b) const {
-    const QoreEncoding* enc = getEncoding();
+    const QoreEncoding* enc = getEffectiveEncoding();
     // an encoding made of units of more than one byte (UTF-16) skips an invalid unit, so that the text after it is
     // read in whole units; a byte is skipped where a whole unit does not remain
     size_t unit = enc->getMinCharWidth();
@@ -5331,7 +5356,7 @@ bool QoreString::startsWith(const QoreString& str) const {
     }
     // the comparison is byte-wise, so it is only meaningful in the same character encoding;
     // matches the behavior of equal() and equalPartial() rather than asserting on a public API
-    if (priv->getEncoding() != str.priv->getEncoding()) {
+    if (priv->getEffectiveEncoding() != str.priv->getEffectiveEncoding()) {
         return false;
     }
     if (priv->isStateful()) {
@@ -5358,7 +5383,7 @@ bool QoreString::endsWith(const QoreString& str) const {
     }
     // the comparison is byte-wise, so it is only meaningful in the same character encoding;
     // matches the behavior of equal() and equalPartial() rather than asserting on a public API
-    if (priv->getEncoding() != str.priv->getEncoding()) {
+    if (priv->getEffectiveEncoding() != str.priv->getEffectiveEncoding()) {
         return false;
     }
     if (priv->isStateful()) {

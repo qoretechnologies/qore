@@ -226,6 +226,19 @@ public:
         mod_imported = true;
     }
 
+    //! Sets whether the enum was copied into its Program by importing a module, which then does not export it
+    /** The Program exports an enum that it inherited and that its own source declares again (qore#8948)
+
+        @return true if the setting was changed
+    */
+    DLLLOCAL bool setModuleImported(bool imported) {
+        if (mod_imported == imported) {
+            return false;
+        }
+        mod_imported = imported;
+        return true;
+    }
+
     //! Returns true if the enum was copied into its Program by importing a module
     DLLLOCAL bool isModuleImported() const {
         return mod_imported;
@@ -451,7 +464,9 @@ protected:
     bool orig_ref = false;
 
     DLLLOCAL void assignModule() {
-        const char* mod_name = get_module_context_name();
+        // the owner that a binary module gives the declarations that it creates (QoreClassOwnerModuleHelper,
+        // qore#7858), else the module in whose context the enum is created, as for classes and constants
+        const char* mod_name = qore_get_new_member_owner_module();
         if (mod_name) {
             from_module = mod_name;
         }

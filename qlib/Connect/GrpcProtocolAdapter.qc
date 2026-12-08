@@ -107,6 +107,9 @@ public class GrpcProtocolAdapter {
         @param body the request body
         @param method_info the registered method info
         @param codec the codec to use for serialization
+        @param filter_options the options of the request filter of the handler that dispatches the request, such as
+        its \c platform_headers (see @ref HttpServer::AbstractStreamRequest::filterRequest()): the metadata of a
+        method of restricted code is filtered with them; none by default (qore#8946)
 
         @return an HttpResponseInfo hash
 
@@ -116,7 +119,7 @@ public class GrpcProtocolAdapter {
     */
     static hash<HttpResponseInfo> handleGrpcRequest(Socket s, hash<auto> cx,
             hash<auto> hdr, *data body, hash<ConnectServerMethodInfo> method_info,
-            AbstractConnectCodec codec) {
+            AbstractConnectCodec codec, *hash<HttpRequestFilterOptions> filter_options) {
         # Parse gRPC timeout header
         *date deadline;
         if (http_get_field(hdr, "grpc-timeout").val()) {
@@ -130,7 +133,7 @@ public class GrpcProtocolAdapter {
         hash<auto> metadata();
         map metadata{$1.key} = $1.value,
             http_get_fields(ConnectHandler::methodIsRestricted(method_info)
-                ? AbstractStreamRequest::filterRequest(cx, hdr, <HttpRequestFilterOptions>{}).hdr
+                ? AbstractStreamRequest::filterRequest(cx, hdr, filter_options ?? <HttpRequestFilterOptions>{}).hdr
                 : hdr).pairIterator(),
             $1.key !~ /^:/ && $1.key != "content-type" && $1.key != "te"
                 && $1.key != "grpc-timeout";
@@ -202,6 +205,9 @@ public class GrpcProtocolAdapter {
         @param body the request body
         @param method_info the registered method info
         @param codec the codec to use for serialization
+        @param filter_options the options of the request filter of the handler that dispatches the request, such as
+        its \c platform_headers (see @ref HttpServer::AbstractStreamRequest::filterRequest()): the metadata of a
+        method of restricted code is filtered with them; none by default (qore#8946)
 
         @return an HttpResponseInfo hash
 
@@ -211,12 +217,12 @@ public class GrpcProtocolAdapter {
     */
     static hash<HttpResponseInfo> handleGrpcWebRequest(Socket s, hash<auto> cx,
             hash<auto> hdr, *data body, hash<ConnectServerMethodInfo> method_info,
-            AbstractConnectCodec codec) {
+            AbstractConnectCodec codec, *hash<HttpRequestFilterOptions> filter_options) {
         # Extract metadata: restricted code gets it without the credentials of the request (qore#7303)
         hash<auto> metadata();
         map metadata{$1.key} = $1.value,
             http_get_fields(ConnectHandler::methodIsRestricted(method_info)
-                ? AbstractStreamRequest::filterRequest(cx, hdr, <HttpRequestFilterOptions>{}).hdr
+                ? AbstractStreamRequest::filterRequest(cx, hdr, filter_options ?? <HttpRequestFilterOptions>{}).hdr
                 : hdr).pairIterator(),
             $1.key !~ /^:/ && $1.key != "content-type" && $1.key != "te";
 

@@ -27,6 +27,7 @@
 
 #include "ml_common.h"
 #include "QoreMLModel.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <limits>
 #include <new>
@@ -352,7 +353,8 @@ struct MLDbgHold {
     bool contended = false;
 };
 
-MLDbgHold ml_dbg_hold;
+QoreNeverDestroyed<MLDbgHold> ml_dbg_hold_storage;
+MLDbgHold& ml_dbg_hold = ml_dbg_hold_storage.value;
 }
 
 void mlDbgHoldPoint(const char* point) {

@@ -246,7 +246,8 @@ public class GrokResponseSseStream inherits RestClientIo::RestClientSyncSseStrea
         @throw HTTPCLIENT-CONNECT-ERROR the connection cannot be established
     */
     constructor(GrokRestClient rest, string path, *auto body, *hash<auto> hdr, *timeout to)
-            : RestClientSyncSseStream(rest, new GrokRestClientIo(rest.getConstructorOptions()), "POST",
+            : RestClientSyncSseStream(rest, new GrokRestClientIo(rest.getConstructorOptions()
+                + {"url_path_mask_source": rest}), "POST",
                 path, body, hdr, to) {
     }
 }

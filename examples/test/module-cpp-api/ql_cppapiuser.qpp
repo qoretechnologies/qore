@@ -2963,6 +2963,67 @@ hash<auto> sb_reset_restricts() {
     return rv.release();
 }
 
+//! Calls QoreNetworkSecurityManager::reset() on the network manager of a sandbox manager (qore#8854)
+/** @param sm the SandboxManager
+
+    @throw OBJECT-INCOMPATIBLE the object given is not a SandboxManager
+*/
+nothing cpp_api_sandbox_network_reset(object sm) {
+    ReferenceHolder<QoreSandboxManager> m(static_cast<QoreSandboxManager*>(
+        sm->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!m) {
+        return QoreValue();
+    }
+    try {
+        m->network().reset();
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+    }
+}
+
+//! Calls QoreNetworkSecurityManager::copyFrom() on the network managers of two sandbox managers (qore#8854)
+/** @param dst the SandboxManager whose network rules are replaced
+    @param src the SandboxManager whose network rules are copied
+
+    @throw OBJECT-INCOMPATIBLE an object given is not a SandboxManager
+*/
+nothing cpp_api_sandbox_network_copy_from(object dst, object src) {
+    ReferenceHolder<QoreSandboxManager> d(static_cast<QoreSandboxManager*>(
+        dst->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!d) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreSandboxManager> s(static_cast<QoreSandboxManager*>(
+        src->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!s) {
+        return QoreValue();
+    }
+    try {
+        d->network().copyFrom(s->network());
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+    }
+}
+
+//! Calls QoreNetworkSecurityManager::checkHostname() on the network manager of a sandbox manager (qore#8854)
+/** @param sm the SandboxManager
+    @param host the host to check
+    @param port the port
+    @param proto the protocol
+
+    @return the result of QoreNetworkSecurityManager::checkHostname()
+
+    @throw OBJECT-INCOMPATIBLE the object given is not a SandboxManager
+*/
+bool cpp_api_sandbox_network_check_hostname(object sm, string host, int port, int proto) {
+    ReferenceHolder<QoreSandboxManager> m(static_cast<QoreSandboxManager*>(
+        sm->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!m) {
+        return QoreValue();
+    }
+    return m->network().checkHostname(host->c_str(), (int)port, (int)proto);
+}
+
 //! Returns the restrictions of a callable value or object as a scheduler sees them (qore_callable_origin_restrictions())
 /** @param v the value
 
@@ -3697,6 +3758,7 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
     bool write_ok = false;
     bool putback_ok = false;
     bool tell_unsupported = false;
+    bool write_seek_refused = false;
     std::string read_back;
 
     {
@@ -3720,6 +3782,13 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
         write_stdout_ebadf = true;
 #endif
         tell_unsupported = (ofs.tellp() == std::ostream::pos_type(-1));
+        // a write stream refuses every seek (qore#8639), whatever the open mode asked for
+        write_seek_refused = (ofs.rdbuf()->pubseekoff(0, std::ios_base::beg, std::ios_base::in)
+                == std::streambuf::pos_type(-1))
+            && (ofs.rdbuf()->pubseekoff(0, std::ios_base::cur, std::ios_base::out)
+                == std::streambuf::pos_type(-1))
+            && (ofs.rdbuf()->pubseekpos(0, std::ios_base::in | std::ios_base::out)
+                == std::streambuf::pos_type(-1));
         // write via formatted insertion (tests overflow + xsputn for > 8 KiB payloads)
         ofs << content->c_str();
         ofs.close();
@@ -3757,6 +3826,122 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
         tell_unsupported = tell_unsupported && read_seek_ok;
         ifs.close();
     }
+
+    // seek and tell with a partly consumed get area (qore#8639): the file is read ahead into the buffer, so the logical
+    // position is the descriptor position minus the unread bytes, and a successful seek must discard the buffer
+    ReferenceHolder<QoreHashNode> seek_checks(new QoreHashNode(autoTypeInfo), xsink);
+    {
+        typedef std::istream::traits_type Traits;
+        const std::string cs(content->c_str(), content->size());
+        const size_t n = cs.size();
+        QoreFdIStream sfs(path->c_str());
+        if (!sfs.is_open()) {
+            xsink->raiseErrnoException("FD-STREAMBUF-OPEN-ERROR", sfs.getErrno(),
+                "cannot open '%s' for reading", path->c_str());
+            return QoreValue();
+        }
+        const bool large = (n >= 32);
+        seek_checks->setKeyValue("content_large_enough", large, xsink);
+        if (large) {
+            auto at = [&](size_t i) { return Traits::to_int_type(cs[i]); };
+            bool ok = true;
+            for (size_t i = 0; i < 5; ++i) {
+                ok = ok && (sfs.get() == at(i));
+            }
+            seek_checks->setKeyValue("read_five", ok, xsink);
+            // 5 bytes consumed of the buffered read-ahead: tellg() must not report the descriptor position
+            seek_checks->setKeyValue("tellg_partial", sfs.tellg() == std::istream::pos_type(5), xsink);
+            // tellg() must not discard the buffered bytes
+            seek_checks->setKeyValue("tellg_keeps_buffer", sfs.get() == at(5)
+                && sfs.tellg() == std::istream::pos_type(6), xsink);
+            // relative seeks count from the logical position
+            sfs.seekg(2, std::ios::cur);
+            seek_checks->setKeyValue("seek_cur_forward", static_cast<bool>(sfs)
+                && sfs.tellg() == std::istream::pos_type(8) && sfs.get() == at(8), xsink);
+            sfs.seekg(-4, std::ios::cur);
+            seek_checks->setKeyValue("seek_cur_back", static_cast<bool>(sfs)
+                && sfs.tellg() == std::istream::pos_type(5) && sfs.get() == at(5), xsink);
+            // an absolute seek back to the start must not return the stale buffered bytes
+            sfs.seekg(0, std::ios::beg);
+            seek_checks->setKeyValue("seek_beg_zero", static_cast<bool>(sfs) && sfs.get() == at(0), xsink);
+            sfs.seekg(static_cast<std::streamoff>(n / 2), std::ios::beg);
+            seek_checks->setKeyValue("seek_beg_middle", static_cast<bool>(sfs)
+                && sfs.tellg() == std::istream::pos_type(n / 2) && sfs.get() == at(n / 2), xsink);
+            sfs.seekg(-3, std::ios::end);
+            seek_checks->setKeyValue("seek_end", static_cast<bool>(sfs)
+                && sfs.tellg() == std::istream::pos_type(n - 3) && sfs.get() == at(n - 3), xsink);
+            sfs.seekg(std::istream::pos_type(7));
+            seek_checks->setKeyValue("seekpos", static_cast<bool>(sfs) && sfs.get() == at(7), xsink);
+            // a failed seek leaves the position and the buffered bytes alone and records errno
+            sfs.seekg(12, std::ios::beg);
+            ok = static_cast<bool>(sfs) && sfs.get() == at(12);
+            sfs.seekg(-1, std::ios::beg);
+            seek_checks->setKeyValue("failed_seek_sets_failbit", ok && !sfs, xsink);
+            seek_checks->setKeyValue("failed_seek_errno", sfs.getErrno() == EINVAL, xsink);
+            sfs.clear();
+            seek_checks->setKeyValue("failed_seek_keeps_position", sfs.tellg() == std::istream::pos_type(13)
+                && sfs.get() == at(13), xsink);
+            // a seek that asks for the output area is refused on a read stream and moves nothing
+            std::streambuf* sb = sfs.rdbuf();
+            seek_checks->setKeyValue("out_seek_refused",
+                sb->pubseekoff(0, std::ios_base::beg, std::ios_base::out) == std::streambuf::pos_type(-1)
+                && sb->pubseekoff(0, std::ios_base::cur, std::ios_base::out) == std::streambuf::pos_type(-1)
+                && sb->pubseekpos(0, std::ios_base::out) == std::streambuf::pos_type(-1)
+                && sfs.tellg() == std::istream::pos_type(14) && sfs.get() == at(14), xsink);
+        }
+    }
+
+#ifndef _WIN32
+    // a FIFO cannot seek: tellg() and seekg() fail with ESPIPE and the next byte is still read correctly
+    {
+        const std::string fifo = std::string(path->c_str()) + ".fifo.8639";
+        struct FifoGuard {
+            std::string path;
+            int wfd = -1;
+            FifoGuard(const std::string& p) : path(p) {
+            }
+            ~FifoGuard() {
+                if (wfd >= 0) {
+                    ::close(wfd);
+                }
+                ::unlink(path.c_str());
+            }
+        } guard(fifo);
+        ::unlink(fifo.c_str());
+        bool made = (::mkfifo(fifo.c_str(), 0600) == 0);
+        seek_checks->setKeyValue("fifo_created", made, xsink);
+        if (made) {
+            // keep a write end open (moved above descriptor 2) so that the read open does not block and the data
+            // is available without any other thread
+            int tmp = ::open(fifo.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+            if (tmp >= 0) {
+                guard.wfd = ::fcntl(tmp, F_DUPFD_CLOEXEC, 3);
+                ::close(tmp);
+            }
+            seek_checks->setKeyValue("fifo_writer", guard.wfd >= 3
+                && ::write(guard.wfd, "ABCDEFGH", 8) == 8, xsink);
+            QoreFdIStream ffs(fifo.c_str());
+            seek_checks->setKeyValue("fifo_open", ffs.is_open(), xsink);
+            if (ffs.is_open()) {
+                seek_checks->setKeyValue("fifo_tellg_unsupported", ffs.tellg() == std::istream::pos_type(-1)
+                    && ffs.getErrno() == ESPIPE, xsink);
+                seek_checks->setKeyValue("fifo_first_byte", ffs.get() == std::istream::traits_type::to_int_type('A'), xsink);
+                ffs.seekg(0, std::ios::beg);
+                bool beg_fails = !ffs && ffs.getErrno() == ESPIPE;
+                ffs.clear();
+                ffs.seekg(1, std::ios::cur);
+                bool cur_fails = !ffs && ffs.getErrno() == ESPIPE;
+                ffs.clear();
+                ffs.seekg(0, std::ios::end);
+                bool end_fails = !ffs && ffs.getErrno() == ESPIPE;
+                ffs.clear();
+                seek_checks->setKeyValue("fifo_seek_fails", beg_fails && cur_fails && end_fails, xsink);
+                seek_checks->setKeyValue("fifo_next_byte", ffs.get() == std::istream::traits_type::to_int_type('B')
+                    && ffs.get() == std::istream::traits_type::to_int_type('C'), xsink);
+            }
+        }
+    }
+#endif
 
     // verify all non-O_WRONLY access modes are rejected with EINVAL without creating or truncating files (qore#8639)
     const int bad_ostream_flags[] = {
@@ -3818,6 +4003,8 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
     rv->setKeyValue("read_cloexec", read_cloexec, xsink);
     rv->setKeyValue("write_stdout_ebadf", write_stdout_ebadf, xsink);
     rv->setKeyValue("tell_unsupported", tell_unsupported, xsink);
+    rv->setKeyValue("write_seek_refused", write_seek_refused, xsink);
+    rv->setKeyValue("seek_checks", seek_checks.release(), xsink);
     rv->setKeyValue("write_ok", write_ok, xsink);
     rv->setKeyValue("putback_ok", putback_ok, xsink);
     rv->setKeyValue("content", new QoreStringNode(read_back), xsink);

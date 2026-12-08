@@ -739,8 +739,11 @@ public:
         With this flag, the private data of the class is not released then: it stays with the object while every
         destructor of the object runs, so that the destructor of a base class can call a method of the class (for
         example a method of the class that overrides a method of the base class), and is released with the rest of the
-        object's private data once all the destructors have run (and the object has been marked deleted), by the
-        thread that destroys the object and into the same ExceptionSink, also when a destructor raises an exception.
+        object's private data once all the destructors have run (and the object has been marked deleted): the
+        object's reference to it is released by the thread that destroys the object and into the same ExceptionSink,
+        also when a destructor raises an exception (as for any private data, if another thread still holds a reference
+        to it, for example in a call of a method of the object that is still running, it is destroyed when that thread
+        releases its reference).
         As before, a method of the class called on the object after it has been deleted raises an
         \c OBJECT-ALREADY-DELETED exception.
 

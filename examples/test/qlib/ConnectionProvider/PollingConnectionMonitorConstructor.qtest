@@ -36,7 +36,10 @@ class ProbeController inherits AsyncSocketIo::AsyncSocketIoController {
 
 #! Subclass of PollingConnectionMonitor that exposes the protected logger member from LoggerWrapper
 class InspectableMonitor inherits ConnectionProvider::PollingConnectionMonitor {
-    constructor(AsyncSocketIo::AsyncSocketIoController ctl, *LoggerInterface l = NOTHING)
+    constructor(AsyncSocketIo::AsyncSocketIoController ctl) : PollingConnectionMonitor(ctl) {
+    }
+
+    constructor(AsyncSocketIo::AsyncSocketIoController ctl, *LoggerInterface l)
             : PollingConnectionMonitor(ctl, l) {
     }
 

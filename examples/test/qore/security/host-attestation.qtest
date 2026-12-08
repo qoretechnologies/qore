@@ -350,6 +350,24 @@ class HostAttestationTest inherits QUnit::Test {
             "foreign-runtime-frame-unknown=FOREIGN-CODE",
             "embedder-marked=mark=0 after=-1 attested=True",
             "embedder-unmarked=attested=False",
+            "embedder-exception=mark=0 after=-1 result=null error=EMBEDDER-ERR dereg_failed=False",
+            "embedder-cxx-exception=mark=0 after=-1 result=null error=std::bad_alloc "
+                + "fallback=False dereg_failed=False deregistered=True",
+            "embedder-cxx-unknown=mark=0 after=-1 result=null error=unknown exception "
+                + "fallback=False dereg_failed=False deregistered=True",
+            "embedder-cxx-fallback-std=mark=0 after=-1 result=null error=std::exception "
+                + "fallback=True dereg_failed=False deregistered=True",
+            "embedder-cxx-fallback-unknown=mark=0 after=-1 result=null error=unknown exception "
+                + "fallback=True dereg_failed=False deregistered=True",
+            "embedder-dereg-fail-rc=mark=0 after=-1 result=True error=null dereg_failed=True deregistered=True",
+            "embedder-dereg-fail-throw=mark=0 after=-1 result=True error=null dereg_failed=True deregistered=True",
+            "embedder-throw-after-neg=err=DBG-ERROR desc_ok=True called=False",
+            "embedder-throw-after-high=err=DBG-ERROR desc_ok=True called=False",
+            "embedder-throw-after-trunc-1=err=DBG-ERROR desc_ok=True called=False",
+            "embedder-throw-after-trunc-2=err=DBG-ERROR desc_ok=True called=False",
+            "embedder-dereg-fault-neg=err=DBG-ERROR desc_ok=True called=False",
+            "embedder-dereg-fault-high=err=DBG-ERROR desc_ok=True called=False",
+            "embedder-dereg-fault-trunc-1=err=DBG-ERROR desc_ok=True called=False",
             "embedder-mark-from-qore=-1",
             "embedder-mark-library-thread=-1",
             "embedder-mark-library-thread-tenant=-1",

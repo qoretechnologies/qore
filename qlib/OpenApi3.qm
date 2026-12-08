@@ -356,16 +356,32 @@ public namespace OpenApi3 {
     @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()").  Each caller computes the
     new state of the cache from the object itself, never from data that its caller gives.
 
+    An object that a process-wide registration accepted and that is not shared gets no update scope: code that a
+    sandbox governs changes it with the checks of a registered object, which refuse it to store an object that no
+    registration accepted (qore#8934)
+
     @param obj the object whose cache is updated
     @param update a closure created by a method of a class of \a obj in this module
 
     @return the value that \a update returns
 */
 auto sub update_shared_cache(object obj, code update) {
-    if (SandboxManager::isSharedObject(obj) || SandboxManager::isRegisteredObject(obj)) {
+    if (SandboxManager::isSharedObject(obj)) {
         return SandboxManager::updateSharedObject(obj, update);
     }
-    return update();
+    if (!SandboxManager::isRegisteredObject(obj)) {
+        return update();
+    }
+    # a registered object that is not shared: the write is checked as a change of a registered object, which is
+    # refused to code that a sandbox governs if it stores an object that no registration accepted (qore#8934)
+    try {
+        return update();
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == "SANDBOX-REGISTRATION-ERROR" && ex.desc !~ /^an object of class '[^']*' cannot store a cache/) {
+            throw ex.err, sprintf("an object of class '%s' cannot store a cache that it builds for this caller: a process-wide registration accepted the object, but it is not shared, so the code of its class gets no update scope and the cache is checked as a change of a registered object, which refuses it (qore#8934); the module shares the objects that code that is not restricted (and that does not act for restricted code) creates, so create the document with such code, or do not register it: %s", obj.className(), ex.desc), ex.arg;
+        }
+        rethrow;
+    }
 }
 
 #! Schema objects whose composition type the current thread is building
@@ -702,7 +718,9 @@ public class OpenApi3Loader {
             }
         }
         on_error {
-            rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, get_safe_url(url));
+            # get_masked_url() gives a location that parse_url() refuses as "<masked>", as the credentials in it cannot
+            # be found reliably (qore#8959)
+            rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, get_masked_url(url));
         }
         return OpenApi3Loader::fromString(FileLocationHandler::getTextFileFromLocation(url), json, opts);
     }
@@ -2890,6 +2908,7 @@ public class PathComponent inherits Qore::Serializable {
 
     #! creates the object
     constructor(hash<auto> oh, string pfx, OpenApi3Schema openapi3) {
+        AbstractObjectBase::markShared(self);
         self.pfx = pfx;
         name = "/";
         foreach hash<auto> h in (oh.pairIterator()) {
@@ -2909,11 +2928,25 @@ public class PathComponent inherits Qore::Serializable {
         @param oh the Path Item Object of the path being added
     */
     private constructor(string full_path, list<auto> l, int offset, hash<auto> oh) {
+        AbstractObjectBase::markShared(self);
         # the prefix is the path to this component; the path being added can continue past it
         list<auto> l0 = l;
         splice l0, offset;
         pfx = l0.join("/");
         name = l[offset - 1];
+    }
+
+    #! A copy is shared only if code that no sandbox governs makes it, as for the objects of a schema (qore#8934)
+    copy() {
+        AbstractObjectBase::markShared(self);
+    }
+
+    #! A deserialized component is shared only if code that no sandbox governs deserializes it, as for the objects of a schema (qore#8934)
+    /** Its compiled patterns are not restored (see getTemplateRegex())
+    */
+    private:internal deserializeMembers(*hash<auto> members) {
+        self += members;
+        AbstractObjectBase::markShared(self);
     }
 
     #! Splits a URI path into its segments
@@ -2962,8 +2995,18 @@ public class PathComponent inherits Qore::Serializable {
     }
 
     #! Returns the compiled pattern of a partial template of this component
+    /** A deserialized component has no compiled patterns (the cache is transient), so the code of a request can be
+        the first to store one: the write is made with update_shared_cache(), as the component may be shared or
+        registered (qore#8934)
+    */
     private Regex getTemplateRegex(string pattern) {
-        return template_res{pattern} ?? (template_res{pattern} = new Regex(pattern));
+        *Regex re = template_res{pattern};
+        if (re) {
+            return re;
+        }
+        re = new Regex(pattern);
+        update_shared_cache(self, sub () { template_res{pattern} = re; });
+        return re;
     }
 
     #! Builds a literal-safe pattern for a path template, optionally capturing its parameter values
@@ -3328,10 +3371,17 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
 
     #! Returns the compiled pattern of the path template of the operation (qore#6603)
     /** The pattern is compiled when the operation is created; it is not serialized, so a deserialized operation
-        compiles it on first use
+        compiles it on first use, which can be in the code of a request: the write is made with update_shared_cache(),
+        as the operation may be shared or registered (qore#8934)
     */
     private Regex getPathTemplateRegex() {
-        return path_template_re ?? (path_template_re = new Regex(PathComponent::getTemplatePattern(path, True)));
+        *Regex re = path_template_re;
+        if (re) {
+            return re;
+        }
+        re = new Regex(PathComponent::getTemplatePattern(path, True));
+        update_shared_cache(self, sub () { path_template_re = re; });
+        return re;
     }
 
     #! Constructor.

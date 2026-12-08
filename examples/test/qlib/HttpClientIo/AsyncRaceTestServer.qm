@@ -1,0 +1,245 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# a TLS server for the tests of async happy-eyeballs races (qore#8913): it selects only HTTP/1.1 with ALPN, holds its
+# TLS handshakes until the test opens its gate, and holds the UDP port number of its listener, so the HTTP/3
+# candidate of a race stays connecting (or, optionally, is refused)
+
+%modern
+
+%requires ../../TestCertificates.qm
+
+module AsyncRaceTestServer {
+    version = "1.0";
+    desc = "a gated HTTP/1.1 TLS server for the tests of async happy-eyeballs races";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! A TLS server that selects only HTTP/1.1 with ALPN, answers every request with 200, and holds its handshakes
+#! until its gate is opened
+public class GatedHttp1Server {
+    public {
+        #! The number of ports tried when another process uses the port number of the listener for UDP
+        const MaxPortAttempts = 20;
+    }
+
+    private {
+        Socket listener;
+        #! the UDP socket on the port of the listener; it never reads (black hole) or is connected to udp_peer (refuse)
+        Socket udp;
+        #! the peer of the connected UDP socket that refuses datagrams
+        *Socket udp_peer;
+        int port;
+        #! the bound of the waits of the server
+        int timeout_ms;
+        Mutex m();
+        bool stopping = False;
+        #! the TLS handshakes wait for it to reach zero
+        Counter gate(1);
+        bool gate_open = False;
+        #! the number of connections that completed their TLS handshake
+        int handshakes = 0;
+        #! the number of connections that completed their TLS handshake and that the client has not closed
+        int open_count = 0;
+        #! the number of requests answered
+        int requests = 0;
+        Condition cond();
+        Counter running(1);
+        Counter handlers();
+    }
+
+    #! Creates the server
+    /** @param timeout_ms the bound of the waits of the server
+        @param refuse_udp if @ref True, the datagrams of HTTP/3 are refused (ICMP port unreachable), so the HTTP/3
+        candidate fails at once; otherwise they are received and never read, so the HTTP/3 candidate stays connecting
+    */
+    constructor(int timeout_ms, bool refuse_udp = False) {
+        self.timeout_ms = timeout_ms;
+        if (refuse_udp) {
+            # a UDP socket connected to another UDP socket of the server holds the port number: a datagram from the
+            # client finds no socket and is refused
+            udp_peer = new Socket();
+            udp_peer.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+            int peer_port = udp_peer.getSocketInfo().port;
+            for (int attempt = 1; ; ++attempt) {
+                Socket u();
+                u.connectINET("127.0.0.1", peer_port, timeout_ms, AF_INET, SOCK_DGRAM);
+                int p = u.getSocketInfo().port;
+                Socket tcp = newListener();
+                try {
+                    tcp.bindINET("127.0.0.1", string(p), True);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "SOCKET-BIND-ERROR" || attempt == MaxPortAttempts) {
+                        rethrow;
+                    }
+                    continue;
+                }
+                listener = tcp;
+                udp = u;
+                port = p;
+                break;
+            }
+        } else {
+            # a TCP listener and a UDP socket with the same port number; another process may already use the port
+            # number for UDP, in which case another port is chosen
+            for (int attempt = 1; ; ++attempt) {
+                Socket tcp = newListener();
+                tcp.bindINET("127.0.0.1", "0", True);
+                int p = tcp.getSocketInfo().port;
+                Socket u();
+                try {
+                    u.bindINET("127.0.0.1", string(p), False, AF_INET, SOCK_DGRAM);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "SOCKET-BIND-ERROR" || attempt == MaxPortAttempts) {
+                        rethrow;
+                    }
+                    continue;
+                }
+                listener = tcp;
+                udp = u;
+                port = p;
+                break;
+            }
+        }
+        listener.listen();
+        background serve();
+    }
+
+    string getUrl() {
+        return sprintf("https://127.0.0.1:%d", port);
+    }
+
+    #! Lets the TLS handshakes go on
+    open() {
+        AutoLock al(m);
+        if (!gate_open) {
+            gate_open = True;
+            gate.dec();
+        }
+    }
+
+    #! Returns the number of requests answered
+    int getRequestCount() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    #! Waits until at least the given number of connections completed their TLS handshake and the client closed them all
+    bool waitForAllClosed(int n) {
+        int deadline = clock_get_monotonic_us() + timeout_ms * 1000;
+        AutoLock al(m);
+        while (handshakes < n || open_count) {
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0 || cond.wait(m, remaining) == ETIMEDOUT) {
+                return handshakes >= n && !open_count;
+            }
+        }
+        return True;
+    }
+
+    #! Ends the accept loop and waits for the connection handlers, which end when their client closes them
+    stop() {
+        {
+            AutoLock al(m);
+            if (stopping) {
+                return;
+            }
+            stopping = True;
+        }
+        open();
+        # the accept loop is woken by a connection
+        try {
+            Socket s();
+            s.connect(sprintf("127.0.0.1:%d", port));
+            s.close();
+        } catch (hash<ExceptionInfo> ex) {
+            # the accept loop has ended already
+        }
+        running.waitForZero();
+        handlers.waitForZero();
+        try { listener.close(); } catch () {}
+        try { udp.close(); } catch () {}
+        if (udp_peer) {
+            try { udp_peer.close(); } catch () {}
+        }
+    }
+
+    private Socket newListener() {
+        Socket tcp();
+        tcp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        tcp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        return tcp;
+    }
+
+    private serve() {
+        on_exit running.dec();
+        while (True) {
+            Socket client;
+            try {
+                client = listener.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                break;
+            }
+            {
+                AutoLock al(m);
+                if (stopping) {
+                    try { client.close(); } catch () {}
+                    break;
+                }
+            }
+            handlers.inc();
+            background handleConnection(client);
+        }
+    }
+
+    private handleConnection(Socket client) {
+        on_exit handlers.dec();
+        on_exit {
+            try { client.close(); } catch () {}
+        }
+        if (gate.waitForZero(timeout_ms)) {
+            return;
+        }
+        try {
+            client.setAlpnProtocols(("http/1.1",));
+            client.upgradeServerToSSL(timeout_ms);
+        } catch (hash<ExceptionInfo> ex) {
+            # not a TLS connection (the one that wakes the accept loop), a candidate closed before its handshake, or
+            # a client that refused the certificate
+            return;
+        }
+        {
+            AutoLock al(m);
+            ++handshakes;
+            ++open_count;
+        }
+        on_exit {
+            AutoLock al(m);
+            --open_count;
+            cond.broadcast();
+        }
+        # requests are answered until the client closes the connection, or until the bound
+        while (True) {
+            hash<auto> hdr;
+            try {
+                hdr = client.readHTTPHeader(timeout_ms);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            if (!hdr.method) {
+                return;
+            }
+            {
+                AutoLock al(m);
+                ++requests;
+            }
+            try {
+                client.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nok");
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+        }
+    }
+}

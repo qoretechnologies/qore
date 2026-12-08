@@ -694,6 +694,12 @@ private:
 
     size_t runtime_init_hwm = 0;  // high water mark for initialized constants
 
+    //! The names of the public constants that the Program inherited or imported and that its own source declares too
+    /** The Program exports them as its own declarations (qore#8948).  The entries themselves are not changed: the
+        entry of an inherited constant is shared with the Program that it was inherited from.
+    */
+    std::vector<std::string> exported_inherited;
+
 protected:
     // the object that owns the list (either a class or a namespace)
     ClassNs ptr;
@@ -758,9 +764,35 @@ public:
     */
     DLLLOCAL void assimilate(ConstantList& n);
 
-    // assimilate a constant list in a namespace with duplicate checking (also in pending list)
+    //! Moves the constants that a parse declares in a namespace to the list, with duplicate checking
+    /** A public constant that an imported namespace inherited from the parent Program and that the parse declares
+        again as public is kept; it is exported by the Program from then on, as its own declaration (qore#8948)
+
+        @param n the list of the constants declared
+        @param type the kind of the owner of the list, for errors
+        @param name the name of the owner of the list, for errors
+        @param pending_names the names of the constants added, for the rollback of the parse
+        @param pending_exports the names of the inherited constants that are exported from then on, for the rollback
+        of the parse
+    */
     DLLLOCAL void assimilate(ConstantList& n, const char* type, const char* name,
-        std::vector<std::string>* pending_names = nullptr);
+        std::vector<std::string>* pending_names = nullptr, std::vector<std::string>* pending_exports = nullptr);
+
+    //! Sets whether a public constant of the list that the Program inherited or imported is exported by the Program
+    /** @param name the name of the constant
+        @param exported true if the Program exports the constant as its own declaration
+
+        @return true if the setting was changed
+    */
+    DLLLOCAL bool setInheritedExported(const char* name, bool exported);
+
+    //! Returns true if the constant of the list is exported when the Program it belongs to is imported as a module
+    DLLLOCAL bool isUserPublic(const ConstantEntry& ce) const {
+        if (ce.isUserPublic()) {
+            return true;
+        }
+        return !exported_inherited.empty() && ce.isPublic() && !ce.isSystem() && isInheritedExported(ce.getName());
+    }
 
     // copy all user/public elements of the source list to the target, assuming no duplicates
     DLLLOCAL void mergeUserPublic(const ConstantList& src);
@@ -804,15 +836,20 @@ public:
         for (auto& i : cnemap)
             i.second->access = access;
     }
+
+private:
+    //! Returns true if the inherited constant with the given name is exported as the Program's own declaration
+    DLLLOCAL bool isInheritedExported(const char* name) const;
 };
 
 class ConstantListIterator {
 protected:
+    const ConstantList& list;
     cnemap_t& cl;
     cnemap_t::iterator i;
 
 public:
-    DLLLOCAL ConstantListIterator(ConstantList& n_cl) : cl(n_cl.cnemap), i(cl.end()) {
+    DLLLOCAL ConstantListIterator(ConstantList& n_cl) : list(n_cl), cl(n_cl.cnemap), i(cl.end()) {
     }
 
     DLLLOCAL bool next() {
@@ -845,17 +882,18 @@ public:
     }
 
     DLLLOCAL bool isUserPublic() const {
-        return i->second->isUserPublic();
+        return list.isUserPublic(*i->second);
     }
 };
 
 class ConstConstantListIterator {
 protected:
+    const ConstantList& list;
     const cnemap_t& cl;
     cnemap_t::const_iterator i;
 
 public:
-    DLLLOCAL ConstConstantListIterator(const ConstantList& n_cl) : cl(n_cl.cnemap), i(cl.end()) {
+    DLLLOCAL ConstConstantListIterator(const ConstantList& n_cl) : list(n_cl), cl(n_cl.cnemap), i(cl.end()) {
     }
 
     DLLLOCAL bool next() {
@@ -883,7 +921,7 @@ public:
     }
 
     DLLLOCAL bool isUserPublic() const {
-        return i->second->isUserPublic();
+        return list.isUserPublic(*i->second);
     }
 };
 

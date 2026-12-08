@@ -9,6 +9,7 @@
 %requires json
 %requires DataProviderML
 %requires ProviderIndex
+%requires ../../ProviderIndexTestHelper.qm
 %try-module msgpack
 %define NoMsgPack
 %endtry
@@ -69,18 +70,8 @@ class ExtractionActionTest inherits QUnit::Test {
 %endif
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
-        *string old = ENV{ProviderIndexEnvVar};
-        on_exit {
-            if (exists old) {
-                ProviderIndexUtil::setEnvironmentVariable(old);
-            } else {
-                unsetenv(ProviderIndexEnvVar);
-                remove ENV{ProviderIndexEnvVar};
-            }
-            ProviderIndexUtil::setBuildMode(True);
-            ProviderIndexUtil::setBuildMode(False);
-        }
-        ProviderIndexUtil::setEnvironmentVariable(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         ProviderIndex::createDataProviderIndex(NOTHING, dir, <ProviderIndexCreateOptions>{
             "apps": (App,), "workers": 0, "load_environment": False,
             "load_known_factories": False, "load_typescript_actions": False,
@@ -132,7 +123,7 @@ class ExtractionActionTest inherits QUnit::Test {
         assertThrows("CONSTRUCTOR-ERROR", "duplicate extraction field",
             sub () { DataProviderActionCatalog::getDataProviderForAction(action, \args); });
         args = opts - "custom_schema" + {"schema_template": "invoice"};
-        AbstractDataProcessor preset = DataProviderActionCatalog::getDataProviderForAction(action, \args);
+        AbstractDataProvider preset = DataProviderActionCatalog::getDataProviderForAction(action, \args);
         assertEq(Action, preset.getName());
     }
 }

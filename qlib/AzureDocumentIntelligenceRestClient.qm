@@ -334,7 +334,8 @@ public class AzureDocumentIntelligenceRestClientIo
 
         @throw AZURE-DOCUMENT-INTELLIGENCE-ERROR analysis ended in failure,
             timed out, or the service did not return an \c Operation-Location
-            header
+            header; once the job was submitted, the exception's argument has its \c job_id and its \c poll_url,
+            which is the \c Operation-Location URL of the service as given, so that the job can be followed
     */
     hash<auto> analyzeDocument(string model_id, hash<auto> body,
             *hash<auto> options) {

@@ -7,6 +7,7 @@
 %requires FsUtil
 %requires DataProvider
 %requires ProviderIndex >= 1.2
+%requires ../../ProviderIndexTestHelper.qm
 %requires IndexIdentityFixture
 %requires yaml
 %exec-class ProviderIndexTypesTest
@@ -43,8 +44,12 @@ class IndexUnrestorableType inherits QoreDataType {
 }
 
 class ProviderIndexTypesTest inherits QUnit::Test {
-    private { string directory; }
+    private {
+        string directory;
+        *string saved_index_dir;
+    }
     constructor() : Test("Provider index type preservation", "1.0", \ARGV) {
+        saved_index_dir = ProviderIndexTestHelper::save_provider_index_dir();
         directory = make_tmp_dir("provider-index-types-");
         on_exit remove_tree(directory);
         addTestCase("nested and media option type descriptions survive YAML and index readback",
@@ -53,7 +58,12 @@ class ProviderIndexTypesTest inherits QUnit::Test {
             \failureTest());
         addTestCase("an option type whose description does not restore an equivalent type is reported",
             \mismatchTest());
+        addTestCase("no leftover index dir after publish", \noLeftoverIndexDirTest());
         set_return_value(main());
+    }
+    private noLeftoverIndexDirTest() {
+        assertEq(saved_index_dir, ProviderIndexTestHelper::save_provider_index_dir(),
+            "ProviderIndexUtil index dir restored after publish()");
     }
     private hash<auto> publish() {
         return ProviderIndex::ProviderIndex::createDataProviderIndex(<DataProviderIndexInfo>{}, directory,
@@ -61,6 +71,8 @@ class ProviderIndexTypesTest inherits QUnit::Test {
                 "load_typescript_actions": False, "apps": ("IndexIdentityFixture",)});
     }
     private roundTripTest() {
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(directory, True);
+        on_exit restore_index_dir();
         HashDataType input("IndexNestedInput");
         input.addQoreFields({
             "value": {"name": "value", "type": AbstractDataProviderTypeMap."string"},
@@ -108,6 +120,8 @@ class ProviderIndexTypesTest inherits QUnit::Test {
         }
     }
     private mismatchTest() {
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(directory, True);
+        on_exit restore_index_dir();
         # types that are restored as they are described: a recursive type, a type that two fields have, and a union
         # that its alternatives refer to
         HashDataType group("IndexFilterGroup");
@@ -157,6 +171,8 @@ class ProviderIndexTypesTest inherits QUnit::Test {
     }
 
     private failureTest() {
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(directory, True);
+        on_exit restore_index_dir();
         publish();
         auto action = DataProviderActionCatalog::getActionHashEx("IndexIdentityFixture").record;
         action.action = "invalid";

@@ -9,6 +9,7 @@
 %requires FsUtil
 %requires Util
 %requires ../../TestFifoGuard.qm
+%requires ../../TestSocketRecv.qm
 %exec-class HttpServerResponseSendProgressTest
 
 class ProgressHandler inherits AbstractHttpRequestHandler {
@@ -203,15 +204,9 @@ class HttpServerResponseSendProgressTest inherits QUnit::Test {
         # the connection waits for the next request: its ttl passes
         call_function("dbg_http_idle_clock_offset", 120s);
         client.send("GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-        # the server closes the connection without a response
-        string rest;
-        try {
-            rest = client.recv(-1, 60s) ?? "";
-        } catch (hash<ExceptionInfo> ex) {
-            # a reset of the connection ends it as well
-            rest = "";
-        }
-        assertEq("", rest, "no response after the idle time");
+        # the server closes the connection without a response (a reset of the connection ends it as well)
+        hash<SocketRecvResult> r = TestSocketRecv::recv_until_close_or_error(client, 60s);
+        assertEq("", r.data, sprintf("no response after the idle time (err=%y)", r.err));
     }
 
     #! reads exactly the given number of bytes

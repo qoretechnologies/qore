@@ -642,6 +642,25 @@ bool qore_has_debug() {
 #endif
 }
 
+static constinit QoreEnvFlag trace_cow_copy_env("QORE_TRACE_COW_COPY");
+
+// documented in QoreLibIntern.h
+void qore_trace_cow_copy(const AbstractQoreNode* node) {
+    if (!trace_cow_copy_env.get() || !node) {
+        return;
+    }
+    size_t size = 0;
+    switch (node->getType()) {
+        // note: safe; the argument is a node, never an inline short string, which no AbstractQoreNode holds
+        case NT_STRING: size = static_cast<const QoreStringNode*>(node)->size(); break;
+        case NT_LIST: size = static_cast<const QoreListNode*>(node)->size(); break;
+        case NT_HASH: size = static_cast<const QoreHashNode*>(node)->size(); break;
+        case NT_BINARY: size = static_cast<const BinaryNode*>(node)->size(); break;
+        default: break;
+    }
+    fprintf(stderr, "QORE-COW-COPY: %s %zu\n", node->getTypeName(), size);
+}
+
 int parse_raise_stack_error(const QoreProgramLocation* loc) {
     // the library's initialization finalizes its builtin classes with no Program (qore_init()): there is no parse to
     // report the error to, and their hierarchies are fixed and shallow; with a small main thread stack (RLIMIT_STACK
@@ -6430,6 +6449,17 @@ void qore_dbg_fail_runtime_config_copy(int64 n) {
 
 bool qore_dbg_runtime_config_copy_fails() {
     return qore_dbg_runtime_config_copy_fail_countdown && !--qore_dbg_runtime_config_copy_fail_countdown;
+}
+
+//! the steps of the creation of closures and call references left in this thread before one fails; 0: none fails
+static thread_local int64 qore_dbg_closure_creation_fail_countdown = 0;
+
+void qore_dbg_fail_closure_creation(int64 n) {
+    qore_dbg_closure_creation_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_closure_creation_fails() {
+    return qore_dbg_closure_creation_fail_countdown && !--qore_dbg_closure_creation_fail_countdown;
 }
 #endif
 

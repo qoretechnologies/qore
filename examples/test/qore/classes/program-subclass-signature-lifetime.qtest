@@ -7,7 +7,17 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 
+%no-child-restrictions
+%allow-injection
+
 %exec-class ProgramSubclassSignatureLifetimeTest
+
+#! the class injected in place of the subclass of the injection case
+public class InjectedEntry {
+    string injected() {
+        return "injected";
+    }
+}
 
 #! A Program whose class names its own subclass in a signature is destroyed with its last owner (qore#8817)
 /** A subclass references its base classes, and a base class can name the subclass in its signatures, members and
@@ -17,6 +27,16 @@
     leaves scope, or once the values of its classes that outlived it are released, in either order, and
     dbg_cyclic_type_declarations() finds no declaration that only others keep.  The cases are skipped without library
     debugging.
+
+    The declarations of a Program are shared by a child Program created from it: when the parent is deleted first,
+    those that the child keeps survive it as a group, whose members name each other without references, and the
+    declarations of the group are in the child's batch when the child is deleted (sharedWithChild(), sharedChain()).
+    There the batch does not count the references that the members hold on each other without a count; its count
+    is asserted in the library, as a miscount only changes whether a member of a group survives the batch, which the
+    group decides in any case.  These cases, the hashdecl case and the injected class case are regression cover: the
+    hashdecls of a value of the hashdecl that inherits the other one are kept retired after the value is released,
+    which is qore#8923, not checked here.  Groups that exist before a case (the Programs of the test's modules can
+    leave some) are not counted.
 */
 class ProgramSubclassSignatureLifetimeTest inherits QUnit::Test {
     public {
@@ -40,6 +60,15 @@ class ProgramSubclassSignatureLifetimeTest inherits QUnit::Test {
         const MakeHash = "\nauto sub makeHash() { "
             "return cast<hash<Node>>({\"child\": cast<hash<Child>>({\"x\": 2})}); }";
 
+        #! the shared classes of the parent Program of the child Program cases
+        const SharedNamed = "public class Catalog { *Entry entry() { return NOTHING; } } "
+            "public class Entry inherits Catalog { nameOfEntry() {} }";
+        #! a function of the parent Program that creates a child Program, which shares its public declarations
+        const MakeChild = "\nProgram sub makeChild(string body) { Program c(PO_NEW_STYLE); c.parse(body, \"child\"); "
+            "return c; }";
+        #! the body of the child Program
+        const ChildMake = "%modern\nauto sub make(string cls) { return create_object(cls); }\n";
+
         #! the generations of the loop
         const Generations = 25;
     }
@@ -54,6 +83,9 @@ class ProgramSubclassSignatureLifetimeTest inherits QUnit::Test {
         addTestCase("a hashdecl naming the hashdecl that inherits it", \hashDecl());
         addTestCase("a list typed with the subclass outlives the Program", \derivedType());
         addTestCase("Programs created and deleted in a loop are all destroyed", \loop());
+        addTestCase("a child Program shares the classes of a deleted parent", \sharedWithChild());
+        addTestCase("a chain of Programs shares a group, a base class and a hashdecl", \sharedChain());
+        addTestCase("a class injected in place of the subclass", \injectedClass());
         set_return_value(main());
     }
 
@@ -224,6 +256,7 @@ class ProgramSubclassSignatureLifetimeTest inherits QUnit::Test {
         assertEq("Entry", get_class_name(l[0]), "a list of the subclass outlives the Program");
         remove l;
         assertFalse(call_function("dbg_is_live_program", id), "the Program of a retired declaration is destroyed");
+        assertEq(0, call_function("dbg_cyclic_type_declarations"), "derived type: no declaration is kept only by others");
     }
 
     loop() {
@@ -246,5 +279,101 @@ class ProgramSubclassSignatureLifetimeTest inherits QUnit::Test {
         }
         assertEq((), live, "no Program of a generation is left");
         assertEq(0, call_function("dbg_cyclic_type_declarations"), "no declaration is kept only by others");
+    }
+
+    #! Returns the number of groups of survivors (the Programs of the test's modules can leave some)
+    private int groups() {
+        return call_function("dbg_type_declaration_groups");
+    }
+
+    #! Checks that no group of survivors is left beyond the \a before groups that existed before
+    private checkNoGroup(int before, string label) {
+        assertEq(before, groups(), label + ": no group of survivors is left");
+    }
+
+    sharedWithChild() {
+        if (skipNoDebug()) {
+            return;
+        }
+        int before = groups();
+        foreach string cls in (("Catalog", "Entry")) {
+            for (int i = 0; i < 3; ++i) {
+                string label = sprintf("%s object, generation %d", cls, i);
+                int pid;
+                int cid;
+                object o;
+                {
+                    Program p = newProgram(SharedNamed + MakeChild);
+                    Program c = p.callFunction("makeChild", ChildMake);
+                    pid = p.getProgramId();
+                    cid = c.getProgramId();
+                    # the parent is deleted first: the child keeps the shared classes, which form a group
+                    delete p;
+                    o = c.callFunction("make", cls);
+                }
+                assertEq(cls, get_class_name(o), label + ": the object's class");
+                delete o;
+                checkDestroyed(pid, label + ": parent");
+                assertFalse(call_function("dbg_is_live_program", cid), label + ": the child Program is destroyed");
+                checkNoGroup(before, label);
+            }
+        }
+    }
+
+    sharedChain() {
+        if (skipNoDebug()) {
+            return;
+        }
+        int before = groups();
+        string body1 = "%modern\npublic class X { *hash<Z> z() { return NOTHING; } } "
+            "public class Mid inherits X { *Leaf leaf() { return NOTHING; } } public class Leaf inherits Mid {}"
+            + MakeChild;
+        for (int i = 0; i < 3; ++i) {
+            string label = sprintf("generation %d", i);
+            list<int> ids = ();
+            object o;
+            {
+                Program p0 = newProgram("public hashdecl Z { int a = 1; }" + MakeChild);
+                Program p1 = p0.callFunction("makeChild", body1);
+                Program p2 = p1.callFunction("makeChild", "%modern\nauto sub make() { return new Mid(); }\n");
+                ids = (p0.getProgramId(), p1.getProgramId(), p2.getProgramId());
+                delete p0;
+                delete p1;
+                o = p2.callFunction("make");
+            }
+            assertEq("Mid", get_class_name(o), label + ": the object's class");
+            delete o;
+            foreach int id in (ids) {
+                assertFalse(call_function("dbg_is_live_program", id), label + ": the Program is destroyed");
+            }
+            assertEq(0, call_function("dbg_cyclic_type_declarations"), label + ": no declaration is kept only by others");
+            checkNoGroup(before, label);
+        }
+    }
+
+    injectedClass() {
+        if (skipNoDebug()) {
+            return;
+        }
+        int before = groups();
+        foreach string cls in (("Catalog", "Entry")) {
+            int id;
+            object o;
+            {
+                Program p(PO_NEW_STYLE | PO_ALLOW_INJECTION);
+                p.importClass("InjectedEntry", "Entry", True);
+                p.parse("%modern\n" + Named + "\nauto sub make(string cls) { return create_object(cls); }\n",
+                    "injected");
+                id = p.getProgramId();
+                o = p.callFunction("make", cls);
+                if (cls == "Entry") {
+                    # methods are called while the Program exists
+                    assertEq("injected", o.injected(), "the injected class replaces the subclass");
+                }
+            }
+            delete o;
+            checkDestroyed(id, "injected class: " + cls + " object");
+            checkNoGroup(before, "injected class: " + cls + " object");
+        }
     }
 }

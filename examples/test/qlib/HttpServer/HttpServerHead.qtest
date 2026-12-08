@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1, HTTP/2 (TLS) and HTTP/3 (QUIC) HEAD responses and SSE stream dispatch
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -7,39 +8,322 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires Util
+%requires Mime
+%requires Logger
+%requires HttpServerAsyncIo
 %requires HttpServer
 %requires HttpServerUtil
+%requires ServerSentEventHandler
+%requires HttpClientIo
 %requires ../../HttpTestHeaders.qm
+%requires ../../TestCertificates.qm
 
 %exec-class HttpServerHeadTest
 
+#! Captures server INFO log lines to assert single-response logging (no double-log in doResponse())
+class ResponseLogAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> lines = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("resp-log", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push lines, params;
+        }
+    }
+
+    clear() {
+        AutoLock al(m);
+        lines = ();
+    }
+
+    int countMatching(string substr) {
+        AutoLock al(m);
+        int n = 0;
+        foreach string line in (lines) {
+            if (line.find(substr) >= 0) {
+                ++n;
+            }
+        }
+        return n;
+    }
+}
+
+#! Records start()/stop() calls on an SSE event source returned in a response (qore#8851)
+class TestHeadSseSource inherits HttpServerAsyncIo::AbstractSseEventSource {
+    public {
+        Counter stopped(1);
+    }
+
+    private {
+        Mutex m();
+        int starts = 0;
+        int stops = 0;
+    }
+
+    start(HttpServerAsyncIo::AbstractSseConnection conn) {
+        {
+            AutoLock al(m);
+            ++starts;
+        }
+        conn.queueRawString("data: from-source\n\n");
+        conn.close();
+    }
+
+    stop() {
+        AutoLock al(m);
+        ++stops;
+        if (stopped.getCount()) {
+            stopped.dec();
+        }
+    }
+
+    int getStarts() {
+        AutoLock al(m);
+        return starts;
+    }
+
+    int getStops() {
+        AutoLock al(m);
+        return stops;
+    }
+}
+
+#! Dedicated socket SSE handler counting setupAsyncSseConnection*() calls (qore#8851)
+class HeadSseSocketHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        Queue after_send_results();
+    }
+
+    private {
+        Mutex sm();
+        int setup_calls = 0;
+    }
+
+    constructor() : ServerSentEventHandler::ServerSentEventHandler() {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        hash<HttpResponseInfo> rv = ServerSentEventHandler::handleRequest(cx, hdr, b);
+        if (hdr."x-track-after-send") {
+            Queue q = after_send_results;
+            rv.after_send = sub (hash<auto> info, bool sent) {
+                q.push(sent);
+            };
+        }
+        return rv;
+    }
+
+    HttpServerAsyncIo::HttpSseStreamPollOperation setupAsyncSseConnection(Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid) {
+        {
+            AutoLock al(sm);
+            ++setup_calls;
+        }
+        HttpServerAsyncIo::HttpSseStreamPollOperation op =
+            ServerSentEventHandler::setupAsyncSseConnection(sock, cx, hdr, cid);
+        op.close();
+        return op;
+    }
+
+    HttpServerAsyncIo::Http2SseStream setupAsyncSseConnectionHttp2(Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid, int stream_id, *code<nothing()> wake_cb) {
+        {
+            AutoLock al(sm);
+            ++setup_calls;
+        }
+        HttpServerAsyncIo::Http2SseStream stream =
+            ServerSentEventHandler::setupAsyncSseConnectionHttp2(sock, cx, hdr, cid, stream_id, wake_cb);
+        stream.close();
+        return stream;
+    }
+
+    HttpServerAsyncIo::Http3SseStream setupAsyncSseConnectionHttp3(Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid, int session_id, int stream_id, *code<nothing()> wake_cb) {
+        {
+            AutoLock al(sm);
+            ++setup_calls;
+        }
+        HttpServerAsyncIo::Http3SseStream stream =
+            ServerSentEventHandler::setupAsyncSseConnectionHttp3(sock, cx, hdr, cid, session_id, stream_id, wake_cb);
+        stream.close();
+        return stream;
+    }
+
+    int getSetupCalls() {
+        AutoLock al(sm);
+        return setup_calls;
+    }
+
+    resetSetupCalls() {
+        AutoLock al(sm);
+        setup_calls = 0;
+    }
+}
+
 #! answers each path with a different kind of message body
 class HeadTestHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue after_send_results();
+    }
+
+    private {
+        Mutex cm();
+        int callback_calls = 0;
+        *TestHeadSseSource last_source;
+    }
+
+    int getCallbackCalls() {
+        AutoLock al(cm);
+        return callback_calls;
+    }
+
+    resetCallbackCalls() {
+        AutoLock al(cm);
+        callback_calls = 0;
+    }
+
+    *TestHeadSseSource getLastSource() {
+        AutoLock al(cm);
+        return last_source;
+    }
+
+    private code makeSendCallback(string payload) {
+        int step = 0;
+        Mutex m = cm;
+        reference<int> calls = \callback_calls;
+        return auto sub () {
+            {
+                AutoLock al(m);
+                ++calls;
+            }
+            return step++ == 0 ? payload : NOTHING;
+        };
+    }
+
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
+        hash<HttpResponseInfo> rv;
         switch (cx.raw_path) {
             case "/ascii":
-                return <HttpResponseInfo>{"code": 200, "body": "hello world", "hdr": {"Content-Type": "text/plain"}};
+                rv = <HttpResponseInfo>{"code": 200, "body": "hello world", "hdr": {"Content-Type": "text/plain"}};
+                break;
             case "/utf8":
-                return <HttpResponseInfo>{"code": 200, "body": "héllo wörld",
+                rv = <HttpResponseInfo>{"code": 200, "body": "héllo wörld",
                     "hdr": {"Content-Type": "text/plain"}};
+                break;
             case "/binary":
-                return <HttpResponseInfo>{"code": 200, "body": <0102030405>,
+                rv = <HttpResponseInfo>{"code": 200, "body": <0102030405>,
                     "hdr": {"Content-Type": "application/octet-stream"}};
+                break;
             case "/big":
-                return <HttpResponseInfo>{"code": 200, "body": strmul("0123456789abcdef", 1000),
+                rv = <HttpResponseInfo>{"code": 200, "body": strmul("0123456789abcdef", 1000),
                     "hdr": {"Content-Type": "text/plain"}};
+                break;
             case "/no-type":
-                return <HttpResponseInfo>{"code": 200, "body": "no content type"};
+                rv = <HttpResponseInfo>{"code": 200, "body": "no content type"};
+                break;
             case "/own-length":
-                return <HttpResponseInfo>{"code": 200, "body": "twelve bytes",
+                rv = <HttpResponseInfo>{"code": 200, "body": "twelve bytes",
                     "hdr": {"Content-Type": "text/plain", "Content-Length": "12"}};
+                break;
             case "/empty":
-                return <HttpResponseInfo>{"code": 200};
+                rv = <HttpResponseInfo>{"code": 200};
+                break;
             case "/not-modified":
-                return <HttpResponseInfo>{"code": 304, "hdr": {"ETag": "\"x\""}};
+                rv = <HttpResponseInfo>{"code": 304, "hdr": {"ETag": "\"x\""}};
+                break;
+            case "/sse-string":
+                rv = <HttpResponseInfo>{"code": 200, "body": "data: hello\n\n",
+                    "hdr": {"Content-Type": MimeTypeSse}};
+                break;
+            case "/sse-zero":
+                rv = <HttpResponseInfo>{"code": 200, "body": "0",
+                    "hdr": {"Content-Type": MimeTypeSse}};
+                break;
+            case "/sse-empty-str":
+                rv = <HttpResponseInfo>{"code": 200, "body": "",
+                    "hdr": {"Content-Type": MimeTypeSse}};
+                break;
+            case "/sse-utf8":
+                rv = <HttpResponseInfo>{"code": 200, "body": "data: héllo\n\n",
+                    "hdr": {"Content-Type": MimeTypeSse}};
+                break;
+            case "/sse-binary":
+                rv = <HttpResponseInfo>{"code": 200, "body": binary("data: bin\n\n"),
+                    "hdr": {"Content-Type": MimeTypeSse}};
+                break;
+            case "/sse-stream-str":
+                rv = <HttpResponseInfo>{"code": 200, "chunked_body": new StringInputStream("data: streamed\n\n"),
+                    "hdr": {"Content-Type": MimeTypeSse}};
+                break;
+            case "/sse-stream-bin":
+                rv = <HttpResponseInfo>{"code": 200,
+                    "body": new BinaryInputStream(binary("data: binstream\n\n")),
+                    "hdr": {"Content-Type": MimeTypeSse}};
+                break;
+            case "/sse-callback":
+                rv = <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": MimeTypeSse},
+                    "send_callback": makeSendCallback("data: cb\n\n"),
+                };
+                break;
+            case "/sse-big":
+                rv = <HttpResponseInfo>{
+                    "code": 200,
+                    "body": strmul("data: 0123456789abcdef\n\n", 400),
+                    "hdr": {"Content-Type": MimeTypeSse},
+                };
+                break;
+            case "/sse-204":
+                rv = <HttpResponseInfo>{"code": 204, "hdr": {"Content-Type": MimeTypeSse}};
+                break;
+            case "/sse-302":
+                rv = <HttpResponseInfo>{"code": 302, "hdr": {"Content-Type": MimeTypeSse, "Location": "/ascii"}};
+                break;
+            case "/sse-304":
+                rv = <HttpResponseInfo>{"code": 304, "hdr": {"Content-Type": MimeTypeSse, "ETag": "\"sse\""}};
+                break;
+            case "/sse-404-empty":
+                rv = <HttpResponseInfo>{"code": 404, "hdr": {"Content-Type": MimeTypeSse}};
+                break;
+            case "/sse-source":
+            case "/sse-observable": {
+                TestHeadSseSource src();
+                {
+                    AutoLock al(cm);
+                    last_source = src;
+                }
+                rv = <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": cx.raw_path == "/sse-observable"
+                        ? {"Content-Type": MimeTypeSse, "Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+                        : {"Content-Type": MimeTypeSse},
+                    "sse_source": src,
+                };
+                if (cx.raw_path == "/sse-observable") {
+                    rv.send_callback = makeSendCallback("data: fallback\n\n");
+                }
+                break;
+            }
+            default:
+                rv = <HttpResponseInfo>{"code": 404, "body": "not found", "hdr": {"Content-Type": "text/plain"}};
+                break;
         }
-        return <HttpResponseInfo>{"code": 404, "body": "not found", "hdr": {"Content-Type": "text/plain"}};
+        if (hdr."x-track-after-send") {
+            Queue q = after_send_results;
+            rv.after_send = sub (hash<auto> info, bool sent) {
+                q.push(sent);
+            };
+        }
+        return rv;
     }
 }
 
@@ -51,11 +335,17 @@ class HeadTestHandler inherits AbstractHttpRequestHandler {
 class HttpServerHeadTest inherits QUnit::Test {
     public {
         const Timeout = 30s;
+        const Protocols = ("h1", "h2", "h3");
     }
 
     private {
         HttpServer hs;
+        HeadTestHandler test_handler;
+        HeadSseSocketHandler sse_socket_handler;
+        ResponseLogAppender log_appender;
         int port;
+        int h2_port;
+        int h3_port;
     }
 
     constructor() : QUnit::Test("HttpServerHeadTest", "1.0", \ARGV) {
@@ -64,13 +354,44 @@ class HttpServerHeadTest inherits QUnit::Test {
         addTestCase("the Content-Type has the character encoding", \testContentType());
         addTestCase("an empty response, a 304 and an error", \testStatus());
         addTestCase("the connection is usable after HEAD requests", \testConnection());
+        foreach string proto in (Protocols) {
+            addTestCase(sprintf("%s: HEAD and GET on finite/streamed SSE bodies (qore#8851)", proto),
+                \testSseBodiesByProtocol(), proto);
+            addTestCase(sprintf("%s: HEAD on socket SSE handler and sse_source sets up no stream (qore#8851)", proto),
+                \testSseStreamsByProtocol(), proto);
+        }
+        addTestCase("h1: HEAD of would-be SSE stream closes connection; finite SSE stays keep-alive (qore#8851)",
+            \testH1SseConnectionSemantics());
+        addTestCase("h1: HEAD on text/event-stream logs response once without double-logging (qore#8851)",
+            \testSseSingleResponseLog());
         set_return_value(main());
     }
 
     globalSetUp() {
-        hs = new HttpServer();
-        hs.setDefaultHandler("handler", new HeadTestHandler());
+        log_appender = new ResponseLogAppender();
+        Logger logger("http-head-test", LoggerLevel::getLevelInfo());
+        logger.addAppender(log_appender);
+        hs = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        test_handler = new HeadTestHandler();
+        sse_socket_handler = new HeadSseSocketHandler();
+        hs.setDefaultHandler("handler", test_handler);
+        hs.setHandler("sse-socket", "/sse-socket", MimeTypeSse, sse_socket_handler);
         port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        h2_port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "2.0",
+        }).port;
+        h3_port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        hs.waitForAsyncIo();
     }
 
     globalTearDown() {
@@ -101,6 +422,31 @@ class HttpServerHeadTest inherits QUnit::Test {
         Socket c();
         c.connect("127.0.0.1:" + port);
         return c;
+    }
+
+    private HttpClientIo::HttpClientConnectionManager makeClient(string proto) {
+        return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": proto,
+            "accept_all_certs": True,
+            "redirect_passthru": True,
+            "connect_timeout": Timeout,
+            "request_timeout": Timeout,
+        });
+    }
+
+    private string baseUrl(string proto) {
+        if (proto == "h3") {
+            return sprintf("https://127.0.0.1:%d", h3_port);
+        }
+        if (proto == "h2") {
+            return sprintf("https://127.0.0.1:%d", h2_port);
+        }
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+
+    private hash<auto> sendProto(HttpClientIo::HttpClientConnectionManager mgr, string proto, string method,
+            string path, *hash<auto> hdr) {
+        return mgr.request(baseUrl(proto), method, path, hdr);
     }
 
     testHeaders() {
@@ -184,6 +530,288 @@ class HttpServerHeadTest inherits QUnit::Test {
             assertEq("hello world", get.body.toString(), "request " + i);
             assertEq(404, request(c, "HEAD", "/missing").code);
             assertEq(200, request(c, "HEAD", "/empty").code);
+        }
+    }
+
+    #! Table-driven tests for finite/streamed SSE bodies and non-stream SSE statuses across H1/H2/H3
+    testSseBodiesByProtocol(string proto) {
+        HttpClientIo::HttpClientConnectionManager mgr = makeClient(proto);
+        on_exit mgr.closeAll();
+
+        list<hash<auto>> cases = (
+            {
+                "name": "/sse-string (default)",
+                "path": "/sse-string",
+                "code": 200,
+                "ct": "text/event-stream;charset=utf-8",
+                "cl": "13",
+                "body": "data: hello\n\n",
+                "track_after_send": True,
+            },
+            {
+                "name": "/sse-string (iso-8859-1)",
+                "path": "/sse-string",
+                "req_hdr": {"Accept-Charset": "iso-8859-1"},
+                "code": 200,
+                "ct": "text/event-stream;charset=utf-8",
+                "cl": "13",
+                "body": "data: hello\n\n",
+            },
+            {
+                "name": "/sse-zero",
+                "path": "/sse-zero",
+                "code": 200,
+                "ct": MimeTypeSse,
+                "cl": "1",
+                "body": "0",
+            },
+            {
+                "name": "/sse-empty-str",
+                "path": "/sse-empty-str",
+                "code": 200,
+                "ct": MimeTypeSse,
+                "cl": "0",
+                "head_only": True,
+            },
+            {
+                "name": "/sse-utf8 (iso-8859-1)",
+                "path": "/sse-utf8",
+                "req_hdr": {"Accept-Charset": "iso-8859-1"},
+                "code": 200,
+                "ct": "text/event-stream;charset=utf-8",
+                "body": "data: héllo\n\n",
+            },
+            {
+                "name": "/sse-binary",
+                "path": "/sse-binary",
+                "code": 200,
+                "ct": MimeTypeSse,
+                "cl": "11",
+                "body": "data: bin\n\n",
+                "track_after_send": True,
+            },
+            {
+                "name": "/sse-stream-str",
+                "path": "/sse-stream-str",
+                "code": 200,
+                "ct": "text/event-stream;charset=utf-8",
+                "body": "data: streamed\n\n",
+            },
+            {
+                "name": "/sse-stream-bin",
+                "path": "/sse-stream-bin",
+                "code": 200,
+                "ct": MimeTypeSse,
+                "body": "data: binstream\n\n",
+            },
+            {
+                "name": "/sse-callback",
+                "path": "/sse-callback",
+                "code": 200,
+                "ct": MimeTypeSse,
+                "body": "data: cb\n\n",
+                "check_no_cb_on_head": True,
+            },
+            {
+                "name": "/sse-big (gzip)",
+                "path": "/sse-big",
+                "req_hdr": {"Accept-Encoding": "gzip", "Accept-Charset": "iso-8859-1"},
+                "code": 200,
+                "ct": "text/event-stream;charset=utf-8",
+                "ce": "gzip",
+            },
+            {
+                "name": "/sse-204",
+                "path": "/sse-204",
+                "code": 204,
+                "ct": MimeTypeSse,
+                "head_only": True,
+                "track_after_send": True,
+            },
+            {
+                "name": "/sse-302",
+                "path": "/sse-302",
+                "code": 302,
+                "ct": MimeTypeSse,
+                "head_only": True,
+            },
+            {
+                "name": "/sse-304",
+                "path": "/sse-304",
+                "code": 304,
+                "ct": MimeTypeSse,
+                "head_only": True,
+            },
+            {
+                "name": "/sse-404-empty",
+                "path": "/sse-404-empty",
+                "code": 404,
+                "ct": MimeTypeSse,
+                "head_only": True,
+                "track_after_send": True,
+            },
+        );
+
+        foreach hash<auto> c in (cases) {
+            string label = sprintf("%s %s", proto, c.name);
+            *hash<auto> req_hdr = c.req_hdr;
+            if (!c.head_only) {
+                hash<auto> get = sendProto(mgr, proto, "GET", c.path, req_hdr);
+                assertEq(c.code, get.status_code, label + ": GET status");
+                assertEq(c.ct, get.headers."content-type", label + ": GET Content-Type");
+                if (exists c.body) {
+                    assertEq(c.body, get.body.typeCode() == NT_BINARY ? get.body.toString("utf8") : get.body,
+                        label + ": GET body");
+                }
+                if (exists c.ce) {
+                    assertEq(c.ce, get.headers."content-encoding", label + ": GET Content-Encoding");
+                }
+            }
+
+            if (c.check_no_cb_on_head) {
+                test_handler.resetCallbackCalls();
+                assertEq(0, test_handler.getCallbackCalls(), label + ": control callback_calls == 0");
+            }
+            *hash<auto> head_hdr = c.track_after_send ? (req_hdr ?? {}) + {"X-Track-After-Send": "1"} : req_hdr;
+            hash<auto> head = sendProto(mgr, proto, "HEAD", c.path, head_hdr);
+            assertEq(c.code, head.status_code, label + ": HEAD status");
+            assertEq(0, head.body ? head.body.size() : 0, label + ": HEAD has no body");
+            assertEq(c.ct, head.headers."content-type", label + ": HEAD Content-Type");
+            if (exists c.cl) {
+                assertEq(c.cl, head.headers."content-length", label + ": HEAD Content-Length");
+            }
+            if (exists c.ce) {
+                assertEq(c.ce, head.headers."content-encoding", label + ": HEAD Content-Encoding");
+            }
+            if (c.check_no_cb_on_head) {
+                assertEq(0, test_handler.getCallbackCalls(), label + ": HEAD does not invoke send_callback");
+            }
+            if (c.track_after_send) {
+                assertTrue(test_handler.after_send_results.get(Timeout), label + ": HEAD after_send is True");
+            }
+        }
+    }
+
+    #! Table-driven tests for socket SSE handler and sse_source/sseObservableResponse() on HEAD vs GET
+    testSseStreamsByProtocol(string proto) {
+        HttpClientIo::HttpClientConnectionManager mgr = makeClient(proto);
+        on_exit mgr.closeAll();
+
+        # 1. Socket SSE handler: HEAD gets stream headers without starting a stream; GET starts it
+        sse_socket_handler.resetSetupCalls();
+        assertEq(0, sse_socket_handler.getSetupCalls(), proto + " /sse-socket: control setup_calls == 0");
+        hash<auto> head_sock = sendProto(mgr, proto, "HEAD", "/sse-socket",
+            {"Accept-Charset": "iso-8859-1", "X-Track-After-Send": "1"});
+        assertEq(200, head_sock.status_code, proto + " /sse-socket: HEAD 200");
+        assertEq(0, head_sock.body ? head_sock.body.size() : 0, proto + " /sse-socket: HEAD no body");
+        assertEq("text/event-stream;charset=utf-8", head_sock.headers."content-type",
+            proto + " /sse-socket: HEAD UTF-8 Content-Type");
+        assertEq("no-cache", head_sock.headers."cache-control", proto + " /sse-socket: HEAD Cache-Control");
+        assertEq(0, sse_socket_handler.getSetupCalls(), proto + " /sse-socket: HEAD does not start stream");
+        assertTrue(sse_socket_handler.after_send_results.get(Timeout),
+            proto + " /sse-socket: HEAD after_send is True");
+
+        hash<auto> get_sock = sendProto(mgr, proto, "GET", "/sse-socket", {"X-Track-After-Send": "1"});
+        assertEq(200, get_sock.status_code, proto + " /sse-socket: GET 200");
+        assertEq("text/event-stream;charset=utf-8", get_sock.headers."content-type",
+            proto + " /sse-socket: GET UTF-8 Content-Type");
+        assertEq("no-cache", get_sock.headers."cache-control", proto + " /sse-socket: GET Cache-Control");
+        assertEq(1, sse_socket_handler.getSetupCalls(), proto + " /sse-socket: GET starts stream");
+        assertFalse(sse_socket_handler.after_send_results.get(Timeout),
+            proto + " /sse-socket: GET after_send is False for stream");
+
+        # 2. sse_source and sseObservableResponse()-style responses: HEAD stops source without starting it
+        foreach hash<auto> c in ((
+            {"path": "/sse-source", "has_cb": False},
+            {"path": "/sse-observable", "has_cb": True, "cache_control": "no-cache"},
+        )) {
+            string label = sprintf("%s %s", proto, c.path);
+            if (c.has_cb) {
+                test_handler.resetCallbackCalls();
+            }
+            hash<auto> head = sendProto(mgr, proto, "HEAD", c.path,
+                {"Accept-Charset": "iso-8859-1", "X-Track-After-Send": "1"});
+            assertEq(200, head.status_code, label + ": HEAD 200");
+            assertEq(0, head.body ? head.body.size() : 0, label + ": HEAD no body");
+            assertEq("text/event-stream;charset=utf-8", head.headers."content-type", label + ": HEAD UTF-8 CT");
+            if (c.cache_control) {
+                assertEq(c.cache_control, head.headers."cache-control", label + ": HEAD Cache-Control");
+            }
+            TestHeadSseSource src = test_handler.getLastSource();
+            assertEq(0, src.stopped.waitForZero(Timeout), label + ": HEAD stops sse_source");
+            assertEq(0, src.getStarts(), label + ": HEAD never calls start()");
+            assertEq(1, src.getStops(), label + ": HEAD calls stop() once");
+            if (c.has_cb) {
+                assertEq(0, test_handler.getCallbackCalls(), label + ": HEAD never calls fallback send_callback");
+            }
+            assertTrue(test_handler.after_send_results.get(Timeout), label + ": HEAD after_send is True");
+
+            # Positive control: GET starts the stream and stops it on close
+            hash<auto> get = sendProto(mgr, proto, "GET", c.path, {"X-Track-After-Send": "1"});
+            assertEq(200, get.status_code, label + ": GET 200");
+            assertEq("text/event-stream;charset=utf-8", get.headers."content-type", label + ": GET UTF-8 CT");
+            TestHeadSseSource get_src = test_handler.getLastSource();
+            assertEq(0, get_src.stopped.waitForZero(Timeout), label + ": GET stops sse_source on close");
+            assertEq(1, get_src.getStarts(), label + ": GET calls start() once");
+            assertFalse(test_handler.after_send_results.get(Timeout), label + ": GET after_send is False");
+        }
+    }
+
+    #! Verifies HTTP/1.1 Connection: close + TCP close on HEAD of would-be SSE streams, vs Keep-Alive for finite SSE
+    testH1SseConnectionSemantics() {
+        # Would-be SSE streams: HEAD sends Connection: close AND actually closes the TCP connection (RFC 9112 §9.6)
+        foreach string path in ("/sse-socket", "/sse-source", "/sse-observable") {
+            Socket c = connect();
+            on_exit c.close();
+            hash<auto> resp = request(c, "HEAD", path);
+            assertEq(200, resp.code, path + ": HEAD 200");
+            assertEq("text/event-stream;charset=utf-8", resp.hdr."content-type", path + ": HEAD UTF-8 CT");
+            assertEq("close", resp.hdr.connection.lwr(), path + ": HEAD sends Connection: close");
+            *string recv_err;
+            try {
+                c.recvBinary(1, Timeout);
+            } catch (hash<ExceptionInfo> ex) {
+                recv_err = ex.err;
+            }
+            assertEq("SOCKET-CLOSED", recv_err,
+                path + ": server closes TCP connection after Connection: close");
+        }
+
+        # Finite/streamed SSE bodies: HEAD stays Keep-Alive even when Content-Length is omitted
+        foreach hash<auto> tc in ((
+            {"path": "/sse-string"},
+            {"path": "/sse-utf8"},
+            {"path": "/sse-binary"},
+            {"path": "/sse-stream-str"},
+            {"path": "/sse-stream-bin"},
+            {"path": "/sse-callback"},
+            {"path": "/sse-big", "hdr": {"Accept-Encoding": "gzip"}},
+        )) {
+            Socket c = connect();
+            on_exit c.close();
+            hash<auto> resp = request(c, "HEAD", tc.path, tc.hdr);
+            assertEq(200, resp.code, tc.path + ": HEAD 200");
+            assertNeq("close", (resp.hdr.connection ?? "").lwr(), tc.path + ": HEAD keeps connection alive");
+            hash<auto> next_get = request(c, "GET", "/ascii");
+            assertEq(200, next_get.code, tc.path + ": follow-up GET on same socket");
+            assertEq("hello world", next_get.body.toString(), tc.path + ": follow-up GET body");
+        }
+    }
+
+    #! Verifies doResponse() does not double-log HEAD or finite binary SSE responses with exact text/event-stream
+    testSseSingleResponseLog() {
+        Socket c = connect();
+        on_exit c.close();
+        foreach hash<auto> tc in ((
+            {"method": "HEAD", "path": "/sse-binary"},
+            {"method": "GET", "path": "/sse-binary"},
+            {"method": "HEAD", "path": "/sse-string"},
+        )) {
+            log_appender.clear();
+            hash<auto> resp = request(c, tc.method, tc.path);
+            assertEq(200, resp.code, sprintf("%s %s: 200", tc.method, tc.path));
+            assertEq(1, log_appender.countMatching("HTTP/1.1 200 OK"),
+                sprintf("%s %s: logged exactly once", tc.method, tc.path));
         }
     }
 }

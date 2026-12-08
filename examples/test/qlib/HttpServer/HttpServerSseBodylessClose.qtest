@@ -1,0 +1,224 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1 socket close-delimiting for bodyless text/event-stream GET responses
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpServerUtil
+%requires ServerSentEventHandler
+
+%exec-class HttpServerSseBodylessCloseTest
+
+#! Live HTTP/1.1 SSE socket handler that carries rv.user_state into setupAsyncSseConnection() (like GraphQLHandler)
+class UserStateSseSocketHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        Queue seen_state();
+    }
+
+    constructor() : ServerSentEventHandler::ServerSentEventHandler() {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<HttpResponseInfo> rv = ServerSentEventHandler::handleRequest(cx, hdr, body);
+        rv.user_state = {"stream_token": "preserved"};
+        return rv;
+    }
+
+    HttpServerAsyncIo::HttpSseStreamPollOperation setupAsyncSseConnection(Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid) {
+        seen_state.push({"token": cx.user_state.stream_token, "close": cx.close});
+        HttpServerAsyncIo::HttpSseStreamPollOperation op =
+            ServerSentEventHandler::setupAsyncSseConnection(sock, cx, hdr, cid);
+        op.close();
+        return op;
+    }
+}
+
+class BodylessSseHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        switch (cx.raw_path) {
+            case "/sse-200-charset":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": "text/event-stream; charset=utf-8"},
+                };
+            case "/sse-201-charset":
+                return <HttpResponseInfo>{
+                    "code": 201,
+                    "hdr": {"Content-Type": "text/event-stream; charset=utf-8"},
+                };
+            case "/sse-302-charset":
+                return <HttpResponseInfo>{
+                    "code": 302,
+                    "hdr": {"Content-Type": "text/event-stream; charset=utf-8", "Location": "/ok"},
+                };
+            case "/sse-empty-str":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "body": "",
+                    "hdr": {"Content-Type": MimeTypeSse},
+                };
+            case "/sse-zero":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "body": "0",
+                    "hdr": {"Content-Type": MimeTypeSse},
+                };
+            case "/sse-204":
+                return <HttpResponseInfo>{
+                    "code": 204,
+                    "hdr": {"Content-Type": "text/event-stream; charset=utf-8"},
+                };
+            case "/sse-304":
+                return <HttpResponseInfo>{
+                    "code": 304,
+                    "hdr": {"Content-Type": "text/event-stream; charset=utf-8", "ETag": "\"v1\""},
+                };
+            case "/sse-404":
+                return <HttpResponseInfo>{
+                    "code": 404,
+                    "hdr": {"Content-Type": "text/event-stream; charset=utf-8"},
+                };
+            case "/ok":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "body": "ok",
+                    "hdr": {"Content-Type": "text/plain"},
+                };
+        }
+        return <HttpResponseInfo>{"code": 404, "body": "not found", "hdr": {"Content-Type": "text/plain"}};
+    }
+}
+
+#! Verifies HTTP/1.1 framing for bodyless text/event-stream GET responses (qore#9030)
+/** Socket::do_headers() suppresses Content-Length: 0 for text/event-stream media types (qore#5758).
+    On HTTP/1.1, a bodyless 2xx/3xx (non-204/304) text/event-stream GET response without Content-Length or
+    Transfer-Encoding must both send Connection: close and close the TCP connection (RFC 9112 sections 6.3 and 9.6),
+    without converting 200 to 204.  Responses with a non-empty body (including "0"), 204/304 responses, and 4xx/5xx
+    responses with a default body must remain Keep-Alive.
+*/
+class HttpServerSseBodylessCloseTest inherits QUnit::Test {
+    public {
+        const Timeout = 3s;
+    }
+
+    private {
+        HttpServer hs;
+        UserStateSseSocketHandler sse_socket_handler;
+        int port;
+    }
+
+    constructor() : QUnit::Test("HttpServerSseBodylessCloseTest", "1.0", \ARGV) {
+        addTestCase("h1: bodyless 2xx/3xx SSE GET closes TCP connection (no 200->204) (qore#9030)",
+            \testBodylessSseGetCloses());
+        addTestCase("h1: non-empty body '0', 204, 304, and 404 SSE GET stay keep-alive (qore#9030)",
+            \testKeepAliveCases());
+        addTestCase("h1: live SSE stream preserves rv.user_state into setupAsyncSseConnection() (qore#9030)",
+            \testLiveSseUserStatePreserved());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        hs = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("sse-bodyless-close", LoggerLevel::getLevelError()),
+        });
+        hs.setDefaultHandler("handler", new BodylessSseHandler());
+        sse_socket_handler = new UserStateSseSocketHandler();
+        hs.setHandler("sse-user-state", "/sse-user-state", MimeTypeSse, sse_socket_handler);
+        port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        hs.stop();
+        delete hs;
+    }
+
+    private Socket connect() {
+        Socket c();
+        c.connect("127.0.0.1:" + port);
+        return c;
+    }
+
+    private hash<auto> rawGet(Socket c, string path) {
+        c.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", path));
+        hash<auto> h = c.readHTTPHeader(Timeout);
+        binary body = binary();
+        if (h.status_code >= 200 && h.status_code != 204 && h.status_code != 304) {
+            int len = (h."content-length" ?? 0).toInt();
+            if (len) {
+                body = c.recvBinary(len, Timeout);
+            }
+        }
+        return {"code": h.status_code, "hdr": h, "body": body};
+    }
+
+    testBodylessSseGetCloses() {
+        list<hash<auto>> cases = (
+            {"path": "/sse-200-charset", "code": 200},
+            {"path": "/sse-201-charset", "code": 201},
+            {"path": "/sse-302-charset", "code": 302},
+            {"path": "/sse-empty-str", "code": 200},
+        );
+        foreach hash<auto> tc in (cases) {
+            Socket c = connect();
+            on_exit c.close();
+            hash<auto> resp = rawGet(c, tc.path);
+            assertEq(tc.code, resp.code, tc.path + ": status preserved (no 200->204)");
+            assertFalse(exists resp.hdr."content-length", tc.path + ": no Content-Length: 0");
+            assertEq("close", (resp.hdr.connection ?? "").lwr(), tc.path + ": Connection: close sent");
+            *string err;
+            try {
+                c.recvBinary(1, Timeout);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("SOCKET-CLOSED", err, tc.path + ": server closes TCP connection for close-delimited body");
+        }
+    }
+
+    testKeepAliveCases() {
+        list<hash<auto>> cases = (
+            {"path": "/sse-zero", "code": 200, "body": "0", "cl": "1"},
+            {"path": "/sse-204", "code": 204},
+            {"path": "/sse-304", "code": 304},
+            {"path": "/sse-404", "code": 404},
+        );
+        foreach hash<auto> tc in (cases) {
+            Socket c = connect();
+            on_exit c.close();
+            hash<auto> resp = rawGet(c, tc.path);
+            assertEq(tc.code, resp.code, tc.path + ": status");
+            assertNeq("close", (resp.hdr.connection ?? "").lwr(), tc.path + ": no Connection: close");
+            if (exists tc.cl) {
+                assertEq(tc.cl, resp.hdr."content-length", tc.path + ": Content-Length");
+            }
+            if (exists tc.body) {
+                assertEq(tc.body, resp.body.toString(), tc.path + ": body");
+            }
+            # Follow-up GET on the same TCP connection proves Keep-Alive
+            hash<auto> follow = rawGet(c, "/ok");
+            assertEq(200, follow.code, tc.path + ": follow-up GET 200 on same socket");
+            assertEq("ok", follow.body.toString(), tc.path + ": follow-up GET body");
+        }
+    }
+
+    testLiveSseUserStatePreserved() {
+        Socket c = connect();
+        on_exit c.close();
+        c.send("GET /sse-user-state HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+        hash<auto> h = c.readHTTPHeader(Timeout);
+        assertEq(200, h.status_code, "live H1 SSE stream: 200");
+        assertEq("close", (h.connection ?? "").lwr(), "live H1 SSE stream: Connection: close header");
+        hash<auto> st = sse_socket_handler.seen_state.get(Timeout);
+        assertEq("preserved", st.token, "live H1 SSE stream: rv.user_state preserved in cx.user_state");
+        assertFalse(st.close, "live H1 SSE stream: cx.close not forced True before setupAsyncSseConnection()");
+    }
+}

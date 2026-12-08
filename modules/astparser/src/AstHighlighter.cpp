@@ -26,6 +26,7 @@
 */
 
 #include "AstHighlighter.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <algorithm>
 #include <cstring>
@@ -43,7 +44,8 @@ extern "C" const TSLanguage* tree_sitter_qore();
 namespace {
 std::once_flag highlighterOnce;
 AstHighlighter* highlighter = nullptr;
-std::string highlighterError;
+QoreNeverDestroyed<std::string> highlighterError_storage;
+std::string& highlighterError = highlighterError_storage.value;
 
 // Owns a tree-sitter query cursor
 class QueryCursorHolder {

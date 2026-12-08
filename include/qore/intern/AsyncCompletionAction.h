@@ -158,8 +158,8 @@ public:
 #ifdef DEBUG
     //! Makes execute() assert that nothing is delivered after the end of the stream
     /** Called by a client poll operation whose streams have a single dispatch owner, which delivers a cancellation
-        that races a delivery after it (the HTTP/3 client, qore#8220); the HTTP/1.1 and HTTP/2 clients can still
-        deliver data after a cancellation (qore#8552).  (qore#8527)
+        that races a delivery after it: the HTTP/3 client (qore#8220), and the HTTP/1.1 and HTTP/2 clients (a
+        cancellation that races a delivery is handed to the delivering thread, qore#8552).  (qore#8527)
     */
     DLLLOCAL void dbgAssertNothingAfterEnd() {
         AsyncActionLocker lg(mtx);
@@ -879,6 +879,20 @@ private:
     */
     DLLLOCAL bool addData(const char* data, size_t len, ExceptionSink* xsink);
 };
+
+#ifdef DEBUG
+//! Makes a streaming response action assert that nothing is delivered to it after the end of its stream (qore#8527)
+/** Called by a client poll operation whose streams have a single dispatch owner, before the action can receive
+    anything; the other kinds of action have no such assertion.
+*/
+DLLLOCAL inline void dbgAssertNothingAfterEnd(AbstractAsyncAction* action) {
+    if (ChannelAction* ca = dynamic_cast<ChannelAction*>(action)) {
+        ca->dbgAssertNothingAfterEnd();
+    } else if (SseAction* sa = dynamic_cast<SseAction*>(action)) {
+        sa->dbgAssertNothingAfterEnd();
+    }
+}
+#endif
 
 
 //! Decodes the AWS binary event stream (\c application/vnd.amazon.eventstream) of a response on the I/O thread

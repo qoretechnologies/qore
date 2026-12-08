@@ -3,8 +3,11 @@
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 RFC 3986 sections 2.2, 2.3 and 3.3 define the URI characters used here.
+Runs a Debug Qore: the one that examples/test/runner/qore_executable.py selects (QORE_TEST_BUILD_DIR,
+else QORE_BINARY, else the build of the source tree; never the qore on PATH).
 """
 from contextlib import contextmanager
+import importlib.util
 import os
 from pathlib import Path
 import socket
@@ -14,6 +17,18 @@ import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parent
+
+
+def load_qore_executable():
+    """Loads examples/test/runner/qore_executable.py, which selects the Qore under test (never the one on PATH)."""
+    path = ROOT.parents[2] / "runner" / "qore_executable.py"
+    spec = importlib.util.spec_from_file_location("qore_executable", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+QORE_EXECUTABLE = load_qore_executable()
 
 
 @contextmanager
@@ -60,7 +75,8 @@ def peer(count):
 
 class PreEncodedRequestTargetTest(unittest.TestCase):
     def exchange(self, paths, expected, mode):
-        command = ["qore", "-b", "--enable-debug", "--exec-mode=" + os.getenv("QORE_EXEC_MODE", "jit")]
+        qore = QORE_EXECUTABLE.select_qore()
+        command = [qore, "-b", "--enable-debug", "--exec-mode=" + os.getenv("QORE_EXEC_MODE", "jit")]
         if log_directory := os.getenv("QORE_TEST_VALGRIND_DIR"):
             command = ["valgrind", "--fair-sched=yes", "--error-exitcode=90", "--leak-check=full",
                        "--show-leak-kinds=definite,indirect,possible",
@@ -68,7 +84,8 @@ class PreEncodedRequestTargetTest(unittest.TestCase):
                        "--log-file=" + str(Path(log_directory) / (self._testMethodName + ".log")), *command]
         with peer(expected.count("OK")) as (url, requests):
             process = subprocess.run([*command, str(ROOT / "pre-encoded-request-target.qr"), url, mode, *paths],
-                                     capture_output=True, text=True, timeout=180)
+                                     capture_output=True, text=True, timeout=180,
+                                     env=QORE_EXECUTABLE.child_environment(qore))
             self.assertEqual(0, process.returncode, process.stdout + process.stderr)
             self.assertEqual("", process.stderr)
             self.assertEqual(expected, process.stdout.splitlines())

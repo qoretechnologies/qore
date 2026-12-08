@@ -361,10 +361,12 @@ public class ConfluenceRestClientBase {
         if (logger) {
             if (sites.size() > 1) {
                 logger.info("Confluence: working on site %y (cloud_id %y); the credential can also reach %y "
-                    "- set \"cloud_id\" explicitly to work on one of those instead", sites[0].url, cloud_id,
-                    (map sprintf("%s (%s)", $1.url, $1.id), sites, $# > 0));
+                    "- set \"cloud_id\" explicitly to work on one of those instead",
+                    get_masked_url(sites[0].url.toString()), cloud_id,
+                    (map sprintf("%s (%s)", get_masked_url($1.url.toString()), $1.id), sites, $# > 0));
             } else {
-                logger.info("Confluence: working on site %y (cloud_id %y)", sites[0].url, cloud_id);
+                logger.info("Confluence: working on site %y (cloud_id %y)", get_masked_url(sites[0].url.toString()),
+                    cloud_id);
             }
         }
         return {

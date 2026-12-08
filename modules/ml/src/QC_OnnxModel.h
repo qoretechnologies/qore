@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include <qore/QoreFuture.h>
 #include <qore/QoreSandboxManager.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include "QC_Tensor.h"
 #include "OnnxContentIdentity.h"
@@ -877,8 +878,8 @@ public:
     DLLLOCAL QoreListNode* getOutputInfo(ExceptionSink*) const { return nullptr; }
     DLLLOCAL bool isLoaded() const { return false; }
     DLLLOCAL const std::string& getActiveProvider() const {
-        static std::string empty;
-        return empty;
+        static const QoreNeverDestroyed<std::string> empty;
+        return empty.value;
     }
     DLLLOCAL QoreListNode* getProviders(ExceptionSink*) const { return nullptr; }
     DLLLOCAL QoreHashNode* getProviderOptions(ExceptionSink*) const { return nullptr; }

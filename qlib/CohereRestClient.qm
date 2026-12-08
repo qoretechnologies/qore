@@ -423,6 +423,10 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
     }
 
     #! Returns @ref True: the provider gives @ref QoreLlmUtils::LlmBackendConfig::tls_options to its REST client
+    /** @note A subclass that overrides \c ensureRestClient() must give the options of
+        @ref QoreLlmUtils::AbstractLlmProvider::getClientTlsOptions() "getClientTlsOptions()" to the client that it
+        creates, or override this method to return @ref False, or the TLS options are silently dropped
+    */
     bool supportsTlsOptions() {
         return True;
     }
@@ -629,6 +633,12 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         };
     }
 
+    #! Lazy-initializes the underlying REST client
+    /** @note An override must give the options of
+        @ref QoreLlmUtils::AbstractLlmProvider::getClientTlsOptions() "getClientTlsOptions()" to the client, as this
+        provider supports @ref QoreLlmUtils::LlmBackendConfig::tls_options (see @ref supportsTlsOptions()), or the
+        TLS options are silently dropped
+    */
     private ensureRestClient() {
         if (!rest_client) {
             rest_mutex.lock();

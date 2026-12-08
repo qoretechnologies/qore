@@ -468,7 +468,9 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
                     "required by this handler; expecting a RestClientIo or a RestClient object",
                     bound_client.className());
             }
-            # the client already targets the right host; the location is a URI path on it
+            # the client already targets the right host; the location is a URI path on it, and its headers cannot
+            # change the target, the credentials, the framing or the method of the client's requests (qore#8931)
+            HttpIoSupport::checkBoundHeaders(scheme, opts.headers);
             string path = HttpIoSupport::encodeRequestTarget(AbstractFileLocationHandler::getUriPath(location));
             # the client follows redirects with its own options
             return new RestIoRequestPollOperation(bound_rest, method, path, body, opts.headers, False);
@@ -524,7 +526,9 @@ class RestIoSupport {
     #! Returns the asynchronous client to use for a bound handler, or @ref nothing if the client is not supported
     /** @param client a \c RestClientIo::RestClientIo object, used as-is, or a synchronous
         \c RestClient::RestClient object, for which a \c RestClientIo::RestClientIo object is created with its
-        constructor options and connection path
+        constructor options and connection path; that object masks with the URL path mask of the synchronous client
+        through its masking method, so it keeps a reference to the synchronous client while it exists
+        (qoretechnologies/qore#8810)
     */
     static *object getAsyncClient(object client) {
         if (RestIoSupport::isAsyncClient(client)) {
@@ -533,7 +537,8 @@ class RestIoSupport {
         if (!client.hasCallableMethod("getConstructorOptions") || !client.hasCallableMethod("getConnectionPath")) {
             return;
         }
-        object rest = RestIoSupport::createClient(client.getConstructorOptions());
+        # the asynchronous client masks as the synchronous client does, from before it sends a request (qore#8810)
+        object rest = RestIoSupport::createClient(client.getConstructorOptions() + {"url_path_mask_source": client});
         rest.setConnectionPath(client.getConnectionPath());
         return rest;
     }

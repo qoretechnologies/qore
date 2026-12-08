@@ -1440,12 +1440,16 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
                 notification{"api:hasLogisticsObject"} = object_data;
             }
 
+            # set when parse_url() accepts the callback URL: a URL that it refuses is not given in the error, as the
+            # credentials in it cannot be found reliably (qore#8959)
+            bool url_parsed = False;
             try {
                 hash<auto> hdr = {
                     "Content-Type": MimeTypeOneRecord,
                 };
                 # user information in the callback URL is sent as basic authentication
                 hash<UrlInfo> url_info = parse_url(s.callbackUrl);
+                url_parsed = True;
                 if (url_info.username.val()) {
                     hdr.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", url_info.username,
                         url_info.password ?? ""));
@@ -1455,12 +1459,17 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
                 if (resp.status_code < 200 || resp.status_code >= 300) {
                     log(Logger::LoggerLevel::ERROR,
                         "Notification delivery failed to %y: HTTP status code %d received: message: %s",
-                        get_safe_url(s.callbackUrl), resp.status_code, resp.status_message ?? "<no message>");
+                        get_masked_url(s.callbackUrl), resp.status_code, resp.status_message ?? "<no message>");
                 }
             } catch (hash<ExceptionInfo> ex) {
-                log(Logger::LoggerLevel::ERROR,
-                    "Notification delivery failed to %y: %s: %s",
-                    get_safe_url(s.callbackUrl), ex.err, ex.desc);
+                # the error is logged and the other subscribers are still notified
+                if (url_parsed) {
+                    log(Logger::LoggerLevel::ERROR,
+                        "Notification delivery failed to %y: %s: %s",
+                        get_masked_url(s.callbackUrl), ex.err, ex.desc);
+                } else {
+                    log(Logger::LoggerLevel::ERROR, "Notification delivery failed: %s: %s", ex.err, ex.desc);
+                }
             }
         }
     }

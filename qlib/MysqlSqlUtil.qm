@@ -2851,6 +2851,15 @@ end";
             }
         }
 
+        #! Returns the schema of the table for a name of the table with a schema (see SqlUtil::AbstractTable::isOwnTableName())
+        /** @return the schema (database) of the table
+
+            @since %MysqlSqlUtil 1.6
+        */
+        private *string getOwnTableSchemaName() {
+            return schema;
+        }
+
         #! returns the name of the table to be used in SQL (with a possible qualifiers for schema, etc)
         /** @since MysqlSqlUtil 1.6 the schema and the name are quoted if they are not ordinary names
         */
@@ -4464,37 +4473,6 @@ string str = table.getSqlValue(date);
         private *hash<auto> doReturningImpl(hash<auto> opt, reference<string> sql, list<auto> args) {
             throw "RETURNING-ERROR", sprintf("table %s: the mysql driver does not support the returning clause in an "
                 "insert statement", getMessageName());
-        }
-
-        private list<auto> getGroupOrderByListUnlocked(hash<QueryInfo> info, string key, list<auto> coll) {
-            list<auto> ce = ();
-            foreach auto cv in (info.query_hash{key}) {
-                switch (cv.typeCode()) {
-                    case NT_STRING: {
-                        if (cv.toInt() == cv) {
-                            ce += cv;
-                        } else {
-                            ce += getColumnNameIntern(info, cv);
-                        }
-                        break;
-                    }
-
-                    case NT_HASH: {
-                        ce += doColumnOperatorIntern(\info, cv);
-                        break;
-                    }
-
-                    case NT_INT: {
-                        ce += cv.toString();
-                        break;
-                    }
-
-                    default:
-                        throw "SELECT-ERROR", sprintf("%s: don't know how to parse argument type %y (value: %y) in "
-                            "%s list, expecting \"string\" or \"hash\"", getDesc(), cv.type(), cv, key);
-                }
-            }
-            return ce;
         }
 
         #! returns @ref True "True" if the current driver supports the \c "returning" clause in insert statements

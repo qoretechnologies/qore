@@ -116,6 +116,14 @@ class HttpClientIoSocketAccess {
         mgr.storeStateCookiesFor(token, state, rf, resp_headers);
     }
 
+    #! Records the outcome of the async happy-eyeballs race of which a connection was a candidate (qore#8913)
+    /** @param conn the candidate
+        @param error the error of the race if it failed, or @ref nothing if the candidate lost the race
+    */
+    static setRaceOutcome(HttpClientConnection conn, *hash<ExceptionInfo> error) {
+        conn.setRaceOutcomeFor(token, error);
+    }
+
     #! Creates the status of a pooled connection for the code that waits for it (qore#7813)
     static HttpClientConnectionStatus newStatus(HttpClientConnection conn) {
         return new HttpClientConnectionStatus(token, conn);

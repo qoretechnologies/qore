@@ -91,6 +91,14 @@ public class HttpServerUtilTest inherits QUnit::Test {
         assertEq("https://[fe80::468a:5bff:fe86:43ee]:8011",
             http_get_url_from_bind("https://fe80::468a:5bff:fe86:43ee:8011"));
         assertEq("http://[::1]", http_get_url_from_bind("::", "::1"));
+        # an IPv6 address without brackets in a bind address: the port follows the last ":", except in an address
+        # that starts with "::" and has no other ":"; parse_url() refuses such a URL host (qore#8827)
+        assertEq("http://[::1]", http_get_url_from_bind("::1"));
+        assertEq("http://[::1]:8080", http_get_url_from_bind("::1:8080"));
+        assertEq("http://[fe80::1]:8011", http_get_url_from_bind("fe80::1:8011"));
+        assertEq("https://u:p@[fe80::1]:8011", http_get_url_from_bind("https://u:p@fe80::1:8011/x"));
+        assertEq("http://[::1]:8080", http_get_url_from_bind("[::1]:8080"));
+        assertEq("http://my-host:8011", http_get_url_from_bind(":::8011", "my-host"));
         assertEq("https://192.168.55.1:8011",
             http_get_url_from_bind("https://0.0.0.0:8011", "192.168.55.1"));
         assertEq("https://my-host:8011",

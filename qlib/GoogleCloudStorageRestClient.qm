@@ -482,8 +482,10 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
         if (src.opts.gcp_access_token.val()) {
             return src.opts.gcp_access_token;
         }
+        # the token exchange takes the trust options and a setting that turns verification on, which a pinned
+        # connection always has (qore#8723)
         return GcpAuth::getAccessToken(src.opts.gcp_sa_json_path, gcsScopes(src.opts.gcp_storage_access), NOTHING,
-            src.opts{RestClient::ServiceTlsTrustOptions});
+            RestClient::rest_credential_tls_options(src.opts));
     }
 
     #! Verifies the connection with an authenticated Google Cloud Storage metadata request

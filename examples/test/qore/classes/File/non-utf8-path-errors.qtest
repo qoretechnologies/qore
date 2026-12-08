@@ -1,0 +1,249 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - filesystem error message UTF-8 sanitization in File, ReadOnlyFile, Dir, streams, and ql_file
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+
+%exec-class NonUtf8PathErrorsTest
+
+public class NonUtf8PathErrorsTest inherits QUnit::Test {
+    private {
+        TmpDir tmp;
+        string base_dir;
+    }
+
+    constructor() : Test("NonUtf8PathErrorsTest", "1.0") {
+        addTestCase("file and stream error messages with ISO-8859-1 paths are valid UTF-8", \fileErrorMessagesTest());
+        addTestCase("Dir error messages with ISO-8859-1 paths are valid UTF-8", \dirErrorMessagesTest());
+        addTestCase("ql_file error messages with ISO-8859-1 paths are valid UTF-8", \qlFileErrorMessagesTest());
+        addTestCase("raw invalid UTF-8 path bytes are sanitized in error messages", \invalidUtf8BytesTest());
+        addTestCase("FsUtil::remove_tree preserves raw-byte ISO-8859-1 traversal on UTF-8 filenames",
+            \rawByteFsTraversalTest());
+        addTestCase("sandbox denial with ISO-8859-1 path produces valid UTF-8 description", \sandboxDenialTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        tmp = new TmpDir("qore-9064-");
+        base_dir = tmp.path;
+    }
+
+    globalTearDown() {
+        delete tmp;
+    }
+
+    private static string toLatin1(string utf8) {
+        return convert_encoding(utf8, "ISO-8859-1");
+    }
+
+    #! Asserts exact error code and that ex.desc is valid UTF-8 (replace() succeeds) and contains expected path text
+    private assertValidUtf8Error(string expected_err, string utf8_frag, string escaped_frag, code fn, string label) {
+        bool threw = False;
+        try {
+            fn();
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq(expected_err, ex.err, label + ": error code");
+            # replace() raises INVALID-ENCODING if ex.desc contains raw non-UTF-8 bytes in a UTF-8 string
+            string replaced = replace(ex.desc, "x", "y");
+            assertEq("UTF-8", ex.desc.encoding(), label + ": ex.desc encoding");
+            assertTrue(replaced.val(), label + ": replace() succeeded on ex.desc");
+            assertTrue(ex.desc.find(utf8_frag) >= 0 || ex.desc.find(escaped_frag) >= 0,
+                sprintf("%s: ex.desc %y contains %y or %y", label, ex.desc, utf8_frag, escaped_frag));
+        }
+        assertTrue(threw, label + ": must throw " + expected_err);
+    }
+
+    fileErrorMessagesTest() {
+        string missing_l1 = toLatin1(base_dir + "/missing-café.txt");
+        assertEq("ISO-8859-1", missing_l1.encoding(), "premise: path is ISO-8859-1");
+
+        assertValidUtf8Error("FILE-OPEN2-ERROR", "missing-café.txt", "missing-caf\\xe9.txt",
+            sub () { ReadOnlyFile::readTextFile(missing_l1); }, "ReadOnlyFile::readTextFile");
+        assertValidUtf8Error("FILE-OPEN2-ERROR", "missing-café.txt", "missing-caf\\xe9.txt",
+            sub () { ReadOnlyFile::readBinaryFile(missing_l1); }, "ReadOnlyFile::readBinaryFile");
+        assertValidUtf8Error("FILE-OPEN2-ERROR", "missing-café.txt", "missing-caf\\xe9.txt",
+            sub () { File f(); f.open2(missing_l1); }, "File::open2");
+        assertValidUtf8Error("READONLYFILE-OPEN-ERROR", "missing-café.txt", "missing-caf\\xe9.txt",
+            sub () { ReadOnlyFile rf(missing_l1); }, "ReadOnlyFile::constructor");
+        {
+            string real_file = base_dir + "/real.txt";
+            File wf();
+            wf.open2(real_file, O_CREAT | O_TRUNC | O_WRONLY);
+            wf.write("ok");
+            wf.close();
+            ReadOnlyFile rf(real_file);
+            assertValidUtf8Error("READONLYFILE-OPEN-ERROR", "missing-café.txt", "missing-caf\\xe9.txt",
+                sub () { rf.open(missing_l1); }, "ReadOnlyFile::open");
+        }
+        assertValidUtf8Error("FILE-OPEN-ERROR", "missing-café.txt", "missing-caf\\xe9.txt",
+            sub () { File f(); f.startPollRead(missing_l1); }, "File::startPollRead");
+        assertValidUtf8Error("FILE-OPEN2-ERROR", "missing-café.txt", "missing-caf\\xe9.txt",
+            sub () { FileInputStream fis(missing_l1); }, "FileInputStream::constructor");
+        {
+            string bad_out_l1 = toLatin1(base_dir + "/no-such-dir-café/out.txt");
+            assertValidUtf8Error("FILE-OPEN2-ERROR", "no-such-dir-café", "no-such-dir-caf\\xe9",
+                sub () { FileOutputStream fos(bad_out_l1); }, "FileOutputStream::constructor");
+        }
+        assertValidUtf8Error("FILE-OPEN2-ERROR", "missing-café.txt", "missing-caf\\xe9.txt",
+            sub () { FileLineIterator fli(missing_l1); }, "FileLineIterator::constructor");
+
+        # Unnamed file creation on a missing ISO-8859-1 directory
+        string missing_dir_l1 = toLatin1(base_dir + "/no-unnamed-café");
+        try {
+            File uf();
+            uf.openUnnamed(missing_dir_l1);
+            fail("File::openUnnamed on missing dir must throw");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(inlist(ex.err, ("FILE-OPEN2-ERROR", "UNNAMED-FILE-UNSUPPORTED")),
+                sprintf("File::openUnnamed error code: %y", ex.err));
+            string replaced = replace(ex.desc, "x", "y");
+            assertTrue(replaced.val(), "File::openUnnamed ex.desc is valid UTF-8");
+            if (ex.err == "FILE-OPEN2-ERROR") {
+                assertTrue(ex.desc.find("no-unnamed-café") >= 0 || ex.desc.find("no-unnamed-caf\\xe9") >= 0,
+                    sprintf("File::openUnnamed ex.desc %y contains sanitized path", ex.desc));
+            }
+        }
+
+        # linkUnnamed on an unopened File with an ISO-8859-1 path
+        string link_l1 = toLatin1(base_dir + "/link-café.txt");
+        assertValidUtf8Error("FILE-LINK-ERROR", "link-café.txt", "link-caf\\xe9.txt",
+            sub () { File uf(); uf.linkUnnamed(link_l1); }, "File::linkUnnamed(unopened)");
+    }
+
+    dirErrorMessagesTest() {
+        string missing_dir_l1 = toLatin1(base_dir + "/missing-dir-café");
+        {
+            Dir d();
+            d.chdir(missing_dir_l1);
+            assertValidUtf8Error("DIR-READ-FAILURE", "missing-dir-café", "missing-dir-caf\\xe9",
+                sub () { d.list(); }, "Dir::list");
+            assertValidUtf8Error("DIR-STAT-FAILURE", "missing-dir-café", "missing-dir-caf\\xe9",
+                sub () { d.stat(); }, "Dir::stat");
+            assertValidUtf8Error("DIR-HSTAT-FAILURE", "missing-dir-café", "missing-dir-caf\\xe9",
+                sub () { d.hstat(); }, "Dir::hstat");
+        }
+
+        Dir d();
+        d.chdir(base_dir);
+        string sub_utf8 = "sub-café";
+        string sub_esc = "sub-caf\\xe9";
+        string sub_l1 = toLatin1(sub_utf8);
+        assertEq("ISO-8859-1", sub_l1.encoding(), "premise: subdir name is ISO-8859-1");
+
+        # rmdir on missing subdir
+        assertValidUtf8Error("DIR-RMDIR-FAILURE", sub_utf8, sub_esc,
+            sub () { d.rmdir(sub_l1); }, "Dir::rmdir(missing)");
+
+        # create subdir, then mkdir again -> DIR-MKDIR-FAILURE
+        d.mkdir(sub_l1);
+        on_exit d.rmdir(sub_l1);
+        assertValidUtf8Error("DIR-MKDIR-FAILURE", sub_utf8, sub_esc,
+            sub () { d.mkdir(sub_l1); }, "Dir::mkdir(existing)");
+
+        # removeFile on a directory -> DIR-REMOVEFILE-FAILURE
+        assertValidUtf8Error("DIR-REMOVEFILE-FAILURE", sub_utf8, sub_esc,
+            sub () { d.removeFile(sub_l1); }, "Dir::removeFile(dir)");
+
+        # openFile on missing file -> FILE-OPEN2-ERROR
+        assertValidUtf8Error("FILE-OPEN2-ERROR", "missing-entry-café.txt", "missing-entry-caf\\xe9.txt",
+            sub () { d.openFile(toLatin1("missing-entry-café.txt")); }, "Dir::openFile(missing)");
+
+        # Dir::create() on an uncreatable path (under an existing regular file with non-ASCII bytes)
+        string blocker_l1 = toLatin1(base_dir + "/blocker-café.txt");
+        File bf();
+        bf.open2(blocker_l1, O_CREAT | O_TRUNC | O_WRONLY);
+        bf.close();
+        on_exit unlink(blocker_l1);
+        Dir bad_d();
+        bad_d.chdir(toLatin1(base_dir + "/blocker-café.txt/child-café"));
+        assertValidUtf8Error("DIR-CREATE-FAILURE", "blocker-café.txt", "blocker-caf\\xe9.txt",
+            sub () { bad_d.create(); }, "Dir::create(under file)");
+    }
+
+    qlFileErrorMessagesTest() {
+        string existing_l1 = toLatin1(base_dir + "/existing-café");
+        mkdir_ex(existing_l1);
+        on_exit rmdir(existing_l1);
+
+        assertValidUtf8Error("DIR-CREATE-FAILURE", "existing-café", "existing-caf\\xe9",
+            sub () { mkdir_ex(existing_l1); }, "mkdir_ex(existing)");
+        assertValidUtf8Error("READLINK-ERROR", "missing-link-café", "missing-link-caf\\xe9",
+            sub () { readlink(toLatin1(base_dir + "/missing-link-café")); }, "readlink(missing)");
+        assertValidUtf8Error("SYMLINK-ERROR", "existing-café", "existing-caf\\xe9",
+            sub () { symlink(toLatin1(base_dir + "/target-café"), existing_l1); }, "symlink(existing)");
+        assertValidUtf8Error("RENAME-ERROR", "missing-src-café", "missing-src-caf\\xe9",
+            sub () { rename(toLatin1(base_dir + "/missing-src-café"), toLatin1(base_dir + "/dst-café")); },
+            "rename(missing)");
+        assertValidUtf8Error("PATH-EXISTS-ERROR", "existing-café", "existing-caf\\xe9",
+            sub () { rename_no_replace(existing_l1, existing_l1); }, "rename_no_replace(self)");
+    }
+
+    invalidUtf8BytesTest() {
+        # Raw invalid UTF-8 bytes tagged as UTF-8 must also produce valid UTF-8 error descriptions
+        string bad_utf8 = binary_to_string(binary(base_dir + "/bad-caf") + <e9> + binary(".txt"), "UTF-8");
+        assertValidUtf8Error("FILE-OPEN2-ERROR", "bad-caf\\xe9.txt", "bad-caf\\xe9.txt",
+            sub () { ReadOnlyFile::readTextFile(bad_utf8); }, "ReadOnlyFile::readTextFile(invalid UTF-8)");
+        assertValidUtf8Error("READONLYFILE-OPEN-ERROR", "bad-caf\\xe9.txt", "bad-caf\\xe9.txt",
+            sub () { ReadOnlyFile rf(bad_utf8); }, "ReadOnlyFile::constructor(invalid UTF-8)");
+        assertValidUtf8Error("READLINK-ERROR", "bad-caf\\xe9.txt", "bad-caf\\xe9.txt",
+            sub () { readlink(bad_utf8); }, "readlink(invalid UTF-8)");
+    }
+
+    rawByteFsTraversalTest() {
+        # FsUtil::remove_tree() uses Dir("ISO-8859-1") to traverse arbitrary filesystem bytes;
+        # OS calls must keep raw path bytes so UTF-8 filenames are not double-encoded on unlink/rmdir.
+        string subdir = base_dir + "/tree-9064";
+        mkdir_ex(subdir);
+        string utf8_file = subdir + "/file-café.txt";
+        {
+            File wf();
+            wf.open2(utf8_file, O_CREAT | O_TRUNC | O_WRONLY);
+            wf.write("ok");
+            wf.close();
+        }
+        assertTrue(is_file(utf8_file), "premise: UTF-8 file exists before remove_tree");
+        remove_tree(subdir);
+        assertFalse(is_dir(subdir), "remove_tree removed directory with UTF-8 filename via ISO-8859-1 Dir");
+    }
+
+    sandboxDenialTest() {
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(base_dir);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("
+%modern
+string sub try_hstat(string path) {
+    try {
+        hstat(path);
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        string check = replace(ex.desc, \"x\", \"y\");
+        return ex.err + \":\" + ex.desc.encoding() + \":\" + (check.val() ? \"VALID\" : \"EMPTY\") + \":\" + ex.desc;
+    }
+}
+string sub try_stat(string path) {
+    try {
+        ReadOnlyFile::stat(path);
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        string check = replace(ex.desc, \"x\", \"y\");
+        return ex.err + \":\" + ex.desc.encoding() + \":\" + (check.val() ? \"VALID\" : \"EMPTY\") + \":\" + ex.desc;
+    }
+}
+", "sandbox-9064");
+        string denied_l1 = toLatin1("/nonexistent-outside-café.txt");
+        string r1 = p.callFunction("try_hstat", denied_l1);
+        assertTrue(r1.startsWith("FILESYSTEM-ACCESS-DENIED:UTF-8:VALID:"),
+            sprintf("sandbox hstat(ISO-8859-1) produces valid UTF-8 denial (got: %y)", r1));
+        string r2 = p.callFunction("try_stat", denied_l1);
+        assertTrue(r2.startsWith("FILESYSTEM-ACCESS-DENIED:UTF-8:VALID:"),
+            sprintf("sandbox ReadOnlyFile::stat(ISO-8859-1) produces valid UTF-8 denial (got: %y)", r2));
+    }
+}

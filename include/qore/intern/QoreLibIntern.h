@@ -2112,9 +2112,12 @@ DLLLOCAL inline int qore_move_internal_descriptor(int fd) {
 */
 DLLLOCAL int qore_pipe_cloexec(int (&fds)[2], bool nonblock);
 
-//! Holds the close-on-exec window of the pipes exclusively while the library starts a program (qore#8595)
+//! Holds the close-on-exec window exclusively while the library starts a program (qore#8595, qore#8844)
 /** Where the system has no pipe2() (macOS before 27), qore_pipe_cloexec() makes the ends of a pipe close-on-exec
-    right after pipe(), holding the window shared in between; a program started then would inherit the ends.  fork()
+    right after pipe(), holding the window shared in between; a program started then would inherit the ends.  The
+    same holds for the sockets that the library creates and accepts where the system has no \c SOCK_CLOEXEC and no
+    \c accept4() (macOS: qore_socket_cloexec_fallback(), qore_accept_cloexec_fallback()), and for those of the
+    modules (q_socket_cloexec()).  fork()
     waits for the window through a fork handler; the library's posix_spawn() and exec() calls, which run no fork
     handler, hold this helper around the call, after the environment lock (see QFLR_CLOEXEC_WINDOW).  The programs
     that other code starts with posix_spawn(), vfork() or the C library's system() cannot wait for it.
@@ -2140,7 +2143,35 @@ DLLLOCAL extern std::atomic<void (*)(const int* fds)> qore_dbg_cloexec_window_ho
 //! debug builds, tests: called when a thread starts waiting for the close-on-exec window exclusively (fork() or a
 //! program start of the library) and when it has it (qore#8595)
 DLLLOCAL extern std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait_hook;
+
+//! debug builds, tests: true to make the library create and accept sockets as on a system without \c SOCK_CLOEXEC
+//! and \c accept4() (macOS): with qore_socket_cloexec_fallback() and qore_accept_cloexec_fallback() (qore#8844)
+DLLLOCAL extern std::atomic<bool> qore_dbg_sock_cloexec_fallback;
 #endif
+
+//! Creates a socket and makes it close-on-exec, for a system without \c SOCK_CLOEXEC (macOS); returns the socket, or
+//! -1 with errno set and nothing open (qore#8844)
+/** The flag is set right after \c socket(), within the close-on-exec window (see QoreCloexecWindowSpawnHelper).  The
+    descriptor is not moved off the standard descriptor numbers; the callers do that.
+*/
+DLLLOCAL int qore_socket_cloexec_fallback(int family, int type, int protocol);
+
+//! Accepts a connection and makes its socket close-on-exec, for a system without \c accept4() (macOS); returns the
+//! socket, or -1 with errno set and nothing open (qore#8844)
+/** The flag is set right after \c accept(), within the close-on-exec window (see QoreCloexecWindowSpawnHelper), so
+    \a fd must be non-blocking: the window is never held while \c accept() waits.  The descriptor is not moved off the
+    standard descriptor numbers; the callers do that.
+*/
+DLLLOCAL int qore_accept_cloexec_fallback(int fd, struct sockaddr* addr, socklen_t* size);
+
+//! Duplicates \a fd onto the number \a target, which is close-on-exec afterwards; returns \a target, or -1 with errno
+//! set and nothing changed (qore#8844)
+/** \c dup2() clears the close-on-exec flag of \a target: on Linux \c dup3() sets it in the same call; elsewhere
+    (macOS) \c fcntl() sets it right after \c dup2(), within the close-on-exec window (see
+    QoreCloexecWindowSpawnHelper).  Retried on \c EINTR.  A failure of the \c fcntl() call leaves \a target as
+    \c dup2() made it (the number is the caller's, so it is not closed).
+*/
+DLLLOCAL int qore_dup2_cloexec(int fd, int target);
 #endif
 
 #ifndef _Q_WINDOWS
@@ -2201,7 +2232,7 @@ DLLLOCAL bool qore_read_stream_internal(FILE* f, std::string& contents);
 
 #ifdef DEBUG
 //! The moves of standard descriptors made in a thread (debug builds, tests; qore#8540)
-struct QoreDbgStdMoveRecord {
+struct DLLLOCAL QoreDbgStdMoveRecord {
     //! the number of moves
     unsigned count = 0;
     //! the standard descriptor that the last move freed, or -1
@@ -2515,6 +2546,17 @@ private:
         static constinit QoreEnvFlag qore_env_flag_(name); \
         return qore_env_flag_.get(); \
     }())
+
+//! Reports a copy that copy-on-write makes of a shared string, list, hash or binary value before changing it
+/** Called by the code that changes a value in place (LValueHelper::copyOnWriteNode() and the string append and list
+    push helpers of the compiled tiers) only when the value is shared and is copied, so it costs nothing when the value
+    is changed in place.  If the environment variable \c QORE_TRACE_COW_COPY is set, writes a line with the type and
+    size of the value copied to standard error; a test uses it to check that a loop changing a variable does not copy
+    its value on every iteration, which makes the loop quadratic (qore#5578).
+
+    @param node the shared value that is copied
+*/
+DLLLOCAL void qore_trace_cow_copy(const AbstractQoreNode* node);
 
 //! a value computed the first time it is needed, without a static initialization guard
 /** For settings computed from the environment; see QoreEnvFlag.  Declare it \c constinit:
@@ -3513,12 +3555,105 @@ static inline bool qore_parse_options_support_ir(const QoreParseOptions& po) {
 DLLLOCAL std::string qore_describe_missing_ir_parse_options(const QoreParseOptions& po);
 
 //! Returns a URL with any password replaced by \c "<masked>", for messages; never fails
-/** A URL that can be parsed has the password that the parser finds masked where it appears; otherwise, any text
-    between the first \c ':' and the last \c '@' before a query or fragment is taken for a password and masked.
+/** The password that the parser finds is masked where it appears, and so is the password that release 2.2.1 read in
+    the URL as given (a raw \c '#' ends the authority now, but it did not then, so that the parser does not find a
+    password with a raw \c '#'; see q_url_legacy_password_differs()); when they differ, the text between them is masked
+    too.  In a URL that cannot be parsed, any text between the first \c ':' (outside an IPv6 address in brackets at the
+    start of the authority) and the last \c '@' is taken for a password and masked as well.
 */
 DLLLOCAL std::string q_mask_url_password(const char* url);
 // masks the password in the whole string, including any part after a NUL character
 DLLLOCAL std::string q_mask_url_password(const std::string& url);
+
+//! Returns a URL for an error message: masked as q_mask_url_password() masks it, or \c "<masked>" for a URL that the
+//! parser refuses, as the credentials in such a URL cannot be found reliably (qore#8959); an empty string is returned
+//! as is; this is also what get_masked_url() returns
+DLLLOCAL std::string q_url_message_text(const std::string& url);
+
+//! Returns true if release 2.2.1 read a non-empty password in a URL that the parser does not find where it read it
+/** That is, the parser finds no password, another one, or none at all, as the URL cannot be parsed; a URL with a NUL
+    character gives false.  q_mask_url_password() masks the password that release 2.2.1 read too.
+*/
+DLLLOCAL bool q_url_legacy_password_differs(const std::string& url);
+
+//! Returns true if the text in the brackets of a URL host is an IPv6 address, optionally followed by a zone
+/** The zone follows the first '%', must not be empty, and is taken verbatim ("fe80::1%eth0", or "fe80::1%25eth0"
+    with the RFC 6874 delimiter) (qore#8827)
+*/
+DLLLOCAL bool q_url_is_ip_literal(const char* p, size_t len);
+
+//! Returns true if the authority of a URL ends at or before the '@' that release 2.2.1 took for the end of its user
+//! information
+/** The authority ends at a raw '#', '?' or '/' (RFC 3986 section 3.2), but release 2.2.1 ended the user information
+    at an '@' after them: then the text before the '#', '?' or '/' can be a user name and a password that looks like a
+    port, which would be read as the host and the port, and the text after it a fragment, a query or a path with an
+    '@', which would be read as user information followed by another host.  Such a URL is refused by parse_url() and
+    by the proxy URL parser of the HTTP client connection manager, so that the two cannot read it differently
+    (qore#8827).
+
+    @param url the URL as given, without a NUL character
+    @param authority_end the offset in \a url of the end of the authority as the caller's parser ends it
+*/
+DLLLOCAL bool q_url_authority_is_ambiguous(const std::string& url, size_t authority_end);
+
+//! Returns true if parse_url() reads a user name or a password in a URL, also in one that it then refuses
+/** A parser that ends the authority at the first '/', '?' or '#' and that finds no '@' before it reads another host
+    than parse_url() in such a URL (parse_url() reads a password with a raw '?' up to the '@', as release 2.2.1 did
+    with a '/'), so that URL is ambiguous for it too; a URL that parse_url() refuses for its host or port after it
+    has read the user information is ambiguous as well (qore#8827).
+
+    @param url the URL as given, without a NUL character
+*/
+DLLLOCAL bool q_url_parser_reads_user_info(const std::string& url);
+
+//! Returns true if a URL that can be parsed has a ':' before its last '@' that can start a password that is not found
+/** Every ':' after the scheme and before the last '@' must be accounted for by the parser's own reading of the URL:
+    the ':' before the password that the parser finds (or before an empty one) and any ':' in that password, a ':' in
+    an IPv6 address in brackets, and the ':' before a port (digits up to the end of the authority) where release 2.2.1
+    read no password.  Any other ':' can start a password that neither the parser nor release 2.2.1 reads as such (as
+    after a raw '#', '?', '/' or '@' in a user name, in a UNC-like path, or in a second user name and password), so
+    that the URL is masked as one that cannot be parsed, from that ':' to the last '@' (qore#8827).  This is a
+    fail-safe rule for display only: it also masks URLs without a password, such as a URL with a ':' and a later '@'
+    in its path, query or fragment.
+
+    @param url the URL as given, without a NUL character
+    @param colon set to the offset of the first ':' that is not accounted for when the function returns true
+
+    @return true if the URL can be parsed and has a ':' before its last '@' that the parser's reading does not account
+    for
+*/
+DLLLOCAL bool q_url_may_hide_password(const std::string& url, size_t& colon);
+
+//! Returns true if a URL has a "://" whose preceding text is not a scheme (RFC 3986 section 3.1)
+/** Release 2.2.1 took all text before the first "://" for the scheme, also user information and a host before a
+    "://" in a path, a query or a fragment of a URL without a scheme, so that such a URL is masked as one that cannot be
+    parsed (qore#8827); unlike q_url_has_invalid_scheme(), a "://" in the fragment counts too.
+*/
+DLLLOCAL bool q_url_misreads_scheme(const std::string& url);
+
+//! Returns the offset after the "://" that ends the scheme of a URL, or 0 if it has no "://" or if the text before its
+//! first "://" is not a valid scheme
+/** This is the scheme rule of all URL parsers and masking helpers of the library: the text before the first "://" is
+    a scheme only if QoreUriReference::isValidScheme() accepts it (RFC 3986 section 3.1: a letter followed by letters,
+    digits, '+', '-' or '.'), as for get_masked_url_scheme() (qore#8827, qore#8959).
+*/
+DLLLOCAL size_t q_url_scheme_end(const std::string& url);
+
+//! Returns true if the text before the first "://" outside the fragment of a URL is not a valid scheme
+/** parse_url() and the URL parsers of the library refuse such a URL (with q_url_invalid_scheme_text), as that text
+    can hold the user information of the URL and the rest of it would be read as another host (qore#8959); a "://"
+    after the first '#' is part of the fragment.
+
+    @param url the URL as given
+*/
+DLLLOCAL bool q_url_has_invalid_scheme(const std::string& url);
+
+//! The fixed text of the error for a URL refused by q_url_has_invalid_scheme(); it gives no text of the URL
+DLLLOCAL extern const char q_url_invalid_scheme_text[];
+
+//! The fixed text of the error for a URL with an ambiguous authority (see q_url_authority_is_ambiguous()); it follows
+//! the name of the URL ("URL ", "the proxy URL ") and gives no text of the URL
+DLLLOCAL extern const char q_url_ambiguous_authority_text[];
 
 DLLLOCAL extern QoreString& YamlNullString;
 

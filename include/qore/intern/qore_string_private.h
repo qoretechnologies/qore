@@ -264,7 +264,7 @@ public:
     */
     DLLLOCAL size_t getByteLenFrom(const char* b, size_t start, size_t chars, bool& invalid) const {
         if (getEncoding() != QCS_UTF8) {
-            return getEncoding()->getByteLen(b + start, b + len, chars, invalid);
+            return getEffectiveEncoding()->getByteLen(b + start, b + len, chars, invalid);
         }
         assert(start <= len);
         // the first byte that does not have to be scanned; the character count can exceed the byte count
@@ -289,7 +289,7 @@ public:
     //! As getByteLenFrom(), raising an \c INVALID-ENCODING exception and returning 0 if the string is not valid
     DLLLOCAL size_t getByteLenFrom(const char* b, size_t start, size_t chars, ExceptionSink* xsink) const {
         if (getEncoding() != QCS_UTF8) {
-            return getEncoding()->getByteLen(b + start, b + len, chars, xsink);
+            return getEffectiveEncoding()->getByteLen(b + start, b + len, chars, xsink);
         }
         bool invalid;
         size_t rc = getByteLenFrom(b, start, chars, invalid);
@@ -374,7 +374,7 @@ public:
     */
     DLLLOCAL size_t getLengthFrom(const char* b, size_t start, bool& invalid) const {
         if (getEncoding() != QCS_UTF8) {
-            return getEncoding()->getLength(b + start, b + len, invalid);
+            return getEffectiveEncoding()->getLength(b + start, b + len, invalid);
         }
         assert(start <= len);
         size_t prefix = getAsciiPrefix(b, len);
@@ -393,7 +393,7 @@ public:
     //! As getLengthFrom(), raising an \c INVALID-ENCODING exception and returning 0 if the string is not valid
     DLLLOCAL size_t getLengthFrom(const char* b, size_t start, ExceptionSink* xsink) const {
         if (getEncoding() != QCS_UTF8) {
-            return getEncoding()->getLength(b + start, b + len, xsink);
+            return getEffectiveEncoding()->getLength(b + start, b + len, xsink);
         }
         bool invalid;
         size_t rc = getLengthFrom(b, start, invalid);
@@ -411,7 +411,7 @@ public:
     */
     DLLLOCAL size_t getCharPosTo(const char* b, size_t end, ExceptionSink* xsink) const {
         if (getEncoding() != QCS_UTF8) {
-            return getEncoding()->getCharPos(b, b + end, xsink);
+            return getEffectiveEncoding()->getCharPos(b, b + end, xsink);
         }
         assert(end <= len);
         size_t prefix = getAsciiPrefix(b, end);
@@ -990,6 +990,48 @@ public:
         return qore_encoding_private::isStateful(getEncoding());
     }
 
+    //! returns true if the string is in a generic Unicode encoding and starts with its swapped (little-endian) BOM
+    DLLLOCAL bool hasSwappedBom() const {
+        const QoreEncoding* enc = getEncoding();
+        return enc != QCS_UTF8 && qore_encoding_private::get(*enc)->hasSwappedBom(effective_buf(), len);
+    }
+
+    //! returns the effective encoding of the string's bytes: swapped_enc (UTF-16LE / UTF-32LE) when the string is in
+    //! a generic Unicode encoding and starts with its swapped BOM; otherwise getEncoding()
+    DLLLOCAL const QoreEncoding* getEffectiveEncoding() const {
+        const QoreEncoding* enc = getEncoding();
+        if (enc == QCS_UTF8) {
+            return enc;
+        }
+        return qore_encoding_private::get(*enc)->getEffectiveEncoding(enc, effective_buf(), len);
+    }
+
+    //! returns the encoding for a slice [byte_offset, byte_offset + byte_len) of this string
+    /** If this string has a swapped (little-endian) BOM and the non-empty slice does not preserve it at byte 0,
+        returns \c swapped_enc so little-endian bytes are never left BOM-less under a generic encoding.
+    */
+    DLLLOCAL const QoreEncoding* getSliceEncoding(size_t byte_offset, size_t byte_len) const {
+        const QoreEncoding* enc = getEncoding();
+        if (enc == QCS_UTF8 || !byte_len) {
+            return enc;
+        }
+        const qore_encoding_private* ep = qore_encoding_private::get(*enc);
+        if (ep->hasSwappedBom(effective_buf(), len) && (byte_offset > 0 || byte_len < ep->swapped_bom.size())) {
+            return ep->swapped_enc;
+        }
+        return enc;
+    }
+
+    //! after mutating a string that had a swapped BOM (eff_enc == swapped_enc), promotes encoding to eff_enc if the
+    //! remaining non-empty bytes no longer start with the swapped BOM
+    DLLLOCAL void resolveSwappedBomAfterMutation(const QoreEncoding* eff_enc) {
+        if (eff_enc != getEncoding() && len
+                && eff_enc == qore_encoding_private::get(*getEncoding())->swapped_enc
+                && !hasSwappedBom()) {
+            encoding = eff_enc;
+        }
+    }
+
     //! appends the text of the string, which is in a stateful encoding, in UTF-8 to the given UTF-8 string
     /** @return 0 for OK, -1 if an exception was raised (invalid text)
     */
@@ -1138,7 +1180,8 @@ public:
             }
             return utf8.priv->index(orig_needle, pos, xsink);
         }
-        TempEncodingHelper needle(orig_needle, getEncoding(), xsink);
+        const QoreEncoding* eff_enc = getEffectiveEncoding();
+        TempEncodingHelper needle(orig_needle, eff_enc, xsink);
         if (!needle)
             return -1;
 
@@ -1229,7 +1272,7 @@ public:
             }
             return static_cast<qore_offset_t>(base_chars + delta);
         }
-        size_t delta = getEncoding()->getCharPos(b + byte_pos, b + byte_pos + ind, xsink);
+        size_t delta = eff_enc->getCharPos(b + byte_pos, b + byte_pos + ind, xsink);
         if (*xsink) {
             return -1;
         }
@@ -1332,7 +1375,8 @@ public:
             }
             return utf8.priv->rindex(orig_needle, pos, xsink);
         }
-        TempEncodingHelper needle(orig_needle, getEncoding(), xsink);
+        const QoreEncoding* eff_enc = getEffectiveEncoding();
+        TempEncodingHelper needle(orig_needle, eff_enc, xsink);
         if (!needle)
             return -1;
 
@@ -1535,7 +1579,7 @@ public:
     }
 
     DLLLOCAL int concat(const qore_string_private& str, qore_offset_t pos, ExceptionSink* xsink) {
-        assert(str.getEncoding() == getEncoding());
+        assert(str.getEncoding() == getEffectiveEncoding());
 
         if (isStateful()) {
             return concatStateful(str, pos, nullptr, xsink);
@@ -1585,7 +1629,7 @@ public:
     }
 
     DLLLOCAL int concat(const qore_string_private& str, qore_offset_t pos, qore_offset_t plen, ExceptionSink* xsink) {
-        assert(str.getEncoding() == getEncoding());
+        assert(str.getEncoding() == getEffectiveEncoding());
         assert(plen);
 
         if (isStateful()) {
@@ -1861,23 +1905,24 @@ public:
         assert(targ.getEncoding() == getEncoding());
         assert(!targ.len);
 
+        const QoreEncoding* eff_enc = getEffectiveEncoding();
         if (isStateful() && !concat_reverse_stateful(targ)) {
             return;
         }
 
         targ.check_char(len);
         const char* src = effective_buf();
-        if (getEncoding()->isMultiByte()) {
+        if (eff_enc->isMultiByte()) {
             const char* p = src;
             char* targ_end = targ.ownedBuffer() + len;
             const char* end = src + len;
             // an encoding made of units of more than one byte (UTF-16) reverses a unit that does not start a
             // character as a character of its own, so that the text after it is read in whole units, as length()
             // counts it; a byte is reversed on its own where a whole unit does not remain (qore#6604)
-            const size_t unit = getEncoding()->getMinCharWidth();
+            const size_t unit = eff_enc->getMinCharWidth();
             while (p < end) {
                 bool invalid;
-                size_t bl = getEncoding()->getByteLen(p, end, 1, invalid);
+                size_t bl = eff_enc->getByteLen(p, end, 1, invalid);
                 if (invalid) {
                     bl = unit > 1 && static_cast<size_t>(end - p) >= unit ? unit : 1;
                 }
@@ -1899,6 +1944,7 @@ public:
 
         targ.ownedBuffer()[len] = '\0';
         targ.len = len;
+        targ.resolveSwappedBomAfterMutation(eff_enc);
     }
 
     DLLLOCAL int concatUnicode(unsigned code, ExceptionSink *xsink) {
@@ -1910,10 +1956,10 @@ public:
 
         QoreString tmp(QCS_UTF8);
         tmp.concatUTF8FromUnicode(code);
-        TempString ns(tmp.convertEncoding(getEncoding(), xsink));
+        TempString ns(tmp.convertEncoding(getEffectiveEncoding(), xsink));
         if (*xsink)
             return -1;
-        concat(ns->priv);
+        concat_intern(ns->c_str(), ns->size());
         return 0;
     }
 

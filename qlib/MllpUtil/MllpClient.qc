@@ -214,8 +214,10 @@ public namespace MllpUtil {
                 } else if (protocol == "mllp") {
                     tls = False;
                 } else {
+                    # the scheme is given only if it is one: it can hold the password of a URL without one
+                    # (qore#8912)
                     throw "MLLP-URL-ERROR", sprintf("invalid MLLP URL protocol %y; expected \"mllp\" or \"mllps\"",
-                        url_info.protocol);
+                        get_masked_url_scheme(url_info.protocol));
                 }
             }
 

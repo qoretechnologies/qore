@@ -1,0 +1,307 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class DgcDeferredScanRealRefTest
+
+/*  A dereference that has to scan its object finds that another thread has taken a real reference to the object
+    since the dereference took its count: the scan is deferred (RObject::checkDeferScan()), and the dereference
+    stops; the release of the last real reference makes the deferred scan and collects the cycle (qore#8951).
+
+    The node is in a cycle of its own (a member that references it, or a closure that captured a closure-bound
+    variable holding it) and in the recursive set of a holder that it references and that references it.  A thread
+    removes the node from the holder, which scans the holder and invalidates the set recorded for the node, and then
+    releases its last reference to the node; that dereference is held once it has taken its count, while another
+    thread takes the node from a Queue into a local variable, which gives the node a real reference.  The dereference
+    then finds the set invalid and scans, and the scan is deferred: the dereference scanned and was deferred again for
+    as long as the real reference was held, so the thread holding the real reference could wait for it for ever.
+
+    Each case releases the real reference in another way: at the end of the block of the local variable, at the end
+    of the thread, when an exception leaves the block, and by moving the node to a list, whose release then collects
+    the node.  The node and its holder must be destroyed by the thread that releases the last reference to the node,
+    once, and not while the real reference is held.
+
+    The hook that holds the dereference is only in debug builds.
+*/
+
+#! The holder of the node: the node leaves its recursive set when it is removed from the holder
+class DgcDeferHolder {
+    public {
+        #! the node, which references the holder
+        *DgcDeferNode node;
+        #! the names of the objects whose destructor ran, with the thread
+        Queue destructed;
+    }
+
+    constructor(Queue destructed) {
+        self.destructed = destructed;
+    }
+
+    destructor() {
+        destructed.push(sprintf("holder:%d", gettid()));
+    }
+}
+
+#! The node: in a cycle of its own, and in the recursive set of its holder until it is removed from it
+class DgcDeferNode {
+    public {
+        #! the holder, which references the node until the node is removed from it
+        *DgcDeferHolder holder;
+        #! the reference of the node to itself, in the cases without a closure
+        *DgcDeferNode self_ref;
+        #! the closure that captured a closure-bound variable holding the node, in the cases with a closure
+        *code cb;
+        #! the names of the objects whose destructor ran, with the thread
+        Queue destructed;
+    }
+
+    constructor(Queue destructed) {
+        self.destructed = destructed;
+    }
+
+    destructor() {
+        destructed.push(sprintf("node:%d", gettid()));
+    }
+}
+
+public class DgcDeferredScanRealRefTest inherits QUnit::Test {
+    public {
+        #! a wait that runs out means the interleaving was not reached or a dereference did not end; a failure
+        const HoldTimeout = 30s;
+        #! the class of the object whose dereference is held
+        const NodeClass = "DgcDeferNode";
+    }
+
+    constructor() : QUnit::Test("dgc-deferred-scan-real-ref", "1.0") {
+        addTestCase("the real reference is released at the end of its block", \scopeReleaseTest());
+        addTestCase("the real reference is released at the end of its block, with a closure in the cycle",
+            \closureScopeReleaseTest());
+        addTestCase("the real reference is released by another thread when it ends", \threadEndReleaseTest());
+        addTestCase("the real reference is released by another thread when an exception leaves its block",
+            \exceptionReleaseTest());
+        addTestCase("the real reference is released when the node is moved to a list, and the list's release "
+            "collects it", \containerReleaseTest());
+        set_return_value(main());
+    }
+
+    #! Makes the holder and the node, which reference each other, and the cycle of the node
+    /** @param destructed the Queue that the destructors push to
+        @param closure true if the node references itself through a closure that captured a closure-bound variable
+        holding it, False if through a member
+
+        @return a hash with the holder; no local variable of the caller holds the holder or the node
+    */
+    static hash<auto> makeGraph(Queue destructed, bool closure) {
+        DgcDeferHolder holder(destructed);
+        DgcDeferNode node(destructed);
+        holder.node = node;
+        node.holder = holder;
+        if (closure) {
+            DgcDeferNode bound = node;
+            node.cb = DgcDeferNode sub () { return bound; };
+        } else {
+            node.self_ref = node;
+        }
+        return {"holder": holder};
+    }
+
+    #! The thread whose dereference of the node is held: removes the node from its holder and releases it
+    /** The node is pushed to \a q before it is released, so that the thread that takes it from \a q holds the only
+        reference to it from outside its cycle.
+
+        @param destructed the Queue that the destructors push to
+        @param closure see makeGraph()
+        @param q the Queue that the node is pushed to
+        @param held decremented once the dereference of the node is held
+        @param release the held dereference continues when this Counter reaches zero
+        @param done decremented when the thread has released the node and the graph
+    */
+    static releaseNode(Queue destructed, bool closure, Queue q, Counter held, Counter release, Counter done) {
+        on_exit done.dec();
+        hash<auto> h = DgcDeferredScanRealRefTest::makeGraph(destructed, closure);
+        {
+            # the node leaves the set of the holder: the scan of the holder invalidates the set recorded for the node
+            *DgcDeferNode node = remove h.holder.node;
+            q.push(node);
+            # the release of the node below is held once it has taken its count
+            call_function("dbg_hold_deref_decide", NodeClass, held, release);
+            remove node;
+        }
+        # the holder is then referenced only by the node
+        remove h;
+    }
+
+    #! Takes the node into a local variable, which gives it a real reference, and releases it at the end of the thread
+    /** @param q the Queue that the node is taken from
+        @param got decremented once the node is held
+        @param release_ref the node is released when this Counter reaches zero
+    */
+    static holdUntilEnd(Queue q, Counter got, Counter release_ref) {
+        *DgcDeferNode node = q.get(HoldTimeout);
+        got.dec();
+        release_ref.waitForZero(HoldTimeout);
+    }
+
+    #! Takes the node into a local variable, which gives it a real reference, and releases it by an exception
+    /** @param q the Queue that the node is taken from
+        @param got decremented once the node is held
+        @param release_ref the exception is raised when this Counter reaches zero
+        @param destructed the Queue that the destructors push to
+        @param caught the number of objects destroyed when the exception is caught is pushed to this Queue
+    */
+    static holdUntilException(Queue q, Counter got, Counter release_ref, Queue destructed, Queue caught) {
+        try {
+            *DgcDeferNode node = q.get(HoldTimeout);
+            got.dec();
+            release_ref.waitForZero(HoldTimeout);
+            throw "DGC-TEST-UNWIND", "the exception leaves the block of the local variable that holds the node";
+        } catch (hash<ExceptionInfo> ex) {
+            caught.push(destructed.size());
+        }
+    }
+
+    #! skips the rest of the test case if the hook or the collection of cycles is not available
+    private requireHooks() {
+        if (!HAVE_DETERMINISTIC_GC) {
+            testSkip("garbage collection is disabled");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook that holds the dereference is only in debug builds");
+        }
+    }
+
+    #! Starts the thread whose dereference is held, and waits until it is held
+    /** @return the Counter that the thread decrements when it has ended its dereference
+    */
+    private Counter startRelease(Queue destructed, bool closure, Queue q, Counter release) {
+        Counter held(1);
+        Counter done(1);
+        background DgcDeferredScanRealRefTest::releaseNode(destructed, closure, q, held, release, done);
+        if (held.waitForZero(HoldTimeout)) {
+            release.dec();
+            done.waitForZero(HoldTimeout);
+            fail("the dereference of the node was not held");
+        }
+        return done;
+    }
+
+    #! Lets the held dereference continue while the node has a real reference, and checks that it ends
+    private releaseHeld(Counter release, Counter done, Queue destructed) {
+        release.dec();
+        assertEq(0, done.waitForZero(HoldTimeout), "the dereference ends while the node has a real reference");
+        assertEq(0, destructed.size(), "nothing is destroyed while the node has a real reference");
+    }
+
+    #! Checks that the node and its holder were destroyed once each, by the given thread
+    private checkDestructed(list<string> destructed, int tid) {
+        assertEq((sprintf("holder:%d", tid), sprintf("node:%d", tid)), sort(destructed),
+            "the node and its holder are destroyed once each by the thread that releases the node");
+    }
+
+    #! Gets the names of the objects destroyed by another thread: two are expected
+    private list<string> getDestructed(Queue destructed) {
+        list<string> rv = ();
+        for (int i = 0; i < 2; ++i) {
+            *string name = destructed.get(HoldTimeout);
+            if (!exists name) {
+                break;
+            }
+            rv += name;
+        }
+        return rv;
+    }
+
+    #! Releases the real reference at the end of the block of the local variable
+    private scopeRelease(bool closure) {
+        requireHooks();
+        Queue destructed();
+        Queue q();
+        Counter release(1);
+        Counter done = startRelease(destructed, closure, q, release);
+        {
+            # the real reference, taken after the held dereference took its count
+            *DgcDeferNode node = q.get(HoldTimeout);
+            assertTrue(exists node, "the node is pushed to the Queue");
+            releaseHeld(release, done, destructed);
+        }
+        list<string> l = ();
+        while (destructed.size()) {
+            l += destructed.get();
+        }
+        checkDestructed(l, gettid());
+    }
+
+    scopeReleaseTest() {
+        scopeRelease(False);
+    }
+
+    closureScopeReleaseTest() {
+        scopeRelease(True);
+    }
+
+    threadEndReleaseTest() {
+        requireHooks();
+        Queue destructed();
+        Queue q();
+        Counter release(1);
+        Counter done = startRelease(destructed, False, q, release);
+        Counter got(1);
+        Counter release_ref(1);
+        # the other thread ends when the case does, also when an assertion fails
+        on_exit if (release_ref.getCount()) {
+            release_ref.dec();
+        }
+        int tid = background DgcDeferredScanRealRefTest::holdUntilEnd(q, got, release_ref);
+        assertEq(0, got.waitForZero(HoldTimeout), "the other thread takes the node");
+        releaseHeld(release, done, destructed);
+        release_ref.dec();
+        checkDestructed(getDestructed(destructed), tid);
+    }
+
+    exceptionReleaseTest() {
+        requireHooks();
+        Queue destructed();
+        Queue q();
+        Counter release(1);
+        Counter done = startRelease(destructed, False, q, release);
+        Counter got(1);
+        Counter release_ref(1);
+        # the other thread ends when the case does, also when an assertion fails
+        on_exit if (release_ref.getCount()) {
+            release_ref.dec();
+        }
+        Queue caught();
+        int tid = background DgcDeferredScanRealRefTest::holdUntilException(q, got, release_ref, destructed, caught);
+        assertEq(0, got.waitForZero(HoldTimeout), "the other thread takes the node");
+        releaseHeld(release, done, destructed);
+        release_ref.dec();
+        assertEq(2, caught.get(HoldTimeout), "the node is collected when the exception leaves the block");
+        checkDestructed(getDestructed(destructed), tid);
+    }
+
+    containerReleaseTest() {
+        requireHooks();
+        Queue destructed();
+        Queue q();
+        Counter release(1);
+        Counter done = startRelease(destructed, False, q, release);
+        *DgcDeferNode node = q.get(HoldTimeout);
+        assertTrue(exists node, "the node is pushed to the Queue");
+        releaseHeld(release, done, destructed);
+        list<auto> l = (node,);
+        # the release of the real reference makes the deferred scan; the list holds the node
+        remove node;
+        assertEq(0, destructed.size(), "the node is not collected while the list holds it");
+        # the release of the list collects the node
+        remove l;
+        list<string> names = ();
+        while (destructed.size()) {
+            names += destructed.get();
+        }
+        checkDestructed(names, gettid());
+    }
+}

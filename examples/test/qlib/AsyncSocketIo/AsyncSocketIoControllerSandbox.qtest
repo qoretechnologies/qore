@@ -344,8 +344,8 @@ list<auto> sub t_write(LoggerInterface l) {
         assertTrue(r.owned);
         assertTrue(r.shared);
         assertTrue(r.same, "the same wrapper with each call");
-        # the process-wide wrapper of restricted callers, which never has a logger, not the one of trusted code
-        # (qore#8816)
+        # the process-wide wrapper of restricted callers, created without a logger and refusing setLogger(), not the
+        # one of trusted code (qore#8816)
         assertTrue(r.wrapper != getGlobalAsyncIoController(), "not the wrapper of trusted code");
     }
 
@@ -357,8 +357,8 @@ list<auto> sub t_write(LoggerInterface l) {
         assertFalse(r.owned, "the tenant does not own the shared wrapper");
         assertTrue(r.shared);
         assertTrue(r.same, "the same wrapper with each call");
-        # the process-wide wrapper of restricted callers, which never has a logger, not the one of trusted code
-        # (qore#8816)
+        # the process-wide wrapper of restricted callers, created without a logger and refusing setLogger(), not the
+        # one of trusted code (qore#8816)
         assertTrue(r.wrapper != getGlobalAsyncIoController(), "not the wrapper of trusted code");
     }
 }

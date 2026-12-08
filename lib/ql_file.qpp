@@ -231,7 +231,7 @@ static void q_renameat_no_replace_intern(const char* fname, int odirfd, const ch
    if (!fstatat(odirfd, oname, &pre_src, AT_SYMLINK_NOFOLLOW) && !fstatat(ndirfd, nname, &pre_tgt, AT_SYMLINK_NOFOLLOW)
          && q_same_file(pre_src, pre_tgt)) {
       xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
-         source_path->c_str(), target_path->c_str());
+         qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
       return;
    }
    int rc;
@@ -255,20 +255,20 @@ static void q_renameat_no_replace_intern(const char* fname, int odirfd, const ch
       if (!fstatat(odirfd, oname, &post_src, AT_SYMLINK_NOFOLLOW)
             && !fstatat(ndirfd, nname, &post_tgt, AT_SYMLINK_NOFOLLOW) && q_same_file(post_src, post_tgt)) {
          xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
-            source_path->c_str(), target_path->c_str());
+            qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
       }
       return;
    }
    int err = errno;
    if (err == EEXIST) {
       xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
-         source_path->c_str(), target_path->c_str());
+         qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
       return;
    }
    // only an error that means that the call is not supported leads to the fallback: a genuine EINVAL never does
    if (!q_rename_no_replace_call_unsupported(odirfd, oname, err)) {
-      xsink->raiseErrnoException("RENAME-ERROR", err, "%s('%s', '%s') failed", fname, source_path->c_str(),
-         target_path->c_str());
+      xsink->raiseErrnoException("RENAME-ERROR", err, "%s('%s', '%s') failed", fname,
+         qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
       return;
    }
 
@@ -276,32 +276,33 @@ static void q_renameat_no_replace_intern(const char* fname, int odirfd, const ch
    // renamed atomically this way (two names of the same file were refused above for any type of file)
    struct stat sbuf;
    if (fstatat(odirfd, oname, &sbuf, AT_SYMLINK_NOFOLLOW)) {
-      xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname, source_path->c_str(),
-         target_path->c_str());
+      xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname,
+         qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
       return;
    }
    if (!S_ISREG(sbuf.st_mode)) {
       xsink->raiseException("RENAME-UNSUPPORTED", "%s('%s', '%s'): the system cannot rename the source without "
          "replacing the target atomically (%s), and only a regular file can be renamed without the system's support; "
-         "nothing was changed", fname, source_path->c_str(), target_path->c_str(), strerror(err));
+         "nothing was changed", fname, qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str(),
+         strerror(err));
       return;
    }
    if (linkat(odirfd, oname, ndirfd, nname, 0)) {
       int lerr = errno;
       if (lerr == EEXIST) {
          xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
-            source_path->c_str(), target_path->c_str());
+            qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
          return;
       }
       if (lerr == EPERM || q_rename_no_replace_unsupported(lerr)) {
          xsink->raiseException("RENAME-UNSUPPORTED", "%s('%s', '%s'): the system cannot rename the source without "
             "replacing the target atomically (%s), and the file system does not support the hard link that would "
-            "rename it (%s); nothing was changed", fname, source_path->c_str(), target_path->c_str(), strerror(err),
-            strerror(lerr));
+            "rename it (%s); nothing was changed", fname, qore_msg_path(*source_path).c_str(),
+            qore_msg_path(*target_path).c_str(), strerror(err), strerror(lerr));
          return;
       }
-      xsink->raiseErrnoException("RENAME-ERROR", lerr, "%s('%s', '%s') failed", fname, source_path->c_str(),
-         target_path->c_str());
+      xsink->raiseErrnoException("RENAME-ERROR", lerr, "%s('%s', '%s') failed", fname,
+         qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
       return;
    }
    int urc;
@@ -324,7 +325,7 @@ static void q_renameat_no_replace_intern(const char* fname, int odirfd, const ch
       // the test hook: another file replaces the link made at the target name, as another process could do
       if (renameat(AT_FDCWD, dbg_hook.replacement.c_str(), ndirfd, nname)) {
          xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s'): the test hook cannot replace the target",
-            fname, source_path->c_str(), target_path->c_str());
+            fname, qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
          return;
       }
    }
@@ -340,19 +341,19 @@ static void q_renameat_no_replace_intern(const char* fname, int odirfd, const ch
    struct stat cur;
    if (fstatat(ndirfd, nname, &cur, AT_SYMLINK_NOFOLLOW) || !q_same_file(cur, sbuf)) {
       xsink->raiseErrnoException("RENAME-ERROR", uerr, "%s('%s', '%s') failed: the source cannot be removed, and "
-         "the target was not removed again, as it no longer names the source's file", fname, source_path->c_str(),
-         target_path->c_str());
+         "the target was not removed again, as it no longer names the source's file", fname,
+         qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
       return;
    }
    if (unlinkat(ndirfd, nname, 0)) {
       int rerr = errno;
       xsink->raiseErrnoException("RENAME-ERROR", uerr, "%s('%s', '%s') failed: the source cannot be removed, and "
-         "the link made at the target cannot be removed again (%s)", fname, source_path->c_str(),
-         target_path->c_str(), strerror(rerr));
+         "the link made at the target cannot be removed again (%s)", fname, qore_msg_path(*source_path).c_str(),
+         qore_msg_path(*target_path).c_str(), strerror(rerr));
       return;
    }
    xsink->raiseErrnoException("RENAME-ERROR", uerr, "%s('%s', '%s') failed: the source cannot be removed",
-      fname, source_path->c_str(), target_path->c_str());
+      fname, qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
 }
 #endif
 
@@ -400,7 +401,7 @@ static void q_rename_path(const char* fname, const QoreStringNode* source_path, 
             || q_sandbox_pin_path(*smh.get(), target_path->c_str(), target_mode, true, tpin, xsink)) {
          if (!*xsink) {
             xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname,
-               source_path->getBuffer(), target_path->getBuffer());
+               qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
          }
          return;
       }
@@ -410,8 +411,8 @@ static void q_rename_path(const char* fname, const QoreStringNode* source_path, 
          return;
       }
       if (renameat(spin.dirfd, spin.leaf.c_str(), tpin.dirfd, tpin.leaf.c_str())) {
-         xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname, source_path->getBuffer(),
-            target_path->getBuffer());
+         xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname,
+            qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
       }
       return;
    }
@@ -427,18 +428,18 @@ static void q_rename_path(const char* fname, const QoreStringNode* source_path, 
          DWORD err = GetLastError();
          if (err == ERROR_ALREADY_EXISTS || err == ERROR_FILE_EXISTS) {
             xsink->raiseException("PATH-EXISTS-ERROR", "%s('%s', '%s'): the target exists", fname,
-               source_path->c_str(), target_path->c_str());
+               qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
          } else {
             xsink->raiseException("RENAME-ERROR", "%s('%s', '%s') failed: Windows error %lu", fname,
-               source_path->c_str(), target_path->c_str(), (unsigned long)err);
+               qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str(), (unsigned long)err);
          }
       }
       return;
    }
 #endif
    if (rename(source_path->getBuffer(), target_path->getBuffer())) {
-      xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname, source_path->getBuffer(),
-         target_path->getBuffer());
+      xsink->raiseErrnoException("RENAME-ERROR", errno, "%s('%s', '%s') failed", fname,
+         qore_msg_path(*source_path).c_str(), qore_msg_path(*target_path).c_str());
    }
 }
 
@@ -1607,7 +1608,7 @@ nothing mkdir_ex(string path, softint mode = 0777, bool parents = False) [flags=
     }
 #endif
     if (rc) {
-        xsink->raiseErrnoException("DIR-CREATE-FAILURE", errno, "cannot mkdir '%s'", path->c_str());
+        xsink->raiseErrnoException("DIR-CREATE-FAILURE", errno, "cannot mkdir '%s'", qore_msg_path(*path).c_str());
     }
     return QoreValue();
 }
@@ -1953,7 +1954,7 @@ string readlink(string path) [flags=NAMED_ARGS;dom=FILESYSTEM] {
 #endif
    len = readlink(path->getBuffer(), buf, QORE_PATH_MAX);
    if (len < 0)
-      return xsink->raiseErrnoException("READLINK-ERROR", errno, "readlink('%s') failed", path->getBuffer());
+      return xsink->raiseErrnoException("READLINK-ERROR", errno, "readlink('%s') failed", qore_msg_path(*path).c_str());
    assert(len <= QORE_PATH_MAX);
    buf[len] = '\0';
    return new QoreStringNode(buf);
@@ -2029,7 +2030,8 @@ nothing symlink(string target_path, string link_path) [flags=NAMED_ARGS;dom=FILE
       if (!smh->checkFilesystemAccess(target.c_str(), 0, &check_xsink)) {
          check_xsink.clear();
          return xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "symlink('%s', '%s') denied: the target of the link "
-            "is not permitted by the security policy", target_path->getBuffer(), link_path->getBuffer());
+            "is not permitted by the security policy", qore_msg_path(*target_path).c_str(),
+            qore_msg_path(*link_path).c_str());
       }
    }
 
@@ -2040,8 +2042,8 @@ nothing symlink(string target_path, string link_path) [flags=NAMED_ARGS;dom=FILE
       QoreSandboxPinnedPath pin;
       if (q_sandbox_pin_path(*smh.get(), link_path->c_str(), QSEC_CREATE, true, pin, xsink)) {
          if (!*xsink) {
-            xsink->raiseErrnoException("SYMLINK-ERROR", errno, "symlink('%s', '%s') failed", target_path->getBuffer(),
-               link_path->getBuffer());
+            xsink->raiseErrnoException("SYMLINK-ERROR", errno, "symlink('%s', '%s') failed",
+               qore_msg_path(*target_path).c_str(), qore_msg_path(*link_path).c_str());
          }
          return QoreValue();
       }
@@ -2050,7 +2052,8 @@ nothing symlink(string target_path, string link_path) [flags=NAMED_ARGS;dom=FILE
 #endif
    rc = symlink(target_path->getBuffer(), link_path->getBuffer());
    if (rc)
-      xsink->raiseErrnoException("SYMLINK-ERROR", errno, "symlink('%s', '%s') failed", target_path->getBuffer(), link_path->getBuffer());
+      xsink->raiseErrnoException("SYMLINK-ERROR", errno, "symlink('%s', '%s') failed",
+         qore_msg_path(*target_path).c_str(), qore_msg_path(*link_path).c_str());
 
    return QoreValue();
 #else

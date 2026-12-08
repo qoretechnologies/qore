@@ -134,6 +134,18 @@ after the change, so the deferred scan is not made for it. `rref_wait` counts th
 than one thread can be making one at a time and the real references may only reach zero once the last has
 finished, so the deferred scan always finds the mark in place.
 
+**A dereference whose own scan is deferred stops.** A dereference that finds no real reference when it takes its count
+may scan, and another thread can take a real reference before the scan starts (a thread that gets the object from a
+`Queue` into a local variable, for example): the scan is deferred and recorded on the object as above, and
+`qore_object_private::customDeref()` returns (`RSetHelper::deferred()`), as `ClosureVarValue::deref()` does. Deciding
+again could not succeed while the real reference is held: with an invalid set, it scanned and was deferred again until
+the real reference was released, and the thread spun (qore#8951). Nothing is lost by stopping: `rrefs` reaches zero only
+in `derefRealIntern()`, whose caller either takes the recorded scan (`RObject::deref()`) or keeps the reference, whose
+release takes it (`unsetRealReference()`), and the scan is then made with no real reference left. A closure-bound
+variable's only real reference is its frame's, which is released once, so its dereference never finds a real reference
+taken since. `examples/test/qore/misc/dgc-deferred-scan-real-ref.qtest` holds such a dereference and releases the real
+reference at the end of a block, at the end of a thread, by an exception and by moving the object to a list.
+
 The set used to be discarded on every deferral instead, which cost a new set - and the exclusive r-section of the
 whole graph - each time: a plain local variable holding a cycle rebuilt its set when released, and the
 server-controller shape in `dgc-scan-avoidance` walked half as much again (4,500 objects for 100 requests, now

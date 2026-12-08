@@ -48,6 +48,7 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/QoreChainOrigin.h"
+#include "qore/intern/QoreAllocFailure.h"
 
 #include <type_traits>
 #include <cstring>
@@ -222,6 +223,9 @@ static void qore_capture_call_reference_origin_intern(const ResolvedCallReferenc
 }
 
 bool qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, const QoreProgram* code_pgm) {
+#ifdef DEBUG
+    qore_dbg_closure_creation_fail_point();
+#endif
     qore_capture_call_reference_origin_intern(ref, code_pgm);
     // the host attestation (qore#8257) for a reference or closure to code of a Program that is not a module's
     if (!code_pgm || qore_program_is_module_inline(code_pgm)) {
@@ -1723,10 +1727,12 @@ QoreValue qore_make_pseudo_method_reference(const QoreProgramLocation* loc, Qore
 }
 
 RunTimePseudoMethodReferenceNode::RunTimePseudoMethodReferenceNode(const QoreProgramLocation* loc, QoreValue n_val,
-        const char* n_method) : ResolvedCallReferenceNodeIntern(loc), val(n_val.refSelf()), method(n_method) {
+        const char* n_method) : ResolvedCallReferenceNodeIntern(loc), val(n_val), method(n_method) {
     assert(val.getType() != NT_OBJECT);
     // the restrictions that a call of the reference is checked against: those of the creating context
     captureCreatorParseOptions();
+    // referenced after everything that can throw, as a constructor that throws runs no destructor (qore#8942)
+    val.ref();
 }
 
 RunTimePseudoMethodReferenceNode::~RunTimePseudoMethodReferenceNode() {

@@ -693,3 +693,70 @@ int qore_reference_binding_keeps_value(const ReferenceNode* r, const QoreTypeInf
     }
     return qore_reference_resolution_check(lr->pgm, lr, xsink);
 }
+
+QoreReferenceRoot qore_reference_root(const ReferenceNode* ref, const ClosureVarValue*& cvv, QoreObject*& obj,
+        const char*& desc) {
+    const lvalue_ref* lr = lvalue_ref::get(ref);
+    QoreValue n = lr->vexp;
+    // the path of the lvalue is followed to its root: the keys and indices were evaluated when the reference was
+    // created (ParseReferenceNode::doPartialEval()); bounded, as a reference in an lvalue expression is
+    for (unsigned depth = 0; depth < 1024; ++depth) {
+        switch (n.getType()) {
+            case NT_VARREF: {
+                const VarRefNode* v = n.get<const VarRefNode>();
+                switch (v->getType()) {
+                    case VT_IMMEDIATE:
+                        // a reference to a local variable has the closure-bound variable itself as its root
+                        // (ClosureVarValue::getReference())
+                        cvv = v->ref.cvv;
+                        assert(cvv);
+                        return QoreReferenceRoot::Variable;
+                    case VT_GLOBAL:
+                        desc = "a global variable";
+                        return QoreReferenceRoot::Other;
+                    case VT_THREAD_LOCAL:
+                        desc = "a thread-local variable";
+                        return QoreReferenceRoot::Other;
+                    default:
+                        desc = "a variable that is not closure-bound";
+                        return QoreReferenceRoot::Other;
+                }
+            }
+            case NT_SELF_VARREF:
+                // a member of the object that the reference was created with (see LValueHelper::doLValue())
+                if (!lr->self) {
+                    desc = "a member of an object that the reference does not hold";
+                    return QoreReferenceRoot::Other;
+                }
+                obj = lr->self;
+                return QoreReferenceRoot::Object;
+            case NT_CLASS_VARREF:
+                desc = "a static class variable";
+                return QoreReferenceRoot::Other;
+            case NT_REFERENCE:
+                // its self, if any, is the one that a member of its path designates
+                lr = lvalue_ref::get(n.get<const ReferenceNode>());
+                n = lr->vexp;
+                continue;
+            case NT_OPERATOR: {
+                const AbstractQoreNode* node = n.getInternalNode();
+                if (const QoreSquareBracketsOperatorNode* op
+                        = dynamic_cast<const QoreSquareBracketsOperatorNode*>(node)) {
+                    n = op->getLeft();
+                    continue;
+                }
+                if (const QoreHashObjectDereferenceOperatorNode* op
+                        = dynamic_cast<const QoreHashObjectDereferenceOperatorNode*>(node)) {
+                    n = op->getLeft();
+                    continue;
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        break;
+    }
+    desc = "an lvalue whose storage cannot be determined";
+    return QoreReferenceRoot::Other;
+}

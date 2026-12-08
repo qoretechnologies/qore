@@ -252,7 +252,8 @@ class AssemblyAiStreamingTest inherits QUnit::Test {
     }
 
     #! the WebSocket of a service is another server than the client's: a pinned client (its own pin, or that of its
-    #! shared connection manager) gives it neither the pin nor the opt-outs that rely on it (qore#8723)
+    #! shared connection manager) gives it neither the pin nor the opt-outs that rely on it, and it is always verified,
+    #! also under a process-wide TLS verification mode that would not verify it (qore#8723)
     private webSocketTlsTest() {
         hash<auto> base = {"apikey": "fixture", "timeout": 20s, "connect_timeout": 10s};
         foreach hash<auto> out in ({"ssl_verify_cert": False}, {"ssl_verify_mode": SSL_VERIFY_NONE}, {}) {
@@ -260,7 +261,7 @@ class AssemblyAiStreamingTest inherits QUnit::Test {
             hash<auto> opts = client.wsOptions("streaming");
             string label = sprintf("pinned client with %y", out);
             assertEq(NOTHING, opts.ssl_pinned_cert, label + ": no pin");
-            assertEq(NOTHING, opts.ssl_verify_cert, label + ": no opt-out");
+            assertEq(True, opts.ssl_verify_cert, label + ": no opt-out; the other server is verified");
             assertEq(NOTHING, opts.ssl_verify_mode, label + ": no opt-out");
             assertEq(20000, opts.timeout.durationMilliseconds(), label + ": the other options");
         }
@@ -269,7 +270,7 @@ class AssemblyAiStreamingTest inherits QUnit::Test {
             "ssl_verify_cert": False, "ssl_ca_file": "/test/ca.pem", "ssl_ca_path": "/test/ca"});
         assertEq("/test/ca.pem", trust_opts.ssl_ca_file, "pinned client: ssl_ca_file");
         assertEq("/test/ca", trust_opts.ssl_ca_path, "pinned client: ssl_ca_path");
-        assertEq(NOTHING, trust_opts.ssl_verify_cert, "pinned client with trust options: no opt-out");
+        assertEq(True, trust_opts.ssl_verify_cert, "pinned client with trust options: no opt-out");
         SSLTrustStore store(new SSLCertificate(TestCertificates::CertPem));
         assertEq(store.getId(), client_trust(base + {"ssl_pinned_cert": TestCertificates::CertPem,
             "ssl_trust_store": store}).ssl_trust_store.getId(), "pinned client: ssl_trust_store");
@@ -288,7 +289,7 @@ class AssemblyAiStreamingTest inherits QUnit::Test {
         client = new AssemblyAiWsOptionsClient(base + {"ssl_verify_cert": False}, mgr);
         hash<auto> opts = client.wsOptions("streaming");
         assertEq(NOTHING, opts.ssl_pinned_cert, "shared pinned manager: no pin");
-        assertEq(NOTHING, opts.ssl_verify_cert, "shared pinned manager: no opt-out");
+        assertEq(True, opts.ssl_verify_cert, "shared pinned manager: no opt-out; the other server is verified");
         # an unpinned client's opt-out is its choice, and is given as before
         client = new AssemblyAiWsOptionsClient(base + {"ssl_verify_cert": False});
         assertEq(False, client.wsOptions("streaming").ssl_verify_cert, "unpinned client: the opt-out");

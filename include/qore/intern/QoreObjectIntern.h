@@ -129,6 +129,9 @@ enum QoreRegisteredMarkReason : int {
     QRMR_NOT_DETACHED,
     //! a checked walk found private data with no rule for the registration checks, which a governed registration refuses
     QRMR_NO_RULE,
+    //! a closure of the value captured a reference to storage that cannot be registered (a global variable; class_name
+    //! describes it), whose later writes would not be checked (qore#9043)
+    QRMR_REFERENCE,
 };
 
 //! The reason why a marking walk could not mark the whole graph of a value (qore#7882)
@@ -828,12 +831,6 @@ public:
     //! Returns true if the object is marked as shared by every Program of the process; see write_gate
     DLLLOCAL bool isShared() const {
         return write_gate.load(std::memory_order_relaxed) & WG_SHARED;
-    }
-
-    //! Returns true if the object is shared or registered (qore#7882); a watched object is neither (see
-    //! hasMemberWriteGate() for the test of the member-write fast paths)
-    DLLLOCAL bool isSharedOrRegistered() const {
-        return write_gate.load(std::memory_order_relaxed) & WG_SHARE_BITS;
     }
 
     //! Returns true if a member write must take the checked path: the object is shared, watched or registered; see

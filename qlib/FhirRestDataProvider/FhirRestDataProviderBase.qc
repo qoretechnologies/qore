@@ -180,7 +180,9 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
 
         @return a @ref FhirRestClient::FhirRestClientIo "FhirRestClientIo" created with the constructor options and
         the connection path of \a fhir; if \a fhir already has an authentication token, it is used by the new
-        client as well
+        client as well; the new client masks with the URL path mask of \a fhir (see
+        \c RestClient::setUrlPathMask()) through the masking method of \a fhir,
+        so it keeps a reference to \a fhir while it or a copy of it exists (qoretechnologies/qore#8810)
     */
     static FhirRestClient::FhirRestClientIo getAsyncClient(FhirRestClient::FhirRestClient fhir) {
         hash<auto> opts = fhir.getConstructorOptions();
@@ -189,6 +191,8 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
         if (token) {
             opts.token = token;
         }
+        # the asynchronous client masks as the synchronous client does, from before it sends a request (qore#8810)
+        opts.url_path_mask_source = fhir;
         FhirRestClient::FhirRestClientIo rv(opts);
         if (*string path = fhir.getConnectionPath()) {
             rv.setConnectionPath(path);

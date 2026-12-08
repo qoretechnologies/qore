@@ -1805,6 +1805,7 @@ int q_move_from_standard_descriptor_intern(int fd) {
 std::atomic<bool> qore_dbg_pipe2_fallback{false};
 std::atomic<void (*)(const int* fds)> qore_dbg_cloexec_window_hook{nullptr};
 std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait_hook{nullptr};
+std::atomic<bool> qore_dbg_sock_cloexec_fallback{false};
 #endif
 
 namespace {
@@ -1905,6 +1906,96 @@ static int q_pipe_cloexec_fallback(int (&fds)[2], bool nonblock) {
                 break;
             }
         }
+    }
+    int err = errno;
+    pthread_rwlock_unlock(&qore_cloexec_window);
+    errno = err;
+    return rc;
+}
+
+//! makes a descriptor just created close-on-exec; returns it, or -1 with errno set and the descriptor closed
+//! (the window is held)
+static int q_cloexec_fallback_finish(int fd) {
+#ifdef DEBUG
+    if (void (*hook)(const int*) = qore_dbg_cloexec_window_hook.load(std::memory_order_acquire)) {
+        const int fds[2] = {fd, -1};
+        hook(fds);
+    }
+#endif
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) {
+        int err = errno;
+        ::close(fd);
+        errno = err;
+        return -1;
+    }
+    return fd;
+}
+
+//! creates a descriptor with \a create and makes it close-on-exec, holding the close-on-exec window shared in between
+//! (qore#8844), as q_pipe_cloexec_fallback() does for a pipe; returns it, or -1 with errno set and nothing open
+/** A leaf: nothing is allocated, no exception is raised and no other lock is taken while the window is held, and
+    \a create must not wait (a socket() call, or an accept() on a non-blocking socket)
+*/
+template <typename T>
+static int q_cloexec_window_create(T create) {
+    int lrc = pthread_rwlock_rdlock(&qore_cloexec_window);
+    if (lrc) {
+        // EAGAIN: too many shared holders; nothing is created
+        errno = lrc;
+        return -1;
+    }
+    int fd = create();
+    if (fd >= 0) {
+        fd = q_cloexec_fallback_finish(fd);
+    }
+    int err = errno;
+    pthread_rwlock_unlock(&qore_cloexec_window);
+    errno = err;
+    return fd;
+}
+
+int qore_socket_cloexec_fallback(int family, int type, int protocol) {
+    return q_cloexec_window_create([family, type, protocol] () { return ::socket(family, type, protocol); });
+}
+
+int qore_accept_cloexec_fallback(int fd, struct sockaddr* addr, socklen_t* size) {
+#ifdef DEBUG
+    // the window must never be held while accept() waits for a connection, which fork() would wait for: the library
+    // accepts only on non-blocking sockets (OptionalNonBlockingHelper, qore_socket_hold_port_by_connection())
+    int fl = fcntl(fd, F_GETFL);
+    assert(fl != -1 && (fl & O_NONBLOCK));
+#endif
+    return q_cloexec_window_create([fd, addr, size] () { return ::accept(fd, addr, size); });
+}
+
+int qore_dup2_cloexec(int fd, int target) {
+    int rc;
+#ifdef __linux__
+#ifdef DEBUG
+    if (!qore_dbg_sock_cloexec_fallback.load(std::memory_order_relaxed))
+#endif
+    {
+        while ((rc = ::dup3(fd, target, O_CLOEXEC)) < 0 && errno == EINTR) {
+        }
+        return rc;
+    }
+#endif
+    int lrc = pthread_rwlock_rdlock(&qore_cloexec_window);
+    if (lrc) {
+        // EAGAIN: too many shared holders; nothing is changed
+        errno = lrc;
+        return -1;
+    }
+    while ((rc = ::dup2(fd, target)) < 0 && errno == EINTR) {
+    }
+    if (rc >= 0) {
+#ifdef DEBUG
+        if (void (*hook)(const int*) = qore_dbg_cloexec_window_hook.load(std::memory_order_acquire)) {
+            const int fds[2] = {target, -1};
+            hook(fds);
+        }
+#endif
+        ::fcntl(target, F_SETFD, FD_CLOEXEC);
     }
     int err = errno;
     pthread_rwlock_unlock(&qore_cloexec_window);

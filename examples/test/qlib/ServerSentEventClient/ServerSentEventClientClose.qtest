@@ -894,7 +894,12 @@ class ServerSentEventClientCloseTest inherits QUnit::Test {
         runStaleStageAgainstNewRun("reconnect-before-lock");
     }
 
-    #! B5: a reconnect thread of run 1 parked before reconnectPreamble() must not tear down run 2's connection
+    #! B5 control: a reconnect thread of run 1 parked before reconnectPreamble() must not tear down run 2's connection
+    /** Control / regression guard for the reconnectRunStoppedUnlocked() check inside reconnectPreamble(): with
+        reconnectRunStoppedUnlocked() and disconnectInternUnlocked() under one acquisition of m there is no remaining
+        two-lock window to hold inside reconnectPreamble(), so this case does not fail-first on the pre-fu2 base and
+        instead kills deletion of that check.
+    */
     reconnectBeforePreambleTest() {
         runStaleStageAgainstNewRun("reconnect-preamble");
     }

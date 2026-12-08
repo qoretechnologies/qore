@@ -1,0 +1,247 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/.."
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ExecModeHarness
+
+%exec-class TimeoutMemberArithmeticTest
+
+#! Date arithmetic with timeout-typed class members, static class variables, and typed call references (qore#8938)
+/** A @ref timeout_type "timeout" or <tt>*timeout</tt> operand of <tt>date + timeout</tt>, <tt>timeout + date</tt>,
+    <tt>date - timeout</tt>, and <tt>timeout - date</tt> counts milliseconds in every execution mode, regardless of
+    whether the operand is a bare class member (<tt>m</tt>), a static class variable (<tt>s</tt> or <tt>C::s</tt>),
+    <tt>self.m</tt>, a local variable, a parameter, a function/method call, or a typed call reference.
+
+    Plain <tt>int</tt> and <tt>softint</tt> operands still count seconds, and compound assignment (<tt>d += m</tt>,
+    <tt>d -= m</tt>) matches the AST interpreter's seconds semantics across all modes.
+*/
+class TimeoutMemberArithmeticTest inherits QUnit::Test {
+    public {
+        const Program = "%modern\n"
+            + "timeout sub fn_timeout() { return 1500ms; }\n"
+            + "int sub fn_int() { return 1500; }\n"
+            + "\n"
+            + "class Base {\n"
+            + "    public {\n"
+            + "        timeout base_m = 1500ms;\n"
+            + "    }\n"
+            + "    private {\n"
+            + "        timeout priv_m = 1500ms;\n"
+            + "    }\n"
+            + "    date basePrivPlus(date c) { return c + priv_m; }\n"
+            + "    date basePrivMinus(date c) { return c - priv_m; }\n"
+            + "}\n"
+            + "\n"
+            + "class C inherits Base {\n"
+            + "    public {\n"
+            + "        timeout m = 1500ms;\n"
+            + "        *timeout opt_m = 1500ms;\n"
+            + "        *timeout none_m;\n"
+            + "        timeout neg_m = -1500ms;\n"
+            + "        timeout zero_m = 0ms;\n"
+            + "        int im = 1500;\n"
+            + "        softint sim = 1500;\n"
+            + "        static timeout sm = 1500ms;\n"
+            + "        static *timeout opt_sm = 1500ms;\n"
+            + "        static *timeout none_sm;\n"
+            + "        static int ism = 1500;\n"
+            + "    }\n"
+            + "\n"
+            + "    timeout getTimeout() { return 1500ms; }\n"
+            + "    static timeout getStaticTimeout() { return 1500ms; }\n"
+            + "\n"
+            + "    run() {\n"
+            + "        date c = 10s;\n"
+            + "        auto ac = c;\n"
+            + "        timeout loc = 1500ms;\n"
+            + "        code<timeout()> cb = timeout sub () { return 1500ms; };\n"
+            + "\n"
+            + "        printf(\"01 bare member plus:         %y\\n\", c + m);\n"
+            + "        printf(\"02 bare member left plus:    %y\\n\", m + c);\n"
+            + "        printf(\"03 bare member minus:        %y\\n\", c - m);\n"
+            + "        printf(\"04 bare member left minus:   %y\\n\", m - c);\n"
+            + "        printf(\"05 inherited member plus:    %y\\n\", c + base_m);\n"
+            + "        printf(\"06 inherited member minus:   %y\\n\", c - base_m);\n"
+            + "        printf(\"07 private member plus:      %y\\n\", basePrivPlus(c));\n"
+            + "        printf(\"08 private member minus:     %y\\n\", basePrivMinus(c));\n"
+            + "        printf(\"09 bare *timeout plus:       %y\\n\", c + opt_m);\n"
+            + "        printf(\"10 bare *timeout minus:      %y\\n\", c - opt_m);\n"
+            + "        printf(\"11 bare *timeout NOTHING +:  %y\\n\", c + none_m);\n"
+            + "        printf(\"12 bare *timeout NOTHING -:  %y\\n\", c - none_m);\n"
+            + "        printf(\"13 bare neg timeout plus:    %y\\n\", c + neg_m);\n"
+            + "        printf(\"14 bare neg timeout minus:   %y\\n\", c - neg_m);\n"
+            + "        printf(\"15 bare zero timeout plus:   %y\\n\", c + zero_m);\n"
+            + "        printf(\"16 auto date + bare member:  %y\\n\", ac + m);\n"
+            + "        printf(\"17 bare member + auto date:  %y\\n\", m + ac);\n"
+            + "        printf(\"18 auto date - bare member:  %y\\n\", ac - m);\n"
+            + "        printf(\"19 closure bare member +:    %y\\n\", (date sub () { return c + m; })());\n"
+            + "        printf(\"20 closure bare member -:    %y\\n\", (date sub () { return c - m; })());\n"
+            + "        try {\n"
+            + "            printf(\"21 try bare member plus:     %y\\n\", c + m);\n"
+            + "            printf(\"22 try bare member minus:    %y\\n\", c - m);\n"
+            + "        } catch (hash<ExceptionInfo> ex) {\n"
+            + "            printf(\"UNEXPECTED: %s\\n\", ex.err);\n"
+            + "        }\n"
+            + "        printf(\"23 static var bare plus:     %y\\n\", c + sm);\n"
+            + "        printf(\"24 static var bare left +:   %y\\n\", sm + c);\n"
+            + "        printf(\"25 static var bare minus:    %y\\n\", c - sm);\n"
+            + "        printf(\"26 static var bare left -:   %y\\n\", sm - c);\n"
+            + "        printf(\"27 static var qual plus:     %y\\n\", c + C::sm);\n"
+            + "        printf(\"28 static var qual minus:    %y\\n\", c - C::sm);\n"
+            + "        printf(\"29 static *timeout plus:     %y\\n\", c + opt_sm);\n"
+            + "        printf(\"30 static *timeout NOTHING:  %y\\n\", c + none_sm);\n"
+            + "        printf(\"31 self.m plus:              %y\\n\", c + self.m);\n"
+            + "        printf(\"32 self.m minus:             %y\\n\", c - self.m);\n"
+            + "        printf(\"33 local timeout plus:       %y\\n\", c + loc);\n"
+            + "        printf(\"34 param timeout plus:       %y\\n\", (date sub (timeout p) { return c + p; })(1500ms));\n"
+            + "        printf(\"35 func timeout plus:        %y\\n\", c + fn_timeout());\n"
+            + "        printf(\"36 method timeout plus:      %y\\n\", c + getTimeout());\n"
+            + "        printf(\"37 self.method timeout plus: %y\\n\", c + self.getTimeout());\n"
+            + "        printf(\"38 static method timeout +:  %y\\n\", c + C::getStaticTimeout());\n"
+            + "        printf(\"39 callref timeout plus:     %y\\n\", c + cb());\n"
+            + "        printf(\"40 callref timeout minus:    %y\\n\", c - cb());\n"
+            + "        printf(\"41 bare int member plus:     %y\\n\", c + im);\n"
+            + "        printf(\"42 bare int member minus:    %y\\n\", c - im);\n"
+            + "        printf(\"43 bare softint member plus: %y\\n\", c + sim);\n"
+            + "        printf(\"44 static int var plus:      %y\\n\", c + ism);\n"
+            + "        printf(\"45 func int plus:            %y\\n\", c + fn_int());\n"
+            + "        date d1 = c;\n"
+            + "        d1 += m;\n"
+            + "        printf(\"46 plus-equals bare member:  %y\\n\", d1);\n"
+            + "        date d2 = c;\n"
+            + "        d2 -= m;\n"
+            + "        printf(\"47 minus-equals bare member: %y\\n\", d2);\n"
+            + "        Queue q();\n"
+            + "        background q.push(c + m);\n"
+            + "        printf(\"48 background bare member +: %y\\n\", q.get());\n"
+            + "        background q.push(c - m);\n"
+            + "        printf(\"49 background bare member -: %y\\n\", q.get());\n"
+            + "    }\n"
+            + "}\n"
+            + "C obj();\n"
+            + "obj.run();\n"
+            + "printf(\"50 obj.m plus:               %y\\n\", 10s + obj.m);\n"
+            + "printf(\"51 obj.m minus:              %y\\n\", 10s - obj.m);\n"
+            + "";
+
+        const Expected = "01 bare member plus:         <time: 11 seconds 500 milliseconds>\n"
+            + "02 bare member left plus:    <time: 11 seconds 500 milliseconds>\n"
+            + "03 bare member minus:        <time: 8 seconds 500 milliseconds>\n"
+            + "04 bare member left minus:   <time: -8 seconds -500 milliseconds>\n"
+            + "05 inherited member plus:    <time: 11 seconds 500 milliseconds>\n"
+            + "06 inherited member minus:   <time: 8 seconds 500 milliseconds>\n"
+            + "07 private member plus:      <time: 11 seconds 500 milliseconds>\n"
+            + "08 private member minus:     <time: 8 seconds 500 milliseconds>\n"
+            + "09 bare *timeout plus:       <time: 11 seconds 500 milliseconds>\n"
+            + "10 bare *timeout minus:      <time: 8 seconds 500 milliseconds>\n"
+            + "11 bare *timeout NOTHING +:  <time: 10 seconds>\n"
+            + "12 bare *timeout NOTHING -:  <time: 10 seconds>\n"
+            + "13 bare neg timeout plus:    <time: 8 seconds 500 milliseconds>\n"
+            + "14 bare neg timeout minus:   <time: 11 seconds 500 milliseconds>\n"
+            + "15 bare zero timeout plus:   <time: 10 seconds>\n"
+            + "16 auto date + bare member:  <time: 11 seconds 500 milliseconds>\n"
+            + "17 bare member + auto date:  <time: 11 seconds 500 milliseconds>\n"
+            + "18 auto date - bare member:  <time: 8 seconds 500 milliseconds>\n"
+            + "19 closure bare member +:    <time: 11 seconds 500 milliseconds>\n"
+            + "20 closure bare member -:    <time: 8 seconds 500 milliseconds>\n"
+            + "21 try bare member plus:     <time: 11 seconds 500 milliseconds>\n"
+            + "22 try bare member minus:    <time: 8 seconds 500 milliseconds>\n"
+            + "23 static var bare plus:     <time: 11 seconds 500 milliseconds>\n"
+            + "24 static var bare left +:   <time: 11 seconds 500 milliseconds>\n"
+            + "25 static var bare minus:    <time: 8 seconds 500 milliseconds>\n"
+            + "26 static var bare left -:   <time: -8 seconds -500 milliseconds>\n"
+            + "27 static var qual plus:     <time: 11 seconds 500 milliseconds>\n"
+            + "28 static var qual minus:    <time: 8 seconds 500 milliseconds>\n"
+            + "29 static *timeout plus:     <time: 11 seconds 500 milliseconds>\n"
+            + "30 static *timeout NOTHING:  <time: 10 seconds>\n"
+            + "31 self.m plus:              <time: 11 seconds 500 milliseconds>\n"
+            + "32 self.m minus:             <time: 8 seconds 500 milliseconds>\n"
+            + "33 local timeout plus:       <time: 11 seconds 500 milliseconds>\n"
+            + "34 param timeout plus:       <time: 11 seconds 500 milliseconds>\n"
+            + "35 func timeout plus:        <time: 11 seconds 500 milliseconds>\n"
+            + "36 method timeout plus:      <time: 11 seconds 500 milliseconds>\n"
+            + "37 self.method timeout plus: <time: 11 seconds 500 milliseconds>\n"
+            + "38 static method timeout +:  <time: 11 seconds 500 milliseconds>\n"
+            + "39 callref timeout plus:     <time: 11 seconds 500 milliseconds>\n"
+            + "40 callref timeout minus:    <time: 8 seconds 500 milliseconds>\n"
+            + "41 bare int member plus:     <time: 25 minutes 10 seconds>\n"
+            + "42 bare int member minus:    <time: -24 minutes -50 seconds>\n"
+            + "43 bare softint member plus: <time: 25 minutes 10 seconds>\n"
+            + "44 static int var plus:      <time: 25 minutes 10 seconds>\n"
+            + "45 func int plus:            <time: 25 minutes 10 seconds>\n"
+            + "46 plus-equals bare member:  <time: 25 minutes 10 seconds>\n"
+            + "47 minus-equals bare member: <time: -24 minutes -50 seconds>\n"
+            + "48 background bare member +: <time: 11 seconds 500 milliseconds>\n"
+            + "49 background bare member -: <time: 8 seconds 500 milliseconds>\n"
+            + "50 obj.m plus:               <time: 11 seconds 500 milliseconds>\n"
+            + "51 obj.m minus:              <time: 8 seconds 500 milliseconds>\n"
+            + "";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        TmpDir tmp("qore-timeout-member-arith-");
+        string src;
+    }
+
+    constructor() : QUnit::Test("TimeoutMemberArithmeticTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        src = tmp.path + "/program.qr";
+        File f();
+        f.open2(src, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(Program);
+        f.close();
+
+        addTestCase("every execution mode handles timeout member arithmetic", \testModes());
+        addTestCase("qcc executables handle timeout member arithmetic", \testCompiled());
+
+        set_return_value(main());
+    }
+
+    testModes() {
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -b --enable-debug --exec-mode=%s %s", libqore_dir,
+                libqore_dir, libqore_dir, qore_bin, mode, src), True);
+            assertEq(0, r.rc, sprintf("%s: exit status: %s", mode, r.out));
+            assertEq(Expected, r.stdout, sprintf("%s: output", mode));
+        }
+    }
+
+    #! compiles the program with qcc at the given optimization level, returns the executable
+    private string compile(string opt, reference<string> out) {
+        string exe = sprintf("%s/program.O%s", tmp.path, opt);
+        out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O%s -o %s %s 2>&1",
+            libqore_dir, libqore_dir, libqore_dir, TestInterpreter::require_qcc_compiler(), opt, exe, src));
+        return exe;
+    }
+
+    testCompiled() {
+        # a build without qcc has nothing to compile; a failure at a later level is a failure
+        string first_out;
+        if (!is_file(compile("0", \first_out))) {
+            testSkip("qcc is not available or cannot compile the program: " + first_out);
+        }
+        foreach string opt in (("0", "3")) {
+            string out;
+            string exe = compile(opt, \out);
+            assertTrue(is_file(exe), sprintf("qcc -O%s compiled an executable: %s", opt, out));
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
+                "DYLD_LIBRARY_PATH=%s %s", libqore_dir, libqore_dir, exe), True);
+            assertEq(0, r.rc, sprintf("qcc -O%s: exit status: %s", opt, r.out));
+            assertEq(Expected, r.stdout, sprintf("qcc -O%s: output", opt));
+        }
+    }
+}

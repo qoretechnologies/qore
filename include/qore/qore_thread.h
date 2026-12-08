@@ -1087,6 +1087,10 @@ private:
       container type built on one, such as \c list<MyClass>);
     - make no %Qore call of any kind: no callback, call reference or method evaluation;
     - raise no exception: an exception is raised in the \c ExceptionSink after the helper's scope (see the example).
+      (%Qore's own cancellable waits raise inside their scope only the exceptions of a fixed, reviewed set of calls: a
+      thread cancellation or a failure to make the wakeup channel, built from builtin-typed values and running no
+      %Qore code; a module's own exception code cannot be vouched for in the same way, so the rule for a module is the
+      stricter one.)
 
     The predicate of a condition wait with a predicate (<tt>cv.wait(lock, pred)</tt>) runs inside the scope, so it must
     not touch %Qore data either.
@@ -1103,7 +1107,8 @@ private:
     - changes nothing in a thread that %Qore does not know, in a thread outside %Qore code (a registered foreign thread
       outside an entry) or in a frame that holds a type read at run time that must stay valid across the wait (such
       as a call with inferred type arguments): the wait is then not a quiescent point, which is safe;
-    - must not span q_register_foreign_thread() or q_deregister_foreign_thread();
+    - must not span q_register_foreign_thread() or q_deregister_foreign_thread() (debug builds assert; a release
+      build leaves such a scope without touching the thread data that the deregistration freed);
     - frees the retired declarations that it can when it is destroyed, under the same conditions as %Qore's own waits:
       with the locks that the waiting code holds; the free runs no %Qore or module code and takes only the locks of
       the type system;
@@ -1130,8 +1135,9 @@ if (rc == MY_BROKER_WAKEUP && qore_cancel_wakeup_check(xsink, "waiting for the b
     @endcode
 
     A module built with this helper needs a %Qore library that has it: modules are loaded with lazy symbol binding, so
-    one built with @ref _QORE_HAS_QUIESCENT_WAIT_HELPER loads into an earlier library with the same module API and
-    fails with a symbol lookup error at its first wait.
+    one built with @ref _QORE_HAS_QUIESCENT_WAIT_HELPER loads into an earlier library with the same module API, and
+    with lazy binding the dynamic linker ends the whole process with a symbol lookup error at the first call of the
+    helper's constructor (the load itself fails only with immediate binding, <tt>RTLD_NOW</tt> or <tt>-z now</tt>).
 
     @see _QORE_HAS_QUIESCENT_WAIT_HELPER
 

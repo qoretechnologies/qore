@@ -489,6 +489,48 @@ sub s2() {
     log += sprintf("%y", m);
 }
 
+# an exception raised in a frame before it opens a catch scope, in a block whose exception path leaves a catch block
+# with only simple statements (a block with an on_exit handler and a block with a local in it), does not close the
+# catch scopes of the callers: the caller's rethrow raises its exception again (qore#9001)
+sub u1i(bool early) {
+    on_exit log += "oe";
+    {
+        D inner("inner");
+    }
+    if (early) {
+        throw "EARLY";
+    }
+    try { throw "A"; } catch (hash<ExceptionInfo> ex) { thrower(); }
+}
+sub u1() {
+    try {
+        try { throw "OUTER"; } catch (hash<ExceptionInfo> ex) {
+            try { u1i(True); } catch (hash<ExceptionInfo> e2) { log += "inner:" + e2.err; }
+            rethrow;
+        }
+    } catch (hash<ExceptionInfo> ex) { log += "caught:" + ex.err; }
+}
+# the same with the exception raised after the frame closed its catch scope
+sub u2i(bool late) {
+    on_exit log += "oe";
+    {
+        D inner("inner");
+    }
+    try { throw "A"; } catch (hash<ExceptionInfo> ex) { log += "c:" + ex.err; }
+    if (late) {
+        throw "LATE";
+    }
+    try { throw "B"; } catch (hash<ExceptionInfo> ex) { thrower(); }
+}
+sub u2() {
+    try {
+        try { throw "OUTER"; } catch (hash<ExceptionInfo> ex) {
+            try { u2i(True); } catch (hash<ExceptionInfo> e2) { log += "inner:" + e2.err; }
+            rethrow;
+        }
+    } catch (hash<ExceptionInfo> ex) { log += "caught:" + ex.err; }
+}
+
 # the functions are called directly, so that they run as native code in the jit and tiered modes, and each twice, so
 # that the second call runs the code that the first one compiled in the tiered mode
 sub call(string fn) {
@@ -541,12 +583,14 @@ sub call(string fn) {
         case "k7": k7(); break;
         case "k8": k8(); break;
         case "s2": s2(); break;
+        case "u1": u1(); break;
+        case "u2": u2(); break;
     }
 }
 foreach string fn in (("h1", "h2", "h3", "h4", "h5", "n1", "n2", "n3", "n4", "d1", "d2", "e1", "f1", "f2", "t1", "o1",
         "o2", "a1", "r1", "r2", "r3", "r4", "w1", "w2", "w3", "c1", "c2", "c3", "v1", "v2", "v3", "s1",
         "x1", "x2", "k1", "k2", "k3", "k4", "k5", "k6",
-        "k7", "k8", "s2")) {
+        "k7", "k8", "s2", "u1", "u2")) {
     for (int i = 0; i < 2; ++i) {
         log = ();
         call(fn);

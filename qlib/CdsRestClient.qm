@@ -543,7 +543,8 @@ public class CdsRestClientBase {
             }
         }
         if (logger) {
-            logger.info("Dynamics: working in environment %y (%s)", instance.UniqueName, instance.Url);
+            logger.info("Dynamics: working in environment %y (%s)", instance.UniqueName,
+                get_masked_url(instance.Url.toString()));
         }
         return {
             # the connection's own scheme, not "https": this value is promoted onto the connection

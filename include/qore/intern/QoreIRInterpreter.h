@@ -305,13 +305,13 @@ DLLLOCAL QoreValue qore_int_lvalue_minus_date(LValueHelper& v, const QoreValue& 
 DLLLOCAL QoreValue qore_compound_assign_value(LVCompoundOp op, const QoreValue& left, const QoreValue& right,
         ExceptionSink* xsink);
 
-//! Adds \a right in place to a list or hash that only an "auto" local holds (qore#7421)
+//! Adds \a right in place to a list, hash or binary that only an "auto" local holds (qore#7421, qore#5578)
 /** As qore_compound_assign_value() with LVCompoundOp::AddAssign, except that the container is changed itself, as the
     AST interpreter changes the lvalue: \a container is the local's value, borrowed by the load that only the operation
     uses (qore_ir_mark_auto_string_appends()), and its single reference is the local's.  The store of the result back
     to the local follows.
 
-    @param container a list or hash held as an ordinary pointer, whose only reference is the local's
+    @param container a list, hash or binary held as an ordinary pointer, whose only reference is the local's
     @param right the operand
     @param xsink for exceptions raised by the operation
 

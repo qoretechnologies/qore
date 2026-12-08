@@ -101,7 +101,12 @@ public:
     //! Returns the underlying file descriptor, or -1 if closed
     int getFd() const noexcept;
 
-    //! Returns the last errno captured from a failed open/read/write/close, or 0
+    //! Returns the last errno captured from a failed open/read/write/close/seek, or 0
+    /** A failed seek sets it too: a seek (or tellg()) on a pipe or FIFO leaves \c ESPIPE, and a seek to a negative
+        position leaves \c EINVAL.  A seek that is refused without a system call (a closed or write stream, or a
+        seek that does not ask for the input area) leaves it unchanged.  Only open() resets it; a successful read,
+        write, seek or close does not.
+    */
     int getErrno() const noexcept;
 
 protected:

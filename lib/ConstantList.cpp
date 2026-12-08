@@ -1080,6 +1080,8 @@ void ConstantList::clearIntern(ExceptionSink* xsink) {
     }
 
     cnemap.clear();
+    // the entries that the names referred to are gone
+    exported_inherited.clear();
 }
 
 ConstantReleaseList::ConstantReleaseList(ExceptionSink* xsink, ConstantReleaseList** active) : xsink(xsink),
@@ -1169,6 +1171,8 @@ void ConstantList::clear(ConstantReleaseList& l) {
     }
 
     cnemap.clear();
+    // the entries that the names referred to are gone
+    exported_inherited.clear();
 }
 
 void ConstantList::collectValues(std::vector<QoreValue>& l) const {
@@ -1305,7 +1309,7 @@ void ConstantList::mergeUserPublic(const ConstantList& src) {
             return;
         }
         ++count;
-        if (!i->second->isUserPublic()) {
+        if (!src.isUserPublic(*i->second)) {
             continue;
         }
 
@@ -1357,9 +1361,41 @@ void ConstantList::assimilate(ConstantList& n) {
     }
 }
 
+bool ConstantList::isInheritedExported(const char* name) const {
+    for (const std::string& i : exported_inherited) {
+        if (i == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ConstantList::setInheritedExported(const char* name, bool exported) {
+    for (std::vector<std::string>::iterator i = exported_inherited.begin(), e = exported_inherited.end(); i != e;
+            ++i) {
+        if (*i == name) {
+            if (!exported) {
+                exported_inherited.erase(i);
+                return true;
+            }
+            return false;
+        }
+    }
+    if (!exported) {
+        return false;
+    }
+    const ConstantEntry* ce = findEntry(name);
+    // only a public inherited or imported constant needs it; the Program exports its own public constants anyway
+    if (!ce || !ce->isPublic() || isUserPublic(*ce)) {
+        return false;
+    }
+    exported_inherited.push_back(name);
+    return true;
+}
+
 // duplicate checking is done here
 void ConstantList::assimilate(ConstantList& n, const char* type, const char* name,
-        std::vector<std::string>* pending_names) {
+        std::vector<std::string>* pending_names, std::vector<std::string>* pending_exports) {
     qore_ns_private* ns = ptr.getNs();
     const bool imported_ns = ns && ns->imported;
 
@@ -1367,9 +1403,26 @@ void ConstantList::assimilate(ConstantList& n, const char* type, const char* nam
     for (cnemap_t::iterator i = n.cnemap.begin(), e = n.cnemap.end(); i != e; ++i) {
         ConstantEntry* existing = findEntry(i->first);
         if (existing) {
-            if (imported_ns && existing->isPublic() && i->second->isPublic()) {
-                // A child Program can parse a user module that redeclares public API constants inherited from the
-                // parent Program. Keep the inherited value and drop the redundant parsed declaration.
+            // A child Program can parse a user module that redeclares public API constants inherited from the
+            // parent Program: the inherited constant is kept and the parsed declaration dropped, as given by
+            // q_inherited_redeclaration() (#5331, qore#8948)
+            QoreInheritedRedeclaration redecl = (imported_ns && existing->isPublic() && i->second->isPublic())
+                ? q_inherited_redeclaration(existing->getModuleName(), i->second->getModuleName())
+                : QoreInheritedRedeclaration::DUPLICATE;
+            if (redecl == QoreInheritedRedeclaration::KEEP) {
+                continue;
+            }
+            if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT) {
+                // the Program declares the constant, so it exports the inherited one as its own from now on; the
+                // record for the rollback is allocated before the setting is changed, so that the change is always
+                // recorded
+                std::string export_name(i->first);
+                if (pending_exports) {
+                    pending_exports->reserve(pending_exports->size() + 1);
+                }
+                if (setInheritedExported(i->first, true) && pending_exports) {
+                    pending_exports->push_back(std::move(export_name));
+                }
                 continue;
             }
             parse_error(*i->second->loc, "constant \"%s\" has already been defined in %s \"%s\"", i->first, type,

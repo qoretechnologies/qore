@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires ../../../TestSocketRecv.qm
 
 %exec-class IoClosedTest
 
@@ -34,7 +35,7 @@ class IoClosedTest inherits QUnit::Test {
         addTestCase("send() on a socket closed by another thread", \testSend());
         addTestCase("recv(1) on a socket closed by another thread", \testRecvSize());
         addTestCase("recv(0) on a socket closed by another thread", \testRecvAvailable());
-        addTestCase("recv(-1) on a socket closed by another thread", \testRecvUntilClose());
+        addTestCase("recv(-1) on a socket closed by another thread", \testRecvNegativeSize());
         addTestCase("connect() on a socket closed by another thread", \testConnect());
         addTestCase("positive control: the peer's close ends recv(-1) with the data", \testPeerClose());
         set_return_value(main());
@@ -148,7 +149,7 @@ class IoClosedTest inherits QUnit::Test {
         });
     }
 
-    testRecvUntilClose() {
+    testRecvNegativeSize() {
         checkRecvClosed(sub (Socket s) {
             s.recv(-1);
         });
@@ -185,7 +186,7 @@ class IoClosedTest inherits QUnit::Test {
         }
         client.send("data");
         client.close();
-        assertEq("data", server.recv(-1, 10s));
+        assertEq("data", TestSocketRecv::recv_until_close(server, 10s, -1));
     }
 
     #! Returns a connected pair: (client, server)

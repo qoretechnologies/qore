@@ -2150,23 +2150,15 @@ int SocketQuicClientPollOperation::migrateConnection(ExceptionSink* xsink, bool*
         int release() { int r = fd; fd = -1; return r; }
     };
 
-    // Create a new UDP socket with the same address family
-#ifdef SOCK_CLOEXEC
-    int new_fd = ::socket(remote_addr_.ss_family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-#else
-    int new_fd = ::socket(remote_addr_.ss_family, SOCK_DGRAM, 0);
-#endif
-    // never on a standard descriptor number, whether a sandbox was activated or not: the library creates it for the
-    // connection, which no code asked for (qore#8533, qore#8540)
-    new_fd = qore_move_internal_descriptor(new_fd);
+    // Create a new UDP socket with the same address family, close-on-exec (within the close-on-exec window where the
+    // system has no SOCK_CLOEXEC, qore#8844), and never on a standard descriptor number, whether a sandbox was
+    // activated or not: the library creates it for the connection, which no code asked for (qore#8533, qore#8540)
+    int new_fd = qore_socket_cloexec_internal(remote_addr_.ss_family, SOCK_DGRAM, 0);
     if (new_fd < 0) {
         xsink->raiseErrnoException("QUIC-MIGRATION-ERROR", errno,
             "failed to create new UDP socket for migration");
         return -1;
     }
-#ifndef SOCK_CLOEXEC
-    fcntl(new_fd, F_SETFD, FD_CLOEXEC);
-#endif
     FdGuard fd_guard(new_fd);
 
     // Connect the new socket to the same remote address

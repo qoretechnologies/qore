@@ -490,11 +490,15 @@ TenantBox sub tenant_box() {
         const Trusted = "change:ok,copy:ok,creates:1,cache:PERMISSION-DENIED,cap:ok,ser:ok,info:settings,spc:ok,"
             "systhread:init,govcall:1,"
             "scope:ok,childpo:free,modcmd:" + TrustedModCmd + ",inject:ok,refl:ok";
-        #! what it gets for restricted callers
-        const Restricted = "change:SHARED-OBJECT-ERROR,copy:SHARED-OBJECT-ERROR,creates:0,cache:PERMISSION-DENIED,"
-            "cap:SANDBOX-CAPABILITY-ERROR,ser:SHARED-OBJECT-ERROR,info:settings,spc:SANDBOX-CAPABILITY-ERROR,"
-            "systhread:SANDBOX-CAPABILITY-ERROR,govcall:SANDBOX-CALL-GOVERNED-ERROR,scope:THREAD-CAPABILITY-ERROR,"
-            "childpo:restricted,modcmd:RUNTIME-COMMAND-ERROR,inject:CLASS-IMPORT-ERROR,refl:REFLECTION-ACCESS-ERROR";
+        #! what it gets for restricted callers whose sandbox governs it through the call stack or the thread that it
+        #! runs in, also in the work that it continues for them (a thread that it starts, a closure that it creates, a
+        #! task that it submits): the capability builtins are uncontrolled APIs, which are refused to it first
+        #! (qore#8947)
+        const RestrictedCaller = "change:SHARED-OBJECT-ERROR,copy:SHARED-OBJECT-ERROR,creates:0,"
+            "cache:PERMISSION-DENIED,cap:INVALID-FUNCTION-ACCESS,ser:SHARED-OBJECT-ERROR,info:settings,"
+            "spc:INVALID-FUNCTION-ACCESS,systhread:INVALID-FUNCTION-ACCESS,govcall:INVALID-FUNCTION-ACCESS,"
+            "scope:THREAD-CAPABILITY-ERROR,childpo:restricted,modcmd:RUNTIME-COMMAND-ERROR,inject:CLASS-IMPORT-ERROR,"
+            "refl:REFLECTION-ACCESS-ERROR";
         #! the module command of trusted code fails only because the module does not exist
         const TrustedModCmd = "LOAD-MODULE-ERROR";
     }
@@ -593,19 +597,19 @@ TenantBox sub tenant_box() {
     #! the thread inherits the restricting sandbox of the caller; the governed code that it calls (a Program that the
     #! host created with a trusted manager of its own, before any tenant ran) acts for it
     threadTest() {
-        check("bg", Trusted, Restricted);
+        check("bg", Trusted, RestrictedCaller);
     }
 
     threadClosureTest() {
-        check("bg_closure", Trusted, Restricted);
+        check("bg_closure", Trusted, RestrictedCaller);
     }
 
     nestedThreadTest() {
-        check("bg_nested", Trusted, Restricted);
+        check("bg_nested", Trusted, RestrictedCaller);
     }
 
     hostNestedThreadTest() {
-        check("bg_host_nested", Trusted, Restricted);
+        check("bg_host_nested", Trusted, RestrictedCaller);
     }
 
     #! the closure records that it was created for restricted code: a thread of the host that runs it later, with no
@@ -617,7 +621,7 @@ TenantBox sub tenant_box() {
             p.callFunction("g_closure_for_host");
             Queue q();
             background q.push(g_closure());
-            assertEq(mode == "restricting" ? Restricted : Trusted, q.get(), mode);
+            assertEq(mode == "restricting" ? RestrictedCaller : Trusted, q.get(), mode);
             remove g_closure;
             remove current_sm;
         }
@@ -684,7 +688,7 @@ TenantBox sub tenant_box() {
     }
 
     taskTest() {
-        check("task", Trusted, Restricted);
+        check("task", Trusted, RestrictedCaller);
     }
 
     #! a thread that the host starts with no restricted code on its stack runs the governed code as trusted code
@@ -695,7 +699,7 @@ TenantBox sub tenant_box() {
     }
 
     directTest() {
-        check("direct", Trusted, Restricted);
+        check("direct", Trusted, RestrictedCaller);
     }
 
     #! a callback or call reference that the governed code creates while it acts for restricted code is restricted:

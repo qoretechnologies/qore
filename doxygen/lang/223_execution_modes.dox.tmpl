@@ -115,6 +115,28 @@ QORE_JIT_SYNC_COMPILE=1 qore --exec-mode=jit script.qr
     diagnostics; leave it unset in production, where the point of background
     compilation is that execution continues while LLVM works.
 
+    @subsection cow_copy_trace Tracing Copy-on-Write Copies
+
+    Operators that change a variable's string, list, hash or binary value in place, such as \c +=, \c push,
+    \c splice and \c extract, change it where it is when the variable is the only owner of the value, in every
+    execution mode, and copy it first only when another variable or container shares it.  Only the compiled tiers'
+    own extra references to the value are released before the change; the temporaries of the operands, such as
+    objects that an operand creates, are unaffected: they are released as the AST interpreter releases them (those
+    of \c splice and \c extract when the statement ends, so that a destructor sees the value after the change).  Set
+    \c QORE_TRACE_COW_COPY to make the runtime write a line to stderr with the type and size of the value copied
+    when the copy is made by the lvalue code, in every execution mode, or by the string append and list \c push
+    helpers of the compiled tiers, which are the copies that these operators make of a variable's value; other
+    copies, such as those that the compiled tiers make when they store an element of a list or a hash, a weak
+    reference's copy or the copy of a compound assignment's generic path, are not reported:
+
+    @code{.sh}
+QORE_TRACE_COW_COPY=1 qore --exec-mode=ir script.qr
+    @endcode
+
+    A loop that changes a variable reports at most the copy of the variable's initial value; a copy reported on
+    every iteration shows that the loop copies the whole value each time, so that its cost grows with the square
+    of the number of iterations.
+
     @subsection jit_debugging Debugging JIT-Compiled Code
 
     With \c QORE_JIT_DEBUG_INFO set (see @ref environment_variables), the JIT emits

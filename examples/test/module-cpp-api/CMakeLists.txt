@@ -717,11 +717,27 @@ if (CMAKE_HOST_APPLE)
     target_link_options(privdtorprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
-# remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())
-foreach(_cppapi_test_module cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe dsoptprobe dbitargetprobe
-        restrictedbuiltinprobe callsiteprobe
-        tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
-        ancestryprobe aotparentprobe pendingprobe quiescentwaitprobe privdtorprobe moddepbase moddepuser exportprobe
-        ${_isomod_modules})
+# every module of this directory (all are built for the module API in their file name)
+set(_cppapi_test_modules cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe dsoptprobe dbitargetprobe
+    restrictedbuiltinprobe callsiteprobe parsesinkprobe
+    tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
+    ancestryprobe aotparentprobe aotspnprobe aotspnconflict pendingprobe quiescentwaitprobe privdtorprobe moddepbase
+    moddepuser exportprobe ${_isomod_modules})
+foreach(_cppapi_test_module ${_cppapi_test_modules})
+    # the modules are not linked with libqore (except isomodd), so they get the include directories of its public
+    # headers here (OpenSSL etc.; qore#8642)
+    qore_add_libqore_include_dirs(${_cppapi_test_module})
+    # remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())
     qore_remove_stale_module_api_files(${_cppapi_test_module})
+endforeach()
+
+# a module added to this directory must be added to the list above, or it builds only where libqore's dependencies are
+# in a default include path and its files for another module API are left behind (qore#8642)
+get_property(_cppapi_dir_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_cppapi_dir_target ${_cppapi_dir_targets})
+    get_target_property(_cppapi_dir_target_type ${_cppapi_dir_target} TYPE)
+    if (_cppapi_dir_target_type STREQUAL "MODULE_LIBRARY" AND NOT _cppapi_dir_target IN_LIST _cppapi_test_modules)
+        message(FATAL_ERROR "module ${_cppapi_dir_target} of ${CMAKE_CURRENT_SOURCE_DIR} is missing from "
+            "_cppapi_test_modules")
+    endif()
 endforeach()

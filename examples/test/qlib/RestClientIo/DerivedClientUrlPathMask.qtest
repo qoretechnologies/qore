@@ -1,0 +1,759 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires Logger
+%requires json
+%requires RestClient
+%requires RestClientIo
+%requires DataProvider
+%requires FileLocationHandler
+%requires AnthropicRestClient
+%requires BedrockDataProvider
+%requires CdsRestClient
+%requires CdsRestDataProvider
+%requires DiscordRestClient
+%requires DiscordDataProvider
+%requires GoogleCloudStorageRestClient
+%requires GoogleCloudStorageDataProvider
+%requires GoogleDocumentAiRestClient
+%requires GoogleDocumentAiDataProvider
+%requires LinkedInRestClient
+%requires LinkedInDataProvider
+%requires LinkedInOrganizationsDataProvider
+%requires ServiceNowRestClient
+%requires ServiceNowRestDataProvider
+%requires FhirRestClient
+%requires FhirRestDataProvider
+%requires EmpathicBuildingDataProvider
+%requires AwsRestClient
+%requires HttpClientIo
+
+%exec-class DerivedClientUrlPathMaskTest
+
+# a client that code creates from another client (from its options, its URL or its connection manager) masks its
+# exceptions with the URL path mask of the client that it is created from (qore#8810): the clients that the modules
+# create are created with the url_path_mask_source option, which gives the client the mask from before it sends a
+# request; RestClientIo::inheritUrlPathMaskFrom() gives it to a client that is already created
+
+#! answers every path with a redirect to a path with the secret that redirects to itself: a client that follows
+#! redirects fails with a redirect loop that names the URL, one that does not gets the redirect, whose body names its
+#! target
+class MaskHandler inherits AbstractHttpRequestHandler {
+    private {
+        string sec;
+    }
+
+    constructor(string sec) {
+        self.sec = sec;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        # the body names the target, as servers commonly do
+        string target = "/links/" + sec + "/loop";
+        return makeResponse(302, "moved to " + target, {"Location": target, "Content-Type": "text/plain"});
+    }
+}
+
+#! gives the test the media upload client of the LinkedIn data provider
+class TestLinkedInDataProvider inherits LinkedInDataProvider::LinkedInDataProvider {
+    constructor(LinkedInRestClient::LinkedInRestClientIo rest) : LinkedInDataProvider(rest) {
+    }
+
+    RestClientIo::RestClientIo uploadClient(string origin) {
+        return getUploadClient(origin);
+    }
+}
+
+#! gives the test the client of the Document AI data provider
+class TestDocumentAiDataProvider inherits GoogleDocumentAiDataProvider::GoogleDocumentAiDataProvider {
+    constructor(GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo rest, string project_id,
+            string sa_json_path) : GoogleDocumentAiDataProvider(rest, project_id, NOTHING, sa_json_path) {
+    }
+
+    GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo client() {
+        return rest;
+    }
+}
+
+#! gives the test the client of the Bedrock data provider
+class TestBedrockDataProvider inherits BedrockDataProvider::BedrockDataProvider {
+    constructor(AwsRestClient::AwsRestClientIo rest) : BedrockDataProvider(rest) {
+    }
+
+    constructor(hash<auto> opts) : BedrockDataProvider(opts) {
+    }
+
+    AwsRestClient::AwsRestClientIo client() {
+        return rest;
+    }
+}
+
+#! gives the test the control-plane client of a Bedrock router
+class TestBedrockRouter inherits BedrockDataProvider::BedrockEndpointRestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr,
+            *AwsRestClient::AwsRestClientIo source_client)
+            : BedrockDataProvider::BedrockEndpointRestClientIo(opts, shared_mgr, source_client) {
+    }
+
+    *AwsRestClient::AwsRestClientIo controlClient() {
+        return control;
+    }
+
+    #! a copy is of this class, as the copy of the router is of its class
+    private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+        return new TestBedrockRouter(opts, getConnectionManager(), source_client);
+    }
+}
+
+#! captures the messages logged
+class CaptureLogAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+
+    list<string> getMessages() {
+        AutoLock al(m);
+        return messages;
+    }
+}
+
+#! a subclass of RestClient that logs with the logger of the client
+class LoggingSubclass inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    *LoggerInterface internalLogger() {
+        return getInternalLogger();
+    }
+}
+
+#! records the calls of setUrlPathMask()
+class MaskRecorder inherits RestClientIo {
+    public {
+        int calls = 0;
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    setUrlPathMask(*code<string(string)> mask) {
+        ++calls;
+        RestClientIo::setUrlPathMask(mask);
+    }
+}
+
+public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        int port;
+        string sec;
+
+        const Masks = ("text", "path-anchored");
+
+        #! the sites that create a client from another client: getCalls() has a request through each
+        const Sites = (
+            "LinkedIn generic call",
+            "LinkedIn upload client",
+            "LinkedIn organizations generic call",
+            "Google Cloud Storage generic call",
+            "Bedrock control-plane request",
+            "RestClientSyncSseStream",
+            "AnthropicSseStream",
+            "Discord asynchronous client",
+            "ServiceNow asynchronous client",
+            "CDS asynchronous client",
+            "FileLocationHandler REST client",
+            "FHIR asynchronous client",
+            "EmpathicBuilding asynchronous client",
+            "EmpathicBuilding asynchronous client: login of its constructor",
+            "Bedrock supplied client: runtime request",
+            "Bedrock supplied client: control-plane request",
+            "Bedrock restclient option: runtime request",
+            "Bedrock restclient option: control-plane request",
+        );
+
+        #! the error of a redirect loop, which names the URL that redirected
+        const RedirErr = "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED";
+    }
+
+    constructor() : Test("DerivedClientUrlPathMaskTest", "1.0") {
+        addTestCase("no mask: the exceptions have the secret", \noMaskTest());
+        # a case of each site, so that each fails by itself without the copy of the mask at the site
+        foreach string name in (Sites) {
+            addTestCase(name + ": the exceptions are masked", \maskTest(), name);
+        }
+        addTestCase("Document AI re-created client: masked", \documentAiTest());
+        addTestCase("inheritUrlPathMaskFrom(): the mask of each client class", \inheritTest());
+        addTestCase("url_path_mask_source: the mask from the construction", \sourceOptionTest());
+        addTestCase("the mask is given to no code outside of the client classes", \noMaskApiTest());
+        addTestCase("the logs of a derived client are masked", \logTest());
+        addTestCase("a subclass logs with the mask but cannot get it", \subclassLoggerTest());
+        addTestCase("the log masks of a new connection manager", \managerInitialMasksTest());
+        addTestCase("Bedrock: the control-plane client has the mask from its construction and of a copy",
+            \bedrockControlTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("srv", LoggerLevel::getLevelError())});
+        sec = "derivedmask-secret-" + get_random_string(12);
+        server.setDefaultHandler("mask", new MaskHandler(sec));
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    code<string(string)> getMask(string kind) {
+        string s = sec;
+        if (kind == "text") {
+            return string sub (string t) {
+                return replace(t, s, "<masked>");
+            };
+        }
+        return string sub (string p) {
+            return regex_subst(p, "^/links/" + s, "/links/<masked>");
+        };
+    }
+
+    #! returns the URL of the server with the secret in its path
+    string getUrl(string scheme = "http") {
+        return sprintf("%s://127.0.0.1:%d/links/%s/api", scheme, port, sec);
+    }
+
+    #! returns the URL of the server without a path
+    string getOrigin() {
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+
+    #! sets the mask given, if any, on the client and returns it
+    object setMask(object client, *string mask) {
+        if (mask) {
+            client.setUrlPathMask(getMask(mask));
+        }
+        return client;
+    }
+
+    #! returns the sites: the error that a request through each raises, and the request; a mask kind given sets
+    #! the mask of the client that the client of the request is created from
+    hash<string, list<auto>> getCalls(*string mask) {
+        string url = getUrl();
+        hash<string, list<auto>> rv = {
+            "LinkedIn generic call": (RedirErr, sub () {
+                LinkedInRestClientIo rc = setMask(new LinkedInRestClientIo({"url": url, "token": "tok"}), mask);
+                object client = new LinkedInDataProvider(rc).getRestClientForGenericCall();
+                assertNeq(rc, client, "premise: the generic call client is derived");
+                client.restDoRequest("GET", "me", NOTHING);
+            }),
+            "LinkedIn upload client": (RedirErr, sub () {
+                LinkedInRestClientIo rc = setMask(new LinkedInRestClientIo({"url": url, "token": "tok"}), mask);
+                RestClientIo client = new TestLinkedInDataProvider(rc).uploadClient(getOrigin());
+                client.restDoRequest("PUT", "/links/" + sec + "/upload", "data", NOTHING);
+            }),
+            "LinkedIn organizations generic call": (RedirErr, sub () {
+                LinkedInRestClientIo rc = setMask(new LinkedInRestClientIo({"url": url, "token": "tok"}), mask);
+                object client = new LinkedInOrganizationsDataProvider(rc).getRestClientForGenericCall();
+                assertNeq(rc, client, "premise: the generic call client is derived");
+                client.restDoRequest("GET", "organizations", NOTHING);
+            }),
+            "Google Cloud Storage generic call": (RedirErr, sub () {
+                GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo rc = setMask(
+                    new GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo({"url": url}), mask);
+                object client = new GoogleCloudStorageDataProvider(rc, <GcsAuthContext>{"project_id": "p1",
+                    "access_token": "tok"}).getRestClientForGenericCall();
+                assertNeq(rc, client, "premise: the generic call client is derived");
+                client.restDoRequest("GET", "b", NOTHING);
+            }),
+            # the runtime URL has no secret: the request goes to the control-plane URL, which has it
+            "Bedrock control-plane request": (RedirErr, sub () {
+                BedrockEndpointRestClientIo rc = setMask(new BedrockEndpointRestClientIo({
+                    "url": getOrigin() + "/runtime",
+                    "bedrock_control_url": url,
+                    "aws_keyid": "key",
+                    "aws_secret": "secret",
+                    "aws_region": "us-east-1",
+                    "aws_service": "bedrock",
+                }), mask);
+                rc.restDoRequest("GET", "foundation-models", NOTHING);
+            }),
+            "RestClientSyncSseStream": (RedirErr, sub () {
+                RestClient rc = setMask(new RestClient({"url": url, "data": "json"}, True), mask);
+                new RestClientSyncSseStream(rc, new RestClientIo(rc.getConstructorOptions()), "POST", "events",
+                    {"a": 1});
+            }),
+            "AnthropicSseStream": (RedirErr, sub () {
+                AnthropicRestClient rc = setMask(new AnthropicRestClient({"url": url, "api_key": "key"}, True), mask);
+                new AnthropicSseStream(rc, "messages", {"model": "m", "stream": True});
+            }),
+            "Discord asynchronous client": (RedirErr, sub () {
+                DiscordRestClient rc = setMask(new DiscordRestClient({"url": url, "token": "tok"}, True), mask);
+                DiscordRestClientIo client = DiscordDataProviderBase::getAsyncClient(rc);
+                client.restDoRequest("GET", "users/@me", NOTHING);
+            }),
+            "ServiceNow asynchronous client": (RedirErr, sub () {
+                ServiceNowRestClient rc = setMask(new ServiceNowRestClient({"url": url, "token": "tok"}, True),
+                    mask);
+                ServiceNowRestClientIo client = ServiceNowRestDataProviderBase::getAsyncClient(rc);
+                client.restDoRequest("GET", "table/x", NOTHING);
+            }),
+            "CDS asynchronous client": (RedirErr, sub () {
+                CdsRestClient rc = setMask(new CdsRestClient({"url": url, "token": "tok",
+                    "oauth2_client_id": "id", "oauth2_client_secret": "cs"}, True), mask);
+                CdsRestClientIo client = CdsRestDataProviderBase::getAsyncClient(rc);
+                client.restDoRequest("GET", "accounts", NOTHING);
+            }),
+            "FileLocationHandler REST client": (RedirErr, sub () {
+                RestClient rc = setMask(new RestClient({"url": url, "data": "json"}, True), mask);
+                AbstractFileLocationHandler handler = FileLocationHandler::getRestHandlerForClient(rc);
+                handler.getTextFile("rest", "/links/" + sec + "/file");
+            }),
+            "FHIR asynchronous client": (RedirErr, sub () {
+                FhirRestClient rc = setMask(new FhirRestClient({"url": url, "token": "tok"}, True), mask);
+                FhirRestClientIo client = FhirRestDataProviderBase::getAsyncClient(rc);
+                client.restDoRequest("GET", "Patient", NOTHING);
+            }),
+            "EmpathicBuilding asynchronous client": (RedirErr, sub () {
+                RestClient rc = setMask(new RestClient({"url": url, "data": "json"}, True), mask);
+                RestClientIo client = EmpathicBuildingDataProviderBase::getAsyncClient(rc);
+                assertNeq(rc, client, "premise: the client is derived");
+                client.restDoRequest("GET", "sensors", NOTHING);
+            }),
+            # a client with a username and a password and no token logs in when it is created; the login of the
+            # constructor of the derived client is masked
+            "EmpathicBuilding asynchronous client: login of its constructor": (RedirErr, sub () {
+                EmpathicBuildingRestClient rc = setMask(new EmpathicBuildingRestClient({"url": url,
+                    "username": "user", "password": "pass"}, True), mask);
+                assertEq(NOTHING, rc.getToken(), "premise: the client has no token");
+                EmpathicBuildingDataProviderBase::getAsyncClient(rc);
+            }),
+            "Bedrock supplied client: runtime request": (RedirErr, sub () {
+                AwsRestClient::AwsRestClientIo client = new TestBedrockDataProvider(getAwsClient(mask)).client();
+                client.restDoRequest("POST", "model/m1/invoke", {"a": 1});
+            }),
+            "Bedrock supplied client: control-plane request": (RedirErr, sub () {
+                AwsRestClient::AwsRestClientIo client = new TestBedrockDataProvider(getAwsClient(mask)).client();
+                client.restDoRequest("GET", "foundation-models", NOTHING);
+            }),
+            "Bedrock restclient option: runtime request": (RedirErr, sub () {
+                AwsRestClient::AwsRestClientIo client = new TestBedrockDataProvider({
+                    "restclient": getAwsClient(mask),
+                }).client();
+                client.restDoRequest("POST", "model/m1/invoke", {"a": 1});
+            }),
+            "Bedrock restclient option: control-plane request": (RedirErr, sub () {
+                AwsRestClient::AwsRestClientIo client = new TestBedrockDataProvider({
+                    "restclient": getAwsClient(mask),
+                }).client();
+                client.restDoRequest("GET", "foundation-models", NOTHING);
+            }),
+        };
+        return rv;
+    }
+
+    #! returns an AWS client for Bedrock with the secret in the paths of its runtime and control-plane URLs
+    AwsRestClient::AwsRestClientIo getAwsClient(*string mask) {
+        return setMask(new AwsRestClient::AwsRestClientIo({
+            "url": getUrl(),
+            "bedrock_control_url": sprintf("http://127.0.0.1:%d/links/%s/control", port, sec),
+            "aws_keyid": "key",
+            "aws_secret": "secret",
+            "aws_region": "us-east-1",
+            "aws_service": "bedrock",
+        }), mask);
+    }
+
+    #! the control-plane client of a Bedrock router derived from a masked client has the mask of the router when it
+    #! is created, without a call of setUrlPathMask() on the router, on the runtime's manager and on a manager of its
+    #! own (a pinned runtime)
+    bedrockControlTest() {
+        string path = "/links/" + sec + "/x";
+        SSLCertificate pin(ReadOnlyFile::readTextFile(get_script_dir() + "/../ConnectionProvider/mycert.pem"));
+        foreach string kind in (Masks) {
+            # the control plane shares the manager of the runtime
+            AwsRestClient::AwsRestClientIo src = getAwsClient(kind);
+            TestBedrockRouter rc(src.getConstructorOptions(), src.getConnectionManager(), src);
+            *AwsRestClient::AwsRestClientIo control = rc.controlClient();
+            assertTrue(exists control, kind + ": premise: the router has a control-plane client");
+            assertTrue(control.getConnectionManager() == src.getConnectionManager(), kind + ": premise: the control "
+                "plane shares the runtime's manager");
+            assertEq("/links/<masked>/x", control.maskDiagnosticPath(path), kind + ": the control-plane client's mask "
+                "on the runtime's manager");
+
+            # a pinned runtime: the control plane of another origin has a manager of its own
+            AwsRestClient::AwsRestClientIo pinned = setMask(new AwsRestClient::AwsRestClientIo({
+                "url": sprintf("https://127.0.0.1:%d/links/%s/api", port, sec),
+                "bedrock_control_url": sprintf("https://127.0.0.1:1/links/%s/control", sec),
+                "ssl_pinned_cert": pin,
+                "aws_keyid": "key",
+                "aws_secret": "secret",
+                "aws_region": "us-east-1",
+                "aws_service": "bedrock",
+            }), kind);
+            TestBedrockRouter prc(pinned.getConstructorOptions(), pinned.getConnectionManager(), pinned);
+            control = prc.controlClient();
+            assertTrue(exists control, kind + ": premise: the pinned router has a control-plane client");
+            assertTrue(control.getConnectionManager() != pinned.getConnectionManager(), kind + ": premise: the "
+                "control plane of a pinned runtime has a manager of its own");
+            assertEq("/links/<masked>/x", control.maskDiagnosticPath(path), kind + ": the control-plane client's mask "
+                "on a manager of its own");
+        }
+
+        # a copy of a router whose mask differs from that of the client that it was derived from: the control-plane
+        # client of the copy has the mask of the copy, which is the router's
+        string s = sec;
+        code<string(string)> router_mask = string sub (string t) {
+            return replace(t, s, "<router>");
+        };
+        foreach bool pinned in ((False, True)) {
+            string label = pinned ? "pinned" : "shared manager";
+            AwsRestClient::AwsRestClientIo src = pinned
+                ? setMask(new AwsRestClient::AwsRestClientIo({
+                    "url": sprintf("https://127.0.0.1:%d/links/%s/api", port, sec),
+                    "bedrock_control_url": sprintf("https://127.0.0.1:1/links/%s/control", sec),
+                    "ssl_pinned_cert": pin,
+                    "aws_keyid": "key",
+                    "aws_secret": "secret",
+                    "aws_region": "us-east-1",
+                    "aws_service": "bedrock",
+                }), "text")
+                : getAwsClient("text");
+            TestBedrockRouter rc(src.getConstructorOptions(), src.getConnectionManager(), src);
+            rc.setUrlPathMask(router_mask);
+            assertEq("/links/<router>/x", rc.controlClient().maskDiagnosticPath(path),
+                label + ": premise: the router's control-plane client has the router's mask");
+            object copy = rc.copyWithUrl(src.getUrl().toString());
+            assertEq("TestBedrockRouter", copy.className(), label + ": premise: the class of the copy");
+            assertEq("/links/<router>/x", copy.maskDiagnosticPath(path), label + ": premise: the copy has the "
+                "router's mask");
+            *AwsRestClient::AwsRestClientIo copy_control = cast<TestBedrockRouter>(copy).controlClient();
+            assertTrue(exists copy_control, label + ": premise: the copy has a control-plane client");
+            assertTrue(copy_control != rc.controlClient(), label + ": premise: the copy has a control-plane client "
+                "of its own");
+            if (pinned) {
+                assertTrue(copy_control.getConnectionManager() != cast<TestBedrockRouter>(copy).getConnectionManager(),
+                    label + ": premise: the copy's control-plane client has a manager of its own");
+            }
+            assertEq("/links/<router>/x", copy_control.maskDiagnosticPath(path),
+                label + ": the copy's control-plane client has the copy's mask");
+        }
+    }
+
+    #! returns True if the value has the secret, at any depth
+    bool hasSecret(auto v) {
+        switch (v.typeCode()) {
+            case NT_STRING:
+                return v.find(sec) >= 0;
+            case NT_BINARY:
+                return binary_to_string(v, "ISO-8859-1").find(sec) >= 0;
+            case NT_LIST:
+                foreach auto e in (v) {
+                    if (hasSecret(e)) {
+                        return True;
+                    }
+                }
+                return False;
+            case NT_HASH:
+                foreach auto e in (v.values()) {
+                    if (hasSecret(e)) {
+                        return True;
+                    }
+                }
+                return False;
+        }
+        return False;
+    }
+
+    hash<ExceptionInfo> getException(string label, code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "TEST-EXCEPTION") {
+                rethrow;
+            }
+            return ex;
+        }
+        fail(label + ": no exception");
+    }
+
+    #! the premise of the masked cases: without a mask, a request through each site raises an exception with the
+    #! secret
+    noMaskTest() {
+        hash<string, list<auto>> calls = getCalls();
+        assertEq(sort(Sites), sort(keys calls), "the sites");
+        foreach hash<auto> i in (calls.pairIterator()) {
+            hash<ExceptionInfo> ex = getException(i.key, i.value[1]);
+            string text = sprintf("%y", ex{"err", "desc", "arg"});
+            assertEq(i.value[0], ex.err, i.key + ": the error of the request: " + text);
+            assertTrue(hasSecret(ex{"err", "desc", "arg"}), i.key + ": the exception has the secret: " + text);
+        }
+    }
+
+    #! the exception of a request through the site given has no secret, with each mask
+    maskTest(string name) {
+        foreach string kind in (Masks) {
+            list<auto> call = getCalls(kind){name};
+            string label = kind + ": " + name;
+            hash<ExceptionInfo> ex = getException(label, call[1]);
+            string text = sprintf("%y", ex{"err", "desc", "arg"});
+            assertEq(call[0], ex.err, label + ": premise: the error of the request: " + text);
+            assertFalse(hasSecret(ex{"err", "desc", "arg", "next"}), label + ": the exception has no secret: " + text);
+            assertNeq(-1, text.find("<masked>"), label + ": the exception has the masked path: " + text);
+        }
+    }
+
+    #! the Document AI data provider re-creates a supplied client with the credentials given to it: the new client
+    #! masks with the mask of the supplied one (its requests need a Google token, so its masking is checked
+    #! directly)
+    documentAiTest() {
+        string path = "/links/" + sec + "/v1/projects/p1";
+        foreach string kind in (Masks) {
+            GoogleDocumentAiRestClientIo rc = setMask(new GoogleDocumentAiRestClientIo({
+                "url": "https://us-documentai.googleapis.com",
+            }), kind);
+            TestDocumentAiDataProvider dp(rc, "p1", "/nonexistent/sa.json");
+            GoogleDocumentAiRestClientIo client = dp.client();
+            assertNeq(rc, client, kind + ": premise: the client is re-created");
+            string masked = client.maskDiagnosticPath(path);
+            assertFalse(hasSecret(masked), kind + ": the path is masked: " + masked);
+            assertNeq(-1, masked.find("<masked>"), kind + ": the path has the mask: " + masked);
+        }
+    }
+
+    #! inheritUrlPathMaskFrom() gives a RestClientIo client the mask of a client of either class, and does nothing
+    #! for a client without a mask or another object
+    inheritTest() {
+        string path = "/links/" + sec + "/x";
+        foreach string src_class in ("RestClient", "RestClientIo") {
+            string label = src_class + " -> RestClientIo";
+            object src = getRestClient(src_class);
+            RestClientIo dst = getRestClient("RestClientIo");
+
+            # no mask: nothing is copied, and the mask of the derived client is kept
+            dst.inheritUrlPathMaskFrom(src);
+            assertFalse(dst.hasUrlPathMask(), label + ": no mask is copied");
+            assertEq(path, dst.maskDiagnosticPath(path), label + ": no mask is copied");
+            dst.setUrlPathMask(getMask("text"));
+            dst.inheritUrlPathMaskFrom(src);
+            assertEq("/links/<masked>/x", dst.maskDiagnosticPath(path),
+                label + ": a client without a mask does not clear the mask of the derived client");
+
+            # the mask is copied
+            dst = getRestClient("RestClientIo");
+            src.setUrlPathMask(getMask("path-anchored"));
+            assertTrue(src.hasUrlPathMask(), label + ": premise: the client has a mask");
+            dst.inheritUrlPathMaskFrom(src);
+            assertTrue(dst.hasUrlPathMask(), label + ": the derived client has a mask");
+            assertEq("/links/<masked>/x", dst.maskDiagnosticPath(path), label + ": the mask is copied");
+            assertEq("x /links/<masked>/x", dst.maskDiagnosticText("x " + path), label + ": texts are masked");
+
+            # a later change of the mask: a copy of the mask of a RestClientIo client is kept; a client derived from
+            # a RestClient client masks with its mask when it masks
+            src.setUrlPathMask();
+            assertEq(path, src.maskDiagnosticPath(path), label + ": premise: the mask of the client is cleared");
+            assertEq(src_class == "RestClientIo" ? "/links/<masked>/x" : path, dst.maskDiagnosticPath(path),
+                label + ": the derived client after the mask of the client is cleared");
+        }
+
+        # another object has no mask
+        RestClientIo dst = getRestClient("RestClientIo");
+        dst.inheritUrlPathMaskFrom(new Mutex());
+        assertFalse(dst.hasUrlPathMask(), "another object gives no mask");
+        # nor the client itself
+        dst.inheritUrlPathMaskFrom(dst);
+        assertFalse(dst.hasUrlPathMask(), "the client itself gives no mask");
+    }
+
+    #! a client created with the url_path_mask_source option masks from its construction, also the exceptions of
+    #! the construction (its token request and the constructor body of its class), and the option is not in its
+    #! constructor options
+    sourceOptionTest() {
+        foreach string src_class in ("RestClient", "RestClientIo") {
+            object src = getRestClient(src_class);
+            hash<auto> opts = {
+                "url": getUrl(),
+                "oauth2_grant_type": "client_credentials",
+                "oauth2_client_id": "id",
+                "oauth2_client_secret": "cs",
+                "oauth2_token_url": getUrl() + "/token",
+            };
+            # premise: the token request of the construction fails with the secret in its exception
+            hash<ExceptionInfo> ex = getException("premise", sub () { new RestClientIo(opts); });
+            assertTrue(hasSecret(ex{"err", "desc", "arg"}), src_class + ": premise: the exception has the secret: "
+                + sprintf("%y", ex{"err", "desc"}));
+
+            src.setUrlPathMask(getMask("text"));
+            ex = getException(src_class, sub () { new RestClientIo(opts + {"url_path_mask_source": src}); });
+            string text = sprintf("%y", ex{"err", "desc", "arg"});
+            assertFalse(hasSecret(ex{"err", "desc", "arg", "next"}),
+                src_class + ": the exception of the construction is masked: " + text);
+
+            RestClientIo client({"url": getUrl(), "url_path_mask_source": src});
+            assertTrue(client.hasUrlPathMask(), src_class + ": the client has the mask");
+            assertFalse(client.getConstructorOptions().hasKey("url_path_mask_source"),
+                src_class + ": the option is not kept");
+            # a copy has the mask without the option
+            RestClientIo copy = cast<RestClientIo>(client.copyWithUrl(getUrl()));
+            assertTrue(copy.hasUrlPathMask(), src_class + ": a copy has the mask");
+        }
+
+        # a client class that keeps the options itself does not keep the option either
+        EmpathicBuildingRestClient eb = setMask(new EmpathicBuildingRestClient({"url": getUrl(), "token": "tok"},
+            True), "text");
+        RestClientIo eb_io = EmpathicBuildingDataProviderBase::getAsyncClient(eb);
+        assertEq("EmpathicBuildingRestClientIo", eb_io.className(), "premise: the client class");
+        assertTrue(eb_io.hasUrlPathMask(), "EmpathicBuildingRestClientIo: the client has the mask");
+        assertFalse(eb_io.getConstructorOptions().hasKey("url_path_mask_source"),
+            "EmpathicBuildingRestClientIo: the option is not kept");
+
+        # the exceptions of the constructor body of a client class are masked too
+        hash<auto> aws_opts = {
+            "url": sprintf("http://user:pw@127.0.0.1:%d/links/%s/api", port, sec),
+            "aws_keyid": "key",
+            "aws_secret": "secret",
+            "aws_region": "us-east-1",
+            "aws_service": "s3",
+        };
+        hash<ExceptionInfo> ex = getException("AwsRestClientIo premise", sub () {
+            new AwsRestClient::AwsRestClientIo(aws_opts);
+        });
+        assertEq("AWSRESTCLIENT-ERROR", ex.err, "AwsRestClientIo: premise: the error of the constructor body");
+        assertTrue(hasSecret(ex{"err", "desc", "arg"}), "AwsRestClientIo: premise: the exception has the secret");
+        RestClientIo src = setMask(new RestClientIo({"url": getUrl()}), "text");
+        ex = getException("AwsRestClientIo", sub () {
+            new AwsRestClient::AwsRestClientIo(aws_opts + {"url_path_mask_source": src});
+        });
+        string text = sprintf("%y", ex{"err", "desc", "arg"});
+        assertEq("AWSRESTCLIENT-ERROR", ex.err, "AwsRestClientIo: the error of the constructor body: " + text);
+        assertFalse(hasSecret(ex{"err", "desc", "arg", "next"}),
+            "AwsRestClientIo: the exception of the constructor body is masked: " + text);
+    }
+
+    #! no public method gives the mask: the clients have no method that copies it to another object, and a client
+    #! that inherits a mask does not call a setUrlPathMask() override of its class
+    noMaskApiTest() {
+        foreach string cls in ("RestClient", "RestClientIo") {
+            object rc = getRestClient(cls);
+            rc.setUrlPathMask(getMask("text"));
+            assertFalse(rc.hasCallableMethod("copyUrlPathMaskTo"), cls + ": no copyUrlPathMaskTo()");
+            assertFalse(rc.hasCallableMethod("getUrlPathMask"), cls + ": no getUrlPathMask()");
+            MaskRecorder rec({"url": getUrl(), "url_path_mask_source": rc});
+            rec.inheritUrlPathMaskFrom(rc);
+            assertEq(0, rec.calls, cls + ": the mask is not set through an override of setUrlPathMask()");
+            assertEq("/links/<masked>/x", rec.maskDiagnosticPath("/links/" + sec + "/x"),
+                cls + ": the client of the subclass masks");
+        }
+    }
+
+    #! a subclass of a client logs with the logger of the client, which masks, but cannot get the mask from it, also
+    #! in code that no sandbox restricts
+    subclassLoggerTest() {
+        LoggingSubclass rc({"url": getUrl()});
+        CaptureLogAppender app();
+        app.open();
+        Logger logger("subclass", LoggerLevel::getLevelDebug());
+        logger.addAppender(app);
+        rc.setLogger(logger);
+        rc.setUrlPathMask(getMask("text"));
+        assertFalse(rc.hasCallableMethod("getInternalLogger"), "the logger of the client is not public");
+        *LoggerInterface l = rc.internalLogger();
+        assertEq("MaskingLoggerWrapper", l.className(), "the subclass gets the masking logger");
+        l.info("path: /links/%s/x", sec);
+        assertEq(("path: /links/<masked>/x",), app.getMessages(), "the subclass logs with the mask");
+
+        # the masks of the logger are private to its class
+        Program p(PO_NEW_STYLE);
+        hash<ExceptionInfo> ex = getException("subclass of the masking logger", sub () {
+            p.parse("%requires Logger
+class Peek inherits Logger::MaskingLoggerWrapper {
+    auto peek(Logger::MaskingLoggerWrapper w) {
+        return w.masks;
+    }
+}
+auto sub peek(object w) {
+    Peek p();
+    return p.peek(w);
+}
+", "peek");
+            fail("a subclass can read the masks: " + p.callFunction("peek", l).type());
+        });
+        assertEq("PARSE-EXCEPTION", ex.err, "a subclass cannot read the masks: " + ex.desc);
+        assertNeq(-1, ex.desc.find("masks"), "the error names the member: " + ex.desc);
+    }
+
+    #! the client and its connection manager log masked, for a client derived from a RestClient client (on a manager
+    #! of its own) and from a RestClientIo client (on its manager)
+    logTest() {
+        foreach string src_class in ("RestClient", "RestClientIo") {
+            CaptureLogAppender app();
+            app.open();
+            Logger logger("derived", LoggerLevel::getLevelDebug());
+            logger.addAppender(app);
+            object src;
+            *HttpClientIo::HttpClientConnectionManager mgr;
+            if (src_class == "RestClient") {
+                src = getRestClient(src_class);
+            } else {
+                mgr = new HttpClientIo::HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+                    "logger": logger,
+                });
+                src = new RestClientIo({"url": getUrl()}, mgr);
+            }
+            src.setUrlPathMask(getMask("text"));
+            RestClientIo client({"url": getUrl(), "logger": logger, "url_path_mask_source": src}, mgr);
+            on_exit client.close();
+            getException(src_class, sub () { client.restDoRequest("GET", "x", NOTHING); });
+            list<string> msgs = app.getMessages();
+            assertGt(0, msgs.size(), src_class + ": premise: the client logged");
+            assertEq((), (select msgs, $1.find(sec) >= 0), src_class + ": the logs have no secret");
+            assertGt(0, (select msgs, $1.find("<masked>") >= 0).size(), src_class + ": the logs are masked");
+            if (mgr) {
+                mgr.closeAll();
+            }
+        }
+    }
+
+    #! the log masks given when a connection manager is created are applied, are removed with their IDs, and need
+    #! random IDs
+    managerInitialMasksTest() {
+        string id = get_random_bytes(16).toHex();
+        hash<auto> opts = {"log_masks": {id: string sub (string t) { return t; }}};
+        HttpClientIo::HttpClientConnectionManager mgr(cast<hash<HttpClientConnectionManagerOptions>>(opts));
+        assertTrue(mgr.removeLogMask(id), "the initial mask is registered");
+        assertFalse(mgr.removeLogMask(id), "the initial mask is removed");
+        assertThrows("HTTP-CLIENT-LOG-MASK-ERROR", sub () {
+            hash<auto> bad_opts = {"log_masks": {"1": string sub (string t) { return t; }}};
+            new HttpClientIo::HttpClientConnectionManager(cast<hash<HttpClientConnectionManagerOptions>>(bad_opts));
+        });
+    }
+
+    #! returns a client of the class given, which does not connect
+    object getRestClient(string cls) {
+        if (cls == "RestClient") {
+            return new RestClient({"url": getUrl(), "data": "json"}, True);
+        }
+        return new RestClientIo({"url": getUrl(), "data": "json"});
+    }
+}

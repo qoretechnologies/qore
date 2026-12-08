@@ -551,8 +551,11 @@ public class FileLocationHandlerHttpIoTest inherits QUnit::Test {
         assertEq("cookie=fl=1", h.getTextFile("http", "/set-cookie-redirect"));
         assertEq("cookie=fl=1", h.getTextFile("http", "/echo-cookie"));
         assertEq(binary("cookie=fl=1"), runPoller(h.getResourcePoller("http", "/echo-cookie")).data);
-        # a caller cookie is merged into the same header
-        assertEq("cookie=own=2; fl=1", h.getTextFile("http", "/echo-cookie", {"headers": {"Cookie": "own=2"}}));
+        # a location of a bound handler cannot give a cookie, which would change the credentials of the client's
+        # requests (qore#8931)
+        assertThrows("LOCATION-ERROR", "the \"Cookie\" header cannot be given", \h.getTextFile(),
+            ("http", "/echo-cookie", {"headers": {"Cookie": "own=2"}}));
+        assertEq("cookie=fl=1", h.getTextFile("http", "/echo-cookie"));
         # a handler that creates its own connection manager does not keep cookies
         assertEq("cookie=", FileLocationHandler::getTextFileFromLocation(url + "/set-cookie-redirect"));
 

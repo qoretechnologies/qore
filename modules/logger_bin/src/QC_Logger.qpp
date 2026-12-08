@@ -353,9 +353,10 @@ Logger::setLevel(string level) {
     @param level the logging level to set
 */
 Logger::setLevel(int level) {
-    // a data change of a logger that a process-wide registration accepted (qore#7882)
-    QoreValue lv(level);
-    if (qore_check_registered_object_change(self, QRCK_DATA, &lv, 1, "change the level of", xsink)) {
+    // a data change of a logger that a process-wide registration accepted (qore#7882); an integer that a value cannot
+    // hold inline (LoggerLevel::ALL, LoggerLevel::OFF) is held by a node, which the holder releases
+    ValueHolder lv(level, xsink);
+    if (qore_check_registered_object_change(self, QRCK_DATA, &*lv, 1, "change the level of", xsink)) {
         return QoreValue();
     }
     ReferenceHolder<QoreObject> lvl(QoreLoggerLevel::getLevel(xsink, level, nullptr), xsink);

@@ -1,0 +1,606 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class TransientMemberInitTest
+
+int sub read_self_val(SelfValueTransient obj) {
+    return obj.a * 2;
+}
+
+class SelfValueTransient inherits Serializable {
+    public {
+        int a = 10;
+        transient int via_self_arg = read_self_val(self);
+        transient code<SelfValueTransient()> get_self = SelfValueTransient sub () {
+            return self;
+        };
+    }
+
+    constructor(int a = 10) {
+        self.a = a;
+        via_self_arg = a * 2;
+    }
+}
+
+*int sub make_nothing() {
+    return NOTHING;
+}
+
+class BasicTransient inherits Serializable {
+    public {
+        int a = 10;
+        int b = 5;
+        transient int sum = a + b;
+        transient int self_prod = self.a * self.b;
+        transient int via_method = compute();
+        transient int chained = sum + self_prod;
+        transient *int uninit;
+        transient *int cleared = make_nothing();
+    }
+
+    constructor(int a = 10, int b = 5) {
+        self.a = a;
+        self.b = b;
+        sum = a + b;
+        self_prod = self.a * self.b;
+        via_method = compute();
+        chained = sum + self_prod;
+    }
+
+    int compute() {
+        return a * 100 + b;
+    }
+}
+
+class AccessBase inherits Serializable {
+    public {
+        static int base_transient_eval_count = 0;
+    }
+    private {
+        int priv_base = 7;
+        transient int priv_base_t = initPrivBaseT();
+    }
+    private:internal {
+        int int_val = 11;
+        transient int int_t = int_val + 100;
+    }
+
+    constructor(int pb = 7, int iv = 11) {
+        priv_base = pb;
+        int_val = iv;
+        priv_base_t = priv_base * 3;
+        int_t = int_val + 100;
+    }
+
+    private int initPrivBaseT() {
+        ++base_transient_eval_count;
+        return priv_base * 3;
+    }
+
+    int getPrivBaseT() {
+        return priv_base_t;
+    }
+
+    int getBaseInternal() {
+        return int_val;
+    }
+
+    int getBaseInternalT() {
+        return int_t;
+    }
+}
+
+class AccessMid inherits AccessBase {
+    public {
+        int mid_val = 20;
+        transient int mid_t = priv_base_t + mid_val;
+    }
+
+    constructor(int pb = 7, int iv = 11, int mv = 20) : AccessBase(pb, iv) {
+        mid_val = mv;
+        mid_t = priv_base_t + mid_val;
+    }
+}
+
+class AccessSub inherits AccessMid {
+    private:internal {
+        int int_val = 99;
+        transient int int_t = int_val + 1000;
+    }
+    public {
+        transient int sub_t = mid_t + int_t;
+    }
+
+    constructor(int pb = 7, int iv = 11, int mv = 20, int siv = 99) : AccessMid(pb, iv, mv) {
+        int_val = siv;
+        int_t = int_val + 1000;
+        sub_t = mid_t + int_t;
+    }
+
+    int getSubInternal() {
+        return int_val;
+    }
+
+    int getSubInternalT() {
+        return int_t;
+    }
+}
+
+class CustomDeserBase inherits Serializable {
+    public {
+        static bool deser_phase = False;
+        int x = 1;
+        transient int base_t = maybeBoom();
+        transient int custom_seen = 0;
+    }
+
+    constructor(int x = 1) {
+        self.x = x;
+        base_t = 0;
+    }
+
+    int maybeBoom() {
+        if (deser_phase) {
+            throw "SHOULD-NOT-RUN", "transient initializer ran despite deserializeMembers()";
+        }
+        return 0;
+    }
+
+    hash<auto> serializeMembers(hash<auto> members) {
+        return {"x": x};
+    }
+
+    deserializeMembers(hash<auto> members) {
+        x = members.x;
+        base_t = x * 10;
+        custom_seen = 1;
+    }
+}
+
+class SubOfCustomDeser inherits CustomDeserBase {
+    public {
+        int y = 2;
+        transient int sub_t = base_t + y;
+    }
+
+    constructor(int x = 1, int y = 2) : CustomDeserBase(x) {
+        self.y = y;
+        sub_t = base_t + y;
+    }
+}
+
+class ClosureTransient inherits Serializable {
+    public {
+        int x = 1;
+        transient code<int()> getter = int sub () {
+            return self.x;
+        };
+        transient code<int(int)> adder = int sub (int delta) {
+            self.x += delta;
+            return self.x;
+        };
+    }
+
+    constructor(int x = 1) {
+        self.x = x;
+    }
+}
+
+class UnrelatedCaller {
+    public {
+        int a = 555;
+        int b = 666;
+        int sum = 0;
+        int x = 777;
+    }
+
+    BasicTransient deserializeBasic(binary payload) {
+        return Serializable::deserialize(payload);
+    }
+
+    ClosureTransient deserializeClosure(binary payload) {
+        return Serializable::deserialize(payload);
+    }
+}
+
+class InnerNested inherits Serializable {
+    public {
+        int v = 3;
+        transient int doubled = v * 2;
+    }
+
+    constructor(int v = 3) {
+        self.v = v;
+        doubled = v * 2;
+    }
+}
+
+class OuterNested inherits Serializable {
+    public {
+        int base_v = 4;
+        binary inner_bytes;
+        transient int combined = computeNested();
+    }
+
+    constructor(int bv, binary ib) {
+        base_v = bv;
+        inner_bytes = ib;
+        combined = bv;
+    }
+
+    int computeNested() {
+        if (!inner_bytes) {
+            return 0;
+        }
+        InnerNested inner = Serializable::deserialize(inner_bytes);
+        return base_v + inner.doubled;
+    }
+}
+
+class ThrowingInner inherits Serializable {
+    public {
+        int flag = 0;
+        transient int trigger = maybeThrow();
+    }
+
+    constructor(int f = 0) {
+        flag = f;
+        trigger = f;
+    }
+
+    int maybeThrow() {
+        if (flag == 1) {
+            throw "BOOM", sprintf("flag=%d", flag);
+        }
+        return flag;
+    }
+}
+
+class OuterThrowingNested inherits Serializable {
+    public {
+        binary inner_bytes;
+        transient int res = runNested();
+    }
+
+    constructor(binary ib) {
+        inner_bytes = ib;
+        res = 0;
+    }
+
+    int runNested() {
+        if (!inner_bytes) {
+            return 0;
+        }
+        ThrowingInner inner = Serializable::deserialize(inner_bytes);
+        return inner.trigger;
+    }
+}
+
+class TypedTransient inherits Serializable {
+    public {
+        int n = 2;
+        transient list<int> seq = (n, n + 1, n + 2);
+        transient softint s = sprintf("%d", n * 5);
+    }
+
+    constructor(int n = 2) {
+        self.n = n;
+        seq = (n, n + 1, n + 2);
+        s = n * 5;
+    }
+}
+
+class BadTypeTransient inherits Serializable {
+    public {
+        int fail_on_deser = 0;
+        transient int must_be_int = getVal();
+    }
+
+    constructor(int f = 0) {
+        fail_on_deser = f;
+        must_be_int = 1;
+    }
+
+    auto getVal() {
+        return fail_on_deser ? "not-an-int" : 1;
+    }
+}
+
+class GenericBox<T> inherits Serializable {
+    public {
+        *T val;
+        transient *T copy_val = self.val;
+        transient int tag = 7;
+    }
+
+    constructor(T v) {
+        val = v;
+        copy_val = v;
+    }
+}
+
+class TransientMemberInitTest inherits QUnit::Test {
+    constructor() : Test("TransientMemberInitTest", "1.0") {
+        addTestCase("Basic transient member initialization", \basicTest());
+        addTestCase("Hierarchy, private, and private:internal shadowing", \hierarchyAccessTest());
+        addTestCase("Custom deserializeMembers skips local transient init", \customDeserTest());
+        addTestCase("Crafted payload transient values overwritten", \craftedPayloadTest());
+        addTestCase("Caller context isolation and background thread", \contextIsolationTest());
+        addTestCase("Closure transient initializers bind deserialized object", \closureTest());
+        addTestCase("Nested deserialization and exception propagation", \nestedAndErrorTest());
+        addTestCase("Typed transient member conversion and type errors", \typedTransientTest());
+        addTestCase("Bare self value passed and captured in transient initializers", \selfAsValueTest());
+        addTestCase("Declaring parse options restored during transient initialization", \parseOptionsSwapTest());
+        addTestCase("Class from child Program deserialized on parent and background thread", \childProgramBackgroundTest());
+        addTestCase("Generic class transient member type substitution", \genericClassTest());
+        set_return_value(main());
+    }
+
+    private basicTest() {
+        BasicTransient orig(7, 8);
+        binary data = orig.serialize();
+        BasicTransient rest = Serializable::deserialize(data);
+        assertEq(7, rest.a);
+        assertEq(8, rest.b);
+        assertEq(15, rest.sum);
+        assertEq(56, rest.self_prod);
+        assertEq(708, rest.via_method);
+        assertEq(71, rest.chained);
+        assertEq(NOTHING, rest.uninit);
+        assertEq(NOTHING, rest.cleared);
+    }
+
+    private hierarchyAccessTest() {
+        AccessSub orig(4, 13, 25, 88);
+        binary data = orig.serialize();
+        AccessBase::base_transient_eval_count = 0;
+        AccessSub rest = Serializable::deserialize(data);
+        assertEq(1, AccessBase::base_transient_eval_count);
+        assertEq(12, rest.getPrivBaseT());
+        assertEq(13, rest.getBaseInternal());
+        assertEq(113, rest.getBaseInternalT());
+        assertEq(37, rest.mid_t);
+        assertEq(88, rest.getSubInternal());
+        assertEq(1088, rest.getSubInternalT());
+        assertEq(1125, rest.sub_t);
+    }
+
+    private customDeserTest() {
+        CustomDeserBase::deser_phase = False;
+        SubOfCustomDeser orig(9, 4);
+        binary data = orig.serialize();
+        CustomDeserBase::deser_phase = True;
+        on_exit CustomDeserBase::deser_phase = False;
+        SubOfCustomDeser rest = Serializable::deserialize(data);
+        assertEq(9, rest.x);
+        assertEq(90, rest.base_t);
+        assertEq(1, rest.custom_seen);
+        assertEq(4, rest.y);
+        assertEq(94, rest.sub_t);
+    }
+
+    private craftedPayloadTest() {
+        BasicTransient orig(3, 4);
+        hash<SerializationInfo> info = Serializable::serializeToData(orig);
+        string idx = info._data._index;
+        # inject crafted values for transient members (both non-NOTHING and NOTHING-returning initializers)
+        info._index{idx}._class_data.BasicTransient.sum = 9999;
+        info._index{idx}._class_data.BasicTransient.cleared = 8888;
+        BasicTransient rest = Serializable::deserialize(info);
+        assertEq(3, rest.a);
+        assertEq(4, rest.b);
+        assertEq(7, rest.sum);
+        assertEq(12, rest.self_prod);
+        assertEq(19, rest.chained);
+        assertEq(NOTHING, rest.cleared);
+    }
+
+    private contextIsolationTest() {
+        BasicTransient orig(6, 9);
+        binary data = orig.serialize();
+
+        # deserialize from inside a method of an unrelated object with same-named members
+        UnrelatedCaller caller();
+        BasicTransient rest = caller.deserializeBasic(data);
+        assertEq(6, rest.a);
+        assertEq(9, rest.b);
+        assertEq(15, rest.sum);
+        assertEq(54, rest.self_prod);
+        assertEq(69, rest.chained);
+        # verify caller object was not read or modified
+        assertEq(555, caller.a);
+        assertEq(666, caller.b);
+        assertEq(0, caller.sum);
+
+        # deserialize in a background thread (no object context on thread stack)
+        Queue q();
+        background sub () {
+            try {
+                BasicTransient bg = Serializable::deserialize(data);
+                q.push({"a": bg.a, "b": bg.b, "sum": bg.sum, "self_prod": bg.self_prod, "chained": bg.chained});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        hash<auto> res = q.get(10s);
+        assertEq({"a": 6, "b": 9, "sum": 15, "self_prod": 54, "chained": 69}, res);
+    }
+
+    private closureTest() {
+        ClosureTransient orig(42);
+        binary data = orig.serialize();
+
+        UnrelatedCaller caller();
+        ClosureTransient rest = caller.deserializeClosure(data);
+        assertEq(42, rest.x);
+        assertEq(42, rest.getter());
+        assertEq(50, rest.adder(8));
+        assertEq(50, rest.x);
+        assertEq(50, rest.getter());
+        assertEq(777, caller.x);
+    }
+
+    private nestedAndErrorTest() {
+        InnerNested inner(11);
+        OuterNested outer(5, inner.serialize());
+        binary outer_data = outer.serialize();
+        OuterNested rest = Serializable::deserialize(outer_data);
+        assertEq(5, rest.base_v);
+        assertEq(27, rest.combined);
+
+        # direct throwing transient initializer
+        ThrowingInner t_ok(0);
+        t_ok.flag = 1;
+        binary t_data = t_ok.serialize();
+        assertThrows("BOOM", "flag=1", \Serializable::deserialize(), t_data);
+
+        # exception thrown inside nested deserialization inside outer transient initializer
+        OuterThrowingNested ot(t_data);
+        binary ot_data = ot.serialize();
+        assertThrows("BOOM", "flag=1", \Serializable::deserialize(), ot_data);
+    }
+
+    private typedTransientTest() {
+        TypedTransient orig(7);
+        binary data = orig.serialize();
+        TypedTransient rest = Serializable::deserialize(data);
+        assertEq((7, 8, 9), rest.seq);
+        assertEq(35, rest.s);
+
+        BadTypeTransient bad(0);
+        bad.fail_on_deser = 1;
+        binary bad_data = bad.serialize();
+        assertThrows("RUNTIME-TYPE-ERROR", \Serializable::deserialize(), bad_data);
+    }
+
+    private selfAsValueTest() {
+        SelfValueTransient orig(21);
+        binary data = orig.serialize();
+        SelfValueTransient rest = Serializable::deserialize(data);
+        assertEq(21, rest.a);
+        assertEq(42, rest.via_self_arg);
+        assertTrue(rest === rest.get_self());
+        assertEq(21, rest.get_self().a);
+        # invoke the captured-self closure from a background thread (requires SelfInstantiatorHelper)
+        Queue q();
+        code<SelfValueTransient()> fn = rest.get_self;
+        background sub () {
+            try {
+                SelfValueTransient got = fn();
+                q.push({"same": got === rest, "a": got.a});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        assertEq({"same": True, "a": 21}, q.get(10s));
+    }
+
+    private parseOptionsSwapTest() {
+        # Declaring Program enables PO_BROKEN_SPRINTF so sprintf("%s") with no arguments returns "%s"
+        # instead of ""; a child Program without PO_BROKEN_SPRINTF deserializes it, exercising
+        # TransientMemberInitParseOptionsHelper's parse-option swap and restore.
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_BROKEN_SPRINTF);
+        p.parse("
+public class BrokenSprintfTransient inherits Serializable {
+    public {
+        int a = 1;
+        transient string s = sprintf(\"%s\");
+    }
+    constructor(int a = 1) {
+        self.a = a;
+        s = sprintf(\"%s\");
+    }
+}
+binary sub make_data(int a) {
+    BrokenSprintfTransient obj(a);
+    return obj.serialize();
+}
+Program sub make_strict_child() {
+    Program c(PO_NEW_STYLE);
+    c.parse(\"
+hash<auto> sub deser_and_check(binary d) {
+    auto obj = Serializable::deserialize(d);
+    return {
+        \\\"a\\\": obj.a,
+        \\\"s\\\": obj.s,
+        \\\"after\\\": sprintf(\\\"%s\\\"),
+    };
+}
+\", \"strict-child\");
+    return c;
+}
+", "broken-sprintf-transient");
+        binary data = p.callFunction("make_data", 42);
+        Program strict_child = p.callFunction("make_strict_child");
+        hash<auto> res = strict_child.callFunction("deser_and_check", data);
+        assertEq(42, res.a);
+        assertEq("%s", res.s);
+        assertEq("", res.after);
+    }
+
+    private childProgramBackgroundTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse("
+our int g_offset = 5;
+int sub child_add(int v) {
+    return v + g_offset;
+}
+class ChildPgmTransient inherits Serializable {
+    public {
+        int a = 5;
+        transient int b = child_add(self.a);
+        transient int c = g_offset;
+    }
+    constructor(int a = 5) {
+        self.a = a;
+        b = child_add(a);
+        c = g_offset;
+    }
+}
+binary sub make_data(int a) {
+    ChildPgmTransient obj(a);
+    return obj.serialize();
+}
+list<int> sub deser_and_read(binary data) {
+    ChildPgmTransient obj = Serializable::deserialize(data);
+    return (obj.a, obj.b, obj.c);
+}
+", "child-pgm-transient");
+        p.run();
+        binary data = p.callFunction("make_data", 5);
+        assertEq((5, 10, 5), p.callFunction("deser_and_read", data));
+
+        Queue q();
+        background sub () {
+            try {
+                q.push({"res": p.callFunction("deser_and_read", data)});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        assertEq({"res": (5, 10, 5)}, q.get(10s));
+    }
+
+    private genericClassTest() {
+        GenericBox<int> gi(3);
+        binary gi_data = gi.serialize();
+        GenericBox<int> gi_rest = Serializable::deserialize(gi_data);
+        assertEq(3, gi_rest.val);
+        assertEq(3, gi_rest.copy_val);
+        assertEq(7, gi_rest.tag);
+
+        GenericBox<string> gs("hello");
+        binary gs_data = gs.serialize();
+        GenericBox<string> gs_rest = Serializable::deserialize(gs_data);
+        assertEq("hello", gs_rest.val);
+        assertEq("hello", gs_rest.copy_val);
+        assertEq(7, gs_rest.tag);
+    }
+}

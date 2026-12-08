@@ -2310,6 +2310,12 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
         qore_socket_object_private(sock_obj).installHttp2StreamConsumeHook(stream_id, action);
     }
 
+#ifdef DEBUG
+    // the stream has a single dispatch owner, which delivers a cancellation that races a delivery after it (qore#8552),
+    // so nothing reaches the action after the end of its stream (qore#8527); set before the action is registered
+    dbgAssertNothingAfterEnd(action);
+#endif
+
     // Register action (take ownership — action was created with refcount 1 by caller)
     std::string sid = std::to_string(stream_id);
     {

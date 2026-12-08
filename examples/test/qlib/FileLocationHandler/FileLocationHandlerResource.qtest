@@ -205,6 +205,7 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
         addTestCase("file locations", \fileTest());
         addTestCase("file URI conversion", \fileUriTest());
         addTestCase("data locations", \dataTest());
+        addTestCase("user information removal", \removeUserInfoTest());
         addTestCase("custom handlers", \customHandlerTest());
         addTestCase("legacy data-only APIs", \legacyApiTest());
         addTestCase("concurrent reads", \concurrencyTest());
@@ -642,8 +643,8 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
         list<list<string>> invalid = (
             ("http://h/x", "is not a file URI"),
             ("/local/path", "is not a file URI"),
-            ("file://otherhost/x", "names host"),
-            ("file://localhost:80/x", "names host"),
+            ("file://otherhost/x", "names a host"),
+            ("file://localhost:80/x", "names a host"),
             ("file:///a?", "has a query"),
             ("file:///a?b=1", "has a query"),
             ("file:relative/x", "does not have an absolute path"),
@@ -654,6 +655,41 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
         );
         foreach list<string> c in (invalid) {
             assertThrows("LOCATION-ERROR", c[1], \AbstractFileLocationHandler::getPathFromFileUri(), c[0], c[0]);
+        }
+        # the message gives no user information: a URI that parse_url() accepts is given with its password masked,
+        # and one that it refuses is not given in any form (qore#8959); the URIs are built from parts so that no
+        # complete URI with user information is in the test source
+        string user = "fu" + "ser";
+        string pass = "fp" + "word";
+        string ui = user + ":" + pass + "@";
+        # the local host name of a file URI (no connection is made)
+        string lh = "local" + "host";
+        # (URI, message, the URI as the message gives it: masked if parse_url() accepts it, else "<masked>")
+        list<list<string>> secret_cases = (
+            ("file://" + ui + "otherhost/x", "names a host", "file://" + user + ":<masked>@otherhost/x"),
+            ("file://" + ui + "otherhost:1x/x", "names a host", "<masked>"),
+            # user information makes an authority other than "localhost"
+            ("file://" + ui + lh + "/a?q", "names a host", "file://" + user + ":<masked>@" + lh + "/a?q"),
+            ("file://" + ui + lh + ":1x/a", "names a host", "<masked>"),
+            # without "//", parse_url() reads the scheme as the user name and the rest up to the '@' as the password
+            ("file:" + ui + "x", "does not have an absolute path", "file:<masked>@x"),
+        );
+        foreach list<string> c in (secret_cases) {
+            string label = sprintf("secret case %d", $#);
+            assertEq(c[2] != "<masked>", exists parseURL(c[0]), label + ": parse_url() acceptance");
+            *hash<ExceptionInfo> ex;
+            try {
+                AbstractFileLocationHandler::getPathFromFileUri(c[0]);
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("LOCATION-ERROR", ex.err, label);
+            assertRegex(c[1], ex.desc, label);
+            assertEq(-1, ex.desc.find(pass), label + ": password");
+            assertNeq(-1, ex.desc.find(sprintf("%y", c[2])), label + ": URI text");
+            if (c[2] == "<masked>") {
+                assertEq(-1, ex.desc.find(user), label + ": user");
+            }
         }
         # getFileUri() and getPathFromFileUri() are inverses
         foreach string path in (("/a/b c/d#e?.xml", "/x/%41/y", "/é ü/中文.xsd", "/")) {
@@ -684,6 +720,66 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
                 assertEq(import_uri, ir.info.effective_location);
             }
         }
+    }
+
+    removeUserInfoTest() {
+        map assertEq($1.value, AbstractFileLocationHandler::removeUserInfo($1.key), $1.key), {
+            "ftp://user:pass@host:21/f": "ftp://host:21/f",
+            "ftp://user@host/f": "ftp://host/f",
+            # a password with the separators of a path and of the user information
+            "http://user:a/b@c@host/x": "http://host/x",
+            # these cannot be parsed: no form of them is given (qore#8959), also when release 2.2.1 read a password
+            # with a raw '#' in them
+            "http://user:pass@[bad": "<masked>",
+            "http://user:12#secret@proxy/f": "<masked>",
+            "http://user:pw@host:1#secret@proxy": "<masked>",
+            "http://host#user:secret@proxy": "<masked>",
+            "http://user:@#secret@proxy:3128": "<masked>",
+            "http://[u:secret]#x@proxy:3128": "<masked>",
+            "http://user:pw@host#x@y": "<masked>",
+            "http://[::1]/f#a@b": "<masked>",
+            "http://[#user:secret@proxy]": "<masked>",
+            # the fragment of a location whose password the parser finds is kept
+            "http://user:secret@proxy/p#frag@x": "http://proxy/p#frag@x",
+            # nothing to remove: release 2.2.1 read no password after a port
+            "http://host:80/p#a@b": "http://host:80/p#a@b",
+            "http://[::1]:80/f#a@b": "http://[::1]:80/f#a@b",
+            "https://app:8443/#/users/a@b.com": "https://app:8443/#/users/a@b.com",
+            # nothing to remove
+            "http://host/f": "http://host/f",
+            "http://host:80/a@b": "http://host:80/a@b",
+            "http://host/p#a@b": "http://host/p#a@b",
+            "http://host:80/p#frag": "http://host:80/p#frag",
+            "http://host:80/a@b#c": "http://host:80/a@b#c",
+            # a fragment with a ':' before an '@', which can hide a password from the parser: the result is never
+            # built from the masked text, which named part of the fragment as the host (qore#8959), and a result that
+            # get_masked_url() would mask is not given
+            "https://www.example.com/search#q=time:12?e=a@b": "<masked>",
+            "https://h/p#k:v?m=a@b.com": "<masked>",
+            "ftp://h/a:b#:/@b&1": "<masked>",
+            "https://u@h/p#a:b?c@d": "<masked>",
+            "https://u@h.example#1:1/bb@": "<masked>",
+            # only the user name that the parser finds is removed, and a fragment with an '@' is kept
+            "https://u@h/p#x@y": "https://h/p#x@y",
+            "https://h/p#a@b.com": "https://h/p#a@b.com",
+            # the user information that the parser reads is removed, as given (not decoded)
+            "http://u%40x:p%3A@host/f": "http://host/f",
+            "http://user:@host/f": "http://host/f",
+            # a location without a scheme: the user information that the parser reads is removed
+            "user:pw@host/f": "host/f",
+            "no scheme user:pw@host": "host",
+            "": "",
+        }.pairIterator();
+        # the requested location of a resource is built from the parser's reading, not from the masked text: it never
+        # names a host that the parser does not read
+        assertEq("<masked>",
+            AbstractFileLocationHandler::getRequestedLocation("https", "www.example.com/search#q=time:12?e=a@b"));
+        assertEq("<masked>", AbstractFileLocationHandler::getRequestedLocation("https", "u@h/p#a:b?c@d"));
+        assertEq("https://h/p#x@y", AbstractFileLocationHandler::getRequestedLocation("https", "u@h/p#x@y"));
+        assertEq("http://host/f", AbstractFileLocationHandler::getRequestedLocation("http", "user:secret@host/f"));
+        assertEq("<masked>", AbstractFileLocationHandler::getRequestedLocation("http", "user:12#secret@proxy/f"));
+        # the user information that the parser finds is removed, and a fragment without an '@' is kept
+        assertEq("http://host:80/p#frag", AbstractFileLocationHandler::removeUserInfo("http://u:p@host:80/p#frag"));
     }
 
     dataTest() {

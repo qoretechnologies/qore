@@ -1,0 +1,18 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# msgpack.qm is a decoy of the msgpack module that cannot be loaded, so that a module that tries to load msgpack is
+# parsed without MessagePack support
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module msgpack {
+    version = "1.0";
+    desc = "decoy msgpack module that cannot be loaded";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        throw "DECOY-NO-MSGPACK", "the decoy msgpack module cannot be loaded";
+    };
+}
