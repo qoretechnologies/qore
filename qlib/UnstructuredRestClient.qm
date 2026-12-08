@@ -43,6 +43,8 @@ module UnstructuredRestClient {
     init = sub () {
         ConnectionSchemeCache::registerScheme("unstructured",
             UnstructuredRestConnection::ConnectionScheme);
+        ConnectionSchemeCache::registerScheme("unstructuredhttp",
+            UnstructuredRestConnection::ConnectionScheme);
         QoreRagUtils::RagProviderRegistry::registerChunkerFactory(
             new UnstructuredChunkerFactory());
     };
@@ -82,7 +84,11 @@ module UnstructuredRestClient {
     and moves itself to whichever one accepts it — see
     @ref UnstructuredRestClient::UnstructuredRestConnection::KnownApiUrls "KnownApiUrls".
     Self-hosted deployments are configured by URL as usual and are never
-    moved, as there is nowhere else to try.
+    moved, as there is nowhere else to try.  Connections use the
+    <tt>unstructured://</tt> scheme for HTTPS (including Unstructured's
+    hosted deployments) and <tt>unstructuredhttp://</tt> for self-hosted
+    plain-HTTP deployments; <tt>https://</tt> and <tt>http://</tt> URLs
+    preserve their respective transport schemes.
 
     @par The Platform API
 
@@ -170,6 +176,9 @@ printf("%y\n", result.extracted_data[0].data);
 
     @subsection UnstructuredRestClientv1_0 UnstructuredRestClient v1.0
     - initial release
+    - added the \c unstructuredhttp:// plain-HTTP connection scheme alongside \c unstructured:// (HTTPS) so
+      self-hosted plain-HTTP Unstructured deployments can be reached without forcing TLS
+      (<a href="https://github.com/qoretechnologies/qore/issues/8868">issue 8868</a>)
 */
 
 
@@ -206,19 +215,35 @@ public class UnstructuredRestClientBase {
         };
     }
 
+    #! Normalizes an Unstructured connection URL scheme to its HTTP transport scheme
+    /** Maps \c unstructuredhttp:// to \c http:// and \c unstructured:// to \c https:// (case-insensitively),
+        leaving \c http://, \c https://, and any other URL scheme unchanged.
+
+        @param url a connection or transport URL
+
+        @return the URL with any Unstructured connection scheme replaced by its HTTP transport scheme
+
+        @since %UnstructuredRestClient 1.0
+    */
+    static string normalizeTransportUrl(string url) {
+        string rv = url;
+        rv =~ s/^unstructuredhttp:\/\//http:\/\//i;
+        rv =~ s/^unstructured:\/\//https:\/\//i;
+        return rv;
+    }
+
     #! Returns the Transform API URL paired with the given partition API URL
     /** @param url a partition API URL
 
         @return the paired Transform API URL from @ref TransformUrlMap, or \a url itself (without a trailing
-        slash) when it is not one of Unstructured's own deployments
+        slash, with any Unstructured connection scheme normalized to its transport scheme) when it is not one
+        of Unstructured's own deployments
 
         @since %UnstructuredRestClient 1.0
     */
     static string getTransformUrlFor(string url) {
-        string base = url;
+        string base = UnstructuredRestClientBase::normalizeTransportUrl(url);
         base =~ s/\/+$//;
-        # the connection scheme of this module is HTTPS
-        base =~ s/^unstructured:\/\//https:\/\//i;
         return TransformUrlMap{base} ?? base;
     }
 
@@ -226,6 +251,9 @@ public class UnstructuredRestClientBase {
     static hash<auto> getOptions(hash<auto> opts) {
         hash<auto!> rv;
         rv += DefaultOptions + opts;
+        if (rv.url.typeCode() == NT_STRING) {
+            rv.url = UnstructuredRestClientBase::normalizeTransportUrl(rv.url);
+        }
         # the Transform API URL is an option of this module, not of the REST client
         delete rv.transform_url;
         if (rv.apikey) {
@@ -363,7 +391,7 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
     constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr)
             : RestClientIo(UnstructuredRestClientBase::getOptions(opts), shared_mgr) {
         if (opts.transform_url.val()) {
-            transform_url = opts.transform_url;
+            transform_url = UnstructuredRestClientBase::normalizeTransportUrl(opts.transform_url);
         }
     }
 
@@ -373,7 +401,8 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         @return the copy
     */
     RestClient::AbstractRestClient copyWithUrl(string new_url) {
-        UnstructuredRestClientIo rv = cast<UnstructuredRestClientIo>(RestClientIo::copyWithUrl(new_url));
+        UnstructuredRestClientIo rv = cast<UnstructuredRestClientIo>(
+            RestClientIo::copyWithUrl(UnstructuredRestClientBase::normalizeTransportUrl(new_url)));
         rv.transform_url = transform_url;
         rv.sleeper = sleeper;
         rv.clock = clock;
@@ -796,9 +825,11 @@ printf("%y\n", result.extracted_data[0].data);
             throw "UNSTRUCTURED-EXTRACT-ERROR", "the extract API returned a job location with credentials";
         }
         string s = scheme.lwr();
-        # the connection scheme of this module maps to HTTPS
+        # map this module's connection schemes to their HTTP transport schemes
         if (s == "unstructured") {
             s = "https";
+        } else if (s == "unstructuredhttp") {
+            s = "http";
         }
         string a = authority.lwr();
         if (a !~ /:[0-9]+$/) {
@@ -1112,14 +1143,20 @@ public class UnstructuredPlatformRestClientIo inherits RestClientIo::RestClientI
     }
 
     #! Returns the Platform API URL paired with the given partition API URL
-    /** @param url a partition API URL, or @ref nothing
+    /** @param url a partition API URL (with either an HTTP transport scheme or an Unstructured connection
+        scheme), or @ref nothing
 
         @return the paired Platform API URL, or @ref DefaultPlatformUrl when the partition URL is
         not one of Unstructured's own deployments - a self-hosted deployment has to set
         \c platform_url explicitly, and there is nothing to derive it from
     */
     static string getPlatformUrl(*string url) {
-        return (url.val() ? PlatformUrlMap{url} : NOTHING) ?? DefaultPlatformUrl;
+        if (!url.val()) {
+            return DefaultPlatformUrl;
+        }
+        string base = UnstructuredRestClientBase::normalizeTransportUrl(url);
+        base =~ s/\/+$//;
+        return PlatformUrlMap{base} ?? DefaultPlatformUrl;
     }
 
     #! Returns options for the Platform API client
@@ -1170,11 +1207,25 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
                 "deployment and is rejected by the others; when the configured deployment "
                 "rejects the key, the connection tries the other known deployments on the "
                 "next ping and moves itself to whichever one accepts it.\n\n"
+                "The connection uses `unstructured://` for HTTPS (the default, including "
+                "Unstructured's hosted deployments) and `unstructuredhttp://` for self-hosted "
+                "plain-HTTP deployments.\n\n"
                 "Auth: the `unstructured-api-key` header, which the ping verifies.",
             "cls": Class::forName("UnstructuredRestConnection"),
             "auto_url": True,
-            "schemes": {"unstructured": True},
-            "base_scheme_map": {"http": "unstructured", "https": "unstructured"},
+            "schemes": {
+                "unstructured": True,
+                "unstructuredhttp": True,
+            },
+            # AbstractConnection::getRealUrl() reverses this map (value -> key) to resolve the
+            # connection scheme to a real transport; mapping both "http" and "https" to the single
+            # "unstructured" scheme made that reverse lookup ambiguous and forced plain-HTTP URLs
+            # to HTTPS.  Keep "unstructured://" as HTTPS for backwards compatibility and map plain
+            # HTTP to "unstructuredhttp://".
+            "base_scheme_map": {
+                "https": "unstructured",
+                "http": "unstructuredhttp",
+            },
             "options": RestConnection::ConnectionScheme.options + RestClient::ServiceTlsConnectionOptions + {
                 "apikey": <ConnectionOptionInfo>{
                     "display_name": "API key",

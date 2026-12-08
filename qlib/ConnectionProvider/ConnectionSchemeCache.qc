@@ -407,6 +407,7 @@ public class ConnectionSchemeCache {
             "unleashed": "UnleashedRestClient",
 
             "unstructured": "UnstructuredRestClient",
+            "unstructuredhttp": "UnstructuredRestClient",
 
             "voyage": "VoyageRestClient",
 
