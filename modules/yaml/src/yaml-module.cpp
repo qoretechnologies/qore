@@ -20,6 +20,7 @@
 */
 
 #include "yaml-module.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 static void yaml_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink);
 static void yaml_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink);
@@ -44,8 +45,10 @@ extern "C" DLLEXPORT void yaml_qore_module_desc(QoreModuleInfo& mod_info) {
     mod_info.license_str = "MIT";
 }
 
-QoreString NullStr("null");
-QoreString SqlNullStr("sqlnull");
+static QoreNeverDestroyed<QoreString> NullStr_storage("null");
+QoreString& NullStr = NullStr_storage.value;
+static QoreNeverDestroyed<QoreString> SqlNullStr_storage("sqlnull");
+QoreString& SqlNullStr = SqlNullStr_storage.value;
 
 const char* QORE_YAML_DURATION_TAG = "!duration";
 const char* QORE_YAML_NUMBER_TAG = "!number";
@@ -64,7 +67,8 @@ QoreEnumDecl* enumYamlSaxEventType = nullptr;
 QoreEnumDecl* enumYamlScalarStyle = nullptr;
 
 // yaml event code to event string map
-event_map_t event_map;
+static QoreNeverDestroyed<event_map_t> event_map_storage;
+event_map_t& event_map = event_map_storage.value;
 
 DLLLOCAL void init_yaml_functions(QoreNamespace& ns);
 DLLLOCAL void init_yaml_constants(QoreNamespace& ns);

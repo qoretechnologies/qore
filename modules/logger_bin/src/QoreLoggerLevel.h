@@ -165,19 +165,19 @@ protected:
 
     //! Map from string -> level object
     typedef vector_map_t<std::string, QoreObject*> lsmap_t;
-    static lsmap_t lsmap;
+    static lsmap_t& lsmap;
 
     //! Map from int -> level object
     typedef vector_map_t<int64, QoreObject*> limap_t;
-    static limap_t limap;
+    static limap_t& limap;
 
     //! Map from string -> logger level object
     typedef vector_map_t<std::string, QoreLoggerLevel*> llsmap_t;
-    static llsmap_t llsmap;
+    static llsmap_t& llsmap;
 
     //! Map from int -> level object
     typedef vector_map_t<int64, QoreLoggerLevel*> llimap_t;
-    static llimap_t llimap;
+    static llimap_t& llimap;
 };
 
 #endif

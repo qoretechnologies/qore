@@ -39,7 +39,7 @@ extern "C" {
 extern QoreNamespace LinenoiseNS;
 
 // Thread lock for module state; take it only with LinenoiseLockHelper
-extern QoreRecursiveThreadLock lock;
+extern QoreRecursiveThreadLock& lock;
 
 //! how many times the current thread holds the module lock
 extern thread_local constinit int linenoise_lock_depth;
@@ -76,10 +76,10 @@ extern QoreObject* historyProviderObj;
 extern HistoryProviderPriv* historyProviderPriv;
 
 // User key binding callback storage
-extern std::map<int, ResolvedCallReferenceNode*> keyBindingCallbacks;
+extern std::map<int, ResolvedCallReferenceNode*>& keyBindingCallbacks;
 
 // Async editing session management
-extern std::map<int64_t, linenoiseState*> activeSessions;
+extern std::map<int64_t, linenoiseState*>& activeSessions;
 extern int64_t nextSessionId;
 
 // Key code constants matching linenoise internal encoding

@@ -5451,7 +5451,7 @@ public:
         // the sets of the coordinator's locals that the transform changes: a transform that fails its verification
         // is undone, and the function is compiled un-outlined with the sets as they were (qore#6379)
         saved_local_sets = {fn->ir_only_locals, fn->reference_slot_locals, fn->real_reference_locals,
-            fn->real_reference_ir_only_locals, fn->handler_ir_locals};
+            fn->real_reference_ir_only_locals, fn->handler_ir_locals, fn->outlined_scoped_locals};
         local_sets_saved = true;
         for (size_t k = 0; k < regions.size(); ++k) {
             transformRegion(regions[k], region_blocks[k], k);
@@ -5597,6 +5597,7 @@ public:
             fn->real_reference_locals = std::move(saved_local_sets.real_reference_locals);
             fn->real_reference_ir_only_locals = std::move(saved_local_sets.real_reference_ir_only_locals);
             fn->handler_ir_locals = std::move(saved_local_sets.handler_ir_locals);
+            fn->outlined_scoped_locals = std::move(saved_local_sets.outlined_scoped_locals);
             saved_local_sets = {};
             local_sets_saved = false;
         }
@@ -5680,6 +5681,7 @@ private:
         std::unordered_set<const void*> real_reference_locals;
         std::unordered_set<const void*> real_reference_ir_only_locals;
         std::unordered_set<const void*> handler_ir_locals;
+        std::unordered_set<const void*> outlined_scoped_locals;
     };
     SavedLocalSets saved_local_sets;
     bool local_sets_saved = false;
@@ -6290,6 +6292,23 @@ private:
                 auto i = std::find(fn->all_body_locals.begin(), fn->all_body_locals.end(), lv);
                 if (i != fn->all_body_locals.end()) {
                     fn->all_body_locals.erase(i);
+                }
+            }
+        }
+        // a closure-bound local that several regions share stays the coordinator's, which pops it at its exits if it
+        // is still on the stack; when the region has the local's scope instructions, the helper pushes and pops its
+        // closure variable where its scope begins and ends: pushed at the coordinator's entry too, below the closure
+        // variables of the locals declared before it, the helper's pop at the end of its scope popped another local's
+        // (qore#8607)
+        for (const auto& b : helper->blocks) {
+            for (const auto& inst_ptr : b->instructions) {
+                if (!inst_ptr || (inst_ptr->opcode != QoreIROpcode::InstantiateLocal
+                        && inst_ptr->opcode != QoreIROpcode::UninstantiateLocal)) {
+                    continue;
+                }
+                const LocalVar* lv = static_cast<const QoreIRLocalInstruction*>(inst_ptr.get())->local;
+                if (lv && lv->closureUse()) {
+                    fn->outlined_scoped_locals.insert(reinterpret_cast<const void*>(lv));
                 }
             }
         }

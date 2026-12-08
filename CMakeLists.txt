@@ -4086,6 +4086,9 @@ if (DOXYGEN_FOUND)
 
     add_dependencies(libqore QORE_DOX_FILES)
 
+    # the DOT_BATCH_SIZE line of the Doxyfile templates (qore#9010)
+    _qore_doxygen_dot_batch(QORE_DOXYGEN_DOT_BATCH)
+
     # library
     message(STATUS "Preparing Doxyfile for library")
     configure_file(${CMAKE_SOURCE_DIR}/doxygen/lib/Doxyfile.in ${CMAKE_BINARY_DIR}/doxygen/Doxyfile.lib @ONLY)
