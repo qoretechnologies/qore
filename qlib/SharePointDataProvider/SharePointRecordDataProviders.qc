@@ -391,7 +391,9 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
         @return True if the object does not exist
     */
     static bool isNotFound(hash<ExceptionInfo> ex) {
-        return ex.arg.status_code == 404 || ex.err == "itemNotFound";
+        # ex.arg is of any type (a hashdecl without status_code, an object, NOTHING): only a hash has the key
+        return (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code") && ex.arg.status_code == 404)
+            || ex.err == "itemNotFound";
     }
 }
 

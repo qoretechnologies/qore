@@ -599,11 +599,13 @@ printf("%y\n", result.extracted_data[0].data);
                 try {
                     r = extractRequest("GET", target, NOTHING, NOTHING, left, job_info);
                 } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err != "UNSTRUCTURED-EXTRACT-POLL-ERROR" || !ex.arg."transient") {
+                    # ex.arg is read as a hash: it is of any type for an exception of another origin (qore#9047)
+                    hash<auto> poll_arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+                    if (ex.err != "UNSTRUCTURED-EXTRACT-POLL-ERROR" || !poll_arg."transient") {
                         rethrow;
                     }
                     # the job may still exist: polled again after the interval, until the bound expires
-                    last_error = ex.arg{"status_code", "code", "message"};
+                    last_error = poll_arg{"status_code", "code", "message"};
                     return {"status": "processing", "pending": True};
                 }
                 remove last_error;
@@ -652,7 +654,10 @@ printf("%y\n", result.extracted_data[0].data);
                 throw ex.err, sprintf("the extraction did not complete within %y; job %y may still be running at "
                     "%y%s", milliseconds(max_wait_ms), job_id, UnstructuredRestClient::get_diagnostic_url(location),
                     last_error ? sprintf(" (the last poll was answered with HTTP %d)", last_error.status_code) : ""),
-                    job_info + {"last_status": ex.arg.last_status.status, "last_error": last_error};
+                    job_info + {
+                        "last_status": (ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {}).last_status.status,
+                        "last_error": last_error,
+                    };
             }
         }
         if (inlist(final_status.status, ExtractFailedStatuses)) {
@@ -743,8 +748,10 @@ printf("%y\n", result.extracted_data[0].data);
         @ref True for the statuses in @ref ExtractTransientPollCodes, which are polled again
     */
     static throwExtractError(hash<ExceptionInfo> ex, *hash<auto> job_info) {
-        int status_code = ex.arg.status_code ?? 0;
-        auto body = ex.arg.body;
+        # ex.arg is of any type (a hashdecl without these members, an object, NOTHING): read it as a hash (qore#9047)
+        hash<auto> exarg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+        int status_code = exarg.status_code.typeCode() == NT_INT ? exarg.status_code : 0;
+        auto body = exarg.body;
         *string code = body.typeCode() == NT_HASH && body.code.typeCode() == NT_STRING ? body.code : NOTHING;
         *string message = body.typeCode() == NT_HASH && body.message.typeCode() == NT_STRING
             ? body.message
@@ -1478,8 +1485,10 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         @return @ref True if the server rejected the API key
     */
     private static bool isApiKeyRejection(hash<ExceptionInfo> ex) {
-        return ex.err == "REST-RESPONSE-ERROR"
-            && (ex.arg.status_code == 401 || ex.arg.status_code == 403);
+        if (ex.err != "REST-RESPONSE-ERROR" || ex.arg.typeCode() != NT_HASH || !ex.arg.hasKey("status_code")) {
+            return False;
+        }
+        return ex.arg.status_code == 401 || ex.arg.status_code == 403;
     }
 
     #! Normalizes an endpoint URL for comparison against @ref KnownApiUrls

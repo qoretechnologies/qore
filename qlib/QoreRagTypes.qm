@@ -771,10 +771,12 @@ hash<auto> resp = limiter.call(<RateLimitedCallInfo>{
                 response = send();
             } catch (hash<ExceptionInfo> ex) {
                 settle(ticket);
-                if (ex.err != "REST-RESPONSE-ERROR" || ex.arg.typeCode() != NT_HASH || ex.arg.status_code != 429) {
+                # ex.arg is of any type: only a hash is read (qore#9047)
+                hash<auto> exarg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg : {};
+                if (ex.err != "REST-RESPONSE-ERROR" || exarg.status_code != 429) {
                     rethrow;
                 }
-                *int advised_ms = retryAfterMs(ex.arg.headers);
+                *int advised_ms = retryAfterMs(exarg.headers);
                 int delay_ms;
                 if (exists advised_ms) {
                     int advised = advised_ms;
@@ -792,7 +794,7 @@ hash<auto> resp = limiter.call(<RateLimitedCallInfo>{
                         "status_code": 429,
                         "attempts": attempts,
                         "retry_after_ms": advised_ms,
-                        "body": ex.arg.body,
+                        "body": exarg.body,
                     } + (info.error_arg ?? {});
                 }
                 report(info, <RateLimitEventInfo>{"type": "retry", "attempt": attempts, "delay_ms": delay_ms,
@@ -1582,13 +1584,14 @@ public class AbstractEmbedder {
     private throwEmbedderModelConfigError(hash<ExceptionInfo> orig,
             string backend, *string model) {
         bool is_hash = orig.arg.typeCode() == NT_HASH;
-        *int status_code = is_hash && orig.arg.hasKey("status_code") ? orig.arg.status_code : NOTHING;
+        # auto: a status_code of another type than int is reported as is, not a RUNTIME-TYPE-ERROR
+        auto status_code = is_hash && orig.arg.hasKey("status_code") ? orig.arg.status_code : NOTHING;
         auto body = is_hash && orig.arg.hasKey("body") ? orig.arg.body : NOTHING;
         auto attempts = is_hash && orig.arg.hasKey("attempts") ? (orig.arg.attempts ?? 1) : 1;
         throw "EMBEDDER-MODEL-CONFIG-ERROR",
             sprintf("%s: model %y rejected by backend (HTTP %s): %s",
                 backend, model ?? "<unset>",
-                exists status_code ? string(status_code) : "?",
+                exists status_code ? sprintf("%s", status_code) : "?",
                 orig.desc),
             {
                 "backend": backend,

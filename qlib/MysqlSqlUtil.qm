@@ -1906,7 +1906,7 @@ end";
             enabled and \c log_bin_trust_function_creators is not set
         */
         private checkSequenceFunctionRefusal(string sql, hash<ExceptionInfo> ex) {
-            auto code = ex.arg.typeCode() == NT_HASH ? ex.arg.alterr_code : NOTHING;
+            auto code = sqlutil_get_vendor_error_code(ex);
             if (code != 1418 && code != 1419) {
                 return;
             }

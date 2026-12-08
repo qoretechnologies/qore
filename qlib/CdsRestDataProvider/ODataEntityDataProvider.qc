@@ -153,7 +153,9 @@ public class ODataEntityDataProvider inherits AbstractODataEntityDataProvider {
             return ex.err == "BadRequest" || ex.err =~ /duplicate/i;
         }
         # Dynamics CDS
-        return ex.arg.decoded_body.error."code" == "0x80040237";
+        # ex.arg is of any type (a hashdecl without decoded_body, an object, NOTHING): only a hash has the key (qore#9047)
+        return ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("decoded_body")
+            && ex.arg.decoded_body.error."code" == "0x80040237";
     }
 
     #! Process create response to extract new record ID (CDS only)
@@ -225,7 +227,7 @@ public class ODataEntityDataProvider inherits AbstractODataEntityDataProvider {
         } catch (hash<ExceptionInfo> ex) {
             # If record doesn't exist, return nothing; the exception argument of an error response includes the
             # response
-            if (ex.arg.typeCode() == NT_HASH && ex.arg.status_code == 404) {
+            if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code") && ex.arg.status_code == 404) {
                 return NOTHING;
             }
             rethrow;
@@ -322,7 +324,7 @@ public class ODataEntityDataProvider inherits AbstractODataEntityDataProvider {
             return;
         } catch (hash<ExceptionInfo> ex) {
             # the exception argument of an error response includes the response
-            if (ex.arg.typeCode() != NT_HASH || ex.arg.status_code != 403) {
+            if (ex.arg.typeCode() != NT_HASH || !ex.arg.hasKey("status_code") || ex.arg.status_code != 403) {
                 rethrow;
             }
         }

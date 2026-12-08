@@ -7080,7 +7080,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             if (ex.err == "TRIGGER-WHEN-NORMALIZATION-ERROR") {
                 rethrow;
             }
-            *string sqlstate = ex.arg.typeCode() == NT_HASH ? ex.arg.alterr : NOTHING;
+            *string sqlstate = sqlutil_get_sql_state(ex);
             if (sqlstate && pgsql_when_expression_error(sqlstate)) {
                 return;
             }
