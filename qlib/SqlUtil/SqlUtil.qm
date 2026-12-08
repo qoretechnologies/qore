@@ -233,7 +233,8 @@ module SqlUtil {
     - for restricted code, a table of a connection that its sandbox created (not one that the host created and lent
       it), resolved without the application's table resolver, which such code does not get either
       (@ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()")
-    - otherwise nothing: the name raises \c TABLE-ACCESS-DENIED, and the code gives table objects instead
+    - otherwise nothing: the name raises \c TABLE-ACCESS-DENIED, and the code gives table objects instead, also in
+      the \c "in_select" @ref DataProvider::DataProviderExpression "data provider expression"
 
     Code that only a trusted (governed) sandbox governs (one that allows uncontrolled APIs, which a host attaches to
     trusted code to interrupt it and limit its resources), and code that other @ref parse_options "parse options"
@@ -316,6 +317,9 @@ module SqlUtil {
       @ref SqlUtil::AbstractTable::isOwnTableName() "AbstractTable::isOwnTableName()") or, for restricted code, a
       table of a connection that its sandbox created; any other name raises \c TABLE-ACCESS-DENIED (see
       @ref sqlutil_sandbox_table_names;
+      <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
+    - the \c "in_select" @ref DataProvider::DataProviderExpression "data provider expression" takes a table object as
+      well as a table name (@ref SqlUtil::DataProviderSignatureTableValueType "DataProviderSignatureTableValueType";
       <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - added @ref SqlUtil::AbstractSqlUtilBase::getSqlStringLiteral() "AbstractSqlUtilBase::getSqlStringLiteral()" and
       @ref SqlUtil::AbstractSqlUtilBase::checkSqlStringValue() "AbstractSqlUtilBase::checkSqlStringValue()": a string
@@ -6019,6 +6023,20 @@ int rows_updated = t.update(("counter": uop_divide(2)));
     */
     public const string OP_IN_SELECT = "in_select";
 
+    #! The data provider expression signature type of a table argument: a table name or a table object
+    /** A table object is used as it is given; a table name is resolved on the connection of the table that generates
+        the SQL with @ref SqlUtil::AbstractTable::getSubtableFromString() "AbstractTable::getSubtableFromString()"
+        (see @ref sqlutil_sandbox_table_names)
+
+        @since %SqlUtil 3.11.0
+    */
+    public const hash<DataProviderSignatureTypeInfo> DataProviderSignatureTableValueType
+            = <DataProviderSignatureTypeInfo>{
+        "type": new QoreUnionDataType((AbstractDataProviderTypeMap."string",
+            AbstractDataProviderType::get(new Type("object<AbstractTable>")))),
+        "type_code": ST_Value,
+    };
+
     #! Returns the SQLSTATE or the alternative error code of a database driver's exception
     /** The native drivers give it in the \c "alterr" key of the exception's argument (the pgsql and mysql drivers give
         the SQLSTATE there, the oracle driver its error code, ex: \c "OCI-00054"); the jdbc driver gives the Java
@@ -6328,22 +6346,26 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 "type": DET_Operator,
                 "name": "in_select",
                 "display_name": "in_select",
-                "short_desc": "check if a value is in a sub-select; args: value, table name for the subselect, "
-                    "subselect query hash",
-                "desc": "check if a value is in a sub-select; args: value, table name for the subselect, subselect "
-                    "query hash",
+                "short_desc": "check if a value is in a sub-select; args: value, table name or table object for the "
+                    "subselect, subselect query hash",
+                "desc": "check if a value is in a sub-select; args: value, table name or table object for the "
+                    "subselect, subselect query hash",
                 "symbol": "in_select",
                 "groups": "Comparison",
                 "args": (
                     DataProviderSignatureAnyType,         # any value, expression, or field reference
-                    DataProviderSignatureStringValueType, # table name
+                    DataProviderSignatureTableValueType,  # table name or table object
                     DataProviderSignatureHashValueType,   # query hash
                 ),
                 "return_type": AbstractDataProviderTypeMap."bool",
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
-                object subtable = info.table.getSubtableFromString(args[1], info.query_options);
+                # a table object is used as given, as with op_in_select(); a name is resolved under the caller policy
+                # of getSubtableFromString() (qore#8947)
+                AbstractTable subtable = args[1] instanceof AbstractTable
+                    ? args[1]
+                    : info.table.getSubtableFromString(args[1], info.query_options);
                 list<auto> subargs;
                 # issue #3544: the WITH clause of a recursive query is at the start of the statement
                 if (exists args[2].recursive) {
@@ -9071,9 +9093,9 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
 sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         @endcode
 
-        A join or a sub-select can name its table instead of supplying a table object; the
-        @ref DataProvider::DataProviderExpression "advanced expression" form of \c "in_select" can only name it, since an
-        expression must stay serializable.  Resolving that name produces an AbstractTable that reads its entire
+        A join or a sub-select can name its table instead of supplying a table object, also in the
+        @ref DataProvider::DataProviderExpression "advanced expression" form of \c "in_select", which a serializable
+        expression must use.  Resolving that name produces an AbstractTable that reads its entire
         description from the database on first use, so an application that already holds resolved table objects
         should register them here; otherwise every SQL-generation call for such a query re-reads the description
         of every referenced table.

@@ -121,6 +121,7 @@ list<auto> sub own_connection(string connstr) {
         addTestCase("code that a trusted sandbox governs without database access is confined",
             \trustedGovernedNoDatabaseTest());
         addTestCase("trusted code that acts for restricted code is confined", \actsForRestrictedTest());
+        addTestCase("the in_select expression takes a table object", \inSelectExpObjectTest());
         set_return_value(main());
     }
 
@@ -198,6 +199,14 @@ list<auto> sub own_connection(string connstr) {
 
     #! a where condition with a sub-select of the given table in the expression form
     private static hash<DataProviderExpression> inSelectExp(string table) {
+        return <DataProviderExpression>{
+            "exp": "in_select",
+            "args": (<DataProviderFieldReference>{"field": "id"}, table, {"columns": "id"}),
+        };
+    }
+
+    #! a where condition with a sub-select of the given table object in the expression form
+    private static hash<DataProviderExpression> inSelectExpObj(AbstractTable table) {
         return <DataProviderExpression>{
             "exp": "in_select",
             "args": (<DataProviderFieldReference>{"field": "id"}, table, {"columns": "id"}),
@@ -525,5 +534,37 @@ list<auto> sub select(object t, hash<auto> sh) {
         # the same code resolves the name when restricted code does not call it
         assertEq("secret_t", host_subtable(pub, "secret_t"));
         assertEq((2,), host_join(pub, "secret_t"));
+    }
+
+    inSelectExpObjectTest() {
+        skipNoDb();
+        AbstractDataProvider t = dp.getChildProviderEx("pub_t");
+        # trusted code
+        assertEq((2,), map $1.id.toInt(), t.searchRecords(inSelectExpObj(secret)));
+        # restricted code gives the table object that the host gave it instead of a name, which it may not give
+        Program restricted = tenant();
+        assertEq((2,), restricted.callFunction("dp_search", t, inSelectExpObj(secret)));
+        assertEq((1, 2, 3), restricted.callFunction("dp_search", t, inSelectExpObj(pub)));
+        assertEq(1, restricted.callFunction("dp_update", t, {"name": "z"}, inSelectExpObj(secret)));
+        assertEq(("a", "z", "c"), map $1.name, pub.selectRows({"orderby": "id"}));
+        assertEq(1, pub.update({"name": "b"}, {"id": 2}));
+        ds.commit();
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \restricted.callFunction(),
+            ("dp_search", t, inSelectExp("secret_t")));
+        # as does code that may not access a database
+        Program no_db = restrictedProgram(PO_NO_DATABASE);
+        assertEq((2,), no_db.callFunction("dp_search", t, inSelectExpObj(secret)));
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \no_db.callFunction(),
+            ("dp_search", t, inSelectExp("secret_t")));
+        # code that a trusted sandbox governs gives either
+        Program trusted = trustedGoverned();
+        assertEq((2,), trusted.callFunction("dp_search", t, inSelectExpObj(secret)));
+        assertEq((2,), trusted.callFunction("dp_search", t, inSelectExp("secret_t")));
+        # any other value is refused by the signature of the expression
+        hash<DataProviderExpression> bad = <DataProviderExpression>{
+            "exp": "in_select",
+            "args": (<DataProviderFieldReference>{"field": "id"}, new Mutex(), {"columns": "id"}),
+        };
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", \t.searchRecords(), bad);
     }
 }
