@@ -364,13 +364,16 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         return allow_get_body;
     }
 
-    #! Rejects a GET request body unless GET request bodies are allowed on this connection
+    #! Checks the framing of a request: its body, and the header fields that frame it or are specific to the connection
     /** @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming, and
         the \c allow_get_body option of the connection manager is not set
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused on the protocol of this connection (see
+        @ref httpclientio_request_headers)
 
         @since HttpClientIo 1.0
     */
     checkRequestBody(string method, *hash<auto> headers, *data body, bool body_streaming = False) {
+        check_http_request_headers(headers, getProtocol() == "h1", body, body_streaming);
         if (!allow_get_body) {
             check_http_request_body(method, headers, body, body_streaming);
         }

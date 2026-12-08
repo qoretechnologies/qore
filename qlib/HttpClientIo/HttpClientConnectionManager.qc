@@ -6871,8 +6871,12 @@ printf("%d connection(s) migrated\n", migrated);
         return opts.allow_get_body;
     }
 
-    #! Rejects a GET request body unless the \c allow_get_body option is set
+    #! Checks the framing of a request before a connection is chosen
+    /** Rejects a GET request body unless the \c allow_get_body option is set, and the header fields that no protocol
+        allows; the connection checks the fields again for its protocol (see @ref httpclientio_request_headers)
+    */
     private checkRequestBody(string method, *hash<auto> headers, *data body, bool body_streaming = False) {
+        check_http_request_headers(headers, True, body, body_streaming);
         if (!opts.allow_get_body) {
             check_http_request_body(method, headers, body, body_streaming);
         }

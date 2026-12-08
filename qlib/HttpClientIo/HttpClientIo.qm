@@ -119,6 +119,24 @@ module HttpClientIo {
     Redirects that change the request method to GET discard the original body and content headers.
     Errors give URLs without their passwords.
 
+    @subsection httpclientio_request_headers Framing and Connection Header Fields
+    The client frames every request (\c Content-Length, or chunks or frames for a streamed body) and owns its
+    connection, so a request header field that frames the message or is specific to the connection is refused with
+    \c HTTPCLIENT-REQUEST-HEADER-ERROR before anything is sent, unless it says what the client does itself; the error
+    names the field but not its value (qore#9020):
+    |!Field|!Allowed
+    |\c Content-Length|the length of the body that is sent (\c 0 without a body), if the body is not streamed
+    |\c Transfer-Encoding|\c chunked for a streamed body over HTTP/1.1
+    |\c TE|\c trailers
+    |\c Upgrade|over HTTP/1.1, to ask for a protocol upgrade
+    |\c Connection|\c upgrade over HTTP/1.1, with an \c Upgrade field
+    |\c Keep-Alive, \c Proxy-Connection, \c Expect|never
+    HTTP/2 and HTTP/3 do not allow connection-specific fields (RFC 9113 section 8.2.2, RFC 9114 section 4.2).
+    @ref Qore::HTTPClient "HTTPClient" replaces a caller's \c Content-Length with its own; this client refuses one
+    that differs instead, as a silent replacement would hide a request whose declared framing does not match its
+    body.  \c Host (sent as \c :authority over HTTP/2 and HTTP/3) and \c Trailer are end-to-end fields and are sent
+    as given.
+
     @section httpclientio_components Components
 
     - @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" - Unified connection pool with protocol auto-selection
@@ -1256,6 +1274,64 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
                 && headers{":method"}.upr() == "GET")) && (exists body || body_streaming)) {
             throw "HTTPCLIENT-REQUEST-BODY-ERROR",
                 "GET requests cannot have a request body or enable request-body streaming; use NOTHING for the body";
+        }
+    }
+
+    #! Refuses request header fields that frame the message or are specific to the connection (qore#9020)
+    /** The client frames every request and owns its connection, so a caller's field is refused unless it says
+        what the client does itself; see @ref httpclientio_request_headers.
+
+        @param headers the request header fields of the caller
+        @param http1 @ref True for an HTTP/1.1 connection (or one whose protocol is not known yet)
+        @param body the request body
+        @param body_streaming @ref True if the request body is streamed
+
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a field is refused; the error names the field, not its value
+    */
+    sub check_http_request_headers(*hash<auto> headers, bool http1, *data body, bool body_streaming = False) {
+        bool upgrade = False;
+        foreach string key in (keys headers) {
+            if (key.lwr() == "upgrade") {
+                upgrade = True;
+                break;
+            }
+        }
+        foreach hash<auto> i in (headers.pairIterator()) {
+            auto v = i.value;
+            bool ok = False;
+            switch (i.key.lwr()) {
+                case "content-length":
+                    # only the length that the client sends itself
+                    ok = !body_streaming && (v.typeCode() == NT_INT || (v.typeCode() == NT_STRING
+                        && trim(v) =~ /^[0-9]+\z/)) && int(v) == (body ? body.size() : 0);
+                    break;
+                case "transfer-encoding":
+                    # only the chunked coding with which the client streams a body over HTTP/1.1
+                    ok = http1 && body_streaming && v.typeCode() == NT_STRING && trim(v).lwr() == "chunked";
+                    break;
+                case "te":
+                    # the only value allowed by HTTP/2 and HTTP/3
+                    ok = v.typeCode() == NT_STRING && trim(v).lwr() == "trailers";
+                    break;
+                case "upgrade":
+                    ok = http1;
+                    break;
+                case "connection":
+                    # only the option that asks for the protocol upgrade of an HTTP/1.1 request
+                    ok = http1 && upgrade && v.typeCode() == NT_STRING && trim(v).lwr() == "upgrade";
+                    break;
+                case "keep-alive":
+                case "proxy-connection":
+                case "expect":
+                    break;
+                default:
+                    continue;
+            }
+            if (!ok) {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y frames the message or is "
+                    "specific to the connection, which the client manages, and is refused with this value or on this "
+                    "protocol", i.key);
+            }
         }
     }
 
