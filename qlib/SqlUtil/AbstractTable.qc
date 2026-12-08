@@ -6626,15 +6626,31 @@ string sql = table.getSelectSql(sh, \args);
     /** The text cannot end the comment (\c "*" followed by \c "/") or open another one (\c "/" followed by \c "*",
         as comments nest in some databases), and cannot have the placeholder character \c "%", as some database
         drivers (ex: sqlite3) read placeholders in comments; a text with any of them is refused, as is a text with a
-        NUL character
+        NUL character.  A single or double quote in the text must be closed in it (a quoted text in it, in which a
+        doubled quote is a quote character, as in SQL), as such a driver also reads quotes in comments, and reads
+        the SQL after an unclosed quote as quoted text
 
-        @throw OPTION-ERROR the text has a character or a character sequence that is not allowed in a comment
+        @throw OPTION-ERROR the text has a character or a character sequence that is not allowed in a comment, or
+        a quote that is not closed in it
     */
     private static string checkCommentText(string option, string text) {
         if (text.find("*/") >= 0 || text.find("/*") >= 0 || text.find("\0") >= 0 || text.find("%") >= 0) {
             throw "OPTION-ERROR", sprintf("the %y select option cannot contain the character sequences \"/*\" or "
                 "\"*/\", the placeholder character \"%%\", or a NUL character, as it is written into an SQL comment",
                 option);
+        }
+        # a quote opens a quoted text that the same quote closes; a doubled quote in it closes it and opens another
+        *string quote;
+        foreach string c in (text =~ x/(['"])/g) {
+            if (!exists quote) {
+                quote = c;
+            } else if (c == quote) {
+                remove quote;
+            }
+        }
+        if (exists quote) {
+            throw "OPTION-ERROR", sprintf("the %y select option cannot contain a quote (%s) that is not closed in it, "
+                "as it is written into an SQL comment", option, quote);
         }
         return text;
     }
@@ -6749,6 +6765,8 @@ string sql = table.getSelectSql(sh, \args);
 
         string cstr;
         # make query
+        # the SQL of each column of the select list without its alias, for the numeric references of "groupby" and
+        # "orderby", which stand for the expression of the column
         list<auto> coll = ();
         if (info.query_hash.columns) {
             # column expressions
@@ -6761,13 +6779,16 @@ string sql = table.getSelectSql(sh, \args);
                             subquery_column_map{cv} = True;
                         }
                         ce += cn;
+                        coll += cn;
                         break;
                     }
 
                     case NT_HASH: {
                         if ((cv instanceof hash<DataProviderExpression>)
                             || (cv instanceof hash<DataProviderFieldReference>)) {
-                            ce += getExpressionArg(\info, ER_Field, cv, AbstractDataProviderTypeMap."any");
+                            string val = getExpressionArg(\info, ER_Field, cv, AbstractDataProviderTypeMap."any");
+                            ce += val;
+                            coll += AbstractTable::getSelectExpressionWithoutAliasIntern(info, cv) ?? val;
                         } else {
                             if (!cv.cop)
                                 throw "SELECT-ERROR", sprintf("%s: missing column operator in \"columns\" hash element "
@@ -6777,8 +6798,10 @@ string sql = table.getSelectSql(sh, \args);
                                     "operator; keys provided: %y", getDesc(), $# + 1, info.query_hash.columns.lsize(),
                                     cv.keys());
                             try {
-                                string val = doColumnOperatorIntern(\info, cv);
+                                string expr;
+                                string val = doColumnOperatorIntern(\info, cv, \expr);
                                 ce += val;
+                                coll += expr;
                             } catch (hash<ExceptionInfo> ex) {
                                 # rethrow exception with additional contextual information
                                 rethrow ex.err, sprintf("%s: %s: in \"columns\" hash element %d/%d: %s", get_ex_pos(ex),
@@ -6802,7 +6825,6 @@ string sql = table.getSelectSql(sh, \args);
                 }
             }
             cstr = foldl $1 + ", " + $2, ce.iterator();
-            coll = ce;
         } else {
             cstr = "*";
         }
@@ -7904,9 +7926,8 @@ string sql = table.getSelectSql(sh, \args);
                     throw "SELECT-ERROR", sprintf("%s %d: %s does not support numeric column offsets for the %s "
                         "expression, and %d column%s %s given in the select argument", key, cv, ds.getDriverName(),
                         key, coll.size(), coll.size() == 1 ? "" : "s", coll.size() == 1 ? "was" : "were");
-                string val = coll[cv - 1];
-                val =~ s/ as .*$//;
-                ce += val;
+                # the SQL of the column's expression, without its alias
+                ce += coll[cv - 1];
             }
         };
 
@@ -8066,9 +8087,45 @@ string sql = table.getSelectSql(sh, \args);
             (cvc.column ? getColumnExpressionIntern(\info, cvc.column) : NOTHING), cvc.column);
     }
 
+    #! Returns the SQL of a column operator and gives the SQL of its expression without any alias that it gives
+    /** @param info the query information
+        @param cvc the column operator description hash
+        @param expr the SQL of the expression without its alias: for an operator that gives an alias (such as
+        @ref SqlUtil::cop_as() "cop_as()"), the SQL that it gives the alias to; for any other operator, the SQL
+        returned
+
+        @return the SQL of the column operator
+    */
+    private string doColumnOperatorIntern(reference<hash<QueryInfo>> info, hash<auto> cvc, reference<string> expr) {
+        return doColumnOperatorIntern(\info, cvc.cop, cvc.arg,
+            (cvc.column ? getColumnExpressionIntern(\info, cvc.column) : NOTHING), cvc.column, \expr);
+    }
+
+    #! Returns the SQL of the expression of a select-list column given as an expression that gives it an alias
+    /** @param info the query information after the SQL of the column was generated; the alias expression records
+        the SQL of its expression under the alias
+        @param cv the column of the select list
+
+        @return the SQL of the expression without the alias, or @ref nothing if the column is not an alias
+        expression
+    */
+    private static *string getSelectExpressionWithoutAliasIntern(hash<QueryInfo> info, hash<auto> cv) {
+        if (!(cv instanceof hash<DataProviderExpression>)) {
+            return;
+        }
+        if ((info.expression_map{cv.exp} ? cv.exp : OperatorAliasMap{cv.exp}) != COP_AS) {
+            return;
+        }
+        auto alias = cv.args[1];
+        if (alias.typeCode() == NT_STRING && info.pseudo_column_map{alias}.typeCode() == NT_STRING) {
+            return info.pseudo_column_map{alias};
+        }
+    }
+
     # "column" is the column designator of the operator as given, for an operator with "withcolumn"
+    # "expr" is given the SQL of the operator's expression without any alias that it gives
     private string doColumnOperatorIntern(reference<hash<QueryInfo>> info, auto cop, auto arg, *string cve,
-            auto column) {
+            auto column, *reference<string> expr) {
         if (cop.typeCode() != NT_STRING) {
             throw "SELECT-ERROR", sprintf("%s: invalid column operator code %y; use column operator functions to "
                 "create valid column specifications with supported column operators", getDesc(), cop);
@@ -8144,13 +8201,29 @@ string sql = table.getSelectSql(sh, \args);
                     break;
                 }
             }
-            return cmd.code(cve, arg, \info.pseudo_column_map);
-        } else if (cmd.withcolumn) {
-            # the operator is given the query and the column designator, so it can use the type of the column
-            return cmd.code(cve, arg, info, column);
-        } else {
-            return cmd.code(cve, arg);
+            string sql = cmd.code(cve, arg, \info.pseudo_column_map);
+            # the expression without the alias: an operator that takes the alias as its argument (cop_as()) gives
+            # the alias to its column, and one that takes it in the "as" key of its argument (cop_seq()) gives its
+            # SQL without it when it is called without it; both are generated SQL, never SQL cut from other SQL
+            if (arg.typeCode() == NT_STRING) {
+                expr = cve ?? sql;
+            } else if (arg.typeCode() == NT_HASH && exists arg.as) {
+                hash<auto> aliases = {};
+                expr = cmd.code(cve, arg - "as", \aliases);
+            } else {
+                expr = sql;
+            }
+            return sql;
         }
+        string sql;
+        if (cmd.withcolumn) {
+            # the operator is given the query and the column designator, so it can use the type of the column
+            sql = cmd.code(cve, arg, info, column);
+        } else {
+            sql = cmd.code(cve, arg);
+        }
+        expr = sql;
+        return sql;
     }
 
     #! returns the SQL for a column designator
