@@ -132,7 +132,7 @@ class ExtractionActionTest inherits QUnit::Test {
         assertThrows("CONSTRUCTOR-ERROR", "duplicate extraction field",
             sub () { DataProviderActionCatalog::getDataProviderForAction(action, \args); });
         args = opts - "custom_schema" + {"schema_template": "invoice"};
-        AbstractDataProcessor preset = DataProviderActionCatalog::getDataProviderForAction(action, \args);
+        AbstractDataProvider preset = DataProviderActionCatalog::getDataProviderForAction(action, \args);
         assertEq(Action, preset.getName());
     }
 }

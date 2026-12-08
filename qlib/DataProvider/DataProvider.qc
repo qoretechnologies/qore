@@ -2329,7 +2329,7 @@ if (action.data_provider_info) {
         by the trusted build of DataProviderEnvironmentProgramLoader (qore#7693)
     */
     private:internal static bool envModulesLive() {
-        return SandboxManager::callerMayReceiveHostSecrets() && !SandboxManager::isSandboxed();
+        return DataProviderModuleLoader::envLive();
     }
 
     #! Returns the modules of QORE_DATA_PROVIDERS for the current caller (see envModulesLive())
@@ -2819,7 +2819,46 @@ class DataProviderGlobalLogger {
     loads the module of a factory, uses this, also for code that is restricted from the domain (qore#6337)
 */
 class DataProviderModuleLoader {
+    #! Returns True if QORE_DATA_PROVIDERS is read live via getenv()
+    /** Only for code that may receive the host's secrets and that no sandbox governs (see
+        DataProvider::envModulesLive(); qore#7693).
+    */
+    static bool envLive() {
+        return SandboxManager::callerMayReceiveHostSecrets() && !SandboxManager::isSandboxed();
+    }
+
+    #! Returns True if a provider index directory is configured in ProviderIndexUtil
+    /** Delegates to @ref ProviderIndexUtil::ProviderIndexUtil::hasConfiguredIndexDir()
+        "ProviderIndexUtil::hasConfiguredIndexDir()", using the exact same source of truth that the index reader
+        (\c checkAppModule() / \c checkDataIndex()) uses: the process's startup \c QORE_PROVIDER_INDEX_DIR or a
+        directory set through @ref ProviderIndexUtil::ProviderIndexUtil::setEnvironmentVariable()
+        "ProviderIndexUtil::setEnvironmentVariable()".  Raw runtime \c setenv() / \c unsetenv() calls do not change
+        \c ProviderIndexUtil's configuration, so the discovery gate and the index reader cannot diverge, and sandboxed
+        or \c PO_NO_EXTERNAL_INFO callers ignore raw process environment mutations (qore#8930).
+    */
+    static bool hasProviderIndexDir() {
+        return ProviderIndexUtil::hasConfiguredIndexDir();
+    }
+
+    #! Loads every known data provider factory module unless a provider index directory is configured
+    /** @return True if known factory modules were loaded, False if skipped because a provider index directory is
+        configured
+    */
+    static bool loadKnownFactoriesIfNoIndex() {
+        if (DataProviderModuleLoader::hasProviderIndexDir()) {
+            return False;
+        }
+        DataProviderModuleLoader::loadKnownFactories();
+        return True;
+    }
+
     #! Loads every known data provider factory module, as DataProvider::registerKnownFactories() does
+    /** Intentionally not cached across calls (qore#8930):
+        - the module search path can change at runtime (\c %%prepend-module-path, \c %%append-module-path,
+          \c ModuleManager::addModuleDir()) and cannot be observed from Qore code;
+        - caching failed loads could carry a sandboxed caller's module-load denials over to later trusted callers;
+        - \c DataProvider::registerKnownFactoriesWithReport() requires actual load failures on each call.
+    */
     static loadKnownFactories() {
         map DataProviderModuleLoader::tryLoad($1, True), DataProvider::FactoryModuleList;
     }

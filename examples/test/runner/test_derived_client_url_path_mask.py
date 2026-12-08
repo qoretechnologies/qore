@@ -79,7 +79,9 @@ CONSTRUCTOR_CALLS = {
     "getUrl": "returns the URL", "getOptions": "returns options", "getValidator": "returns the schema validator",
     "getString": "returns a string", "getProjectPath": "parses a URL", "getApiSettings": "computes options",
     "getCredentials": "reads options", "resolveVersion": "reads options", "isContentUrl": "parses a URL",
-    "initModel": "reads options", "parse_url": "parses a URL", "AsyncJobPoller": "creates a poller, which makes no "
+    "initModel": "reads options", "parse_url": "parses a URL",
+    "getCredentialTlsOptions": "returns the TLS options of a credential exchange",
+    "normalizeTransportUrl": "rewrites the scheme of a URL", "AsyncJobPoller": "creates a poller, which makes no "
     "request in its constructor (its callbacks run later, through the request methods of the client)",
     "AutoWriteLock": "takes a lock",
 }

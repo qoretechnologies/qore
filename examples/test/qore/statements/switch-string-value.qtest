@@ -1,0 +1,462 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires ../../../../qlib/QUnit.qm
+
+%exec-class SwitchStringValueTest
+
+enum StrEnum : string {
+    Alpha = "alpha",
+    Beta = "beta",
+    Empty = "",
+    LongVal = "long_enum_string_value",
+}
+
+enum IntEnum : int {
+    Zero = 0,
+    One = 1,
+}
+
+const UTF16_UV = convert_encoding("uv", "UTF-16LE");
+const LATIN1_ABC = convert_encoding("abc", "ISO-8859-1");
+const FR_BS = force_encoding("\\", "ISO646-FR");
+const BAD_ENC_BS = force_encoding("\\", "NO-SUCH-ENCODING");
+const NUL_AB = "a\000b";
+
+class SwitchStringValueTest inherits QUnit::Test {
+    constructor() : Test("SwitchStringValueTest", "1.0") {
+        addTestCase("pure ASCII string switch: lengths and fall-through", \pureLengthsAndFallthrough());
+        addTestCase("pure ASCII string switch: non-string and NOTHING values", \pureNonStringValues());
+        addTestCase("pure ASCII string switch: char soft equality", \pureCharValues());
+        addTestCase("pure ASCII string switch: string and int enums", \pureEnumValues());
+        addTestCase("pure ASCII string switch: encodings and conversion errors", \pureEncodings());
+        addTestCase("pure ASCII string switch: default placement and no default", \pureDefaultPlacement());
+        addTestCase("mixed switches: NOTHING, int, soft ==, regex, non-ASCII, NUL, UTF-16", \mixedSwitches());
+        addTestCase("large 256-case string switch", \largeSwitch256());
+
+        set_return_value(main());
+    }
+
+    private string pureSwitch(auto v) {
+        switch (v) {
+            case "": return "empty";
+            case "0": return "zero";
+            case "1": return "one";
+            case "a": return "a";
+            case "\\": return "bs";
+            case "abc": return "3";
+            case "abcd": return "4";
+            case "abcdefg": return "7";
+            case "abcdefgh": return "8";
+            case "abcdefghi": return "9";
+            case "abcdefghijklmno": return "15";
+            case "abcdefghijklmnop": return "16";
+            case "abcdefghijklmnopq": return "17";
+            case "0123456789abcdef0123456789abcdef": return "32";
+            case "fa":
+            case "fb":
+                return "fall";
+            case "true": return "true";
+            case "false": return "false";
+            default: return "default";
+        }
+    }
+
+    private *string pureNoDefault(auto v) {
+        switch (v) {
+            case "x": return "x";
+            case "y": return "y";
+        }
+    }
+
+    private string defaultFirstSwitch(auto v) {
+        switch (v) {
+            default: return "default";
+            case "a": return "a";
+            case "b": return "b";
+        }
+    }
+
+    private string defaultMiddleSwitch(auto v) {
+        switch (v) {
+            case "a": return "a";
+            default: return "default";
+            case "b": return "b";
+        }
+    }
+
+    private string enumCaseSwitch(auto v) {
+        switch (v) {
+            case StrEnum::Alpha: return "alpha";
+            case StrEnum::Beta: return "beta";
+            case StrEnum::Empty: return "empty";
+            case StrEnum::LongVal: return "long";
+            default: return "default";
+        }
+    }
+
+    private string emptyOnlySwitch(auto v) {
+        switch (v) {
+            case "": return "empty";
+            default: return "default";
+        }
+    }
+
+    private string defaultFallthroughIntoCase(auto v) {
+        string out = "";
+        switch (v) {
+            default: out += "D";
+            case "a": out += "A"; break;
+            case "b": out += "B"; break;
+        }
+        return out;
+    }
+
+    private string caseFallthroughIntoDefault(auto v) {
+        string out = "";
+        switch (v) {
+            case "a": out += "A";
+            default: out += "D"; break;
+            case "b": out += "B"; break;
+        }
+        return out;
+    }
+
+    private string latin1CaseSwitch(auto v) {
+        switch (v) {
+            case LATIN1_ABC: return "latin1-abc";
+            case "z": return "z";
+            default: return "default";
+        }
+    }
+
+    pureLengthsAndFallthrough() {
+        assertEq("empty", pureSwitch(""));
+        assertEq("a", pureSwitch("a"));
+        assertEq("3", pureSwitch("abc"));
+        assertEq("4", pureSwitch("abcd"));
+        assertEq("7", pureSwitch("abcdefg"));
+        assertEq("8", pureSwitch("abcdefgh"));
+        assertEq("9", pureSwitch("abcdefghi"));
+        assertEq("15", pureSwitch("abcdefghijklmno"));
+        assertEq("16", pureSwitch("abcdefghijklmnop"));
+        assertEq("17", pureSwitch("abcdefghijklmnopq"));
+        assertEq("32", pureSwitch("0123456789abcdef0123456789abcdef"));
+        # near misses (first, middle, last byte, prefix, extension)
+        assertEq("default", pureSwitch("Xbcdefgh"));
+        assertEq("default", pureSwitch("abcdXfgh"));
+        assertEq("default", pureSwitch("abcdefgX"));
+        assertEq("default", pureSwitch("abcdefg0"));
+        assertEq("default", pureSwitch("0123456789abcdef0123456789abcdeX"));
+        assertEq("default", pureSwitch("0123456789abcdef0123456789abcdefZ"));
+        # fall-through across empty case
+        assertEq("fall", pureSwitch("fa"));
+        assertEq("fall", pureSwitch("fb"));
+        # empty string_case_arena (case "": only)
+        assertEq("empty", emptyOnlySwitch(""));
+        assertEq("empty", emptyOnlySwitch(convert_encoding("", "UTF-16LE")));
+        assertEq("empty", emptyOnlySwitch(force_encoding("", "NO-SUCH-ENCODING")));
+        assertEq("default", emptyOnlySwitch("a"));
+        assertEq("default", emptyOnlySwitch(NOTHING));
+        assertEq("default", emptyOnlySwitch(c'a'));
+    }
+
+    pureNonStringValues() {
+        assertEq("default", pureSwitch(NOTHING));
+        assertEq("default", pureSwitch(NULL));
+        assertEq("default", pureSwitch(0));
+        assertEq("default", pureSwitch(1));
+        assertEq("default", pureSwitch(0.0));
+        assertEq("default", pureSwitch(1.0));
+        assertEq("default", pureSwitch(True));
+        assertEq("default", pureSwitch(False));
+        assertEq("default", pureSwitch(0n));
+        assertEq("default", pureSwitch(1n));
+        assertEq("default", pureSwitch({}));
+        assertEq("default", pureSwitch(()));
+        assertEq("default", pureSwitch(binary()));
+        assertEq("default", pureSwitch(binary("a")));
+        assertEq("default", pureSwitch(2026-01-01));
+        assertEq("default", pureSwitch(new Mutex()));
+        assertEq("default", pureSwitch(IntEnum::Zero));
+        assertEq("default", pureSwitch(IntEnum::One));
+        assertNothing(pureNoDefault(NOTHING));
+        assertNothing(pureNoDefault(0));
+    }
+
+    pureCharValues() {
+        # qore_switch_case_equal() matches NT_CHAR against single-char NT_STRING via softEqual()
+        char ca = c'a';
+        char cz = c'z';
+        char c0 = c'0';
+        char c_nul = c'\0';
+        char c_non_ascii = c'\u{E9}';
+        assertEq("a", pureSwitch(ca));
+        assertEq("zero", pureSwitch(c0));
+        assertEq("default", pureSwitch(cz));
+        assertEq("default", pureSwitch(c_nul));
+        assertEq("default", pureSwitch(c_non_ascii));
+        # direct typed char operand
+        int r;
+        switch (ca) {
+            case "b": r = 1; break;
+            case "a": r = 2; break;
+            default: r = 0; break;
+        }
+        assertEq(2, r);
+        switch (cz) {
+            case "a": r = 1; break;
+            case "b": r = 2; break;
+            default: r = 9; break;
+        }
+        assertEq(9, r);
+    }
+
+    pureEnumValues() {
+        assertEq("alpha", enumCaseSwitch(StrEnum::Alpha));
+        assertEq("alpha", enumCaseSwitch("alpha"));
+        assertEq("alpha", enumCaseSwitch(convert_encoding("alpha", "UTF-16LE")));
+        assertEq("beta", enumCaseSwitch(StrEnum::Beta));
+        assertEq("beta", enumCaseSwitch("beta"));
+        assertEq("empty", enumCaseSwitch(StrEnum::Empty));
+        assertEq("empty", enumCaseSwitch(""));
+        assertEq("empty", enumCaseSwitch(convert_encoding("", "UTF-16BE")));
+        assertEq("long", enumCaseSwitch(StrEnum::LongVal));
+        assertEq("long", enumCaseSwitch("long_enum_string_value"));
+        assertEq("long", enumCaseSwitch(convert_encoding("long_enum_string_value", "UTF-16LE")));
+        assertEq("default", enumCaseSwitch(NOTHING));
+        assertEq("default", enumCaseSwitch(IntEnum::Zero));
+        # string enum switched against plain string literals (short + long QoreStringNode)
+        StrEnum se = StrEnum::Empty;
+        assertEq("empty", pureSwitch(se));
+        # non-matching string enum
+        assertEq("default", pureSwitch(StrEnum::Alpha));
+        assertEq("default", pureSwitch(StrEnum::LongVal));
+    }
+
+    pureEncodings() {
+        # ASCII-identical encodings (probe ISO-8859-2 twice to exercise unprobed -1 -> probed 1 transition)
+        assertEq("3", pureSwitch(convert_encoding("abc", "US-ASCII")));
+        assertEq("3", pureSwitch(convert_encoding("abc", "ISO-8859-1")));
+        assertEq("3", pureSwitch(convert_encoding("abc", "ISO-8859-2")));
+        assertEq("3", pureSwitch(convert_encoding("abc", "ISO-8859-2")));
+        assertEq("3", pureSwitch(convert_encoding("abc", "ISO-8859-15")));
+        assertEq("8", pureSwitch(convert_encoding("abcdefgh", "ISO-8859-1")));
+        # Non-UTF-8 ASCII-identical case constant (ISO-8859-1)
+        assertEq("latin1-abc", latin1CaseSwitch("abc"));
+        assertEq("latin1-abc", latin1CaseSwitch(convert_encoding("abc", "UTF-16LE")));
+        assertEq("z", latin1CaseSwitch("z"));
+        assertEq("default", latin1CaseSwitch(NOTHING));
+        # Non-ASCII-identical encodings (must convert via QoreSwitchStringValue::equalsConverted)
+        assertEq("a", pureSwitch(convert_encoding("a", "UTF-16LE")));
+        assertEq("3", pureSwitch(convert_encoding("abc", "UTF-16LE")));
+        assertEq("3", pureSwitch(convert_encoding("abc", "UTF-16BE")));
+        assertEq("8", pureSwitch(convert_encoding("abcdefgh", "UTF-16LE")));
+        assertEq("17", pureSwitch(convert_encoding("abcdefghijklmnopq", "UTF-16BE")));
+        assertEq("empty", pureSwitch(convert_encoding("", "UTF-16LE")));
+        assertEq("empty", pureSwitch(convert_encoding("", "UTF-16BE")));
+        assertEq("default", pureSwitch(convert_encoding("xyz", "UTF-16LE")));
+        # ISO646-FR: 0x5c is U+00E7 (ç), NOT backslash
+        assertEq("default", pureSwitch(force_encoding("\\", "ISO646-FR")));
+        # Stateful encoding (ISO-2022-JP)
+        try {
+            string jp_abc = convert_encoding("abc", "ISO-2022-JP");
+            assertEq("3", pureSwitch(jp_abc));
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "ENCODING-CONVERSION-ERROR") {
+                rethrow;
+            }
+        }
+        # Invalid/malformed bytes in non-ASCII-identical encodings: lone UTF-16LE high surrogate (<00d8> = U+D800)
+        # and odd-length UTF-16LE (<61>) miss on byte comparison after UTF-8->UTF-16LE conversion; malformed
+        # ISO-2022-JP (<1b2442ff>) fails conversion and misses without throwing (same as QoreValue::isEqualHard)
+        assertEq("default", pureSwitch(force_encoding(binary_to_string(<00d8>), "UTF-16LE")));
+        assertEq("default", pureSwitch(force_encoding(binary_to_string(<61>), "UTF-16LE")));
+        assertEq("default", pureSwitch(force_encoding(binary_to_string(<1b2442ff>), "ISO-2022-JP")));
+        # Unknown encoding: non-empty misses without throwing; empty matches empty (QoreString::equalSoft)
+        assertEq("default", pureSwitch(force_encoding("a", "NO-SUCH-ENCODING")));
+        assertEq("default", pureSwitch(force_encoding("\\", "NO-SUCH-ENCODING")));
+        assertEq("empty", pureSwitch(force_encoding("", "NO-SUCH-ENCODING")));
+        # Invalid UTF-8 byte and embedded NUL bytes must not match ASCII cases
+        assertEq("default", pureSwitch(binary_to_string(<ff>)));
+        assertEq("default", pureSwitch(binary_to_string(<6100>)));
+        assertEq("default", pureSwitch(binary_to_string(<61626300>)));
+        assertEq("default", pureSwitch(binary_to_string(<00>)));
+    }
+
+    pureDefaultPlacement() {
+        assertEq("a", defaultFirstSwitch("a"));
+        assertEq("b", defaultFirstSwitch("b"));
+        assertEq("default", defaultFirstSwitch("c"));
+        assertEq("default", defaultFirstSwitch(NOTHING));
+        assertEq("default", defaultFirstSwitch(42));
+        assertEq("a", defaultFirstSwitch(c'a'));
+
+        assertEq("a", defaultMiddleSwitch("a"));
+        assertEq("b", defaultMiddleSwitch("b"));
+        assertEq("default", defaultMiddleSwitch("c"));
+        assertEq("default", defaultMiddleSwitch(NOTHING));
+        assertEq("default", defaultMiddleSwitch(42));
+        assertEq("b", defaultMiddleSwitch(c'b'));
+
+        assertEq("x", pureNoDefault("x"));
+        assertEq("y", pureNoDefault("y"));
+        assertNothing(pureNoDefault("z"));
+
+        # Fall-through across default and ASCII string cases
+        assertEq("A", defaultFallthroughIntoCase("a"));
+        assertEq("B", defaultFallthroughIntoCase("b"));
+        assertEq("DA", defaultFallthroughIntoCase("miss"));
+        assertEq("DA", defaultFallthroughIntoCase(NOTHING));
+        assertEq("AD", caseFallthroughIntoDefault("a"));
+        assertEq("B", caseFallthroughIntoDefault("b"));
+        assertEq("D", caseFallthroughIntoDefault("miss"));
+        assertEq("D", caseFallthroughIntoDefault(NOTHING));
+    }
+
+    private string mixedNothingIntSwitch(auto v) {
+        switch (v) {
+            case "k1": return "s-k1";
+            case NOTHING: return "nothing";
+            case 42: return "int-42";
+            case "42": return "str-42";
+            case "k2": return "s-k2";
+            default: return "default";
+        }
+    }
+
+    private string mixedSoftEqSwitch(auto v) {
+        switch (v) {
+            case "exact": return "exact";
+            case == "42": return "soft-42";
+            case == "\\": return "soft-bs";
+            case "after": return "after";
+            default: return "default";
+        }
+    }
+
+    private string mixedThrowingBeforeAsciiSwitch(auto v) {
+        switch (v) {
+            case "before": return "before";
+            case == BAD_ENC_BS: return "bad-enc";
+            case "after": return "after";
+            default: return "default";
+        }
+    }
+
+    private string mixedRegexAndNonAsciiSwitch(auto v) {
+        switch (v) {
+            case "foo": return "exact-foo";
+            case /^foo/: return "regex-foo";
+            case "café": return "cafe";
+            case NUL_AB: return "nul-ab";
+            case UTF16_UV: return "utf16-uv";
+            case FR_BS: return "fr-cedilla";
+            case "bar": return "exact-bar";
+            default: return "default";
+        }
+    }
+
+    private string mixedCharCaseSwitch(auto v) {
+        switch (v) {
+            case "b": return "str-b";
+            case c'a': return "char-a";
+            case "c": return "str-c";
+            default: return "default";
+        }
+    }
+
+    mixedSwitches() {
+        # Mixed ASCII strings + NOTHING + int
+        assertEq("s-k1", mixedNothingIntSwitch("k1"));
+        assertEq("s-k2", mixedNothingIntSwitch("k2"));
+        assertEq("s-k2", mixedNothingIntSwitch(convert_encoding("k2", "UTF-16LE")));
+        assertEq("nothing", mixedNothingIntSwitch(NOTHING));
+        assertEq("int-42", mixedNothingIntSwitch(42));
+        assertEq("str-42", mixedNothingIntSwitch("42"));
+        assertEq("default", mixedNothingIntSwitch(True));
+        assertEq("default", mixedNothingIntSwitch(NULL));
+        assertEq("default", mixedNothingIntSwitch("miss"));
+
+        # Mixed ASCII strings + case == (soft equality + conversion error throwing)
+        assertEq("exact", mixedSoftEqSwitch("exact"));
+        assertEq("soft-42", mixedSoftEqSwitch(42));
+        assertEq("soft-42", mixedSoftEqSwitch("42"));
+        assertEq("after", mixedSoftEqSwitch("after"));
+        assertEq("default", mixedSoftEqSwitch(NOTHING));
+        assertThrows("ENCODING-CONVERSION-ERROR", \mixedSoftEqSwitch(), (force_encoding("\\", "NO-SUCH-ENCODING"),));
+        # Throwing operator case before matching ASCII case on valid UTF-8 and UTF-16LE switch values:
+        # exception must propagate in both ascii_identical and converted branches
+        assertEq("before", mixedThrowingBeforeAsciiSwitch("before"));
+        assertThrows("ENCODING-CONVERSION-ERROR", \mixedThrowingBeforeAsciiSwitch(), ("after",));
+        assertThrows("ENCODING-CONVERSION-ERROR", \mixedThrowingBeforeAsciiSwitch(),
+            (convert_encoding("after", "UTF-16LE"),));
+
+        # Mixed ASCII strings + regex + non-ASCII + embedded NUL + UTF-16 + ISO646-FR case
+        assertEq("exact-foo", mixedRegexAndNonAsciiSwitch("foo"));
+        assertEq("regex-foo", mixedRegexAndNonAsciiSwitch("foobar"));
+        assertEq("cafe", mixedRegexAndNonAsciiSwitch("café"));
+        assertEq("cafe", mixedRegexAndNonAsciiSwitch(convert_encoding("café", "UTF-16LE")));
+        assertEq("nul-ab", mixedRegexAndNonAsciiSwitch(binary_to_string(<610062>)));
+        assertEq("default", mixedRegexAndNonAsciiSwitch("a"));
+        assertEq("utf16-uv", mixedRegexAndNonAsciiSwitch("uv"));
+        assertEq("utf16-uv", mixedRegexAndNonAsciiSwitch(convert_encoding("uv", "UTF-16BE")));
+        assertEq("default", mixedRegexAndNonAsciiSwitch("\\"));
+        bool have_iso646_fr = False;
+        try {
+            have_iso646_fr = convert_encoding(FR_BS, "UTF-8") == "ç";
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "ENCODING-CONVERSION-ERROR") {
+                rethrow;
+            }
+        }
+        assertEq(have_iso646_fr ? "fr-cedilla" : "default", mixedRegexAndNonAsciiSwitch("ç"));
+        assertEq("exact-bar", mixedRegexAndNonAsciiSwitch("bar"));
+        assertEq("exact-bar", mixedRegexAndNonAsciiSwitch(convert_encoding("bar", "UTF-16LE")));
+        assertEq("default", mixedRegexAndNonAsciiSwitch(NOTHING));
+
+        # Mixed switch with case c'a': alongside ASCII string cases
+        assertEq("str-b", mixedCharCaseSwitch("b"));
+        assertEq("char-a", mixedCharCaseSwitch("a"));
+        assertEq("char-a", mixedCharCaseSwitch(convert_encoding("a", "UTF-16LE")));
+        assertEq("char-a", mixedCharCaseSwitch(c'a'));
+        assertEq("str-c", mixedCharCaseSwitch("c"));
+        assertEq("default", mixedCharCaseSwitch(NOTHING));
+
+        # Char in mixed switch
+        char cx = c'x';
+        int rv;
+        switch (cx) {
+            case 120: rv = 1; break;
+            case "x": rv = 2; break;
+            default: rv = 0; break;
+        }
+        assertEq(2, rv);
+    }
+
+    largeSwitch256() {
+        # Build a 256-case pure constant ASCII string switch dynamically via Program
+        string code = "%modern\nint sub sw256(auto v) {\n    switch (v) {\n";
+        for (int i = 0; i < 256; ++i) {
+            code += sprintf("        case \"k_%04d\": return %d;\n", i, i);
+        }
+        code += "        case \"z\": return 999;\n";
+        code += "        default: return -1;\n    }\n}\n";
+        Program p(PO_NEW_STYLE);
+        p.parse(code, "sw256");
+
+        assertEq(0, p.callFunction("sw256", "k_0000"));
+        assertEq(127, p.callFunction("sw256", "k_0127"));
+        assertEq(255, p.callFunction("sw256", "k_0255"));
+        assertEq(255, p.callFunction("sw256", convert_encoding("k_0255", "UTF-16LE")));
+        assertEq(999, p.callFunction("sw256", c'z'));
+        assertEq(-1, p.callFunction("sw256", "k_0256"));
+        assertEq(-1, p.callFunction("sw256", NOTHING));
+        assertEq(-1, p.callFunction("sw256", 255));
+        assertEq(-1, p.callFunction("sw256", force_encoding("k_0255", "NO-SUCH-ENCODING")));
+    }
+}

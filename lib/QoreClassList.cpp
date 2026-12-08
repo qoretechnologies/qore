@@ -395,19 +395,41 @@ void QoreClassList::namespaceDeleted(const qore_ns_private* ns) {
     }
 }
 
+bool QoreClassList::setExported(const char* name, bool exported) {
+    hm_qc_t::iterator i = hm.find(name);
+    if (i == hm.end() || i->second.priv != exported) {
+        return false;
+    }
+    i->second.priv = !exported;
+    return true;
+}
+
 void QoreClassList::assimilate(QoreClassList& n, qore_ns_private& ns,
-        std::vector<std::string>* pending_names) {
+        std::vector<std::string>* pending_names, std::vector<std::string>* pending_exports) {
     for (auto& i : n.hm) {
         if (ns.hashDeclList.find(i.first)) {
             parse_error(*qore_class_private::get(*i.second.cls)->loc, "hashdecl '%s' has already been defined in " \
                 "namespace '%s'", i.first, ns.name.c_str());
             qore_class_private::derefClass(*i.second.cls, i.second.consts, i.second.vars, i.second.data);
         } else if (QoreClass* existing = ns.classList.find(i.first)) {
-            if (ns.imported && qore_class_private::isPublic(*existing)
-                && qore_class_private::isPublic(*i.second.cls)) {
-                // A child Program can parse a user module that redeclares public API classes inherited from the
-                // parent Program. Keep the inherited class and drop the redundant parsed declaration.
-            } else if (!qore_class_private::injected(*existing)) {
+            // A child Program can parse a user module that redeclares public API classes inherited from the parent
+            // Program: the inherited class is kept and the parsed declaration dropped, as given by
+            // q_inherited_redeclaration() (#5331, qore#8948)
+            QoreInheritedRedeclaration redecl = (ns.imported && qore_class_private::isPublic(*existing)
+                    && qore_class_private::isPublic(*i.second.cls))
+                ? q_inherited_redeclaration(existing->getModuleName(), i.second.cls->getModuleName())
+                : QoreInheritedRedeclaration::DUPLICATE;
+            if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT) {
+                // the Program declares the class, so it exports the inherited one as its own from now on; the record
+                // for the rollback is allocated before the setting is changed, so that the change is always recorded
+                std::string export_name(i.first);
+                if (pending_exports) {
+                    pending_exports->reserve(pending_exports->size() + 1);
+                }
+                if (ns.classList.setExported(i.first, true) && pending_exports) {
+                    pending_exports->push_back(std::move(export_name));
+                }
+            } else if (redecl == QoreInheritedRedeclaration::DUPLICATE && !qore_class_private::injected(*existing)) {
                 parse_error(*qore_class_private::get(*i.second.cls)->loc,
                     "class '%s' has already been defined in namespace '%s'", i.first, ns.name.c_str());
             }

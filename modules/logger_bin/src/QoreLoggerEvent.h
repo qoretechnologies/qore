@@ -249,13 +249,13 @@ protected:
     bool owns_refs = true;
 
     //! unique id generator
-    static Sequence sequence;
+    static Sequence& sequence;
 
     //! origin stamp to calculate relative time
-    static SimpleRefHolder<DateTimeNode> startTime;
+    static SimpleRefHolder<DateTimeNode>& startTime;
 
     //! Global atomicity lock
-    static QoreThreadLock m;
+    static QoreThreadLock& m;
 
     //! the fork handlers of the unique id generator and the atomicity lock, which are leaf locks (see
     //! QoreForkHandler.h)

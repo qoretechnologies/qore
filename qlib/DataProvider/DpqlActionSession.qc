@@ -954,16 +954,19 @@ public class DpqlActionSession {
 
     #! Returns a data provider for an app action spec
     private AbstractDataProvider getProviderForAppAction(string app_name, string action_name, *string opts) {
-        if (!ENV.QORE_PROVIDER_INDEX_DIR) {
-            # the resolution loads the known factory modules for the session's code, also if it is restricted from
-            # loading modules itself (qore#6337)
-            DataProviderModuleLoader::loadKnownFactories();
-        }
         *hash<string, hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActionHash(app_name);
+        *hash<DataProviderActionInfo> action = actions{action_name};
+        if (!action) {
+            # the resolution loads the known factory modules for the session's code when no provider index is
+            # configured, also if it is restricted from loading modules itself (qore#6337, qore#8930)
+            if (DataProviderModuleLoader::loadKnownFactoriesIfNoIndex()) {
+                actions = DataProviderActionCatalog::getActionHash(app_name);
+                action = actions{action_name};
+            }
+        }
         if (!actions) {
             throw "CONTEXT-ERROR", sprintf("Application %y is unknown", app_name);
         }
-        *hash<DataProviderActionInfo> action = actions{action_name};
         if (!action) {
             throw "CONTEXT-ERROR", sprintf("Application %y does not provide action %y", app_name, action_name);
         }

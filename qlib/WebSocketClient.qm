@@ -392,6 +392,14 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     - an exception of the \c raw_callback is logged and the data frame is skipped; the connection stays open
       (before, the connection was closed with code 1011), and the other frames received with the frame are delivered
       (<a href="https://github.com/qoretechnologies/qore/issues/8735">issue 8735</a>)
+    - an exception that an extension raises for a message received (a payload that does not decompress) fails the
+      connection on HTTP/1.1, HTTP/2 and HTTP/3: \c WEBSOCKET-EXTENSION-ERROR with
+      @ref WebSocketUtil::WSCC_InvalidData "WSCC_InvalidData" (1007), any other exception with
+      @ref WebSocketUtil::WSCC_InternalServerError "WSCC_InternalServerError" (1011), as for
+      \c WEBSOCKET-MESSAGE-TOO-BIG; the exception is logged, the frames received before the failing one are
+      delivered, and no later frame is processed; an exception of an extension for a message sent is raised to the
+      caller of the send method, and the connection stays open
+      (<a href="https://github.com/qoretechnologies/qore/issues/8791">issue 8791</a>)
     - the client honors \c ssl_verify_cert @ref True "True" (and \c ssl_verify_mode), \c ssl_ca_file,
       \c ssl_ca_path and \c ssl_trust_store on every protocol, as @ref restclientiointro "RestClientIo" does
     - the client and the connection take the \c ssl_pinned_cert option, which pins the certificate of the server
@@ -775,6 +783,25 @@ bool sub ws_client_text_valid(auto msg) {
         msg = msg.toString("UTF-8");
     }
     return msg.typeCode() != NT_STRING || msg.isEncodingValid();
+}
+
+#! Returns the close code and reason for a failure of an incoming extension transform (qore#8791)
+/** The transform is applied to the payload that the peer sent, so a failure of it is a failure of that payload: the
+    connection fails (RFC 6455 section 7.1.7).  The exception \c WEBSOCKET-EXTENSION-ERROR, which an extension raises
+    for data that it cannot process (a payload that does not decompress), fails it with
+    @ref WebSocketUtil::WSCC_InvalidData "WSCC_InvalidData" (1007, RFC 6455 section 7.4.1); any other exception is
+    an unexpected condition of the extension, and fails it with
+    @ref WebSocketUtil::WSCC_InternalServerError "WSCC_InternalServerError" (1011).  The reason is fixed text: the
+    exception's text, which can name the payload or the code, is only logged
+
+    @param ex the exception that the transform raised
+
+    @return a hash with the keys \c code and \c reason
+*/
+hash<auto> sub ws_client_transform_failure(hash<ExceptionInfo> ex) {
+    return ex.err == "WEBSOCKET-EXTENSION-ERROR"
+        ? {"code": WSCC_InvalidData, "reason": "Invalid frame payload data"}
+        : {"code": WSCC_InternalServerError, "reason": "Internal error"};
 }
 
 #! The threads a WebSocketClient starts for itself; internal to WebSocketClient
@@ -2401,7 +2428,10 @@ WebSocketClient ws(\event(), {
           applied to the decompressed payload with permessage-deflate; 0 (default) uses the 16 MiB frame limit
           and the extension's decompression limit
         - \c extensions: a list of @ref WebSocketUtil::AbstractWebSocketExtension "AbstractWebSocketExtension" instances
-          to offer to the server (e.g., @ref WebSocketUtil::PerMessageDeflateExtension for compression)
+          to offer to the server (e.g., @ref WebSocketUtil::PerMessageDeflateExtension for compression); an exception
+          of an extension's @ref WebSocketUtil::AbstractWebSocketExtension::transformIncoming() "transformIncoming()"
+          fails the connection: with 1007 for \c WEBSOCKET-EXTENSION-ERROR, 1011 for any other exception (see
+          @ref wsc_v2_5)
         - \c logger: an optional @ref Qore::Logger::LoggerInterface "LoggerInterface" object for internal logging
         - \c max_request_retries: the number of times that a connect retries a connection that could not be
           established, all within the \c timeout (default: 3; 0 disables the retries)
@@ -9326,11 +9356,17 @@ public class WebSocketClientPollOperation inherits WebSocketClientPollOperationB
                         processed = active_extensions[i].transformIncoming(processed, ctx);
                     }
                 } catch (hash<ExceptionInfo> ex) {
-                    if (ex.err != "WEBSOCKET-MESSAGE-TOO-BIG") {
-                        rethrow;
-                    }
                     failed_for_error = True;
-                    WebSocketClientPollOperationBase::sendClose(WSCC_MessageTooBig, "Message too big");
+                    if (ex.err == "WEBSOCKET-MESSAGE-TOO-BIG") {
+                        WebSocketClientPollOperationBase::sendClose(WSCC_MessageTooBig, "Message too big");
+                        return;
+                    }
+                    # the failure of a transform ends neither the round that drains the frames nor the thread
+                    # (qore#8791)
+                    logError("an extension failed to process a message received; closing the connection: %s: %s: %s",
+                        get_ex_pos(ex), ex.err, ex.desc);
+                    hash<auto> fail = ws_client_transform_failure(ex);
+                    WebSocketClientPollOperationBase::sendClose(fail.code, fail.reason);
                     return;
                 }
             }
@@ -10012,11 +10048,17 @@ public class WebSocketClientHcioPollOp {
                     processed = active_extensions[i].transformIncoming(processed, ctx);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err != "WEBSOCKET-MESSAGE-TOO-BIG") {
-                    rethrow;
-                }
                 failed_for_error = True;
-                sendClose(WSCC_MessageTooBig, "Message too big");
+                if (ex.err == "WEBSOCKET-MESSAGE-TOO-BIG") {
+                    sendClose(WSCC_MessageTooBig, "Message too big");
+                    return;
+                }
+                # the failure of a transform ends neither the round that drains the frames nor the thread
+                # (qore#8791)
+                logError("an extension failed to process a message received; closing the connection: %s: %s: %s",
+                    get_ex_pos(ex), ex.err, ex.desc);
+                hash<auto> fail = ws_client_transform_failure(ex);
+                sendClose(fail.code, fail.reason);
                 return;
             }
         }

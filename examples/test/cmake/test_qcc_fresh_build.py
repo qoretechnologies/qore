@@ -17,7 +17,8 @@ its whole mangled path, and the build failed with "File name too long" (qore#813
 so qcc names the objects of the shared parse itself (qcc -c --output-dir), and its names must be the ones that
 QORE_QCC_SOURCE_ID() gave CMake.
 
-The test uses qcc and qore from QORE_TEST_BUILD_DIR. Without it, explicit tool paths or the checkout's build/ are used.
+The test uses qcc and qore from QORE_TEST_BUILD_DIR. Without it, explicit tool paths (QORE_QCC_EXECUTABLE / QORE_BINARY;
+missing companion tools skip) or the first complete checkout build (build/, then other top-level dirs) are used.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -32,9 +33,9 @@ import tempfile
 import unittest
 
 if __package__:
-    from .build_tools import build_tool
+    from .build_tools import build_tool, build_tools
 else:
-    from build_tools import build_tool
+    from build_tools import build_tool, build_tools
 
 ROOT = Path(__file__).resolve().parents[3]
 CMAKE = os.environ.get("CMAKE_EXECUTABLE", "cmake")
@@ -56,8 +57,9 @@ def source_id(path):
 
 class QccFreshBuildTest(unittest.TestCase):
     def setUp(self):
-        self.qcc = build_tool(ROOT, "qcc", "QORE_QCC_EXECUTABLE")
-        self.qore = build_tool(ROOT, "qore", "QORE_BINARY")
+        tools = build_tools(ROOT, (("qcc", "QORE_QCC_EXECUTABLE"), ("qore", "QORE_BINARY")))
+        self.qcc = tools["qcc"]
+        self.qore = tools["qore"]
         if not shutil.which(CMAKE):
             self.skipTest("CMake is required")
         # qore runs qore-qo-source-order at configure time, which loads binary modules (json): those of the build that

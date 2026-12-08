@@ -165,7 +165,7 @@ void EnumList::namespaceDeleted(const qore_ns_private* ns) {
 }
 
 void EnumList::assimilate(EnumList& n, qore_ns_private& ns,
-        std::vector<std::string>* pending_names) {
+        std::vector<std::string>* pending_names, std::vector<std::string>* pending_exports) {
     hm_qen_t::iterator i = n.hm.begin();
     while (i != n.hm.end()) {
         if (ns.classList.find(i->first)) {
@@ -177,10 +177,28 @@ void EnumList::assimilate(EnumList& n, qore_ns_private& ns,
                 "been defined in namespace '%s'", i->first, ns.name.c_str());
             n.remove(i);
         } else if (QoreEnumDecl* existing = ns.enumList.find(i->first)) {
-            if (!(ns.imported && qore_enum_decl_private::get(*existing)->isPublic()
-                && qore_enum_decl_private::get(*i->second)->isPublic())) {
-                parse_error(*qore_enum_decl_private::get(*i->second)->getParseLocation(), "enum '%s' has already " \
-                    "been defined in namespace '%s'", i->first, ns.name.c_str());
+            qore_enum_decl_private* existing_priv = qore_enum_decl_private::get(*existing);
+            const qore_enum_decl_private* new_priv = qore_enum_decl_private::get(*i->second);
+            // A child Program can parse a user module that redeclares public API enums inherited from the parent
+            // Program: the inherited enum is kept and the parsed declaration dropped, as given by
+            // q_inherited_redeclaration() (#5331, qore#8948)
+            QoreInheritedRedeclaration redecl = (ns.imported && existing_priv->isPublic() && new_priv->isPublic())
+                ? q_inherited_redeclaration(existing_priv->getModuleName(), new_priv->getModuleName())
+                : QoreInheritedRedeclaration::DUPLICATE;
+            if (redecl == QoreInheritedRedeclaration::DUPLICATE) {
+                parse_error(*new_priv->getParseLocation(), "enum '%s' has already been defined in namespace '%s'",
+                    i->first, ns.name.c_str());
+            } else if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT) {
+                // the Program declares the enum, so it exports the inherited one as its own from now on; the copy of
+                // the enum is the Program's own.  The record for the rollback is allocated before the setting is
+                // changed, so that the change is always recorded
+                std::string export_name(i->first);
+                if (pending_exports) {
+                    pending_exports->reserve(pending_exports->size() + 1);
+                }
+                if (existing_priv->setModuleImported(false) && pending_exports) {
+                    pending_exports->push_back(std::move(export_name));
+                }
             }
             n.remove(i);
         } else if (find(i->first)) {

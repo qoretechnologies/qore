@@ -845,6 +845,34 @@ class MyDataProvider inherits AbstractDataProvider {
         return True;
     }
 
+    #! Refuses credentials that the user information of a file location cannot carry (qore#8931)
+    /** A redirect gives its credentials in the user information of its location, which the target handler parses
+        with @ref Qore::parse_url() "parse_url()"; a \c ":" in the user name, or a \c "@", \c "/", \c "?" or \c "#" in
+        the user name or the password, could make it find another user name, password or host than the
+        connection's, so such credentials cannot be given in a location
+
+        @param conn_name the connection name; used in error messages
+        @param username the user name, if any
+        @param password the password, if any
+
+        @throw LOCATION-ERROR the user name or the password has a character that the user information of a location
+        cannot carry; the error does not give the value
+
+        @since ConnectionProvider 3.1
+    */
+    private static checkFileLocationUserInfo(string conn_name, *string username, *string password) {
+        if (username =~ /[:@\/?#]/) {
+            throw "LOCATION-ERROR", sprintf("connection %y cannot be used in file locations: its user name contains a "
+                "character (\":\", \"@\", \"/\", \"?\" or \"#\") that the user information of a location cannot "
+                "carry", conn_name);
+        }
+        if (password =~ /[@\/?#]/) {
+            throw "LOCATION-ERROR", sprintf("connection %y cannot be used in file locations: its password contains a "
+                "character (\"@\", \"/\", \"?\" or \"#\") that the user information of a location cannot carry",
+                conn_name);
+        }
+    }
+
     #! Resolves a file location path against a connection base path, rejecting any result outside the base
     /** @param conn_name the connection name; used in error messages
         @param base the connection's base path; use \c "/" for no confinement

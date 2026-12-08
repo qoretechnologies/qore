@@ -102,6 +102,26 @@ class HttpClientBoolOptionStringsTest inherits QUnit::Test {
         remove ep;
     }
 
+    #! Returns a label for a value: a string that is not valid in its encoding cannot be written with %y
+    static string lbl(auto v) {
+        if (v.typeCode() == NT_STRING && !v.isEncodingValid()) {
+            return sprintf("invalid %s string %y", v.encoding(), binary(v));
+        }
+        return sprintf("%y", v);
+    }
+
+    #! Returns strings that are not valid in their encoding; the sentinel is in those that can hold it (qore#8875)
+    static list<string> invalidStrings() {
+        return (
+            # UTF-8 with an invalid byte, an overlong form and an encoded surrogate
+            binary_to_string(binary("SENTINEL-8875-VALUE") + <ff>, "UTF-8"),
+            binary_to_string(<c0af>, "UTF-8"),
+            binary_to_string(<eda080>, "UTF-8"),
+            # UTF-16LE with a lone surrogate
+            binary_to_string(binary(convert_encoding("SENTINEL-8875-VALUE", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+
     #! Returns values of other types than bool, int and string, which are not boolean values
     static list<auto> otherTypeValues() {
         return (0.0, 1.5, -1.0, 0n, 1n, (), {}, (Sentinel,), (True,), {Sentinel: Sentinel}, {"a": True}, binary(),
@@ -128,7 +148,7 @@ class HttpClientBoolOptionStringsTest inherits QUnit::Test {
     #! Checks that a value is refused with the given error, which does not show the value
     checkRefused(string err, string opt, auto val, code c, *string label) {
         *hash<ExceptionInfo> ex = getError(c);
-        label = sprintf("%s%s: %y", label ? label + ": " : "", opt, val);
+        label = sprintf("%s%s: %s", label ? label + ": " : "", opt, lbl(val));
         assertEq(err, ex.err, label);
         if (val.typeCode() == NT_STRING) {
             assertEq(sprintf("option %y", opt) + StringError, ex.desc, label);
@@ -145,7 +165,7 @@ class HttpClientBoolOptionStringsTest inherits QUnit::Test {
         foreach string str in (FalseStrings) {
             assertEq(False, http_client_bool_option("opt", str), sprintf("%y", str));
         }
-        foreach auto val in (BadStrings + (Sentinel, " " + Sentinel) + otherTypeValues()) {
+        foreach auto val in (BadStrings + (Sentinel, " " + Sentinel) + invalidStrings() + otherTypeValues()) {
             checkRefused("HTTPCLIENT-OPTION-ERROR", "ssl_verify_cert", val,
                 sub () { http_client_bool_option("ssl_verify_cert", val); });
             # the exception code can be given
@@ -158,6 +178,10 @@ class HttpClientBoolOptionStringsTest inherits QUnit::Test {
         assertTrue(http_client_bool_option("opt", 1));
         assertTrue(http_client_bool_option("opt", -1));
         assertTrue(http_client_bool_option("opt", 2));
+        # a 64-bit int whose low 32 bits are 0
+        assertTrue(http_client_bool_option("opt", 1 << 32));
+        assertTrue(http_client_bool_option("opt", -(1 << 40)));
+        assertEq({"ssl_verify_mode": SSL_VERIFY_PEER}, http_client_tls_manager_options({"ssl_verify_cert": 1 << 32}));
         assertFalse(http_client_bool_option("opt", 0));
         # the callers do not give an option that is not set; no value is not a boolean value
         checkRefused("HTTPCLIENT-OPTION-ERROR", "opt", NOTHING, sub () { http_client_bool_option("opt", NOTHING); });
@@ -176,7 +200,7 @@ class HttpClientBoolOptionStringsTest inherits QUnit::Test {
             # a false value is not an opt-out
             assertEq({}, http_client_tls_manager_options({"accept_all_certs": str}), sprintf("%y", str));
         }
-        foreach auto val in (BadStrings + (Sentinel,) + otherTypeValues()) {
+        foreach auto val in (BadStrings + (Sentinel,) + invalidStrings() + otherTypeValues()) {
             foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
                 checkRefused("HTTPCLIENT-OPTION-ERROR", opt, val,
                     sub () { http_client_tls_manager_options({opt: val}); });
@@ -216,7 +240,7 @@ class HttpClientBoolOptionStringsTest inherits QUnit::Test {
     }
 
     asyncConnectionManager() {
-        foreach auto val in (BadStrings + (Sentinel,) + otherTypeValues()) {
+        foreach auto val in (BadStrings + (Sentinel,) + invalidStrings() + otherTypeValues()) {
             checkRefused("HTTPCLIENT-OPTION-ERROR", "ssl_verify_cert", val,
                 sub () { HttpConnection::getAsyncConnectionManager({"ssl_verify_cert": val}); });
         }
@@ -235,7 +259,7 @@ class HttpClientBoolOptionStringsTest inherits QUnit::Test {
     }
 
     dataProviderManager() {
-        foreach auto val in (BadStrings + (Sentinel,) + otherTypeValues()) {
+        foreach auto val in (BadStrings + (Sentinel,) + invalidStrings() + otherTypeValues()) {
             checkRefused("CONSTRUCTOR-ERROR", "ssl_verify_cert", val,
                 sub () { HttpClientDataProviderBase::getHttpConnectionManager({"ssl_verify_cert": val}); });
         }

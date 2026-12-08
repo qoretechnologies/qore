@@ -150,6 +150,11 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                 "type": "string",
                 "desc": "The HTTP version to use: `auto` (the default), `1.0` or `1.1` (HTTP/1.1), `2.0`, or `3.0`",
             },
+            "max_response_body_size": <FileHandlerOptionInfo>{
+                "type": "int",
+                "desc": "the maximum size in bytes of a response body received into memory, as received and after "
+                    "its content encoding is decoded; 0 means no limit (since FileLocationHandler 3.0)",
+            },
             "method": <FileHandlerOptionInfo>{
                 "type": "string",
                 "desc": "the HTTP method to use; if not given then `GET` is used for reads, and `POST` is used for "
@@ -728,6 +733,7 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             # the client already targets the right host; the location is a URI path on it
             info = bound_info;
             info.path = HttpIoSupport::encodeRequestTarget(AbstractFileLocationHandler::getUriPath(location));
+            HttpIoSupport::checkBoundHeaders(scheme, opts.headers);
             if (opts.headers) {
                 # per-request headers are sent without changing the client's defaults
                 info.headers = HttpIoSupport::mergeHeaders(info.headers, opts.headers);
@@ -748,7 +754,7 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                 "timeout": opts.timeout ?? HttpIoSupport::DefaultTimeout,
                 "mgr_opts": opts{"connect_timeout", "timeout", "http_version", "proxy", "ssl_verify_cert",
                     "ssl_pinned_cert", "ssl_cert_data", "ssl_cert_path", "ssl_key_data", "ssl_key_path",
-                    "ssl_key_password"},
+                    "ssl_key_password", "max_response_body_size"},
             }, url_info.username, url_info.password);
             info.path = HttpIoSupport::encodeRequestTarget(info.path);
         }
@@ -812,6 +818,33 @@ hashdecl HttpIoRequestInfo {
 */
 class HttpIoSupport {
     public {
+        #! The lower-case names of the headers that a location of a bound handler cannot give (qore#8931)
+        /** Headers that name the target or carry credentials, headers that frame the message or apply to the
+            connection (the client frames the request and manages the connection itself), and headers that override
+            the request method (a read with one could change data on the server)
+        */
+        const BoundRefusedHeaders = {
+            # the target and the credentials
+            "authorization": True,
+            "cookie": True,
+            "forwarded": True,
+            "host": True,
+            "x-real-ip": True,
+            # message framing and hop-by-hop headers
+            "connection": True,
+            "content-length": True,
+            "expect": True,
+            "keep-alive": True,
+            "te": True,
+            "trailer": True,
+            "transfer-encoding": True,
+            "upgrade": True,
+            # method overrides
+            "x-http-method": True,
+            "x-http-method-override": True,
+            "x-method-override": True,
+        };
+
         #! The encoding assumed for text responses without a \c charset if no encoding is given
         /** ISO-8859-1, the default character set of text media types in HTTP/1.1 (RFC 2616), as assumed by
             @ref Qore::HTTPClient "HTTPClient"
@@ -1022,6 +1055,32 @@ class HttpIoSupport {
             info.headers.Authorization = "Basic " + make_base64_string(username + ":" + (password ?? ""));
         }
         return info;
+    }
+
+    #! Refuses the request headers of a location of a bound handler that could change where its credentials go
+    /** A handler bound to a client sends its requests with the client's target and credentials; a location's
+        \c headers option cannot give a header that names the target or carries credentials (\c Host,
+        \c Authorization, \c Cookie, \c Forwarded, \c X-Real-IP, any \c Proxy-*, \c X-Forwarded-* or
+        <tt>:</tt>-prefixed header), a header that frames the message or applies to the connection
+        (\c Transfer-Encoding, \c Content-Length, \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive,
+        \c Trailer), a header that overrides the request method (\c X-HTTP-Method-Override, \c X-HTTP-Method,
+        \c X-Method-Override), nor a header name that is not an HTTP token (qore#8931)
+
+        @param scheme the scheme of the location, for the error message
+        @param hdr the headers of the location's options
+
+        @throw LOCATION-ERROR a header is not allowed; the error names the header but not its value
+    */
+    static checkBoundHeaders(string scheme, *hash<auto> hdr) {
+        foreach string name in (keys hdr) {
+            string lname = name.lwr();
+            if (lname !~ /^[!#$%&'*+.^_`|~0-9a-z-]+$/ || BoundRefusedHeaders{lname}
+                || lname =~ /^(proxy-|x-forwarded-)/) {
+                throw "LOCATION-ERROR", sprintf("%s location of a handler bound to a client: the %y header cannot be "
+                    "given in the location's headers option, as it would change the target, the credentials, the "
+                    "framing or the method of the client's requests", scheme, name);
+            }
+        }
     }
 
     #! Returns @ref True if the headers have a header with the given lower-case name

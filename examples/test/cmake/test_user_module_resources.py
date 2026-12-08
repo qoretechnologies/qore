@@ -88,6 +88,41 @@ qore_user_module("qlib/DocFixture" "extra file.txt")
             for name in ("dox_qore.css", "Qore-Q.ico"):
                 self.assertEqual((assets / name).read_bytes(), (html / name).read_bytes())
             self.assertEqual("module asset\n", (html / "extra file.txt").read_text())
+            # qdx replaces the template's {dot_batch_size} line only for Doxygen 1.17 or later (qore#9010)
+            version = subprocess.run([doxygen, "--version"], capture_output=True, text=True, timeout=60, check=True)
+            batched = tuple(map(int, version.stdout.split()[0].split(".")[:2])) >= (1, 17)
+            config = (build / "doxygen/Doxyfile.DocFixture").read_text()
+            self.assertNotIn("{dot_batch_size}", config)
+            self.assertEqual(["DOT_BATCH_SIZE         = 1"] if batched else [],
+                             [line for line in config.splitlines() if line.startswith("DOT_BATCH_SIZE")])
+
+    def test_qdx_dot_batch_size(self):
+        # qore#9010: qdx sets DOT_BATCH_SIZE in the module Doxyfile only when the build asks for it
+        qore = build_tool(ROOT, "qore")
+        env = os.environ.copy()
+        module_dirs = [ROOT / "qlib", *sorted((qore.parent / "modules").glob("*/"))]
+        if env.get("QORE_MODULE_DIR"):
+            module_dirs.extend(env["QORE_MODULE_DIR"].split(os.pathsep))
+        env["QORE_MODULE_DIR"] = os.pathsep.join(map(str, module_dirs))
+        with tempfile.TemporaryDirectory(prefix="qore-qdx-dot-batch-") as directory:
+            root = Path(directory)
+            module = root / "DotFixture.qm"
+            module.write_text('module DotFixture {\n    version = "1.0";\n    desc = "fixture";\n'
+                              '    author = "Qore";\n    url = "https://qore.org";\n    license = "MIT";\n}\n')
+            for args, expected in (([], []), (["--dot-batch-size=1"], ["DOT_BATCH_SIZE         = 1"]),
+                                   (["-B", "4"], ["DOT_BATCH_SIZE         = 4"])):
+                with self.subTest(args=args):
+                    config = root / "Doxyfile"
+                    result = subprocess.run(
+                        [qore, ROOT / "doxygen/qdx", f"-T{root}", f"-M={module}:{root / 'DotFixture.qm.dox.h'}",
+                         *args, ROOT / "doxygen/qlib/Doxyfile.cmake.tmpl", config],
+                        capture_output=True, text=True, timeout=90, env=env)
+                    self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                    text = config.read_text()
+                    self.assertNotIn("{dot_batch_size}", text)
+                    self.assertIn("PROJECT_NAME           = \"Qore DotFixture Module Reference\"", text)
+                    self.assertEqual(expected, [line for line in text.splitlines()
+                                                if line.startswith("DOT_BATCH_SIZE")])
 
     def test_docs_fast_skips_when_only_an_installed_qore_exists(self):
         with tempfile.TemporaryDirectory() as directory:

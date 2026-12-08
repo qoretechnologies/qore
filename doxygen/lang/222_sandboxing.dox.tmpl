@@ -1607,9 +1607,12 @@ authenticate();
       them in the registry (qore#7685)
     - the two process-wide async I/O controller wrappers of the \c AsyncSocketIo module, marked when the module
       creates them; \c getGlobalAsyncIoController() gives trusted code the one with the logger that trusted code sets
-      and code that is sandboxed or acts for sandboxed code the one that never has a logger, so that such code, which
-      can read the private members of a shared object under @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", has no
-      logger to read (qore#7666, qore#8816)
+      and code that is sandboxed or acts for sandboxed code a second wrapper created without a logger that refuses
+      \c setLogger(), so that such code, which can read the private members of a shared object under
+      @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", can neither read a host logger from it nor set one on it
+      (trusted code is not prevented from writing the inherited @ref Logger::LoggerWrapper "LoggerWrapper" member
+      directly through Reflection or a subclass; if trusted code sets a logger without \c setLogger(), restricted
+      callers can then read it under @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY"; qore#7666, qore#8816)
     - the entries that the process-wide type cache of the \c DataProvider module creates for the fields of a
       registered type, which sandboxed code cannot change, as it cannot change the cache's other entries (qore#7674)
 
@@ -3448,6 +3451,9 @@ sm.addNetworkAllowedPortRange(8000, 9000, QSEC_NET_TCP);  # Custom range
     @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()".
 
     A connection is decided by these rules in order, after DNS resolution, for each address:
+    -# an address, port and protocol that an active network fixture lease of the manager allows is allowed (see
+       @ref sandbox_net_leases); a lease compares the address as given, except that an IPv4-mapped IPv6 address is
+       compared as its IPv4 address
     -# an IPv6 address that embeds an IPv4 address (IPv4-mapped, such as <tt>&#58;&#58;ffff:a.b.c.d</tt>,
        IPv4-compatible, NAT64 with the well-known prefix, 6to4 or Teredo) is checked as the IPv4 address it carries
        (a denied or allowed IP range also applies to the address as given); an
@@ -3560,6 +3566,39 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     \c qore_dbi_check_reconnect() of the C++ API (\c QORE_HAS_DBI_CHECK_RECONNECT).  A driver that does not (one built
     for an earlier %Qore library, or not updated yet; see the documentation of each driver) reconnects to the checked
     addresses without checking them again: there a tightened sandbox takes effect at the next open.
+
+    @subsection sandbox_net_leases Network Fixture Leases
+    A network fixture lease (@ref Qore::SandboxManager::leaseNetworkFixture() "SandboxManager::leaseNetworkFixture()",
+    see @ref sandbox_network_leases) lets the code that a manager governs connect to one fixture, such as a test
+    server of the host, for a limited time, without changing the rules of the manager.  A lease allows connections to
+    one numeric IPv4 or IPv6 address, one port and one protocol, and nothing else: every other connection, and every
+    bind, is decided by the rules as before (see @ref sandbox_net_rules), and the rules that are changed while the lease
+    is active apply to everything but the fixture at once.  A host name is allowed by a lease only through the
+    addresses that it resolves to, each of which is compared with the lease; the check that a binary module makes on a
+    host before it resolves it (\c QoreNetworkSecurityManager::checkHostname() of the C++ API) allows a numeric host
+    that an active lease allows, and is not changed by a lease for a host name, so that no lease lets sandboxed code
+    have arbitrary names looked up.  A lease of an address in a form that embeds another IPv4 address than an
+    IPv4-mapped one, of a link-local or site-local IPv6 address, of a multicast address or of the IPv4 broadcast address
+    is refused.
+
+    A lease ends when it is revoked, when all the leases of its manager are revoked, when its timeout expires, and when
+    its @ref Qore::SandboxNetworkLease "SandboxNetworkLease" object is destroyed; it always has a timeout.  A copy of
+    the manager made while the lease is active shares it, so the lease ends in the copy too; the manager that granted it
+    is the only one that revokes it: \c reset() and \c copyFrom() of the C++ API revoke the leases that the manager
+    granted, and leave those of a manager that it was copied from to that manager, as does
+    @ref Qore::SandboxManager::revokeNetworkLeases() "SandboxManager::revokeNetworkLeases()"; only when the memory for
+    the new rules cannot be allocated do these calls of a copy revoke them as well, so that no lease that should end
+    stays honored.  A lease is never inherited by a
+    forked process, and its manager's configuration (@ref Qore::SandboxManager::getConfiguration()
+    "SandboxManager::getConfiguration()") does not report it.
+
+    Only trusted code can grant, inspect, use or revoke a lease.  As for the configuration methods of a manager, a call
+    reference or closure that trusted code creates for a method of a lease or of its manager (such as
+    <tt>\\lease.revoke()</tt> or <tt>\\sm.leaseNetworkFixture()</tt>) runs as the code that created it, so it works
+    also when sandboxed code calls it: such a reference is a capability, which the host gives only to code that may
+    use it.  A lease object that reaches sandboxed code can be kept there, which keeps the lease active until its
+    timeout expires even after the host has dropped its own reference: a host that hands the object to any other code
+    revokes the lease explicitly when it no longer needs it.
 
     @subsection sandbox_net_cached_data Data Cached from a Network Destination
     Code that is shared by several sandboxes, such as a library module, and that serves data it obtained from a network

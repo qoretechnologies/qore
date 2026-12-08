@@ -1267,6 +1267,11 @@ public class AbstractLlmProvider {
         provider that creates its REST clients itself overrides this method to return @ref True and gives the
         options of @ref getClientTlsOptions() to every client it creates for its service.
 
+        @note The opt-in is inherited: a subclass of a provider that returns @ref True and that overrides the method
+        that creates the provider's client (ex: \c ensureRestClient() or \c createRestClient()) must give the
+        options of @ref getClientTlsOptions() to the client that it creates, or override this method to return
+        @ref False, or @ref LlmBackendConfig::tls_options is silently dropped.
+
         @return @ref True if the provider supports @ref LlmBackendConfig::tls_options
     */
     bool supportsTlsOptions() {
