@@ -1,0 +1,49 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a module whose initialization uses the debugger through the code of another module (LentImportsModule), for
+# ../lent-program-imports.qtest (qore#8782): library code (the test puts its directory in the process-wide module path),
+# loaded by name by a host Program's code in a lent call; its initialization is not a call by that Program, so the
+# records of the lent calls of the thread do not apply to it
+
+%modern
+%requires LentImportsModule
+
+module LentInitModule {
+    version = "1.0";
+    desc = "a module for lent-program-imports.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        LentInitModule::Results::init();
+    };
+}
+
+public namespace LentInitModule {
+    #! what the debugger's operations gave in the initialization of the module
+    public class Results {
+        public {
+            static hash<string, string> results;
+        }
+
+        static init() {
+            results."a Breakpoint" = op(sub () { LentImportsModule::makeBreakpoint(); });
+            results."get_thread_vars()" = op(sub () { LentImportsModule::threadVars(); });
+        }
+
+        private:internal static string op(code c) {
+            try {
+                c();
+                return "ok";
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        }
+    }
+
+    #! returns what the debugger's operations gave in the initialization of the module
+    public hash<string, string> sub results() {
+        return Results::results;
+    }
+}

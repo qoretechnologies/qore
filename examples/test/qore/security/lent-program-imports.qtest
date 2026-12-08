@@ -59,8 +59,12 @@ class LentProgramImportsTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! the environment of the workers: the directory of their modules is in the process-wide module path, so that
+    #! LentInitModule, which the debug host's code loads by name in a lent call, is library code, whose initialization
+    #! is not a call by the code that loads it
     private string env() {
-        return "QORE_MODULE_DIR=" + quote(get_script_dir() + "/../../../../qlib") + ":${QORE_MODULE_DIR} ";
+        return "QORE_MODULE_DIR=" + quote(get_script_dir() + "/../../../../qlib") + ":" + quote(dir) +
+            ":${QORE_MODULE_DIR} ";
     }
 
     static string quote(string value) {

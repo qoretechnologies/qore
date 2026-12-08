@@ -132,6 +132,12 @@ class HostDebug inherits DebugProgram {
 string sub own_debug_program() { HostDebug d(); return d.className(); }
 # its own code makes the debugger of a module (a subclass of DebugProgram), which would outlive the call
 string sub own_module_debugger() { LineCoverage::Recorder r(); return r.className(); }
+# its own code loads a module, whose initialization is not a call by this Program, and gives what the debugger's
+# operations gave in it
+string sub load_module_path(string path) {
+    load_module(path);
+    return sprintf(\"loaded, %y\", call_function(\"LentInitModule::results\"));
+}
 string sub all_programs() { return ProgramControl::getAllPrograms() ? \"Programs listed\" : \"no Programs\"; }
 auto sub call_it(code c) { return c(); }
 # its own code calls another host Program that allows the debugger, which gets the ProgramControl of every Program in
@@ -167,7 +173,11 @@ string sub td(code c) {
 }
 string sub borrower_own() { return \"borrower own\"; }
 # a call of a Program that a debugger debugs
-int sub call_f(Program h) { return h.callFunction(\"f\"); }
+string sub call_f(Program h) { return t(string sub () { return h.callFunction(\"f\"); }); }
+# a module loaded by the code of a host Program in its call
+string sub load_in(Program h, string path) {
+    return t(string sub () { return h.callFunction(\"load_module_path\", path); });
+}
 # The rows and the rules that they guard (qore#8782):
 # - the host Program's own code, the imports, module code: the answers of lent calls (qore#7678, qore#8690)
 # - importFunction(), importClass(), importGlobalVariable(), importHashDecl(): no import from the Program of the call
@@ -175,7 +185,7 @@ int sub call_f(Program h) { return h.callFunction(\"f\"); }
 # - the DEBUGGER domain of the host's code (ProgramControl, Breakpoint and DebugProgram, their constructors, and the
 #   debugger functions) is decided for every borrower of the lent calls on the stack, and a borrower that allows the
 #   debugger gets no operation that gives code, data or control of any Program (run_debugger())
-hash<auto> sub run(Program hp, Program h2, Program hd, Program hd2, int root_id, int bp_id, code xc) {
+hash<auto> sub run(Program hp, Program h2, Program hd, Program hd2, int root_id, int bp_id, object bp, code xc) {
     hash<auto> rv;
     rv.\"the host Program's own code\" = t(string sub () { return hp.callFunction(\"own\"); });
     rv.\"the imported function, called directly\" = t(string sub () { return hp.callFunction(\"trusted_info\"); });
@@ -445,6 +455,9 @@ hash<auto> sub run(Program hp, Program h2, Program hd, Program hd2, int root_id,
     rv.\"get_thread_vars() by module code in a thread that it starts in the call\" = td(string sub () {
         return hp.callFunction(\"module_bg_thread_vars\");
     });
+    rv.\"a copy of a Breakpoint made by module code in the call\" = td(string sub () {
+        return hp.callFunction(\"module_copy_breakpoint\", bp);
+    });
     # module code imports from its module's Program, which is not the Program of the call
     Program x12(PO_NEW_STYLE);
     rv.\"importFunction() by module code from its own Program in the call\" = t(string sub () {
@@ -467,8 +480,11 @@ hash<auto> sub run(Program hp, Program h2, Program hd, Program hd2, int root_id,
 # a borrower that allows the debugger itself: no ProgramControl operation that gives the code or the data of a
 # Program is made in the call of the host Program's debugger (the borrower would make it with its own debugger
 # directly, but not with the host Program's code in a lent call)
-hash<auto> sub run_debugger(Program hp, Program hd, Program hd2) {
+hash<auto> sub run_debugger(Program hp, Program hd, Program hd2, object bp) {
     hash<auto> rv;
+    rv.\"a copy of a Breakpoint made by module code in the call\" = td(string sub () {
+        return hp.callFunction(\"module_copy_breakpoint\", bp);
+    });
     # module code: a Breakpoint is made for a borrower that allows the debugger, but no variable of a Program is read
     rv.\"a Breakpoint made by module code in the call\" = td(string sub () {
         return hp.callFunction(\"module_breakpoint\");
@@ -647,7 +663,7 @@ Breakpoint root_bp();
 printf("host, a child Program made by its own code with ProgramControl::createEvalProgram(): %s\n",
     hd.callFunction("own_eval_child"));
 hash<auto> rv = p.callFunction("run", hp, h2, hd, hd2, ProgramControl::getProgram().getProgramId(),
-    root_bp.getBreakpointId(), xc);
+    root_bp.getBreakpointId(), root_bp, xc);
 foreach hash<auto> i in (rv.pairIterator()) {
     printf("borrower, %s: %s\n", i.key, i.value);
 }
@@ -660,7 +676,7 @@ if (Modes{mode}) {
     pd.setExecMode(Modes{mode});
 }
 pd.parse(CallerCode, "debugging caller");
-rv = pd.callFunction("run_debugger", hp, hd, hd2);
+rv = pd.callFunction("run_debugger", hp, hd, hd2, root_bp);
 foreach hash<auto> i in (rv.pairIterator()) {
     printf("debugging borrower, %s: %s\n", i.key, i.value);
 }
@@ -670,15 +686,29 @@ Program hdbg(PO_NEW_STYLE);
 if (Modes{mode}) {
     hdbg.setExecMode(Modes{mode});
 }
-hdbg.parse("%new-style\nint sub f() { int x = 1; x++; return x; }\n", "hdbg");
+# its code answers whether the record of the call applies to it after the callbacks of the debugger
+hdbg.parse("%new-style\nstring sub f() { int x = 1; x++; return sprintf(\"%d %y\", x, "
+    "SandboxManager::callerMayReadExternalInfo()); }\n", "hdbg");
 # a debugger of a module, whose code is looked up by the Program that it runs in
 LentImportsModule::ModuleDebugger dbg();
 ProgramControl hdbg_pc = ProgramControl::resolveProgramId(hdbg.getProgramId());
 dbg.addProgram(hdbg_pc);
-printf("borrower, a call of a Program that a debugger debugs: %d\n", p.callFunction("call_f", hdbg));
+printf("borrower, a call of a Program that a debugger debugs: %s\n", p.callFunction("call_f", hdbg));
 dbg.removeProgram(hdbg_pc);
 foreach hash<auto> i in (dbg.log.pairIterator()) {
     printf("debugger, its callback in the borrower's call, %s: %s\n", i.key, i.value);
 }
+# a module loaded by the debug host's own code in a borrower's call: its initialization is not a part of the call; a
+# borrower that is not sandboxed, for both kinds, as a sandboxed one cannot load a module from a file
+Program pr(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+if (Modes{mode}) {
+    pr.setExecMode(Modes{mode});
+}
+pr.disableParseOptions(PO_ALLOW_DEBUGGER);
+pr.parse(CallerCode, "module caller");
+# by name: library code of the module path (a module loaded by a path from outside the module path is governed by the
+# code that loads it, as its initialization is then that code's)
+printf("borrower, a module loaded by the debug host's own code in its call: %s\n",
+    pr.callFunction("load_in", hd, "LentInitModule"));
 # the host Program's global, which no case could set
 printf("host, its global after the calls: %y\n", hp.callFunction("host_global_value"));

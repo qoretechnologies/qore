@@ -55,6 +55,12 @@ public namespace LentImportsModule {
         return b.className();
     }
 
+    #! returns the class of a copy of the given breakpoint (qore#8782)
+    public string sub copyBreakpoint(object b) {
+        object c = cast<Breakpoint>(b).copy();
+        return c.className();
+    }
+
     #! returns the number of frames of the thread-local variables of the thread (qore#8782)
     public string sub threadVars() {
         return sprintf("%d frames", get_thread_vars().size());
@@ -133,7 +139,8 @@ public namespace LentImportsModule {
     }
 
     #! imports moduleInfo() as \c module_info(), importOwnInto() as \c module_imports_into(), makeChild() as
-    #! \c module_makes_child(), makeBreakpoint() as \c module_breakpoint(), threadVars() as \c module_thread_vars(),
+    #! \c module_makes_child(), makeBreakpoint() as \c module_breakpoint(), copyBreakpoint() as
+    #! \c module_copy_breakpoint(), threadVars() as \c module_thread_vars(),
     #! backgroundBreakpoint() as \c module_bg_breakpoint(), backgroundThreadVars() as \c module_bg_thread_vars() and
     #! ModuleInfo as \c ImportedModuleInfo from this module's Program into the given Program (which already has the
     #! module's own names, as every Program does)
@@ -142,6 +149,7 @@ public namespace LentImportsModule {
         hp.importFunction("LentImportsModule::importOwnInto", "module_imports_into");
         hp.importFunction("LentImportsModule::makeChild", "module_makes_child");
         hp.importFunction("LentImportsModule::makeBreakpoint", "module_breakpoint");
+        hp.importFunction("LentImportsModule::copyBreakpoint", "module_copy_breakpoint");
         hp.importFunction("LentImportsModule::threadVars", "module_thread_vars");
         hp.importFunction("LentImportsModule::backgroundBreakpoint", "module_bg_breakpoint");
         hp.importFunction("LentImportsModule::backgroundThreadVars", "module_bg_thread_vars");

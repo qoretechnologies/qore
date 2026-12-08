@@ -68,9 +68,11 @@ borrower, a Breakpoint made by module code in the call: INVALID-FUNCTION-ACCESS 
 borrower, a Breakpoint made by module code in a thread that it starts in the call: INVALID-FUNCTION-ACCESS (DEBUGGER)
 borrower, get_thread_vars() by module code in the call: PROGRAM-ERROR
 borrower, get_thread_vars() by module code in a thread that it starts in the call: PROGRAM-ERROR
+borrower, a copy of a Breakpoint made by module code in the call: INVALID-FUNCTION-ACCESS (DEBUGGER)
 borrower, importFunction() by module code from its own Program in the call: module False string
 borrower, importFunction() by another host Program's code in a lent call of it in the call: FUNCTION-IMPORT-ERROR
 borrower, importFunction() of the borrower's own function: borrower own
+debugging borrower, a copy of a Breakpoint made by module code in the call: Breakpoint
 debugging borrower, a Breakpoint made by module code in the call: Breakpoint
 debugging borrower, a Breakpoint made by module code in a thread that it starts in the call: Breakpoint
 debugging borrower, get_thread_vars() by module code in the call: PROGRAM-ERROR
@@ -95,9 +97,10 @@ debugging borrower, Program::setThreadVarValue() of another host in the debug ho
 debugging borrower, Breakpoint::assignProgram() of another host in the debug host's call: PROGRAM-ERROR
 debugging borrower, getStatementIdInfo() with the breakpoints of another host's statement in the debug host's call: PROGRAM-ERROR
 debugging borrower, getStatementIdInfo() without breakpoints of another host's statement in the debug host's call: False
-borrower, a call of a Program that a debugger debugs: 2
+borrower, a call of a Program that a debugger debugs: 2 False
 debugger, its callback in the borrower's call, getStatementIdInfo() with breakpoints: ok
 debugger, its callback in the borrower's call, get_local_vars(): ok
 debugger, its callback in the borrower's call, a Breakpoint: ok
 debugger, its callback in the borrower's call, getAllPrograms(): ok
+borrower, a module loaded by the debug host's own code in its call: loaded, {a Breakpoint: "ok", get_thread_vars(): "ok"}
 host, its global after the calls: {a: 1}
