@@ -9,6 +9,7 @@
 %requires QUnit
 
 %requires NdjsonDataProvider
+%requires FsUtil
 
 %exec-class NdjsonTest
 
@@ -64,6 +65,7 @@ null
         addTestCase("NdjsonReadDataProvider", \testNdjsonReadDataProvider());
         addTestCase("NdjsonReadDataProvider from string", \testNdjsonReadDataProviderFromString());
         addTestCase("NdjsonDataProviderFactory", \testNdjsonDataProviderFactory());
+        addTestCase("the name and description give no password", \nameUserInfoTest());
         set_return_value(main());
     }
 
@@ -402,5 +404,51 @@ null
         }
 
         assertEq(3, results.size());
+    }
+
+    #! the name and description of the NDJSON provider give its location with any password masked (qore#9022)
+    nameUserInfoTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        TmpDir tmp("qore-name-userinfo-");
+        string dir = tmp.path + "/usr:" + secret + "@hostx";
+        mkdir(dir);
+        string path = dir + "/in.ndjson";
+        writeFile(path, "{\"a\": 1}\n");
+        NdjsonReadDataProvider reader({"path": path});
+        checkMasked(reader.getName(), secret, "name");
+        checkMasked(reader.getDesc(), secret, "description");
+        assertRegex("^NDJSON data provider for file: .*/usr:<masked>@hostx/in\\.ndjson$", reader.getDesc());
+        checkNoRecordCreation(reader, secret);
+
+        # an ordinary path is given as is
+        string plain = tmp.path + "/plain.ndjson";
+        writeFile(plain, "{\"a\": 1}\n");
+        assertEq(plain, (new NdjsonReadDataProvider({"path": plain})).getName());
+    }
+
+    #! Creates a file with the given contents
+    private static writeFile(string path, string contents) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(contents);
+        f.close();
+    }
+
+    #! Checks that a provider name or description gives the location with the password masked
+    private checkMasked(string text, string secret, string label) {
+        assertEq(-1, text.find(secret), label + " gives no password: " + text);
+        assertRegex("usr:<masked>@hostx/", text, label);
+    }
+
+    #! Checks that creating a record in a read-only provider fails with no password in the error
+    private checkNoRecordCreation(AbstractDataProvider provider, string secret) {
+        try {
+            provider.createRecord({"a": 1});
+            fail("expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(-1, get_exception_string(ex).find(secret), "the error gives no password: " + ex.desc);
+            assertRegex("usr:<masked>@hostx/", ex.desc);
+        }
     }
 }

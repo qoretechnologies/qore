@@ -175,12 +175,24 @@ class JsonFileDataProviderTest inherits QUnit::Test {
         JsonFileDataProvider::JsonFileReadDataProvider reader({"path": path});
         assertRegex("^JSON file data provider for file: ", reader.getDesc());
         assertEq(-1, reader.getDesc().find(secret));
+        # ... and the names, and the messages that give them
+        assertRegex("/usr:<masked>@hostx/data\\.json$", reader.getName());
+        assertEq(-1, reader.getName().find(secret));
+        try {
+            reader.createRecord({"a": 1});
+            fail("expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(-1, get_exception_string(ex).find(secret), "the error gives no password: " + ex.desc);
+            assertRegex("usr:<masked>@hostx/data\\.json", ex.desc);
+        }
         JsonFileDataProvider::JsonFileWriteDataProvider writer({"path": "ftp://usr:" + secret + "@hostx/out.json"});
         assertRegex("^JSON file data provider for output file: ftp://usr:", writer.getDesc());
         assertEq(-1, writer.getDesc().find(secret));
+        assertEq("ftp://usr:<masked>@hostx/out.json", writer.getName());
         # an ordinary path is given as is
         JsonFileDataProvider::JsonFileWriteDataProvider plain({"path": "/data/out.json"});
         assertEq("JSON file data provider for output file: /data/out.json", plain.getDesc());
+        assertEq("/data/out.json", plain.getName());
     }
 
     testReadFromPath() {

@@ -177,7 +177,8 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
 
     #! Returns the data provider name
     string getName() {
-        return path ?? "jsonwrite";
+        # the location is given with any password masked (qore#9022)
+        return path ? get_masked_url(path) : "jsonwrite";
     }
 
     #! Returns the data provider description

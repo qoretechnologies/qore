@@ -193,13 +193,15 @@ public class YamlDocumentReadDataProvider inherits DataProvider::AbstractDataPro
 
     #! Returns the provider name
     string getName() {
-        return opts.path ?? "yamldoc";
+        # the location is given with any password masked (qore#9022)
+        return opts.path ? get_masked_url(opts.path) : "yamldoc";
     }
 
     #! Returns provider description
     *string getDesc() {
         if (opts.path) {
-            return sprintf("YAML document provider for file: %s", opts.path);
+            # the location is given with any password masked (qore#9022)
+            return sprintf("YAML document provider for file: %s", get_masked_url(opts.path));
         } else if (opts.stream) {
             return "YAML document provider for input stream";
         }
