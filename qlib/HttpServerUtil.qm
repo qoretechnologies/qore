@@ -253,7 +253,13 @@ list<string> types = http_split_list(accept);
       in the \c trailers key of the request context and in the trailers that the stream request gets when the
       request is filtered for its code (@ref HttpServer::AbstractStreamRequest::filterTrailers() "filterTrailers()");
       so are the fields that the platform declared with
-      @ref HttpServer::AbstractAuthenticator::getPlatformCredentialHeaders() "getPlatformCredentialHeaders()"
+      @ref HttpServer::AbstractAuthenticator::getPlatformCredentialHeaders() "getPlatformCredentialHeaders()": the
+      names that the dispatch of the request withheld are recorded with it, and the stream requests of the dispatch
+      withhold them from their trailer fields, whatever the code of the handler does to its \c auth member; a name
+      that a handler's trusted authenticator declared stays withheld for the handler, and a declaration that cannot be
+      read refuses the request (\c HTTP-AUTHENTICATOR-ERROR).  A call that filters without a handler (the metadata of
+      a gRPC method of restricted code, or the default of the \c TemplateManager) takes the options as a parameter, or
+      has no declaration to apply
     - the user information of the request URI and the query parameters that the platform consumed
       (@ref HttpServer::HttpRequestFilterOptions::platform_query_params "platform_query_params") are removed from the
       paths and the request URI
@@ -3234,10 +3240,13 @@ public class AbstractAuthenticator {
         information, the trailer fields and the stream requests that the handler creates for that code (see
         @ref HttpServer::HttpRequestFilterOptions::platform_headers "platform_headers").  Trusted code still gets them.
 
-        The names are compared without regard to case.  A name that is not the name of a header field (empty, longer
-        than 256 characters, or with a character that a header field name cannot have) is ignored, as are the names
-        of an authenticator that raises an exception.  Only the names of an authenticator of trusted code are
-        honoured: an authenticator of a class of a restricted %Program declares none.
+        The names are compared without regard to case; empty names are ignored, any other name is withheld.  Only the
+        names of an authenticator of trusted code are honoured: an authenticator of a class of a restricted
+        %Program declares none.  The request fails closed: if this method raises an exception, or it cannot be
+        decided whether the authenticator is of restricted code, the request is refused
+        (\c HTTP-AUTHENTICATOR-ERROR).  A name that the handler has withheld stays withheld for the handler, also
+        after its authenticator is replaced or removed (the member \c auth is public, and code that is not trusted
+        can assign it).  The names are not secret: code that can call the method of the authenticator reads them.
 
         @return the names of the request header fields that the platform's authentication reads or sets; by default
         none
@@ -3842,7 +3851,7 @@ class HttpRawRequestScope {
             keep_handlers += handler;
         }
         http_raw_requests += ({"cx": cx, "hdr": hdr, "s": s, "keep_for": keep_for, "keep_handlers": keep_handlers,
-            "token": token, "state": state},);
+            "token": token, "state": state, "withheld": NOTHING},);
         active = True;
     }
 
@@ -3915,30 +3924,47 @@ class HttpRawRequestScope {
     #! returns the trailer fields that the code serving a filtered request never gets, whatever the options of the
     #! handlers keep (qore#8946)
     /** Computed when a filtered stream request is created, as trailerKeepFor() is: the credential header fields that
-        the trusted authenticator of the dispatched handler, of each handler that filters the request for the code
-        that serves it in the dispatch, and of the stream request's own handler declare
-        (AbstractAuthenticator::getPlatformCredentialHeaders()).  None without a dispatched handler.
+        the trusted authenticators declared (AbstractAuthenticator::getPlatformCredentialHeaders()) for the request in
+        the dispatch (recorded by addWithheld() when the dispatch withheld them from the header fields, never read
+        again from the handler's members, which restricted code can change), and the names that the dispatched
+        handler, each handler that filters the request for the code that serves it, and the stream request's own
+        handler hold; also for a host's dispatch without a handler.  Fails closed: an exception (a declaration that
+        cannot be read) is not caught, so the stream request is refused.
 
         @param raw the raw request, as current() gives it
         @param handler the handler of the stream request
+
+        @throw HTTP-AUTHENTICATOR-ERROR a declaration of a trusted authenticator cannot be read
     */
     static *hash<string, bool> trailerWithheldFor(hash<auto> raw, *AbstractHttpRequestHandler handler) {
-        if (!raw.keep_for || !raw.keep_handlers) {
-            return;
+        hash<string, bool> rv;
+        if (raw.withheld) {
+            rv = raw.withheld;
         }
-        try {
-            list<AbstractHttpRequestHandler> handlers = raw.keep_handlers;
+        if (raw.keep_for) {
+            list<AbstractHttpRequestHandler> handlers = raw.keep_handlers ?? cast<list<AbstractHttpRequestHandler>>(());
             if (handler) {
                 handlers += handler;
             }
-            hash<string, bool> rv;
             foreach AbstractHttpRequestHandler h in (handlers) {
                 if (*hash<string, bool> w = raw.keep_for(h, True)) {
                     rv += w;
                 }
             }
-            return rv ? rv : NOTHING;
-        } catch (hash<ExceptionInfo> ex) {
+        }
+        return rv ? rv : NOTHING;
+    }
+
+    #! records the (lower-case) names of the header fields that the dispatch of the innermost request of the thread
+    #! withheld as credentials of the platform, for the trailer fields of the stream requests of the dispatch
+    static addWithheld(*list<string> names) {
+        HttpRawRequestScope::dropInvalid();
+        if (!names || !http_raw_requests) {
+            return;
+        }
+        int i = http_raw_requests.size() - 1;
+        foreach string name in (names) {
+            http_raw_requests[i].withheld{name} = True;
         }
     }
 
@@ -4476,6 +4502,9 @@ public class AbstractStreamRequest {
         #! the trailer fields that the code serving the request never gets: the credential header fields that the
         #! trusted authenticators of the handlers that filter the request declare (qore#8946)
         *hash<string, bool> trailer_withheld;
+        #! True if no handler of the request is known, so that no declaration of the platform can be: every trailer
+        #! field is withheld from the code that serves the request (fails closed)
+        bool trailer_withhold_all;
     }
 
     #! creates the object with the given attributes
@@ -4552,6 +4581,7 @@ public class AbstractStreamRequest {
             filter_trailers = True;
             trailer_keep = HttpRawRequestScope::trailerKeepFor(raw, handler);
             trailer_withheld = HttpRawRequestScope::trailerWithheldFor(raw, handler);
+            trailer_withhold_all = !handler && !raw.keep_handlers && !raw.withheld;
         }
         # what subclasses read: as the code that created the object gives it, which the request handler filtered for
         # restricted code
@@ -4812,6 +4842,9 @@ public class AbstractStreamRequest {
         # never given, whatever the options of the handler keep
         if (trailer_withheld) {
             names += trailer_withheld;
+        }
+        if (trailer_withhold_all) {
+            names += map {$1: True}, keys trailers;
         }
         return AbstractStreamRequest::removeHeaders(trailers, names, \withheld);
     }
@@ -6309,6 +6342,15 @@ public class AbstractHttpRequestHandler {
         int restricted_dispatches = 0;
     }
 
+    private:internal {
+        #! the (lower-case) names of the header fields that a trusted authenticator of the handler declared as
+        #! credentials of the platform (qore#8946): only added to, as the member \c auth that restricted code can
+        #! assign is not a state that the declaration may depend on
+        hash<string, bool> platform_names;
+        #! protects platform_names
+        Mutex platform_lck();
+    }
+
     #! create the object optionally with the given AbstractAuthenticator
     /** @param n_auth the authentication object to use to authenticate connections (see AbstractAuthenticator); if no
         AbstractAuthenticator object is passed, then by default no authentication will be required; a deleted object
@@ -6321,6 +6363,12 @@ public class AbstractHttpRequestHandler {
     constructor(*AbstractAuthenticator n_auth, softbool n_stream = False) {
         auth = n_auth;
         stream = n_stream;
+        # the declaration of the authenticator, before any code can change the member (a failure is raised again when
+        # a request is dispatched, which then fails closed)
+        try {
+            platformHeaderNames(n_auth);
+        } catch (hash<ExceptionInfo> ex) {
+        }
     }
 
     #! Makes the handler's code get the socket of its HTTP/1.x request instead of the connection's socket (qore#7305)
@@ -7856,9 +7904,11 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
                 # fails closed: no key is kept
             }
         }
-        # the header fields that the authenticator of trusted code reads or sets (qore#8946)
-        if (*list<string> names = AbstractHttpRequestHandler::getPlatformCredentialHeaderNames(configured)) {
+        # the header fields that the authenticator of trusted code reads or sets, and that it declared before
+        # (qore#8946); the dispatch records them for the trailer fields of its stream requests
+        if (*list<string> names = platformHeaderNames(configured)) {
             opts.platform_headers = names;
+            HttpRawRequestScope::addWithheld(names);
         }
         return opts;
     }
@@ -7866,28 +7916,41 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     #! returns the lower-case names of the header fields that the trusted authenticator declares as credentials of the
     #! platform (AbstractAuthenticator::getPlatformCredentialHeaders()), each once (qore#8946)
     /** The argument is not of a class type, as for getRequestFilterOptionsFor(): a deleted authenticator declares
-        none.  Nothing is returned for an authenticator of a restricted %Program, for an authenticator that raises an
-        exception, and for the names that are not the name of a header field.
+        none.  Nothing is returned for an authenticator of a restricted %Program.  Only empty names are dropped: any
+        other name can be the name of a header field that the server delivers.
 
         @param configured the authenticator of the handler, which is read once
+
+        @throw HTTP-AUTHENTICATOR-ERROR the authenticator raises an exception, or it cannot be decided whether it is
+        of a restricted %Program: the request is refused (fails closed)
     */
     private:internal static *list<string> getPlatformCredentialHeaderNames(auto configured) {
         *AbstractAuthenticator authenticator = configured;
-        if (!authenticator || HttpRawRequestScope::isRestricted(authenticator)) {
+        if (!authenticator) {
+            return;
+        }
+        bool restricted;
+        try {
+            restricted = SandboxManager::isFromRestrictedProgram(authenticator);
+        } catch (hash<ExceptionInfo> ex) {
+            throw "HTTP-AUTHENTICATOR-ERROR", sprintf("it cannot be decided whether the authenticator of the handler is "
+                "of restricted code (%s); the request is refused", ex.err);
+        }
+        if (restricted) {
             return;
         }
         *list<string> declared;
         try {
             declared = authenticator.getPlatformCredentialHeaders();
         } catch (hash<ExceptionInfo> ex) {
-            # no field is withheld that the authenticator did not declare: nothing to read
-            return;
+            throw "HTTP-AUTHENTICATOR-ERROR", sprintf("the authenticator of the handler failed to declare its credential "
+                "header fields (%s); the request is refused", ex.err);
         }
         hash<string, bool> seen;
         list<string> rv();
         foreach string name in (declared) {
             name = name.lwr();
-            if (seen{name} || !AbstractHttpRequestHandler::isHeaderFieldName(name)) {
+            if (!name || seen{name}) {
                 continue;
             }
             seen{name} = True;
@@ -7896,9 +7959,21 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         return rv ? rv : NOTHING;
     }
 
-    #! returns @ref True if the (lower-case) string can be the name of a header field: one to 256 token characters
-    private:internal static bool isHeaderFieldName(string name) {
-        return name.size() <= 256 && name =~ /^[-!#$%&'*+.^_`|~0-9a-z]+$/;
+    #! returns the names that the handler withholds as credentials of the platform: the declaration of its
+    #! authenticator, and every name that a trusted authenticator of the handler declared before (qore#8946)
+    /** The names are only added to: restricted code that assigns or removes the member \c auth does not shrink them.
+
+        @param configured the authenticator of the handler, which is read once
+
+        @throw HTTP-AUTHENTICATOR-ERROR see getPlatformCredentialHeaderNames()
+    */
+    private:internal *list<string> platformHeaderNames(auto configured) {
+        *list<string> declared = AbstractHttpRequestHandler::getPlatformCredentialHeaderNames(configured);
+        AutoLock al(platform_lck);
+        foreach string name in (declared) {
+            platform_names{name} = True;
+        }
+        return platform_names ? keys platform_names : NOTHING;
     }
 
     #! returns the credential trailer fields that the code serving a filtered request of this handler gets: those
@@ -7932,7 +8007,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     #! returns the trailer fields that the code serving a filtered request of this handler never gets, whatever the
     #! options of the handler keep: the credential header fields that its trusted authenticator declares (qore#8946)
     private:internal *hash<string, bool> getTrailerWithheld() {
-        *list<string> names = AbstractHttpRequestHandler::getPlatformCredentialHeaderNames(auth);
+        *list<string> names = platformHeaderNames(auth);
         if (!names) {
             return;
         }
