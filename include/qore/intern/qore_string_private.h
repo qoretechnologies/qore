@@ -996,6 +996,16 @@ public:
         return enc != QCS_UTF8 && qore_encoding_private::get(*enc)->hasSwappedBom(effective_buf(), len);
     }
 
+    //! returns true if the string is in a generic Unicode encoding and starts with a BOM in either byte order
+    DLLLOCAL bool startsWithGenericBom() const {
+        const QoreEncoding* enc = getEncoding();
+        if (enc == QCS_UTF8) {
+            return false;
+        }
+        const qore_encoding_private* ep = qore_encoding_private::get(*enc);
+        return ep->isGenericUnicode() && ep->startsWithBom(effective_buf(), len);
+    }
+
     //! returns the effective encoding of the string's bytes: swapped_enc (UTF-16LE / UTF-32LE) when the string is in
     //! a generic Unicode encoding and starts with its swapped BOM; otherwise getEncoding()
     DLLLOCAL const QoreEncoding* getEffectiveEncoding() const {
@@ -1007,8 +1017,11 @@ public:
     }
 
     //! returns the encoding for a slice [byte_offset, byte_offset + byte_len) of this string
-    /** If this string has a swapped (little-endian) BOM and the non-empty slice does not preserve it at byte 0,
-        returns \c swapped_enc so little-endian bytes are never left BOM-less under a generic encoding.
+    /** For a generic Unicode encoding (\c "UTF-16", \c "UTF-32"):
+        - if the string starts with a swapped (little-endian) BOM and the non-empty slice does not preserve it at byte
+          0, returns \c swapped_enc so little-endian bytes are never left BOM-less under a generic encoding;
+        - otherwise, if the non-empty slice starts after byte 0 (\a byte_offset > 0), returns \c getFragmentEncoding()
+          so a leading \c U+FEFF or \c U+FFFE in the slice is not mistaken for a BOM.
     */
     DLLLOCAL const QoreEncoding* getSliceEncoding(size_t byte_offset, size_t byte_len) const {
         const QoreEncoding* enc = getEncoding();
@@ -1016,10 +1029,13 @@ public:
             return enc;
         }
         const qore_encoding_private* ep = qore_encoding_private::get(*enc);
-        if (ep->hasSwappedBom(effective_buf(), len) && (byte_offset > 0 || byte_len < ep->swapped_bom.size())) {
-            return ep->swapped_enc;
+        if (!ep->isGenericUnicode()) {
+            return enc;
         }
-        return enc;
+        if (ep->hasSwappedBom(effective_buf(), len)) {
+            return (byte_offset > 0 || byte_len < ep->swapped_bom.size()) ? ep->swapped_enc : enc;
+        }
+        return byte_offset > 0 ? ep->getFragmentEncoding(enc) : enc;
     }
 
     //! after mutating a string that had a swapped BOM (eff_enc == swapped_enc), promotes encoding to eff_enc if the

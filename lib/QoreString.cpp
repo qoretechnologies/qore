@@ -2607,7 +2607,7 @@ int QoreString::compare(const QoreString* str) const {
     if (str->priv->getEncoding() != priv->getEncoding())
         return 1;
 
-    if (priv->isStateful() || priv->hasSwappedBom() || str->priv->hasSwappedBom()) {
+    if (priv->isStateful() || priv->startsWithGenericBom() || str->priv->startsWithGenericBom()) {
         StatefulCompareHelper ch(*this, *str, nullptr);
         if (ch) {
             return ch.compare();
@@ -2710,7 +2710,7 @@ bool QoreString::equalSoft(const QoreString& str, ExceptionSink* xsink) const {
         return false;
 
     if (priv->isStateful() || str.priv->isStateful()
-            || priv->hasSwappedBom() || str.priv->hasSwappedBom()) {
+            || priv->startsWithGenericBom() || str.priv->startsWithGenericBom()) {
         StatefulCompareHelper ch(*this, str, xsink);
         return ch && !ch.compare();
     }
@@ -2747,7 +2747,7 @@ bool QoreString::equalPartialSoft(const QoreString& str, ExceptionSink* xsink) c
         return false;
 
     if (priv->isStateful() || str.priv->isStateful()
-            || priv->hasSwappedBom() || str.priv->hasSwappedBom()) {
+            || priv->startsWithGenericBom() || str.priv->startsWithGenericBom()) {
         StatefulCompareHelper ch(*this, str, xsink);
         return ch && ch.startsWith();
     }
@@ -3988,7 +3988,7 @@ int QoreString::compareSoft(const QoreString* str, ExceptionSink* xsink) const {
     }
 
     if (priv->isStateful() || str->priv->isStateful()
-            || priv->hasSwappedBom() || str->priv->hasSwappedBom()) {
+            || priv->startsWithGenericBom() || str->priv->startsWithGenericBom()) {
         StatefulCompareHelper ch(*this, *str, xsink);
         return ch ? ch.compare() : 1;
     }

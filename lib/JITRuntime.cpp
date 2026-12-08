@@ -13774,13 +13774,29 @@ static QORE_ALWAYS_INLINE uint64_t qore_rt_string_method_join_step(QoreStringNod
     // is safe and keeps the join linear.  The separator has its encoding.
     qore_string_private* p = qore_string_private::get(*join);
     size_t len = p->len;
+    const QoreEncoding* target_enc = nullptr;
+    auto get_target_enc = [&]() -> const QoreEncoding* {
+        if (!target_enc) {
+            const QoreEncoding* enc = p->getEncoding();
+            target_enc = enc == QCS_UTF8 ? enc : qore_encoding_private::get(*enc)->getFragmentEncoding(enc);
+        }
+        return target_enc;
+    };
     if (!qore_rt_string_join_append_raw(p, separator)) [[unlikely]] {
         if (separator.getType() != NT_STRING) {
             return qore_rt_string_method_join_other(fromBits(join_bits), separator, value, xsink);
         }
         QoreStringValueHelper separator_str(separator);
-        if (separator_str->size()) {
-            p->concat_intern(separator_str->c_str(), separator_str->size());
+        size_t sep_bom_len = 0;
+        const QoreEncoding* sep_enc = separator_str->getEncoding();
+        if (sep_enc != QCS_UTF8) {
+            const qore_encoding_private* sep_ep = qore_encoding_private::get(*sep_enc);
+            if (sep_ep->isGenericUnicode()) {
+                sep_ep->getBomEncoding(sep_enc, separator_str->c_str(), separator_str->size(), sep_bom_len);
+            }
+        }
+        if (separator_str->size() > sep_bom_len) {
+            p->concat_intern(separator_str->c_str() + sep_bom_len, separator_str->size() - sep_bom_len);
         }
     }
     if (!qore_rt_string_join_append_raw(p, value)) [[unlikely]] {
@@ -13788,7 +13804,7 @@ static QORE_ALWAYS_INLINE uint64_t qore_rt_string_method_join_step(QoreStringNod
             p->terminate(len);
             return qore_rt_string_method_join_other(fromBits(join_bits), separator, value, xsink);
         }
-        QoreStringValueHelper string(value, p->getEffectiveEncoding(), xsink);
+        QoreStringValueHelper string(value, get_target_enc(), xsink);
         if (xsink && *xsink) [[unlikely]] {
             // the join of the values before this one
             p->terminate(len);
@@ -13817,9 +13833,21 @@ static __attribute__((noinline)) uint64_t qore_rt_string_method_join_other(QoreV
     if (first.isNothing()) {
         // the start
         QoreStringValueHelper separator(separator_value);
-        const qore_string_private* sp = qore_string_private::get(**separator);
-        const QoreEncoding* eff_enc = sp->getEffectiveEncoding();
-        const QoreEncoding* out_enc = sp->hasSwappedBom() ? eff_enc : separator->getEncoding();
+        size_t sep_bom_len = 0;
+        const QoreEncoding* out_enc = separator->getEncoding();
+        const QoreEncoding* eff_enc = out_enc;
+        if (out_enc != QCS_UTF8) {
+            const qore_encoding_private* ep = qore_encoding_private::get(*out_enc);
+            if (ep->isGenericUnicode()) {
+                if (const QoreEncoding* bom_enc = ep->getBomEncoding(out_enc, separator->c_str(), separator->size(),
+                        sep_bom_len)) {
+                    eff_enc = bom_enc;
+                    out_enc = bom_enc;
+                } else {
+                    eff_enc = ep->getFragmentEncoding(out_enc);
+                }
+            }
+        }
         QoreStringNodeHolder result(new QoreStringNode(out_enc));
         if (value.getType() == NT_STRING) {
             QoreStringValueHelper string(value, eff_enc, xsink);
