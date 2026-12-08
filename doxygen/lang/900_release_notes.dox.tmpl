@@ -179,6 +179,12 @@
     case-insensitively (e.g. \c "GZIP" now returns 200 instead of 500 as in 2.x; also in
     @ref DataStreamUtil::ds_get_content_decode() "ds_get_content_decode()"; issues 8745, 8826).
 
+    @par HttpServer Sends HTML Error Bodies Only When the Request Prefers HTML
+    @ref HttpServer::HttpServer "HttpServer" sends the text of an error response as HTML only if the request's
+    \c Accept field prefers \c text/html to \c text/plain, and labels plain text \c text/plain (it was labelled
+    \c text/html); \c Accept fields that gave \c text/html no higher quality value, or that were not valid, got HTML
+    in 2.x (see @ref httpserver_error_bodies; <a href="https://github.com/qoretechnologies/qore/issues/8746">issue 8746</a>).
+
     @par A Command Ended by a Signal Gives 128 + the Signal Everywhere
     @ref Qore::backquote() "backquote()" and @ref Qore::system() "system()" give a command that a signal ended
     128 + the number of the signal, as a shell reports it, also on systems whose \c /bin/sh runs the last command in its

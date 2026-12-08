@@ -1,0 +1,190 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# The error body of a response is HTML only if the Accept field of the request gives text/html a higher quality value
+# than text/plain (RFC 9110 section 12.5.1); a request without an Accept field gets HTML, and media ranges that match
+# both equally (*/*, text/*), a field that is not valid and a field that does not accept HTML get plain text
+# (qore#8746).
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpServerAcceptErrorBodyTest
+
+#! answers with an error
+class AcceptErrorHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        throw "TEST-ERROR", "error-text";
+    }
+}
+
+#! sends an error response with HttpServer::sendHttpError() on the socket of the request
+class SendErrorHandler inherits AbstractHttpRequestHandler {
+    private {
+        HttpServer server;
+    }
+
+    constructor(HttpServer server) {
+        self.server = server;
+        # the server tracks the response sent on the socket of the request
+        setHandlerSocketView();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        server.sendHttpError(listener, cx, s, 500, "error-text", NOTHING, NOTHING, NOTHING, hdr.method == "HEAD");
+        return <HttpResponseInfo>{"code": 200};
+    }
+}
+
+class HttpServerAcceptErrorBodyTest inherits QUnit::Test {
+    public {
+        #! Accept field lines, and whether the error body is HTML
+        const Cases = (
+            # no Accept field, or one without elements
+            ((), True),
+            (("",), True),
+            ((" , ",), True),
+            # media ranges that match text/html and text/plain equally state no preference
+            (("*/*",), False),
+            (("text/*",), False),
+            (("*/*", "text/*"), False),
+            (("text/*;q=0.5, */*",), False),
+            # text/html is preferred
+            (("text/html",), True),
+            (("TEXT/HTML",), True),
+            (("text/plain;q=0.5, text/html",), True),
+            (("text/plain;q=0.5", "text/html"), True),
+            (("text/html, */*;q=0.1",), True),
+            (("text/html;q=0.6, text/*;q=0.5",), True),
+            (("application/json, text/html;q=0.5",), True),
+            (("text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",), True),
+            # text/html is not acceptable or not preferred
+            (("text/html;q=0",), False),
+            (("text/html;q=0, */*",), False),
+            (("text/html;q=0.1, */*",), False),
+            (("text/html;q=0.1", "*/*"), False),
+            (("text/html, text/plain",), False),
+            (("text/html;q=0.5, text/plain;q=0.8",), False),
+            (("text/html;q=0.5, text/*",), False),
+            (("application/json",), False),
+            (("text/plain",), False),
+            # a media range with parameters matches only HTML with them
+            (("text/html;level=1",), False),
+            # a field that is not valid
+            (("text/html;q=abc",), False),
+            (("text/html;q=1.5",), False),
+            (("text",), False),
+            (("text/html, text",), False),
+            (("text/html", "*/html"), False),
+            (("text/html;level=\"1",), False),
+        );
+    }
+
+    private {
+        HttpServer server;
+        int port;
+    }
+
+    constructor() : Test("HttpServerAcceptErrorBodyTest", "1.0", \ARGV) {
+        Logger logger("accept-error-body-test", LoggerLevel::getLevelInfo());
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setHandler("error", "/throw", NOTHING, new AcceptErrorHandler());
+        server.setHandler("send-error", "/send", NOTHING, new SendErrorHandler(server));
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+
+        addTestCase("acceptsHtml()", \acceptsHtmlTest());
+        addTestCase("HTTP/1.1: the error body of a handler error", \errorBodyTest());
+        addTestCase("HTTP/1.1: the error body of sendHttpError()", \sendHttpErrorTest());
+        addTestCase("HTTP/1.1: the error response to a HEAD request", \headTest());
+        set_return_value(main());
+    }
+
+    destructor() {
+        delete server;
+    }
+
+    acceptsHtmlTest() {
+        foreach list<auto> c in (Cases) {
+            # the field as one line, as several lines and as the field of a hash built by user code
+            hash<auto> cx = {"hdr": {"headers": {"accept": c[0]}}};
+            assertEq(c[1], HttpServer::acceptsHtml(cx), sprintf("%y", c[0]));
+            if (c[0]) {
+                cx = {"hdr": {"headers": {"accept": c[0].join(", ")}}};
+                assertEq(c[1], HttpServer::acceptsHtml(cx), sprintf("%y joined", c[0]));
+            }
+        }
+        assertTrue(HttpServer::acceptsHtml({"hdr": {}}));
+        assertFalse(HttpServer::acceptsHtml({"hdr": {"accept": "*/*"}}));
+        assertTrue(HttpServer::acceptsHtml({"hdr": {"accept": "text/html"}}));
+    }
+
+    errorBodyTest() {
+        foreach list<auto> c in (Cases) {
+            checkErrorResponse("/throw", c[0], c[1], "TEST-ERROR: error-text");
+        }
+    }
+
+    sendHttpErrorTest() {
+        foreach list<auto> c in (Cases) {
+            checkErrorResponse("/send", c[0], c[1], "error-text");
+        }
+    }
+
+    headTest() {
+        # the response to a HEAD request has the Content-Type of the response to a GET request
+        foreach list<auto> c in (Cases) {
+            foreach string path in ("/throw", "/send") {
+                hash<auto> hdr = sendRequest("HEAD", path, c[0]).hdr;
+                string desc = sprintf("%s %y", path, c[0]);
+                assertEq(500, hdr.status_code, desc);
+                assertRegex("^" + (c[1] ? MimeTypeHtml : MimeTypeText) + ";", hdr."content-type", desc);
+            }
+        }
+    }
+
+    #! sends a request with the given Accept field lines and returns the response
+    private hash<auto> sendRequest(string method, string path, list<auto> accept) {
+        Socket s();
+        s.connect("127.0.0.1:" + port, 10s);
+        on_exit s.close();
+        string req = sprintf("%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n", method, path);
+        foreach string line in (accept) {
+            req += sprintf("Accept: %s\r\n", line);
+        }
+        s.send(req + "\r\n");
+        hash<auto> hdr = s.readHTTPHeader(10s);
+        *string body;
+        if (method != "HEAD") {
+            body = s.recv(int(hdr."content-length"), 10s);
+        }
+        # the connection has no other response
+        assertEq("", s.recv(-1, 10s) ?? "", sprintf("%s %s %y: one response", method, path, accept));
+        return {"hdr": hdr, "body": body};
+    }
+
+    #! checks the error response to a GET request with the given Accept field lines; \a text is the plain error text
+    private checkErrorResponse(string path, list<auto> accept, bool html, string text) {
+        hash<auto> resp = sendRequest("GET", path, accept);
+        string desc = sprintf("%s %y", path, accept);
+        assertEq(500, resp.hdr.status_code, desc);
+        # the HTML body has the error text
+        assertRegex("error-text", resp.body, desc);
+        if (html) {
+            assertRegex("^<html>", resp.body, desc);
+            assertRegex("^" + MimeTypeHtml + ";", resp.hdr."content-type", desc);
+        } else {
+            assertEq(text, resp.body, desc);
+            assertRegex("^" + MimeTypeText + ";", resp.hdr."content-type", desc);
+        }
+    }
+}
