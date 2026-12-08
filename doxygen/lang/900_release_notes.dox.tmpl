@@ -1760,6 +1760,12 @@
     which %Qore 2 gave with its password (see @ref url_scheme_refusal and @ref url_refusal_messages;
     <a href="https://github.com/qoretechnologies/qore/issues/8959">issue 8959</a>).
 
+    @par FileLocationHandler Refuses a File Location With a NUL Byte
+    The @ref filelocationhandlerintro "FileLocationHandler" module refuses a file location with a NUL byte (as any
+    location in UTF-16 has) with a \c LOCATION-ERROR exception that gives no part of it, where %Qore 2 raised
+    \c FILE-OPEN2-ERROR with the location (see
+    @ref filelocationhandler_schemes; <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
