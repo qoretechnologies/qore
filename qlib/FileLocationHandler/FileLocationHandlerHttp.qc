@@ -819,12 +819,30 @@ hashdecl HttpIoRequestInfo {
 class HttpIoSupport {
     public {
         #! The lower-case names of the headers that a location of a bound handler cannot give (qore#8931)
+        /** Headers that name the target or carry credentials, headers that frame the message or apply to the
+            connection (the client frames the request and manages the connection itself), and headers that override
+            the request method (a read with one could change data on the server)
+        */
         const BoundRefusedHeaders = {
+            # the target and the credentials
             "authorization": True,
             "cookie": True,
             "forwarded": True,
             "host": True,
             "x-real-ip": True,
+            # message framing and hop-by-hop headers
+            "connection": True,
+            "content-length": True,
+            "expect": True,
+            "keep-alive": True,
+            "te": True,
+            "trailer": True,
+            "transfer-encoding": True,
+            "upgrade": True,
+            # method overrides
+            "x-http-method": True,
+            "x-http-method-override": True,
+            "x-method-override": True,
         };
 
         #! The encoding assumed for text responses without a \c charset if no encoding is given
@@ -1043,7 +1061,10 @@ class HttpIoSupport {
     /** A handler bound to a client sends its requests with the client's target and credentials; a location's
         \c headers option cannot give a header that names the target or carries credentials (\c Host,
         \c Authorization, \c Cookie, \c Forwarded, \c X-Real-IP, any \c Proxy-*, \c X-Forwarded-* or
-        <tt>:</tt>-prefixed header), nor a header name that is not an HTTP token (qore#8931)
+        <tt>:</tt>-prefixed header), a header that frames the message or applies to the connection
+        (\c Transfer-Encoding, \c Content-Length, \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive,
+        \c Trailer), a header that overrides the request method (\c X-HTTP-Method-Override, \c X-HTTP-Method,
+        \c X-Method-Override), nor a header name that is not an HTTP token (qore#8931)
 
         @param scheme the scheme of the location, for the error message
         @param hdr the headers of the location's options
@@ -1056,8 +1077,8 @@ class HttpIoSupport {
             if (lname !~ /^[!#$%&'*+.^_`|~0-9a-z-]+$/ || BoundRefusedHeaders{lname}
                 || lname =~ /^(proxy-|x-forwarded-)/) {
                 throw "LOCATION-ERROR", sprintf("%s location of a handler bound to a client: the %y header cannot be "
-                    "given in the location's headers option, as it would change the target or the credentials of the "
-                    "client's requests", scheme, name);
+                    "given in the location's headers option, as it would change the target, the credentials, the "
+                    "framing or the method of the client's requests", scheme, name);
             }
         }
     }

@@ -176,7 +176,11 @@ allows it only if the connection filter allows the connection for writing (it is
 A handler bound to a client (`getHttpHandlerForClient()`, `getRestHandlerForClient()`, used by REST
 connections as their native tier 1b handler) refuses location `headers` that name the target or carry
 credentials (`HttpIoSupport::checkBoundHeaders()`: `Host`, `Authorization`, `Cookie`, `Forwarded`,
-`X-Real-IP`, `Proxy-*`, `X-Forwarded-*`, pseudo-headers and names that are not HTTP tokens). A deny-list
+`X-Real-IP`, `Proxy-*`, `X-Forwarded-*`, pseudo-headers and names that are not HTTP tokens), that frame
+the message or apply to the connection (`Transfer-Encoding`, `Content-Length`, `TE`, `Connection`,
+`Upgrade`, `Expect`, `Keep-Alive`, `Trailer`: the client frames requests on a shared connection), or that
+override the request method (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`: refused
+rather than treated as a write method, as a server may honor them on any request). A deny-list
 is used rather than an allow-list, as locations legitimately send application headers (`Accept`,
 `Content-Type`, `If-Match`, API-specific headers) that no fixed list can enumerate.
 

@@ -247,7 +247,10 @@ string csv = FileLocationHandler::getTextFileFromLocation("conn://prod-sftp/orde
     only if the connection may be written to (see @ref filelocationhandler_conn_filter).  A connection that serves
     its locations with a handler bound to its own client (such as a REST connection) does not take a header that
     names the target or carries credentials (\c Host, \c Authorization, \c Cookie, \c Forwarded, \c X-Real-IP, or
-    any \c Proxy-* or \c X-Forwarded-* header) in the \c headers option of a location.
+    any \c Proxy-* or \c X-Forwarded-* header), that frames the message or applies to the connection
+    (\c Transfer-Encoding, \c Content-Length, \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive,
+    \c Trailer), or that overrides the request method (\c X-HTTP-Method-Override, \c X-HTTP-Method,
+    \c X-Method-Override) in the \c headers option of a location.
 
     @par Example: a location that repeats or leaves out a fixed option
     @code{.py}
@@ -449,8 +452,8 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
     @section filelocationhandler_v3_0 FileLocationHandler v3.0
     - the \c max_response_body_size option of \c http and \c https locations limits the size of a response body
       received into memory (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
-    - the \c headers option of a location of a handler bound to a client cannot give a header that names the target
-      or carries credentials (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
+    - the \c headers option of a location of a handler bound to a client cannot give a header that names the
+      target, carries credentials, frames the message or overrides the request method (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
     - the \c ssl_pinned_cert option of HTTP and REST locations pins the certificate of the server, and a handler
       bound to an @ref Qore::HTTPClient "HTTPClient" keeps the client's pinned certificate
       (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>)

@@ -76,6 +76,8 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
             \restHeadersTest());
         addTestCase("a location of a bound HTTP handler cannot give target or credential headers",
             \httpHeadersTest());
+        addTestCase("a location of a bound handler cannot give framing or method override headers",
+            \framingHeadersTest());
         addTestCase("a read with a method that can change data needs a writable REST connection",
             \restMethodTest());
         on_exit {
@@ -124,6 +126,52 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
         assertEq(sprintf("127.0.0.1:%d", port), req.host);
         assertEq("Basic " + make_base64_string("httpuser:httppass"), req.authorization);
         assertEq("2", req."x-custom");
+    }
+
+    #! Framing, hop-by-hop and method override headers are refused for bound REST and HTTP handlers, given in the
+    #! options or in the location string; nothing reaches the server (qore#8931)
+    framingHeadersTest() {
+        hash<string, string> refused = {
+            "Transfer-Encoding": "chunked",
+            "transfer-encoding": "chunked",
+            "Content-Length": "5",
+            "TE": "trailers",
+            "Connection": "close",
+            "Upgrade": "h2c",
+            "Expect": "100-continue",
+            "Keep-Alive": "5",
+            "Trailer": "X-A",
+            "X-HTTP-Method-Override": "DELETE",
+            "x-http-method": "DELETE",
+            "X-Method-Override": "PUT",
+        };
+        HTTPClient hc({"url": sprintf("http://httpuser:httppass@127.0.0.1:%d", port)});
+        AbstractFileLocationHandler h = FileLocationHandler::getHttpHandlerForClient(hc);
+        string msg_re = "handler bound to a client: the .* header cannot be given";
+        int start = handler.getRequests().size();
+        foreach hash<auto> i in (refused.pairIterator()) {
+            # REST connection, options hash
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://rest-rec/f.txt", {"headers": {i.key: i.value}}));
+            assertEq("LOCATION-ERROR", ex.err, i.key + " (rest, hash): " + ex.desc);
+            assertRegex(msg_re, ex.desc, i.key + " (rest, hash)");
+            # REST connection, location string
+            string loc = sprintf("conn://rest-rec/f.txt{headers={%s=%s}}", i.key, i.value);
+            ex = getError(\FileLocationHandler::getTextFileFromLocation(), (loc,));
+            assertEq("LOCATION-ERROR", ex.err, loc + ": " + ex.desc);
+            assertRegex(msg_re, ex.desc, loc);
+            # bound HTTP handler
+            ex = getError(\h.getTextFile(), ("http", "/f.txt", {"headers": {i.key: i.value}}));
+            assertEq("LOCATION-ERROR", ex.err, i.key + " (http): " + ex.desc);
+            assertRegex(msg_re, ex.desc, i.key + " (http)");
+        }
+        # a method override is refused also with a filter that allows writes
+        on_exit FileLocationHandler::setConnectionFilter();
+        FileLocationHandler::setConnectionFilter(bool sub (string name, bool write) { return True; });
+        hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://rest-rec/f.txt{headers={X-HTTP-Method-Override=DELETE}}",));
+        assertEq("LOCATION-ERROR", ex.err, ex.desc);
+        assertEq(start, handler.getRequests().size(), "a request reached the server");
     }
 
     restMethodTest() {
