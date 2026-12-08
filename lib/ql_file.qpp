@@ -32,6 +32,7 @@
 #include <qore/Qore.h>
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/ql_file.h"
+#include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreDir.h"
 
@@ -2071,6 +2072,9 @@ bool abs = absolute_path(path);
 
     @return @ref True "True" if the argument is an absolute path, @ref False "False" if not
 
+    @throw ENCODING-CONVERSION-ERROR raised if \a path is in a non-ASCII-compatible encoding and cannot be converted
+    to UTF-8
+
     @see
     - @ref Qore::absolute_path_unix()
     - @ref Qore::absolute_path_windows()
@@ -2078,7 +2082,15 @@ bool abs = absolute_path(path);
     @since %Qore 0.8.12 this function is a native function in %Qore; moved from the <a href="../../modules/Util/html/index.html">Util</a> module
 */
 bool absolute_path(string path) [flags=CONSTANT,NAMED_ARGS] {
-   return q_absolute_path(path->getBuffer());
+    const QoreEncoding* enc = path->getEncoding();
+    if (enc != QCS_UTF8 && !enc->isAsciiCompat() && !qore_encoding_private::get(*enc)->needs_boundary_check) {
+        TempEncodingHelper utf8_path(path, QCS_UTF8, xsink);
+        if (!utf8_path) {
+            return QoreValue();
+        }
+        return q_absolute_path(utf8_path->c_str());
+    }
+    return q_absolute_path(path->getBuffer());
 }
 
 //! returns @ref True "True" if the argument is a UNIX absolute path, @ref False "False" if not
@@ -2091,6 +2103,9 @@ bool abs = absolute_path_unix(path);
 
     @return @ref True "True" if the argument is a UNIX absolute path, @ref False "False" if not
 
+    @throw ENCODING-CONVERSION-ERROR raised if \a path is in a non-ASCII-compatible encoding and cannot be converted
+    to UTF-8
+
     @see
     - @ref Qore::absolute_path()
     - @ref Qore::absolute_path_windows()
@@ -2098,7 +2113,15 @@ bool abs = absolute_path_unix(path);
     @since %Qore 0.8.12 this function is a native function in %Qore; moved from the <a href="../../modules/Util/html/index.html">Util</a> module
 */
 bool absolute_path_unix(string path) [flags=CONSTANT,NAMED_ARGS] {
-   return q_absolute_path_unix(path->getBuffer());
+    const QoreEncoding* enc = path->getEncoding();
+    if (enc != QCS_UTF8 && !enc->isAsciiCompat() && !qore_encoding_private::get(*enc)->needs_boundary_check) {
+        TempEncodingHelper utf8_path(path, QCS_UTF8, xsink);
+        if (!utf8_path) {
+            return QoreValue();
+        }
+        return q_absolute_path_unix(utf8_path->c_str());
+    }
+    return q_absolute_path_unix(path->getBuffer());
 }
 
 //! returns @ref True "True" if the argument is a Windows absolute path, @ref False "False" if not
@@ -2111,6 +2134,9 @@ bool abs = absolute_path_windows(path);
 
     @return @ref True "True" if the argument is a Windows absolute path, @ref False "False" if not
 
+    @throw ENCODING-CONVERSION-ERROR raised if \a path is in a non-ASCII-compatible encoding and cannot be converted
+    to UTF-8
+
     @see
     - @ref Qore::absolute_path()
     - @ref Qore::absolute_path_unix()
@@ -2118,7 +2144,15 @@ bool abs = absolute_path_windows(path);
     @since %Qore 0.8.12 this function is a native function in %Qore; moved from the <a href="../../modules/Util/html/index.html">Util</a> module
 */
 bool absolute_path_windows(string path) [flags=CONSTANT,NAMED_ARGS] {
-   return q_absolute_path_windows(path->getBuffer());
+    const QoreEncoding* enc = path->getEncoding();
+    if (enc != QCS_UTF8 && !enc->isAsciiCompat() && !qore_encoding_private::get(*enc)->needs_boundary_check) {
+        TempEncodingHelper utf8_path(path, QCS_UTF8, xsink);
+        if (!utf8_path) {
+            return QoreValue();
+        }
+        return q_absolute_path_windows(utf8_path->c_str());
+    }
+    return q_absolute_path_windows(path->getBuffer());
 }
 
 //! Returns the canonicalized absolute pathname from the given path
