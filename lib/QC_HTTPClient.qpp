@@ -680,7 +680,10 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       the URI unreserved character <tt>~</tt> is accepted unencoded (ex: <tt>/~user/catalog.xsd</tt>)
     - \c protocols: A hash describing new protocols, the key is the protocol name and the value is either an integer
       giving the default port number or a hash with \c "port" and \c "ssl" keys giving the default port number and a
-      boolean value to indicate that an SSL connection should be established
+      boolean value to indicate that an SSL connection should be established; \c "ssl" must be a \c bool, an \c int
+      or a boolean string as described in @ref httpclient_bool_strings, else \c HTTP-CLIENT-OPTION-ERROR is raised,
+      which names the key (as \c "protocols.<name>.ssl") but not the value; without it, the protocol does not use TLS
+      (since %Qore 3.0, issue #9017: before, the value was converted leniently, like \c ssl_verify_cert)
     - \c proxy: The proxy URL for connecting through a proxy
     - \c http_fields_at_top_level: if @ref False "False", the fields of a response are given only under the
       \c "headers" and \c "trailers" keys of the hash that the send methods return, and not at its top level too

@@ -1424,19 +1424,19 @@
     value raises an error, both one that was taken as @ref False "False" (\c "", \c "ture") and one that was taken
     as True (\c " 1", \c "1.0", \c "1abc", \c "enable1"); see @ref connectionprovider_bool_options (issue #8857).
 
-    @par The TLS Verification Option of HTTPClient Accepts Only Booleans, Integers and Boolean Strings
+    @par The TLS Options of HTTPClient Accept Only Booleans, Integers and Boolean Strings
     @parblock
     The \c ssl_verify_cert option of @ref Qore::HTTPClient "HTTPClient" and of the clients that give it to one
     (\c RestClient, @ref WebSocketClient::WebSocketClient "WebSocketClient", \c ServerSentEventClient and
-    \c HttpConnection) takes a \c bool, an \c int or a boolean string; see @ref httpclient_bool_strings
-    (issue #8875):
+    \c HttpConnection), and the \c ssl key of an entry of its \c protocols option, take a \c bool, an \c int or a
+    boolean string; see @ref httpclient_bool_strings (issues #8875 and #9017):
     - a string that is not a boolean value (\c "", \c "ture") and a value of another type (@ref NULL, \c 0.0, a
       number, a list, a hash, a binary, a date, an object or a closure) raise an error; they were taken as
       @ref True "True" or @ref False "False", and @ref NULL, \c 0.0 or an empty list, hash or binary turned
-      verification off
+      verification or TLS off
     - \c "false", \c "no" and \c "off" are @ref False "False"; under the default @ref perl-bool-eval "%perl-bool-eval",
-      every non-empty string except \c "0" was @ref True "True", so these spellings verified the server (under
-      @ref strict-bool-eval "%strict-bool-eval" they were already @ref False "False")
+      every non-empty string except \c "0" was @ref True "True", so these spellings verified the server or made a TLS
+      connection (under @ref strict-bool-eval "%strict-bool-eval" they were already @ref False "False")
     - to fix a configuration, give a \c bool or a spelling listed in @ref httpclient_bool_strings, or leave the
       option out for the process-wide mode of @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"
     @endparblock

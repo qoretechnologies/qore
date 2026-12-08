@@ -97,6 +97,7 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         addTestCase("bool and int values are converted; values of other types are refused", \otherTypes());
         addTestCase("the verification of the server follows the value read", \verification());
         addTestCase("a trust store implies verification unless the string is a false value", \trustStore());
+        addTestCase("the ssl key of the protocols option", \protocolsSsl());
         set_return_value(main());
     }
 
@@ -268,6 +269,56 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
             assertThrows("HTTP-CLIENT-OPTION-ERROR", "\"ssl_verify_cert\" option was passed a", sub () {
                 HTTPClient hc({"url": NoServerUrl, "ssl_trust_store": ts, "ssl_verify_cert": val});
             }, NOTHING, sprintf("%y", val));
+        }
+    }
+
+    #! Returns the protocol that a client reports for the given value of the ssl key of a protocols entry, or the
+    #! error of creating it
+    private auto createProtocolClient(auto val, bool with_key = True) {
+        try {
+            hash<auto!> entry = {"port": 8443};
+            if (with_key) {
+                entry.ssl = val;
+            }
+            HTTPClient hc({"url": NoServerUrl, "protocols": {"myp": entry}});
+            return hc.getHttpConfig().protocols.myp;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! The ssl key of a protocols entry follows the rule of ssl_verify_cert, and the error names the key but not the
+    #! value (qore#9017)
+    protocolsSsl() {
+        # a TLS protocol is reported with its port and ssl True, another one with its port only
+        hash<auto> tls = {"ssl": True, "port": 8443};
+        foreach auto val in (TrueStrings + (True, 1, -1, 1 << 32)) {
+            assertEq(tls, createProtocolClient(val), bool_option_label(val));
+        }
+        # "no", "off" and "false" were True before (a non-empty string)
+        foreach auto val in (FalseStrings + (False, 0)) {
+            assertEq(8443, createProtocolClient(val), bool_option_label(val));
+        }
+        # no value, and no key: no TLS
+        assertEq(8443, createProtocolClient(NOTHING));
+        assertEq(8443, createProtocolClient(NOTHING, False));
+
+        foreach auto val in (BadStrings + (Sentinel, " " + Sentinel) + bool_option_invalid_strings()) {
+            string label = bool_option_label(val);
+            *hash<ExceptionInfo> ex = createProtocolClient(val);
+            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, label);
+            assertEq("the \"protocols.myp.ssl\" option was passed a string that is not a boolean value; expecting for "
+                "example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", ex.desc, label);
+            assertEq(-1, (ex.desc ?? "").find("SENTINEL"), label);
+        }
+        foreach auto val in (bool_option_other_type_values()) {
+            string label = bool_option_label(val);
+            *hash<ExceptionInfo> ex = createProtocolClient(val);
+            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, label);
+            assertEq(sprintf("the \"protocols.myp.ssl\" option was passed a value of type \"%s\", which is not a "
+                "boolean value; expecting a bool, an int or a string such as \"true\", \"false\", \"yes\", \"no\", "
+                "\"1\" or \"0\"", val.type()), ex.desc, label);
+            assertEq(-1, (ex.desc ?? "").find("SENTINEL"), label);
         }
     }
 }

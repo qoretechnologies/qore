@@ -4098,7 +4098,15 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
                         "missing or zero", hi.getKey());
                     return -1;
                 }
-                need_ssl = vh->getKeyValue("ssl").getAsBool();
+                // the ssl key must be a boolean value, as ssl_verify_cert (qore#9017); without it, the protocol
+                // does not use TLS
+                QoreValue ssl = vh->getKeyValue("ssl");
+                if (!ssl.isNothing()) {
+                    QoreStringMaker key("protocols.%s.ssl", hi.getKey());
+                    if (qore_http_client_get_bool_option(ssl, key.c_str(), need_ssl, xsink)) {
+                        return -1;
+                    }
+                }
             }
             http_priv->prot_map[hi.getKey()] = make_protocol(need_port, need_ssl);
         }
