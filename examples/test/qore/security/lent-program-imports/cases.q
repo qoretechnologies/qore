@@ -592,6 +592,22 @@ hash<auto> sub run_debugger(Program hp, Program hd, Program hd2, object bp) {
             hash<auto> h = hd.callFunction(\"call_object_method\", pc, \"getStatementIdInfo\", id);
             return sprintf(\"%y\", h.hasKey(\"breakpoints\"));
         });
+    # the methods of a debugger that act on a Program, called by the debug host's code in its call on a debugger that
+    # the borrower got there (a module's DebugProgram subclass), with the ProgramControl of the other debug host
+    object dbg = hd.callFunction(\"create_object\", \"LineCoverage::Recorder\");
+    object dpc = pc_of(hd2.getProgramId());
+    hash<DataBreakpointTarget> target = <DataBreakpointTarget>{\"var\": \"host_global\"};
+    foreach list<auto> m in ((\"addProgram\",), (\"addDataBreakpoint\", target), (\"checkDataBreakpoint\", target),
+            (\"removeDataBreakpoint\", 1), (\"setDataBreakpointEnabled\", 1, True), (\"getDataBreakpoints\",),
+            (\"attachThread\", 999999), (\"jumpThread\", 999999, 1), (\"getJumpTargets\", 999999, \"f\", 1),
+            (\"breakProgramThread\", 999999), (\"removeProgram\",), (\"breakProgram\",),
+            (\"setProgramTerminating\",)) {
+        rv{sprintf(\"DebugProgram::%s() of another debug host in the debug host's call\", m[0])} = td(
+            string sub () {
+                auto v = hd.callFunction(\"call_object_method_args\", dbg, m[0], (dpc,) + m[1..]);
+                return sprintf(\"%s\", v.typeCode() == NT_NOTHING ? \"done\" : \"returned\");
+            });
+    }
     return rv;
 }
 ";

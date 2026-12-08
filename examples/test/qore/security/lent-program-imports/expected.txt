@@ -97,6 +97,19 @@ debugging borrower, Program::setThreadVarValue() of another host in the debug ho
 debugging borrower, Breakpoint::assignProgram() of another host in the debug host's call: PROGRAM-ERROR
 debugging borrower, getStatementIdInfo() with the breakpoints of another host's statement in the debug host's call: PROGRAM-ERROR
 debugging borrower, getStatementIdInfo() without breakpoints of another host's statement in the debug host's call: False
+debugging borrower, DebugProgram::addProgram() of another debug host in the debug host's call: PROGRAM-ERROR
+debugging borrower, DebugProgram::addDataBreakpoint() of another debug host in the debug host's call: PROGRAM-ERROR
+debugging borrower, DebugProgram::checkDataBreakpoint() of another debug host in the debug host's call: PROGRAM-ERROR
+debugging borrower, DebugProgram::removeDataBreakpoint() of another debug host in the debug host's call: PROGRAM-ERROR
+debugging borrower, DebugProgram::setDataBreakpointEnabled() of another debug host in the debug host's call: PROGRAM-ERROR
+debugging borrower, DebugProgram::getDataBreakpoints() of another debug host in the debug host's call: PROGRAM-ERROR
+debugging borrower, DebugProgram::attachThread() of another debug host in the debug host's call: PROGRAM-ERROR
+debugging borrower, DebugProgram::jumpThread() of another debug host in the debug host's call: PROGRAM-ERROR
+debugging borrower, DebugProgram::getJumpTargets() of another debug host in the debug host's call: PROGRAM-ERROR
+debugging borrower, DebugProgram::breakProgramThread() of another debug host in the debug host's call: PROGRAM-ERROR
+debugging borrower, DebugProgram::removeProgram() of another debug host in the debug host's call: PROGRAM-ERROR
+debugging borrower, DebugProgram::breakProgram() of another debug host in the debug host's call: PROGRAM-ERROR
+debugging borrower, DebugProgram::setProgramTerminating() of another debug host in the debug host's call: PROGRAM-ERROR
 borrower, a call of a Program that a debugger debugs: 2 False
 debugger, its callback in the borrower's call, getStatementIdInfo() with breakpoints: ok
 debugger, its callback in the borrower's call, get_local_vars(): ok
