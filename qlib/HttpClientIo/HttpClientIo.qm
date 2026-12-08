@@ -583,6 +583,14 @@ public namespace HttpClientIo {
             the limit is exceeded.  The request is made with a @ref HttpClientRequestPollOperation.
         */
         *int max_response_body_size;
+
+        #! Additional header names carrying credentials, compared case-insensitively, stripped on cross-origin
+        #! redirects alongside \c Authorization, \c Cookie, and \c Host
+        /** Merged with @ref HttpClientConnectionManagerOptions::sensitive_headers.
+
+            @since HttpClientIo 1.0
+        */
+        *list<string> sensitive_headers;
     }
 
     #! Credentials for HTTP authentication
@@ -915,6 +923,12 @@ public namespace HttpClientIo {
             the Location header.  Overrides \c max_redirects.
         */
         bool redirect_passthru = False;
+
+        #! Additional header names carrying credentials, compared case-insensitively, stripped on cross-origin
+        #! redirects alongside \c Authorization, \c Cookie, and \c Host
+        /** @since HttpClientIo 1.0
+        */
+        *list<string> sensitive_headers;
     }
 
     #! Returns the boolean value of an option of a client, such as a TLS option

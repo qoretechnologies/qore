@@ -178,6 +178,8 @@ public class GeminiRestClientBase {
             rv += {"headers": hdr};
             delete rv.apikey;
         }
+        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers,
+            "x-goog-api-key");
         return RestClient::rest_service_tls_options(rv);
     }
 }

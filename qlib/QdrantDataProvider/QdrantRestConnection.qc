@@ -161,6 +161,8 @@ public class QdrantRestConnection inherits RestClient::RestConnection {
             hash<auto!> hdr = opts.headers ?? {};
             hdr."api-key" = remove opts.api_key;
             opts.headers = hdr;
+            opts.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(opts.sensitive_headers,
+                "api-key");
         }
         return opts;
     }

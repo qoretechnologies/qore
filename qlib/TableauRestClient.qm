@@ -154,6 +154,8 @@ public class TableauRestClientBase {
             rv.url = getApiUrl(subdomain, opts.api_version ?? DefaultApiVersion);
         }
 
+        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers,
+            "X-Tableau-Auth");
         return rv;
     }
 

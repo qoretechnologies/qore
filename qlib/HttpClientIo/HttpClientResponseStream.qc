@@ -54,6 +54,12 @@ public hashdecl HttpClientOpenStreamOptions {
     /** @since HttpClientIo 1.0
     */
     bool cookies = True;
+
+    #! Additional header names carrying credentials, compared case-insensitively, stripped on cross-origin redirects
+    #! alongside \c Authorization, \c Cookie, and \c Host
+    /** @since HttpClientIo 1.0
+    */
+    *list<string> sensitive_headers;
 }
 
 #! The range of a partial response (206), as given by its \c Content-Range header (RFC 9110 section 14.4)

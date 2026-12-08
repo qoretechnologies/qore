@@ -191,6 +191,8 @@ public class AzureDocumentIntelligenceRestClientBase {
             }
         }
         rv.headers = headers;
+        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers,
+            "Ocp-Apim-Subscription-Key");
         return RestClient::rest_service_tls_options(rv);
     }
 

@@ -443,6 +443,9 @@ public class McpClient {
         #! list to a list of strings, which are sent as repeated headers
         hash<string, union<softstring, list<softstring>>> default_headers = {};
 
+        #! Additional lower-case sensitive header names declared via opts.sensitive_headers
+        hash<string, bool> sensitive_headers = {};
+
         #! Logger interface
         *LoggerInterface logger;
 
@@ -607,6 +610,16 @@ public class McpClient {
         }
         if (opts.headers.typeCode() == NT_HASH) {
             default_headers += opts.headers;
+        }
+        if (exists opts.sensitive_headers) {
+            foreach auto h in (opts.sensitive_headers) {
+                if (h.typeCode() == NT_STRING && h.val()) {
+                    string lh = h.lwr();
+                    if (lh != "proxy-authorization") {
+                        sensitive_headers{lh} = True;
+                    }
+                }
+            }
         }
         if (exists opts.prefer_modern) {
             prefer_modern = opts.prefer_modern;
@@ -2186,8 +2199,9 @@ public class McpClient {
             remove inflight_requests{id_str};
         }
 
-        hash<auto> resp = mgr.request(url, "POST", url_path, getModernHeaders(method, req_params),
-            body, streamable_read_timeout);
+        hash<auto> mod_headers = getModernHeaders(method, req_params);
+        hash<auto> resp = mgr.request(url, "POST", url_path, mod_headers,
+            body, streamable_read_timeout, True, getMcpRequestOptions(mod_headers));
         logDebug("Response status: %d", resp.status_code);
 
         auto msg = parseModernResponseBody(resp, id);
@@ -2484,7 +2498,8 @@ public class McpClient {
             "Accept": "application/json, text/event-stream",
         } + default_headers;
 
-        hash<auto> resp = mgr.request(url, "POST", endpoint, headers, body);
+        hash<auto> resp = mgr.request(url, "POST", endpoint, headers, body, NOTHING, True,
+            getMcpRequestOptions(headers));
         if ((resp.status_code / 100) != 2) {
             throw "MCP-HTTP-ERROR", sprintf("HTTP error posting to %y: %d %s", endpoint,
                 resp.status_code, resp.body ?? "");
@@ -2514,10 +2529,12 @@ public class McpClient {
         if (params) {
             request.params = params;
         }
-        mgr.request(url, "POST", endpoint, {
+        hash<auto> notif_headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
-        } + default_headers, make_json(request));
+        } + default_headers;
+        mgr.request(url, "POST", endpoint, notif_headers, make_json(request), NOTHING, True,
+            getMcpRequestOptions(notif_headers));
     }
 
     #! Internal: Sends a JSON-RPC request using legacy HTTP transport
@@ -2560,7 +2577,8 @@ public class McpClient {
             headers{McpSessionHeader} = session_id;
         }
 
-        hash<auto> resp = mgr.request(url, "POST", url_path, headers, body);
+        hash<auto> resp = mgr.request(url, "POST", url_path, headers, body, NOTHING, True,
+            getMcpRequestOptions(headers));
 
         logDebug("Response status: %d", resp.status_code);
 
@@ -2617,7 +2635,8 @@ public class McpClient {
 
         hash<auto> resp;
         try {
-            resp = mgr.request(url, "POST", url_path, headers, body, streamable_read_timeout);
+            resp = mgr.request(url, "POST", url_path, headers, body, streamable_read_timeout, True,
+                getMcpRequestOptions(headers));
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-ERROR"
                     || ex.err == "SOCKET-CLOSED" || ex.err == "HTTPCLIENT-CONNECT-ERROR"
@@ -2863,7 +2882,7 @@ public class McpClient {
             headers{McpSessionHeader} = session_id;
         }
         try {
-            mgr.request(url, "POST", url_path, headers, body);
+            mgr.request(url, "POST", url_path, headers, body, NOTHING, True, getMcpRequestOptions(headers));
         } catch (hash<ExceptionInfo> ex) {
             logDebug("Failed to answer server request %y: %s: %s", id, ex.err, ex.desc);
             invokeCallback("onError", (sprintf("failed to answer server request: %s", ex.desc),));
@@ -2898,7 +2917,7 @@ public class McpClient {
             headers{McpSessionHeader} = session_id;
         }
 
-        mgr.request(url, "POST", url_path, headers, body);
+        mgr.request(url, "POST", url_path, headers, body, NOTHING, True, getMcpRequestOptions(headers));
 
         # We don't expect a response for notifications
     }
@@ -2974,15 +2993,34 @@ public class McpClient {
         }
     }
 
+    #! Builds per-request options with origin-bound sensitive headers (session ID, declared and pattern-matched headers)
+    private:internal hash<HttpClientIo::HttpClientRequestOptions> getMcpRequestOptions(*hash<auto> hdr) {
+        hash<string, bool> sh = {McpSessionHeader.lwr(): True} + sensitive_headers;
+        if (hdr) {
+            foreach string k in (keys hdr) {
+                string lk = k.lwr();
+                if (lk != "proxy-authorization"
+                        && ConnectionProvider::AbstractConnection::isSensitiveHeader(lk, sensitive_headers)) {
+                    sh{lk} = True;
+                }
+            }
+        }
+        return <HttpClientIo::HttpClientRequestOptions>{
+            "sensitive_headers": keys sh,
+        };
+    }
+
     #! Creates a new connection manager with current settings
     private HttpClientIo::HttpClientConnectionManager createConnectionManager() {
         # the proof of the code that created the client decides, also for the managers that close() creates again
         # (qore#7262)
+        list<string> mgr_sh = (McpSessionHeader,) + keys sensitive_headers;
         hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts =
             <HttpClientIo::HttpClientConnectionManagerOptions>{
                 "connect_timeout": connect_timeout,
                 "request_timeout": io_timeout,
                 "protocol": http_protocol ?? "auto",
+                "sensitive_headers": mgr_sh,
             };
         return creator_proof
             ? new HttpClientIo::HttpClientConnectionManager(mgr_opts, creator_proof)

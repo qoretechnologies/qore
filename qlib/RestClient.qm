@@ -677,6 +677,25 @@ public class RestDiagnostics {
         return rv;
     }
 
+    #! Merges additional sensitive header names into an existing \c sensitive_headers option value
+    /** Returns a deduplicated list of lower-case header names; calling this method again with its own output
+        produces the same list.
+
+        @param existing existing \c sensitive_headers option value, if any
+        @param extra additional header names to include
+
+        @return a deduplicated list of lower-case header names
+
+        @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string
+
+        @since RestClient 2.7
+    */
+    static list<string> mergeSensitiveHeaders(*softlist<auto> existing, softlist<string> extra) {
+        hash<string, bool> seen = existing ? RestDiagnostics::normalizeHeaderNames(existing) : {};
+        seen += RestDiagnostics::normalizeHeaderNames(extra);
+        return keys seen;
+    }
+
     #! Returns a copy of headers suitable for diagnostics
     /** @param headers HTTP headers
         @param extra lower-case names of further sensitive headers declared by a client
@@ -2791,6 +2810,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             token_api_key_header = opts.token_api_key_header;
             # the header that carries the token is a credential
             sensitive_headers{token_api_key_header.lwr()} = True;
+            HTTPClient::addSensitiveHeaders(token_api_key_header);
         }
         if (opts.rest_body_auth_error_check) {
             rest_body_auth_error_check = opts.rest_body_auth_error_check;
@@ -3142,7 +3162,81 @@ rest.addSensitiveHeaders("Qorus-Token");
         @since %RestClient 2.7
     */
     addSensitiveHeaders(softlist<auto> names) {
-        sensitive_headers += RestDiagnostics::normalizeHeaderNames(names);
+        hash<string, bool> normalized = RestDiagnostics::normalizeHeaderNames(names);
+        sensitive_headers += normalized;
+        if (normalized) {
+            HTTPClient::addSensitiveHeaders(keys normalized);
+        }
+    }
+
+    #! Returns the lower-case names of headers bound to the original origin for cross-origin redirect stripping
+    /** Includes all headers declared sensitive on this client (\c sensitive_headers, \c token_api_key_header,
+        @ref addSensitiveHeaders()), any request header matching @ref RestClient::RestDiagnostics::isSensitiveHeader()
+        (excluding \c proxy-authorization, which authenticates the proxy rather than the origin), and any extra
+        per-request credential header names such as a signature header.
+
+        @since %RestClient 2.7
+    */
+    *list<string> getOriginBoundHeaders(*hash<auto> hdr, *softlist<string> extra_names) {
+        hash<string, bool> out = {};
+        foreach string k in (keys sensitive_headers) {
+            if (k != "proxy-authorization") {
+                out{k} = True;
+            }
+        }
+        if (extra_names) {
+            foreach string k in (extra_names) {
+                if (k.val()) {
+                    string lk = k.lwr();
+                    if (lk != "proxy-authorization") {
+                        out{lk} = True;
+                    }
+                }
+            }
+        }
+        foreach *hash<auto> hmap in ((self.headers, hdr)) {
+            if (hmap) {
+                foreach string k in (keys hmap) {
+                    string lk = k.lwr();
+                    if (lk != "proxy-authorization" && RestDiagnostics::isSensitiveHeader(lk, sensitive_headers)) {
+                        out{lk} = True;
+                    }
+                }
+            }
+        }
+        return out ? keys out : NOTHING;
+    }
+
+    #! Starts a non-blocking send/receive poll operation with per-request origin-bound sensitive header stripping
+    AbstractPollOperation<auto> startPollSendRecv(string method, *string path, string body, *hash<auto> headers) {
+        *list<string> obh = getOriginBoundHeaders(headers);
+        HTTPClient::pushRequestSensitiveHeaders(obh);
+        on_exit HTTPClient::popRequestSensitiveHeaders();
+        return HTTPClient::startPollSendRecv(method, path, body, headers);
+    }
+
+    #! Starts a non-blocking send/receive poll operation with per-request origin-bound sensitive header stripping
+    AbstractPollOperation<auto> startPollSendRecv(string method, *string path, *binary body, *hash<auto> headers) {
+        *list<string> obh = getOriginBoundHeaders(headers);
+        HTTPClient::pushRequestSensitiveHeaders(obh);
+        on_exit HTTPClient::popRequestSensitiveHeaders();
+        return HTTPClient::startPollSendRecv(method, path, body, headers);
+    }
+
+    #! Starts a non-blocking send-and-stream poll operation with per-request origin-bound sensitive header stripping
+    AbstractPollOperation<auto> startPollSendAndStream(string method, *string path, string body, *hash<auto> headers) {
+        *list<string> obh = getOriginBoundHeaders(headers);
+        HTTPClient::pushRequestSensitiveHeaders(obh);
+        on_exit HTTPClient::popRequestSensitiveHeaders();
+        return HTTPClient::startPollSendAndStream(method, path, body, headers);
+    }
+
+    #! Starts a non-blocking send-and-stream poll operation with per-request origin-bound sensitive header stripping
+    AbstractPollOperation<auto> startPollSendAndStream(string method, *string path, *binary body, *hash<auto> headers) {
+        *list<string> obh = getOriginBoundHeaders(headers);
+        HTTPClient::pushRequestSensitiveHeaders(obh);
+        on_exit HTTPClient::popRequestSensitiveHeaders();
+        return HTTPClient::startPollSendAndStream(method, path, body, headers);
     }
 
     #! Returns the names of the headers declared sensitive for this client
@@ -5261,6 +5355,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         }
 
         # include signed request header if necessary
+        *list<string> extra_obh;
         if (as.alt_token_signer) {
             auth_hdr{as.alt_token_signer_header} = as.alt_token_signer({
                 "method": "POST",
@@ -5268,8 +5363,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 "body": request_body,
                 "hdr": auth_hdr,
             });
+            extra_obh = (as.alt_token_signer_header,);
         }
-        return startPollSendRecv("POST", path, request_body, auth_hdr);
+        HTTPClient::pushRequestSensitiveHeaders(getOriginBoundHeaders(auth_hdr, extra_obh));
+        on_exit HTTPClient::popRequestSensitiveHeaders();
+        return HTTPClient::startPollSendRecv("POST", path, request_body, auth_hdr);
     }
 
     #! Perform OAuth2 authentication
@@ -5665,9 +5763,13 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     debug("sending %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(path), body.size(),
                         RestDiagnostics::headers(hdr, sensitive_headers));
                 }
-                h = max_response_bytes
-                    ? sendWithResponseLimit(body, m, path, hdr, \info, max_response_bytes)
-                    : send(body, m, path, hdr, False, \info);
+                {
+                    HTTPClient::pushRequestSensitiveHeaders(getOriginBoundHeaders(hdr, shdr.val() ? (shdr,) : NOTHING));
+                    on_exit HTTPClient::popRequestSensitiveHeaders();
+                    h = max_response_bytes
+                        ? sendWithResponseLimit(body, m, path, hdr, \info, max_response_bytes)
+                        : send(body, m, path, hdr, False, \info);
+                }
                 info."response-code" = h.status_code;
                 # a response body is a string only when its media type carries text; any other type is binary
                 # and has no character encoding

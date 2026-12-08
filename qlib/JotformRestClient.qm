@@ -164,6 +164,7 @@ public class JotformRestClientBase {
         if (exists hdr) {
             rv.headers = hdr;
         }
+        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers, "APIKEY");
         return rv;
     }
 }

@@ -1965,12 +1965,51 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             return cookie_jar;
         }
 
-        #! Returns the request options for the cookie jar of the client
-        private hash<HttpClientIo::HttpClientRequestOptions> getCookieRequestOptions() {
+        #! Returns the request options for the cookie jar and origin-bound sensitive headers of the client
+        private hash<HttpClientIo::HttpClientRequestOptions> getCookieRequestOptions(*hash<auto> hdr,
+                *softlist<string> extra_origin_headers) {
             return <HttpClientIo::HttpClientRequestOptions>{
                 "cookie_jar": cookie_jar,
                 "cookies": exists cookie_jar,
+                "sensitive_headers": getOriginBoundHeaders(hdr, extra_origin_headers),
             };
+        }
+
+        #! Returns the lower-case names of headers bound to the original origin for cross-origin redirect stripping
+        /** Includes all headers declared sensitive on this client (\c sensitive_headers, \c token_api_key_header,
+            @ref addSensitiveHeaders()), any request header matching @ref RestClient::RestDiagnostics::isSensitiveHeader()
+            (excluding \c proxy-authorization, which authenticates the proxy rather than the origin), and any extra
+            per-request credential header names such as a signature header.
+
+            @since RestClientIo 1.0
+        */
+        *list<string> getOriginBoundHeaders(*hash<auto> hdr, *softlist<string> extra_names) {
+            hash<string, bool> sh = getSensitiveHeaderSet();
+            hash<string, bool> out = {};
+            foreach string k in (keys sh) {
+                if (k != "proxy-authorization") {
+                    out{k} = True;
+                }
+            }
+            if (extra_names) {
+                foreach string k in (extra_names) {
+                    if (k.val()) {
+                        string lk = k.lwr();
+                        if (lk != "proxy-authorization") {
+                            out{lk} = True;
+                        }
+                    }
+                }
+            }
+            if (hdr) {
+                foreach string k in (keys hdr) {
+                    string lk = k.lwr();
+                    if (lk != "proxy-authorization" && RestClient::RestDiagnostics::isSensitiveHeader(lk, sh)) {
+                        out{lk} = True;
+                    }
+                }
+            }
+            return out ? keys out : NOTHING;
         }
 
         #! Returns request headers with the cookies of the client's cookie jar
@@ -2681,7 +2720,8 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
 
                     if (response && response.status_code) {
                         if (!rf) {
-                            rf = mgr.getRedirectFollower(url, path, method, hdr, prepared.serialized_body);
+                            rf = mgr.getRedirectFollower(url, path, method, hdr, prepared.serialized_body,
+                                getOriginBoundHeaders(hdr));
                         }
                         if (rf.isFollowed(response.status_code)) {
                             # the body of the redirect response is discarded
@@ -3149,10 +3189,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
-            hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions();
-            if (max_response_bytes) {
-                req_opts.max_response_body_size = max_response_bytes;
-            }
             ensureToken();
 
             # 1. Snapshot config state and serialize body (or skip serialization for raw)
@@ -3177,6 +3213,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
 
             # 2. Make HTTP request via multiplexed connection manager
+            hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions(hdr);
+            if (max_response_bytes) {
+                req_opts.max_response_body_size = max_response_bytes;
+            }
             hash<auto> raw_resp = mgr.request(url, method, path, hdr,
                 prepared.serialized_body, req_to, False, req_opts);
 
@@ -3187,6 +3227,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 prepared = raw
                     ? prepareRawRequest(method, \path, body, \hdr, request_context)
                     : prepareRequest(method, \path, body, \hdr, request_context);
+                req_opts.sensitive_headers = getOriginBoundHeaders(hdr);
                 raw_resp = mgr.request(url, method, path, hdr,
                     prepared.serialized_body, req_to, False, req_opts);
             }
@@ -3196,6 +3237,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 prepared = raw
                     ? prepareRawRequest(method, \path, body, \hdr, request_context)
                     : prepareRequest(method, \path, body, \hdr, request_context);
+                req_opts.sensitive_headers = getOriginBoundHeaders(hdr);
                 raw_resp = mgr.request(url, method, path, hdr,
                     prepared.serialized_body, req_to, False, req_opts);
             }
@@ -3218,6 +3260,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 prepared = raw
                     ? prepareRawRequest(method, \path, body, \hdr, request_context)
                     : prepareRequest(method, \path, body, \hdr, request_context);
+                req_opts.sensitive_headers = getOriginBoundHeaders(hdr);
                 raw_resp = mgr.request(url, method, path, hdr,
                     prepared.serialized_body, req_to, False, req_opts);
             }
@@ -3241,6 +3284,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 prepared = raw
                     ? prepareRawRequest(method, \path, body, \hdr, request_context)
                     : prepareRequest(method, \path, body, \hdr, request_context);
+                req_opts.sensitive_headers = getOriginBoundHeaders(hdr);
                 raw_resp = mgr.request(url, method, path, hdr,
                     prepared.serialized_body, req_to, False, req_opts);
                 resp = buildResponse(raw_resp, prepared.error_passthru,
@@ -4044,6 +4088,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # the token endpoint is reached with the TLS verification and trust options of this client; without them,
             # the process-wide TLS verification mode applies (qore#8721); a shared manager has its own settings
             hash<auto!> token_opts = {"url": base_url_str};
+            if (has_alt_token_url && alt_token_signer && alt_token_signer_header) {
+                token_opts.sensitive_headers = (alt_token_signer_header,);
+            }
             if (!token_mgr) {
                 # the pinned certificate is that of the client's server, the client's own or that of a shared
                 # manager: it applies to a token endpoint on the same origin (scheme, host and port), given by its
@@ -4139,7 +4186,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             # 3. Make HTTP request
             hash<auto> raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions());
+                    getCookieRequestOptions(hdr, shdr));
 
             # 4. If 401 and Negotiate is configured, run one SPNEGO challenge retry
             if (raw.status_code == 401 && negotiate_retry
@@ -4150,7 +4197,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     "hdr": hdr - shdr});
                 hdr{shdr} = sig;
                 raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions());
+                    getCookieRequestOptions(hdr, shdr));
             }
 
             # 5. If 401 and OAuth2 configured, try to refresh token and retry once
@@ -4170,7 +4217,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     "hdr": hdr - shdr});
                 hdr{shdr} = sig;
                 raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions());
+                    getCookieRequestOptions(hdr, shdr));
             }
 
             processFinalNegotiateResponse(raw.headers, negotiate_context);
@@ -4193,7 +4240,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     "hdr": hdr - shdr});
                 hdr{shdr} = sig;
                 raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions());
+                    getCookieRequestOptions(hdr, shdr));
                 resp = buildResponse(raw, prepared.error_passthru,
                     prepared.allow_any_response, method, path, hdr,
                     prepared.serialized_body, prepared.request_context);
@@ -5642,7 +5689,8 @@ rest.addSensitiveHeaders("Qorus-Token");
 
             # Make the token request — no locks held during network I/O
             hash<auto> raw = mgr.request(base_url, "POST", req_path, hdr, body, NOTHING, True,
-                getCookieRequestOptions());
+                getCookieRequestOptions(hdr,
+                    has_alt_token_url && alt_token_signer && alt_token_signer_header ? alt_token_signer_header : NOTHING));
 
             # Check for errors
             if (raw.status_code >= 300) {
@@ -5951,7 +5999,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             log(LoggerLevel::DEBUG, "customGetTokenIntern() %s %s%s", c_method,
                 maskDiagnosticUrl(url), maskDiagnosticPath(c_path));
             hash<auto> raw = mgr.request(url, c_method, c_path, req_hdr, body_str, NOTHING, True,
-                getCookieRequestOptions());
+                getCookieRequestOptions(req_hdr));
             if (raw.status_code < 200 || raw.status_code >= 300) {
                 *string content_type = RestClient::getSingleHeaderValue(raw.headers."content-type");
                 *string raw_str;
@@ -6197,6 +6245,26 @@ rest.addSensitiveHeaders("Qorus-Token");
             }
             if (exists opts.enable_http3 && !opts.enable_http3) {
                 mgr_opts.enable_http3 = False;
+            }
+            hash<string, bool> mgr_sh = {};
+            if (exists opts.sensitive_headers) {
+                foreach auto h in (opts.sensitive_headers) {
+                    if (h.typeCode() == NT_STRING && h.val()) {
+                        string lh = h.lwr();
+                        if (lh != "proxy-authorization") {
+                            mgr_sh{lh} = True;
+                        }
+                    }
+                }
+            }
+            if (opts.token_api_key_header.val()) {
+                string lh = opts.token_api_key_header.lwr();
+                if (lh != "proxy-authorization") {
+                    mgr_sh{lh} = True;
+                }
+            }
+            if (mgr_sh) {
+                mgr_opts.sensitive_headers = keys mgr_sh;
             }
             if (credentials.cert || credentials.key) {
                 mgr_opts.origin_tls_credentials = <HttpClientIo::HttpClientOriginTlsCredentials>{
@@ -7269,7 +7337,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                     rf ? rf.getPath() : path, resp.headers);
                 if (!rf) {
                     # redirects are followed with the request as it was sent
-                    rf = mgr.getRedirectFollower(rcio.getUrl(), path, method, hdr, request_body);
+                    rf = mgr.getRedirectFollower(rcio.getUrl(), path, method, hdr, request_body,
+                        rcio.getOriginBoundHeaders(hdr, signer_header));
                 }
                 if (rf.isFollowed(resp.status_code)) {
                     rf.follow(resp.status_code, resp.status_message, resp.headers ?? {});
@@ -7888,7 +7957,8 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             rf ? rf.getPath() : path, response_headers);
         if (!rf) {
             # redirects are followed with the request as it was sent
-            rf = mgr.getRedirectFollower(rcio.getUrl(), path, method, hdr, request_body);
+            rf = mgr.getRedirectFollower(rcio.getUrl(), path, method, hdr, request_body,
+                rcio.getOriginBoundHeaders(hdr));
         }
         if (rf.isFollowed(status_code)) {
             rf.follow(status_code, response.status_message, response_headers);

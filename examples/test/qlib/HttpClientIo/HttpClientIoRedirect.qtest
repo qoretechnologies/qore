@@ -113,6 +113,8 @@ hashdecl RoutePeerRequest {
     *string cookie;
     *string host;
     *string custom;
+    *string api_key;
+    *string custom_cred;
     *string content_type;
     auto body;
 }
@@ -151,6 +153,8 @@ class RoutePeer inherits AbstractHttpRequestHandler {
                 "cookie": hdr.cookie,
                 "host": hdr.host,
                 "custom": hdr."x-custom",
+                "api_key": hdr."x-api-key",
+                "custom_cred": hdr."x-custom-cred",
                 "content_type": hdr."content-type",
                 "body": body,
             };
@@ -550,6 +554,73 @@ public class HttpClientIoRedirectTest inherits QUnit::Test {
             {"Authorization": "Bearer tok"});
         assertEq(200, resp.status_code);
         assertEq(("Bearer tok", "Bearer tok"), (map $1.authorization, peer_c.getRequests()));
+
+        # custom sensitive headers: manager-level and per-request options drop on cross-origin 307 and keep on same-origin
+        HttpClientConnectionManager smgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "enable_cookies": False,
+            "sensitive_headers": ("X-Api-Key",),
+        });
+        on_exit smgr.closeAll();
+        peer_a.setRoute("/xo307", 307, {"Location": url_b + "/xo307-b"});
+        peer_b.setRoute("/xo307-b", 307, {"Location": url_a + "/xo307-back"});
+        peer_a.setRoute("/so307", 307, {"Location": "/so307-same"});
+        hash<auto> cred_hdr = {"X-Api-Key": "k-secret", "X-Custom-Cred": "c-secret", "X-Custom": "keep"};
+        hash<HttpClientRequestOptions> req_opts(<HttpClientRequestOptions>{"sensitive_headers": ("X-Custom-Cred",)});
+
+        # sync request(): cross-origin A -> B -> A
+        peer_a.clear();
+        peer_b.clear();
+        resp = smgr.request(url_a, "POST", "/xo307", cred_hdr, "body", NOTHING, True, req_opts);
+        assertEq(200, resp.status_code);
+        a = peer_a.getRequests();
+        b = peer_b.getRequests();
+        assertEq(2, a.size());
+        assertEq(("k-secret", "k-secret"), (map $1.api_key, a));
+        assertEq(("c-secret", "c-secret"), (map $1.custom_cred, a));
+        assertEq(1, b.size());
+        assertNothing(b[0].api_key);
+        assertNothing(b[0].custom_cred);
+        assertEq("keep", b[0].custom);
+
+        # sync request() with max_response_body_size (uses HttpClientRequestPollOperation)
+        peer_a.clear();
+        peer_b.clear();
+        resp = smgr.request(url_a, "POST", "/xo307", cred_hdr, "body", NOTHING, True,
+            <HttpClientRequestOptions>{"sensitive_headers": ("X-Custom-Cred",), "max_response_body_size": 65536});
+        assertEq(200, resp.status_code);
+        assertNothing(peer_b.getRequests()[0].api_key);
+        assertNothing(peer_b.getRequests()[0].custom_cred);
+        assertEq("keep", peer_b.getRequests()[0].custom);
+
+        # async requestAsync()
+        peer_a.clear();
+        peer_b.clear();
+        resp = smgr.requestAsync(url_a, "POST", "/xo307", cred_hdr, "body", True, req_opts).get();
+        assertEq(200, resp.status_code);
+        assertEq(("k-secret", "k-secret"), (map $1.api_key, peer_a.getRequests()));
+        assertEq(("c-secret", "c-secret"), (map $1.custom_cred, peer_a.getRequests()));
+        assertNothing(peer_b.getRequests()[0].api_key);
+        assertNothing(peer_b.getRequests()[0].custom_cred);
+        assertEq("keep", peer_b.getRequests()[0].custom);
+
+        # openStream()
+        peer_a.clear();
+        peer_b.clear();
+        HttpClientResponseStream stream = smgr.openStream(url_a + "/xo307", cred_hdr,
+            <HttpClientOpenStreamOptions>{"method": "POST", "body": "body", "sensitive_headers": ("X-Custom-Cred",)});
+        assertEq(200, stream.getStatusCode());
+        while (stream.read(5s)) {}
+        assertNothing(peer_b.getRequests()[0].api_key);
+        assertNothing(peer_b.getRequests()[0].custom_cred);
+        assertEq("keep", peer_b.getRequests()[0].custom);
+
+        # same-origin 307 keeps both manager-level and per-request sensitive headers
+        peer_a.clear();
+        resp = smgr.request(url_a, "POST", "/so307", cred_hdr, "body", NOTHING, True, req_opts);
+        assertEq(200, resp.status_code);
+        assertEq(("k-secret", "k-secret"), (map $1.api_key, peer_a.getRequests()));
+        assertEq(("c-secret", "c-secret"), (map $1.custom_cred, peer_a.getRequests()));
     }
 
     testUnixSocket() {

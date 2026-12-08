@@ -684,6 +684,9 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       (the default, deprecated); see @ref httpclient_response_fields
     - \c redirect_passthru: if @ref True "True" then redirect responses will be passed to the caller instead of
       processed
+    - \c sensitive_headers: a header name or list of header names carrying credentials, matched without regard to case;
+      bound to the request's original origin and stripped on cross-origin redirects alongside \c Authorization,
+      \c Cookie, and \c Host (since %Qore 3.0)
     - \c ssl_cert_data: a binary (DER) or string (PEM) value representing the certificate; if this option is used,
       then \c ssl_cert_path is ignored
     - \c ssl_cert_path: a path to an X.509 client certificate file in PEM format; if this option is used, then the
@@ -3949,6 +3952,52 @@ nothing HTTPClient::addDefaultHeaders(hash<auto> headers) [flags=NAMED_ARGS] {
 */
 hash<auto> HTTPClient::getDefaultHeaders() [flags=CONSTANT] {
     return client->getDefaultHeaders();
+}
+
+//! Declares additional header names as sensitive so they are not forwarded on cross-origin redirects
+/** Headers declared here are bound to the original origin of a request alongside \c Authorization, \c Cookie, and
+    \c Host: they are removed when a redirect leads to another origin and kept on same-origin redirects.
+
+    @param names one or more header names, compared case-insensitively
+
+    @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string
+
+    @see getSensitiveHeaders()
+
+    @since %Qore 3.0
+*/
+nothing HTTPClient::addSensitiveHeaders(softlist<auto> names) [flags=NAMED_ARGS] {
+    qore_http_client_object_ops(client).addSensitiveHeaders(names, xsink);
+}
+
+//! Returns the lower-case names of the headers declared sensitive for this client
+/** @return the lower-case names of the headers declared with the \c sensitive_headers option and
+    @ref addSensitiveHeaders()
+
+    @see addSensitiveHeaders()
+
+    @since %Qore 3.0
+*/
+list<string> HTTPClient::getSensitiveHeaders() [flags=CONSTANT] {
+    return qore_http_client_object_ops(client).getSensitiveHeaders();
+}
+
+//! Pushes per-request origin-bound sensitive header names for the calling thread without mutating client state
+/** @param names optional list of additional header names bound to the original origin for the current request
+
+    @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string
+
+    @since %Qore 3.0
+*/
+private static nothing HTTPClient::pushRequestSensitiveHeaders(*softlist<auto> names) {
+    qore_http_client_object_ops::pushRequestSensitiveHeaders(names, xsink);
+}
+
+//! Pops per-request origin-bound sensitive header names pushed by pushRequestSensitiveHeaders()
+/** @since %Qore 3.0
+*/
+private static nothing HTTPClient::popRequestSensitiveHeaders() {
+    qore_http_client_object_ops::popRequestSensitiveHeaders();
 }
 
 //! Sets the default path used by the object if no path is set in the URL

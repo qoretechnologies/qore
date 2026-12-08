@@ -55,6 +55,9 @@ public namespace ConnectionProvider {
     - \c "proxy": proxy URL to use
     - \c "redirect_passthru": if @ref True "True" then redirect responses will be passed to the caller instead of
       processed
+    - \c "sensitive_headers": a list of names of additional headers carrying credentials, matched without regard to
+      case; stripped on cross-origin redirects alongside \c Authorization, \c Cookie, and \c Host, and redacted in
+      connection information and diagnostics
     - \c "ssl_cert_path": a path to an X.509 client certificate file in PEM format
     - \c "ssl_key_path": a path to a private key file in PEM format for the X.509 client certificate
     - \c "ssl_key_password": the password to the private key given with \c "ssl_key_path"
@@ -336,6 +339,14 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "type": "bool",
                     "desc": "If `True` then redirect responses will be passed to the caller instead of processed",
                     "default_value": False,
+                },
+                "sensitive_headers": <ConnectionOptionInfo>{
+                    "display_name": "Sensitive headers",
+                    "short_desc": "Additional credential-bearing header names",
+                    "type": "softlist",
+                    "desc": "A list of names of additional headers carrying credentials, matched without regard to "
+                        "case; stripped on cross-origin redirects alongside `Authorization`, `Cookie`, and `Host`, "
+                        "and redacted in connection information and diagnostics",
                 },
                 "ssl_cert_data": <ConnectionOptionInfo>{
                     "display_name": "SSL certificate data",
@@ -763,6 +774,28 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         }
         if (opts.proxy.val()) {
             async_opts.proxy_url = opts.proxy;
+        }
+        hash<string, bool> sh = {};
+        if (exists opts.sensitive_headers) {
+            foreach auto h in (opts.sensitive_headers) {
+                if (h.typeCode() == NT_STRING && h.val()) {
+                    string lh = h.lwr();
+                    if (lh != "proxy-authorization") {
+                        sh{lh} = True;
+                    }
+                }
+            }
+        }
+        if (opts.headers.typeCode() == NT_HASH) {
+            foreach string k in (keys opts.headers) {
+                string lk = k.lwr();
+                if (lk != "proxy-authorization" && AbstractConnection::isSensitiveHeader(lk, sh)) {
+                    sh{lk} = True;
+                }
+            }
+        }
+        if (sh) {
+            async_opts.sensitive_headers = keys sh;
         }
 
         *SSLCertificate cert = HttpConnection::getAsyncSslCertificate(opts);

@@ -82,6 +82,8 @@ hashdecl ReceivedRequest {
     *string cookie;
     *string host;
     *string custom;
+    *string api_key;
+    *string custom_cred;
     *string content_type;
     auto body;
 }
@@ -136,6 +138,8 @@ class RedirectPeer inherits AbstractHttpRequestHandler {
                 "cookie": hdr.cookie,
                 "host": hdr.host,
                 "custom": hdr."x-custom",
+                "api_key": hdr."x-api-key",
+                "custom_cred": hdr."x-custom-cred",
                 "content_type": hdr."content-type",
                 "body": body,
             };
@@ -708,6 +712,82 @@ public class HttpClientRedirectTest inherits QUnit::Test {
             assertEq(200, r.code);
             assertEq(("Basic dXNlcjpwYXNz", "Basic dXNlcjpwYXNz"), (map $1.authorization, peer_a.getRequests()));
         }
+
+        # declared sensitive_headers are bound to the original origin in both blocking and poll APIs
+        peer_a.setRedirect("/xo307", 307, url_b + "/xo307-b");
+        peer_b.setRedirect("/xo307-b", 307, url_a + "/xo307-final");
+        peer_a.setRedirect("/so307", 307, "/so307-final");
+        HTTPClient shc({
+            "url": url_a,
+            "headers": {"X-Api-Key": "default-key"},
+            "sensitive_headers": ("X-Api-Key",),
+        });
+        shc.addSensitiveHeaders("X-Custom-Cred");
+        assertEq(("x-api-key", "x-custom-cred"), sort(shc.getSensitiveHeaders()));
+        foreach hash<RequestResult> r in (requestBoth(shc, "POST", "/xo307", "body",
+                {"X-Custom-Cred": "req-cred", "X-Custom": "keep"}, \peer_a.clear(), \peer_b.clear())) {
+            string msg = "sensitive " + r.info.api;
+            assertEq(200, r.code, msg);
+            list<hash<ReceivedRequest>> a = peer_a.getRequests();
+            list<hash<ReceivedRequest>> b = peer_b.getRequests();
+            assertEq(2, a.size(), msg);
+            assertEq(("default-key", "default-key"), (map $1.api_key, a), msg);
+            assertEq(("req-cred", "req-cred"), (map $1.custom_cred, a), msg);
+            assertEq(1, b.size(), msg);
+            assertNothing(b[0].api_key, msg);
+            assertNothing(b[0].custom_cred, msg);
+            assertEq("keep", b[0].custom, msg);
+        }
+        # same-origin 307 keeps declared sensitive headers
+        foreach hash<RequestResult> r in (requestBoth(shc, "POST", "/so307", "body",
+                {"X-Custom-Cred": "req-cred", "X-Custom": "keep"}, \peer_a.clear())) {
+            string msg = "same-origin sensitive " + r.info.api;
+            assertEq(200, r.code, msg);
+            assertEq(("default-key", "default-key"), (map $1.api_key, peer_a.getRequests()), msg);
+            assertEq(("req-cred", "req-cred"), (map $1.custom_cred, peer_a.getRequests()), msg);
+        }
+        # sendUrl() to another origin suppresses configured sensitive default headers
+        peer_b.clear();
+        hash<auto> su_info;
+        shc.sendUrl(NOTHING, "GET", url_b + "/direct", {"X-Custom": "keep"}, False, \su_info);
+        assertEq(1, peer_b.getRequests().size());
+        assertNothing(peer_b.getRequests()[0].api_key);
+        assertEq("keep", peer_b.getRequests()[0].custom);
+        # serialization preserves sensitive_headers
+        HTTPClient restored = Serializable::deserialize(shc.serialize());
+        assertEq(("x-api-key", "x-custom-cred"), sort(restored.getSensitiveHeaders()));
+        peer_a.clear();
+        peer_b.clear();
+        restored.send("body", "POST", "/xo307", {"X-Custom-Cred": "req-cred", "X-Custom": "keep"});
+        assertNothing(peer_b.getRequests()[0].api_key);
+        assertNothing(peer_b.getRequests()[0].custom_cred);
+        # invalid sensitive_headers values raise SENSITIVE-HEADER-ERROR (including short/empty inline strings)
+        string empty_str = "";
+        string short_key = ("X-Key").lwr();
+        assertThrows("SENSITIVE-HEADER-ERROR", \shc.addSensitiveHeaders(), (empty_str,));
+        assertThrows("SENSITIVE-HEADER-ERROR", \shc.addSensitiveHeaders(), ((1,),));
+        assertThrows("SENSITIVE-HEADER-ERROR", sub () {
+            HTTPClient bad({"url": url_a, "sensitive_headers": (1,)});
+        });
+        # dynamically produced short strings (<= 6 bytes) work cleanly in all execution modes
+        HTTPClient short_hc({
+            "url": url_a,
+            "sensitive_headers": (short_key, "APIKEY"),
+        });
+        short_hc.addSensitiveHeaders(("x-key", "X-Key"));
+        assertEq(("apikey", "x-key"), sort(short_hc.getSensitiveHeaders()));
+        # duplicate case-variant keys: undeclared header passes through on short_hc, both variants stripped on shc
+        peer_a.clear();
+        peer_b.clear();
+        short_hc.send("body", "POST", "/xo307", {"x-api-key": "k1", "X-API-KEY": "k2", "X-Custom": "keep"});
+        assertEq(1, peer_b.getRequests().size());
+        assertTrue(peer_b.getRequests()[0].api_key.val(), "undeclared x-api-key passes through on short_hc");
+        peer_a.clear();
+        peer_b.clear();
+        shc.send("body", "POST", "/xo307", {"x-api-key": "k1", "X-API-KEY": "k2", "X-Custom": "keep"});
+        assertEq(1, peer_b.getRequests().size());
+        assertNothing(peer_b.getRequests()[0].api_key);
+        assertEq("keep", peer_b.getRequests()[0].custom);
     }
 
     streamedBodyTest() {

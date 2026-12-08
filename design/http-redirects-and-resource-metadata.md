@@ -59,7 +59,7 @@ The rules are shared, so the blocking and non-blocking APIs always produce the s
 | Target | `Location` resolved against the URL of the request that received it; fragment removed; octets that cannot appear in a request target are percent-encoded, all others are sent as received |
 | Method | 303 → `GET` (`HEAD` stays `HEAD`); `POST` with 301/302 → `GET`; 307/308 repeat the request |
 | Body | a request changed to `GET` drops its body and its `Content-*` / `Transfer-Encoding` headers; a streamed body cannot be replayed, so a redirect that would repeat it raises `HTTP-CLIENT-REDIRECT-ERROR` |
-| Origin-bound headers | `Authorization`, `Cookie` and `Host` (including the `Authorization` built from the client URL) are sent only while the target has the origin (scheme, host, port) of the original request; they are restored if a chain returns there |
+| Origin-bound headers | `Authorization`, `Cookie`, `Host` (including the `Authorization` built from the client URL), and any additional headers declared via `sensitive_headers` are sent only while the target has the origin (scheme, host, port) of the original request; they are restored if a chain returns there |
 | Authentication challenges | a 401 is only answered with the client's credentials by the original origin; 407 (proxy) is unaffected |
 | Location user information | never used |
 | Location host | must be a valid authority, as it is sent in the `Host` header and, through a proxy, in the request line: no controls, space, malformed `%` escapes, or any of the characters `"` `<` `>` `\` `^` `{` `}`, a backquote, or a vertical bar |

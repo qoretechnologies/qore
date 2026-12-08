@@ -332,7 +332,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         *timeout req_to = getRequestTimeoutOverride();
 
         hash<auto> raw = getConnectionManager().request(getUrl(), method, path, hdr,
-            prepared.serialized_body, req_to);
+            prepared.serialized_body, req_to, True, getCookieRequestOptions(hdr));
 
         # Handle DS v1 responses: map DataStream-Content-Type to content-type for deserialization
         if (raw.headers) {
@@ -353,7 +353,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             hdr = save_hdr;
             prepared = prepareRequest(method, \path, save_body, \hdr, prepared.request_context);
             raw = getConnectionManager().request(getUrl(), method, path, hdr,
-                prepared.serialized_body, req_to);
+                prepared.serialized_body, req_to, True, getCookieRequestOptions(hdr));
         }
 
         return buildAndWrapResponse(raw, prepared, method, path, hdr);

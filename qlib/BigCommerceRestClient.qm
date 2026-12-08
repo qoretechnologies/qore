@@ -201,6 +201,7 @@ public class BigCommerceRestClientBase {
             # OAuth2 mode: add the default OAuth2 options; OAuth2 options given explicitly take precedence
             rv = OAuth2Options + rv;
         }
+        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers, "X-Auth-Token");
         return rv;
     }
 

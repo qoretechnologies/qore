@@ -193,6 +193,7 @@ public class AnthropicRestClientBase {
             remove rv.apikey;
         }
         rv.headers = hdr;
+        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers, "x-api-key");
         # connection-level option for downstream LLM clients; not a REST client option
         remove rv{"chat-model"};
         return RestClient::rest_service_tls_options(rv);

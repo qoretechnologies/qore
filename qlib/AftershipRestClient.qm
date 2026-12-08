@@ -135,6 +135,7 @@ public class AftershipRestClientBase {
         if (exists hdr) {
             rv.headers = hdr;
         }
+        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers, "as-api-key");
         return rv;
     }
 }

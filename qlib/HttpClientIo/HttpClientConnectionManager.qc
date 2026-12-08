@@ -1698,6 +1698,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             "cookie_jar": options.cookie_jar,
             "cookies": options.cookies ?? True,
             "max_response_body_size": options.max_response_body_size,
+            "sensitive_headers": options.sensitive_headers,
         });
         return op.startAsync();
     }
@@ -1780,11 +1781,12 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 "cookie_jar": options.cookie_jar,
                 "cookies": options.cookies ?? True,
                 "max_response_body_size": options.max_response_body_size,
+                "sensitive_headers": options.sensitive_headers,
             });
             # the operation raises its own timeout error
             return op.startAsync().get();
         }
-        HttpRedirectFollower rf = newRedirectFollower(url, path, method, headers, body);
+        HttpRedirectFollower rf = newRedirectFollower(url, path, method, headers, body, options.sensitive_headers);
         *HttpAuthenticator auth = getRequestAuthenticator(url, options.credentials);
         hash<auto> auth_state = newRequestState(options);
         while (True) {
@@ -1859,7 +1861,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         if (path !~ /^\//) {
             path = "/" + path;
         }
-        HttpRedirectFollower rf = newRedirectFollower(url, path, o.method, headers, o.body);
+        HttpRedirectFollower rf = newRedirectFollower(url, path, o.method, headers, o.body, o.sensitive_headers);
         *HttpAuthenticator auth = getRequestAuthenticator(url, o.credentials);
         hash<auto> auth_state = newRequestState(<HttpClientRequestOptions>{
             "cookie_jar": o.cookie_jar,
@@ -2249,10 +2251,10 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         @throw HTTPCLIENT-URL-ERROR the URL is invalid or has no host
     */
     private HttpRedirectFollower newRedirectFollower(string url, string path, string method, *hash<auto> headers,
-            *data body) {
+            *data body, *softlist<string> sensitive_headers) {
         # the URL is validated with the errors of this module before the follower parses it
         parseRequestUrl(url);
-        return getRedirectFollower(url, path, method, headers, body);
+        return getRedirectFollower(url, path, method, headers, body, sensitive_headers);
     }
 
     #! Logs a redirect that is about to be followed
@@ -6896,6 +6898,13 @@ printf("%d connection(s) migrated\n", migrated);
         return opts.redirect_passthru;
     }
 
+    #! Returns the additional sensitive header names configured on this manager, if any
+    /** @since HttpClientIo 1.0
+    */
+    *list<string> getSensitiveHeaders() {
+        return opts.sensitive_headers;
+    }
+
     #! Returns a redirect follower for a request with the redirect options of this manager
     /** Used by clients that send requests with the lower-level APIs of the manager and follow redirects
         themselves, so that they follow them with the same rules and limits as @ref request()
@@ -6905,6 +6914,8 @@ printf("%d connection(s) migrated\n", migrated);
         @param method the HTTP method
         @param headers the request headers as sent
         @param body the request body as sent
+        @param sensitive_headers optional additional sensitive header names for this request, merged with the
+        manager's \c sensitive_headers option
 
         @return a redirect follower for the request
 
@@ -6913,9 +6924,15 @@ printf("%d connection(s) migrated\n", migrated);
         @since HttpClientIo 1.0
     */
     HttpRedirectFollower getRedirectFollower(string url, string path, string method, *hash<auto> headers,
-            *data body) {
+            *data body, *softlist<string> sensitive_headers) {
+        *list<string> merged = opts.sensitive_headers;
+        if (sensitive_headers) {
+            list<string> all = merged ?? ();
+            all += sensitive_headers;
+            merged = all;
+        }
         return new HttpRedirectFollower(url, path, method, headers, body, opts.max_redirects,
-            opts.redirect_passthru);
+            opts.redirect_passthru, merged);
     }
 
     #! Returns the configured protocol mode (@c "auto", @c "h1", @c "h2", @c "h3")

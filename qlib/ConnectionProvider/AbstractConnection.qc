@@ -1483,6 +1483,9 @@ class MyDataProvider inherits AbstractDataProvider {
             if (exists src.token_api_key_header) {
                 push extra, src.token_api_key_header;
             }
+            if (exists src.sensitive_headers) {
+                extra += src.sensitive_headers;
+            }
         }
         return {
             "secrets": secrets,

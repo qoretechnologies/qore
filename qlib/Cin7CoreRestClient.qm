@@ -166,6 +166,8 @@ public class Cin7CoreRestClientBase {
         if (exists hdr) {
             rv.headers = hdr;
         }
+        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers,
+            (AccountIdHeader, ApplicationKeyHeader));
         return rv;
     }
 }

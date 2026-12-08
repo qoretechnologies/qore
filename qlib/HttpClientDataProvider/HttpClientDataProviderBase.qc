@@ -346,6 +346,20 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         if (options.proxy.val()) {
             mgr_opts.proxy_url = options.proxy;
         }
+        if (exists options.sensitive_headers) {
+            list<string> sh = ();
+            foreach auto h in (options.sensitive_headers) {
+                if (h.typeCode() == NT_STRING && h.val()) {
+                    string lh = h.lwr();
+                    if (lh != "proxy-authorization") {
+                        sh += lh;
+                    }
+                }
+            }
+            if (sh) {
+                mgr_opts.sensitive_headers = sh;
+            }
+        }
         *data cert = HttpClientDataProviderBase::getTlsData(options, "cert");
         if (exists cert) {
             mgr_opts.client_cert = new SSLCertificate(cert);
@@ -395,6 +409,9 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         }
         if (config.headers) {
             rv.headers = config.headers;
+        }
+        if (config.sensitive_headers) {
+            rv.sensitive_headers = config.sensitive_headers;
         }
         if (config.max_response_body_size) {
             rv.max_response_body_size = config.max_response_body_size;

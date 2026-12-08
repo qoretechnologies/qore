@@ -142,6 +142,7 @@ public class SewioRestClientBase {
         return opts + {
             "data": "json",
             "headers": {"X-ApiKey": opts.apikey} + opts.headers,
+            "sensitive_headers": RestClient::RestDiagnostics::mergeSensitiveHeaders(opts.sensitive_headers, "X-ApiKey"),
         };
     }
 }
