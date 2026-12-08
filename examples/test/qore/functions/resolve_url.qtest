@@ -392,6 +392,13 @@ public class ResolveUrlTest inherits QUnit::Test {
                 assertNRegex(c[1] + " '", ex.desc, label + ": no text of the authority follows the message");
             }
         }
+        # an invalid character is named by its class, not given: it can be part of user information
+        *hash<ExceptionInfo> ex = getException(\resolve_url(), ("", "http://h/a{b", opt));
+        assertEq("has an invalid character (a character that must be percent-encoded) in its path; RFC 3986 does not "
+            "allow it there", ex.desc.substr(ex.desc.find("has ")));
+        ex = getException(\resolve_url(), ("", "http://h/ä", opt | RESOLVE_URL_ASCII));
+        assertRegex("has a non-ASCII octet in its path; a URI can only contain ASCII", ex.desc);
+        assertNRegex("code", ex.desc);
     }
 
     #! RESOLVE_URL_ASCII requires a URI (RFC 3986) where RESOLVE_URL_STRICT accepts an IRI (RFC 3987)
@@ -400,11 +407,11 @@ public class ResolveUrlTest inherits QUnit::Test {
         assertEq("http://h/é/ü", resolve_url("http://h/é/x", "ü", RESOLVE_URL_STRICT));
 
         # with RESOLVE_URL_ASCII the same references are rejected, in the reference and in the base
-        assertThrows("RESOLVE-URL-ERROR", "non-ASCII octet .* in its path", \resolve_url(),
+        assertThrows("RESOLVE-URL-ERROR", "non-ASCII octet in its path", \resolve_url(),
             ("http://h/a/x", "ü", RESOLVE_URL_ASCII));
         assertThrows("RESOLVE-URL-ERROR", "base URI .* non-ASCII octet", \resolve_url(),
             ("http://h/é/x", "y", RESOLVE_URL_ASCII));
-        assertThrows("RESOLVE-URL-ERROR", "non-ASCII octet .* in its host", \resolve_url(),
+        assertThrows("RESOLVE-URL-ERROR", "non-ASCII octet in its host", \resolve_url(),
             ("", "http://hö/x", RESOLVE_URL_ASCII | RESOLVE_URL_RELATIVE_BASE));
 
         # percent-encoded non-ASCII is ASCII, so it is accepted

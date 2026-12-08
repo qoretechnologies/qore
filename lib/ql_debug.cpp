@@ -29300,6 +29300,11 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"http://user:secret/x@proxy.example.com:3128", 1},
             {"http://user:secret?x@proxy.example.com", 1},
             {"http://user:secret#x@proxy.example.com", 2},
+            // a password of digits before a raw '?', and a host or a port after the '@' that parse_url() refuses after
+            // it has read the user information
+            {"http://user:1234?secret@proxy.example.com:70000", 2},
+            {"http://user:1234?secret@proxy.example.com]", 2},
+            {"http://user:1234?secret@[zz]:8080", 2},
             // an '@' in a fragment, or in a query after a path, that release 2.2.1 took for the end of the user
             // information
             {"http://proxy.example.com:3128#@other.example.com:80", 0},
@@ -29371,7 +29376,8 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
     }
 
     // QoreURL parses a std::string with an ExceptionSink: the temporary QoreString made from it was destroyed before
-    // the URL was parsed, which read freed memory (qore#8827)
+    // the URL was parsed, which read freed memory (qore#8827); the freed buffer usually still holds the URL, so this
+    // test finds the bug only under valgrind or ASan (the C++ unit tests are run under valgrind for this change)
     {
         const std::string url_str("http://user:pw@host.example.com:8080/p");
         QoreURL qurl(&xsink, url_str, 0);

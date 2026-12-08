@@ -3549,14 +3549,22 @@ DLLLOCAL bool q_url_is_ip_literal(const char* p, size_t len);
 */
 DLLLOCAL bool q_url_authority_is_ambiguous(const std::string& url, size_t authority_end);
 
-//! Returns true if parse_url() reads a user name or a password in a URL that it can parse
+//! Returns true if parse_url() reads a user name or a password in a URL, also in one that it then refuses
 /** A parser that ends the authority at the first '/', '?' or '#' and that finds no '@' before it reads another host
     than parse_url() in such a URL (parse_url() reads a password with a raw '?' up to the '@', as release 2.2.1 did
-    with a '/'), so that URL is ambiguous for it too (qore#8827).
+    with a '/'), so that URL is ambiguous for it too; a URL that parse_url() refuses for its host or port after it
+    has read the user information is ambiguous as well (qore#8827).
 
     @param url the URL as given, without a NUL character
 */
 DLLLOCAL bool q_url_parser_reads_user_info(const std::string& url);
+
+//! Returns true if a URL has a "://" whose preceding text is not a scheme (RFC 3986 section 3.1)
+/** The URL parser takes all text before the first "://" for the scheme, also user information and a host before a
+    "://" in a path or a query of a URL without a scheme, so that such a URL is masked as one that cannot be parsed
+    (qore#8827).
+*/
+DLLLOCAL bool q_url_misreads_scheme(const std::string& url);
 
 //! The fixed text of the error for a URL with an ambiguous authority (see q_url_authority_is_ambiguous()); it follows
 //! the name of the URL ("URL ", "the proxy URL ") and gives no text of the URL

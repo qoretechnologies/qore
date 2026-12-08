@@ -618,6 +618,10 @@ static size_t q_url_scheme_end(const std::string& str) {
     return start + 3;
 }
 
+bool q_url_misreads_scheme(const std::string& url) {
+    return !q_url_scheme_end(url) && url.find("://") != std::string::npos;
+}
+
 // returns the offset of the first ':' after the scheme that can start a password, or std::string::npos: a ':' of an
 // IPv6 address in brackets at the start of the authority cannot (RFC 3986 user information has no '[' or ']'); the
 // brackets are skipped only if the ']' comes before any '/', '?', '#' or '@', so that it closes such a host, as a ']'
@@ -738,8 +742,11 @@ bool q_url_authority_is_ambiguous(const std::string& url, size_t authority_end) 
 bool q_url_parser_reads_user_info(const std::string& url) {
     qore_url_private url_priv;
     url_priv.parse(url.c_str());
-    return url_priv.isValid() && ((url_priv.username && !url_priv.username->empty())
-        || (url_priv.password && !url_priv.password->empty()));
+    // the user information is checked also when the URL cannot be parsed: a host or a port that parse_url() refuses
+    // after the user information is read leaves it set, and the proxy URL parser could otherwise take the user name
+    // and the password for the host and the port
+    return (url_priv.username && !url_priv.username->empty())
+        || (url_priv.password && !url_priv.password->empty());
 }
 
 // finds the password that release 2.2.1 read in a URL (qore#8827); returns false if it read none
@@ -824,7 +831,7 @@ std::string q_mask_url_password(const std::string& url) {
     // scheme (RFC 3986 section 3.1), such as the user information and the host of a URL without a scheme that has a
     // "://" later in its path or query: neither then finds the password in it, so such a URL is masked as one that
     // cannot be parsed (qore#8827)
-    if (valid && !q_url_scheme_end(str) && str.find("://") != std::string::npos) {
+    if (valid && q_url_misreads_scheme(str)) {
         valid = false;
     }
 
@@ -1487,16 +1494,19 @@ static int uri_check_chars(const char* what, const char* part, const char* full,
                 // accepted as an IRI character (RFC 3987 section 2.2)
                 continue;
             }
-            xsink->raiseException("RESOLVE-URL-ERROR", "%s '%s' has a non-ASCII octet (code %d) in its %s; a URI "
-                "can only contain ASCII, and RESOLVE_URL_ASCII was given", what, q_mask_url_password(full).c_str(),
-                (int)c, part);
+            // the octet is not given, as it can be part of a password (qore#8827)
+            xsink->raiseException("RESOLVE-URL-ERROR", "%s '%s' has a non-ASCII octet in its %s; a URI can only "
+                "contain ASCII, and RESOLVE_URL_ASCII was given", what, q_mask_url_password(full).c_str(), part);
             return -1;
         }
         if (uri_is_unreserved(c) || uri_is_sub_delim(c) || (c && strchr(extra, c))) {
             continue;
         }
-        xsink->raiseException("RESOLVE-URL-ERROR", "%s '%s' has an invalid character '%c' (code %d) in its %s; "
-            "RFC 3986 does not allow it there", what, q_mask_url_password(full).c_str(), (char)c, (int)c, part);
+        // the class of the character is given, not the character, which can be part of a password (qore#8827)
+        const char* kind = (c < 0x20 || c == 0x7f) ? "a control character" : (c == ' ' ? "a space"
+            : "a character that must be percent-encoded");
+        xsink->raiseException("RESOLVE-URL-ERROR", "%s '%s' has an invalid character (%s) in its %s; RFC 3986 does "
+            "not allow it there", what, q_mask_url_password(full).c_str(), kind, part);
         return -1;
     }
     return 0;
@@ -1721,9 +1731,9 @@ static int uri_check_path(const char* what, const char* full, const QoreUriRefer
 
 int QoreUriReference::validate(const char* what, const char* full, bool ascii_only, ExceptionSink* xsink) const {
     if (has_scheme && !isValidScheme(scheme.c_str(), scheme.size())) {
-        xsink->raiseException("RESOLVE-URL-ERROR", "%s '%s' has an invalid scheme '%s'; RFC 3986 requires "
-            "ALPHA *( ALPHA / DIGIT / \"+\" / \"-\" / \".\" )", what, q_mask_url_password(full).c_str(),
-            scheme.c_str());
+        // the scheme is not given: text that is not a scheme can be a user name (qore#8827)
+        xsink->raiseException("RESOLVE-URL-ERROR", "%s '%s' has an invalid scheme; RFC 3986 requires "
+            "ALPHA *( ALPHA / DIGIT / \"+\" / \"-\" / \".\" )", what, q_mask_url_password(full).c_str());
         return -1;
     }
     if (has_authority && uri_check_authority(what, full, authority, ascii_only, xsink)) {

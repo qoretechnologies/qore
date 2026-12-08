@@ -141,6 +141,9 @@ class GetMaskedUrlTest inherits QUnit::Test {
             ("user:" + secret + "/a://x@h:1", "user:<masked>@h:1"),
             ("user:SEC://RET@host", "user:<masked>@host"),
             ("user:" + secret + "://@host", "user:<masked>@host"),
+            # user information before the "://" and another user name and password after it, which the parser finds
+            ("user:" + secret + "@h/x://u2:" + secret + "2@h2", "user:<masked>@h2"),
+            ("User:" + secret + "@h://u2:pw2@h2/p", "User:<masked>@h2/p"),
         );
         int i = 0;
         foreach list<string> c in (cases) {
@@ -154,8 +157,11 @@ class GetMaskedUrlTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
                 safe = ex.desc;
             }
-            assertEq(-1, safe.find(secret), label + ": get_safe_url() has no password");
-            assertEq(-1, safe.find("RET@"), label + ": get_safe_url() has no part of the password");
+            # the parser takes the text before the "://" for the scheme, which is given in lower case in a URL
+            # rebuilt from the parts, so the password is looked for in any case
+            assertEq(-1, safe.lwr().find(secret.lwr()), label + ": get_safe_url() has no password");
+            assertEq(-1, safe.lwr().find("ret@"), label + ": get_safe_url() has no part of the password");
+            assertEq(-1, safe.lwr().find("pw2"), label + ": get_safe_url() has no second password");
         }
         # a scheme followed by "://" is a scheme: the parser finds the password, and nothing else is masked
         assertEq("a://b:<masked>@host/c://d", get_masked_url("a://b:" + secret + "@host/c://d"));
