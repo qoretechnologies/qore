@@ -1391,12 +1391,13 @@ class DataProviderCatalogLock {
 
     #! Releases the lock, then delivers, then releases the values kept while the lock was held
     /** See DataProviderActionCatalog::keepUntilUnlocked(): a destructor of one of these values runs here, without the
-        lock, and an exception that it raises is raised to the caller of the section
+        lock, and an exception that it raises is raised to the caller of the section; the values are released also
+        when the function called after the unlock raises an exception, which is raised to the caller
     */
     destructor() {
         lck.unlock();
+        on_exit remove Priv::_catalog_released;
         call_function(after_unlock);
-        remove Priv::_catalog_released;
     }
 }
 
@@ -2561,9 +2562,10 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     #! Releases the catalog lock and delivers the changes made while it was held to the catalog change listeners
     private:internal static unlockCatalog() {
         lck.unlock();
+        # the values kept while the lock was held are released after it (see keepUntilUnlocked()), also if the
+        # delivery raised an exception
+        on_exit remove Priv::_catalog_released;
         DataProviderActionCatalog::deliverCatalogChanges();
-        # the values kept while the lock was held are released after it (see keepUntilUnlocked())
-        remove Priv::_catalog_released;
     }
 
     #! Keeps a value that the catalog removes or replaces while this thread holds lck until the section releases it
@@ -2573,8 +2575,16 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         there it could not use the catalog (lck is not recursive), and an exception that it raised would stop the
         change halfway.  The section that releases lck (a DataProviderCatalogLock, or unlockCatalog()) releases the
         kept values after it has released lck and delivered its changes.
+
+        Only a thread that holds lck keeps values: a value kept without it would stay until the thread's next section
+        ends.  A section that releases lck in its middle and takes it again (waitForPublication() and
+        publishAppsForCatalog(), around a wait and a publication walk) keeps its values in the list while lck is
+        released; a section that the same thread starts and ends meanwhile releases them, early, without lck and in
+        the middle of the outer change.  No code of a caller runs there, except the debug builds' test hooks (see
+        dbgSetPublicationHooks()).
     */
     private:internal static keepUntilUnlocked(auto v) {
+        @assert(lck.lockOwner());
         if (!exists v) {
             return;
         }
@@ -4791,7 +4801,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 on_exit defer_thread_cancel(sub () { lck.lock(); });
 %ifdef QoreDebug
                 if (wait_hook) {
-                    # a test hook's exception cannot stop the wait
+                    # a section that the hook starts and ends releases the values that the section waiting here kept
+                    # (see keepUntilUnlocked()); a test hook's exception cannot stop the wait
                     try {
                         call_function(wait_hook, app);
                     } catch (hash<ExceptionInfo> ex) {
@@ -4830,7 +4841,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             if (unlocked) {
 %ifdef QoreDebug
                 if (end_hook) {
-                    # a test hook's exception cannot leave the catalog unlocked or the apps reserved
+                    # a section that the hook starts and ends releases the values that the section publishing here
+                    # kept (see keepUntilUnlocked()); a test hook's exception cannot leave the catalog unlocked or the
+                    # apps reserved
                     try {
                         call_function(end_hook, apps, select apps, exists publishing{$1});
                     } catch (hash<ExceptionInfo> ex) {

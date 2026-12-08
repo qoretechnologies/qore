@@ -251,9 +251,14 @@ raised would stop a change halfway (`registerAction()` lost an action that way: 
 and the action not stored).  So a change made under the lock that removes or replaces such a value passes it to
 `DataProviderActionCatalog::keepUntilUnlocked()`, which keeps it in a thread-local list (`Priv::_catalog_released`);
 the section that releases the lock (the `DataProviderCatalogLock` guard, or `unlockCatalog()`) releases the list after
-it has released the lock and delivered its changes.  A section entered with the lock already held leaves the values
-to the section that holds it.  An exception that such a destructor raises is raised to the caller of the section,
-with the change made.  The values kept:
+it has released the lock and delivered its changes, also when the delivery raises an exception.  Only a thread that
+holds the lock keeps values (`keepUntilUnlocked()` asserts it).  A section entered with the lock already held leaves
+the values to the section that holds it.  An exception that such a destructor raises is raised to the caller of the
+section, with the change made.  A section that releases the lock in its middle and takes it again
+(`waitForPublication()` around its wait, `publishAppsForCatalog()` around its walk) keeps its values in the list
+meanwhile; a section that the same thread starts and ends there would release them early, without the lock and in the
+middle of the outer change.  No code of a caller runs there, except the debug builds' test hooks
+(`dbgSetPublicationHooks()`).  The values kept:
 
 - `recordActionRegistration()`: the pending registration of the action; `clearSuccessfulInitializationState()`: the
   retained failure; `replaceAction()`: the replaced action, its scheme list and resolved callback (so
@@ -262,8 +267,8 @@ with the change made.  The values kept:
 - `registerApp()`: the pending registration of the app and the generic API call action that an opt-out removes;
 - `deregisterDynamicApp()` and `deregisterAppIntern()`: everything of the app that holds such values (its pending
   registrations, deferred initializations, actions, failures, resolved callbacks, scheme list);
-- `checkAppActionOptions()` and `publishOutputType()`: the action that the resolved one replaces, a callback resolved
-  before and the scheme list.
+- `publishDynamicOptions()` (for `checkAppActionOptions()`) and `publishOutputType()`: the action that the resolved
+  one replaces, a callback resolved before and the scheme list (`replaceSchemeAction()`).
 
 Two other locks follow the same rule with a local declared before the lock (a local is released after the ones
 declared after it): `removeLazyValue()` (the lazy value, under `lazy_worker_lck`) and `endListenerCall()` (a listener
