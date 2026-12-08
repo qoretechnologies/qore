@@ -185,7 +185,7 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         addTestCase("closeAll() ends a race that the manager drives at once", \testCloseAll());
         addTestCase("the waiters of a race see its abandonment", \testWaitersSeeEnd(), ("abandon",));
         addTestCase("the waiters of a race see the closing of the manager", \testWaitersSeeEnd(), ("close",));
-        addTestCase("closeAll() waits for the step of a watch submitted after its callback barrier",
+        addTestCase("closeAll() waits for the step of a watch submitted while it closes the manager",
             \testWatchAfterClose());
         addTestCase("a cancellation of a step that the manager takes ends the race for its waiters",
             \testManagerStepCancel());
@@ -591,13 +591,15 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         assertEq(0, server.getRequestCount(), "no request was made");
     }
 
-    #! closeAll() waits for the step of a watch that is submitted after its callback barrier
+    #! closeAll() waits for the step of a watch that is submitted while it closes the manager
     /** The caller that starts the race is held after its watch of the race is counted and before the watch is
-        submitted (the \c "watch" point of the step hook); closeAll() ends the race in another thread, cancels the
-        manager's operations and passes its callback barrier while the watch is not yet submitted, and waits for the
-        manager's in-flight calls.  The caller then submits the watch, whose notifier is signaled already, and its
-        step, which finds the race ended, is held (the \c "ended" point).  The watch is still counted in the in-flight
-        calls then, so closeAll() (and the destructor) cannot return before the step has run.  Before the fix, the
+        submitted (the \c "watch" point of the step hook); closeAll() ends the race in another thread, and the caller is
+        released once the race has ended, so that closeAll() cancels the manager's operations and passes its callback
+        barrier before or after the watch is submitted (the test does not wait for the barrier, which no state of the
+        manager shows), and then waits for the manager's in-flight calls.  The caller submits the watch, whose
+        notifier is signaled already, and its step, which finds the race ended, is held (the \c "ended" point).  The
+        watch is still counted in the in-flight calls then, so closeAll() (and the destructor) has not returned, and
+        cannot return before the step has run, whichever order the barrier and the watch took.  Before the fix, the
         race's count was released when the race ended, and the step ran after closeAll() had returned, against a
         manager that could be deleted (or that was being deleted, whose lock the step would take)
     */
@@ -679,6 +681,7 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         # the caller has returned, and the step of its watch is held: the watch is still counted, so closeAll() and
         # the destructor wait for the step
         assertEq(1, mgr.getInFlight(), "the watch is counted in the in-flight calls until its step has run");
+        assertEq(1, close_done.getCount(), "closeAll() has not returned while the step of the watch is held");
 
         go_step.push(True);
         assertEq(0, close_done.waitForZero(GuardMs), "closeAll() returns once the step has run");
