@@ -2878,12 +2878,18 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
     // are not inherited when the namespace copy above skipped the builtin namespaces (PO_NO_SYSTEM_API, see
     // QoreNamespaceList::QoreNamespaceList()): a load of a module in this Program then merges its namespace, as for a
     // module that the parent has not loaded (qore#8863).  With only some of the system options set, the copy has
-    // the namespace of the module with what the options keep out left out, and the module cannot be merged over it
+    // the namespace of the module with what the options keep out left out, and the module cannot be merged over it.
+    // The builtin features (sql, threads, the capabilities of the library, ...) are not module namespaces and are
+    // always the child's, as for a Program without a parent (see newProgram())
     if ((n_parse_options & PO_NO_SYSTEM_API) != PO_NO_SYSTEM_API) {
         QoreSafeRWReadLocker rl(p_pgm->priv->featureLock);
         for (auto& i : p_pgm->priv->featureList) {
             assert(featureList.find(i) == featureList.end());
             featureList.insert(i);
+        }
+    } else {
+        for (const auto& i : qoreFeatureList) {
+            featureList.insert(i.c_str());
         }
     }
 
