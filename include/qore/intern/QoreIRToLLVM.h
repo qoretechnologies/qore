@@ -387,8 +387,9 @@ public:
         Every lowering that reduces the size of the code that the JIT generates must emit the form it replaces in
         this mode, and record the reduction otherwise (see getSizeReductions()): the step events of a debugger
         (emitDebugStepHook()), the release of the locals and iterators with the cleanup table below
-        getCleanupPhiBudget() (getExitPhiBudget()) and the release of temporaries at the exits with the calls that
-        the PHI operand budget makes (getExitCleanupPhiInputBudget()) do.
+        getCleanupPhiBudget() (getExitPhiBudget()), the release of temporaries at the exits with the calls that
+        the PHI operand budget makes (getExitCleanupPhiInputBudget()), and the store of a value that the local's
+        type stores unchanged without the assignment coercion (qore#8143) do.
     */
     void setSizeReferenceMode(bool v) {
         size_reference_mode = v;
@@ -406,8 +407,9 @@ public:
 
     //! The reductions of the size of the code that a lowering made (see setSizeReferenceMode())
     /** A lowering that made none made the code of the size reference mode.  The step events of a debugger are made
-        smaller by a number of instructions in the bounds that they record; the release of the locals and iterators
-        with the cleanup table has no such bound.
+        smaller by a number of instructions in the bounds that they record; exact scalar stores record a conservative
+        upper bound on their savings (exact_scalar_saved_max); the release of the locals and iterators with the
+        cleanup table has no such bound.
     */
     struct SizeReductions {
         //! the releases of locals or iterators with the cleanup table that the size reference mode makes inline, and
@@ -416,6 +418,13 @@ public:
         size_t table_exits = 0;
         //! the step events of a debugger made with the step-event helper
         size_t step_events = 0;
+        //! the stores of a value that the local's type stores unchanged, made without the assignment coercion that
+        //! the size reference mode makes (qore#8143)
+        size_t exact_scalar_stores = 0;
+        //! a conservative upper bound on the instructions and exit-cleanup PHI inputs that exact_scalar_stores save
+        //! relative to the size reference mode (qore#8143), so small functions far below the JIT budget skip a full
+        //! reference re-lowering
+        size_t exact_scalar_saved_max = 0;
         //! the fewest instructions that the step events save
         size_t step_saved_min = 0;
         //! the most instructions that the step events save
@@ -431,13 +440,18 @@ public:
 
         //! true if a reduction was made
         bool any() const {
-            return table_exits || step_events || !slot_saved.empty();
+            return table_exits || step_events || exact_scalar_stores || !slot_saved.empty();
         }
 
         //! adds the reductions of another lowering
         void add(const SizeReductions& r) {
             table_exits += r.table_exits;
             step_events += r.step_events;
+            exact_scalar_stores += r.exact_scalar_stores;
+            exact_scalar_saved_max = r.exact_scalar_saved_max
+                > std::numeric_limits<size_t>::max() - exact_scalar_saved_max
+                ? std::numeric_limits<size_t>::max()
+                : exact_scalar_saved_max + r.exact_scalar_saved_max;
             step_saved_min += r.step_saved_min;
             step_saved_max += r.step_saved_max;
             body_changes += r.body_changes;
@@ -1466,6 +1480,8 @@ private:
     //! (prepareBoxedExitCleanupArray(), prepareIteratorCleanupArray()), each times the edges into its exit; given to
     //! the JIT's size budget with the function attribute ExitPhiInputsAttr (qore#8143)
     size_t exit_phi_inputs = 0;
+    //! exact scalar stores skipped in the function currently being lowered (qore#8143)
+    size_t fn_exact_scalar_stores = 0;
     //! adds \a count slots merged from \a edges edges each to exit_phi_inputs, saturating
     void addExitPhiInputs(size_t count, size_t edges) {
         if (!count || !edges) {

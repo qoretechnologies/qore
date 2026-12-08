@@ -1,0 +1,364 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# test-platform: macos - the JIT's and AOT's LLVM lowering of local stores, in native code and qcc executables
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class ExactScalarStoreParityTest
+
+#! the values of the stores of a value that the local's type stores unchanged (qore#8143)
+/** The native code stores a value of the local's own scalar base type (int, float, bool, number, date, binary,
+    string; or T, *T or NOTHING to a local of type *T) without the assignment coercion.  Every execution mode, the IR
+    tier and qcc executables at -O0 and -O3 must print the output of the AST interpreter, for edge values (big ints,
+    NaN, infinity and -0.0, big and special numbers, dates with time zones and relative dates, empty and non-empty
+    binaries, strings in other encodings), the value of chained assignments, NOTHING in or-nothing locals, and the
+    stores that still convert (an int stored to a float, number or softint local, NULL to an or-nothing local) or
+    raise (NOTHING stored to a local of a base type), also for values read through a reference, whose lvalue can be
+    assigned a value of another type after the reference was made, and for values whose facts must not prove them
+    assigned (an int cleared by a callee through a reference or deleted by a closure, a read before a delete later in
+    a loop, a loop-carried variable that changes its type).  The native runs must compile every function natively.
+*/
+class ExactScalarStoreParityTest inherits QUnit::Test {
+    public {
+        const Script = "%modern
+# describes a value: its type and a representation that tells apart the values that %y prints alike
+string sub d(auto v) {
+    switch (v.typeCode()) {
+        case NT_FLOAT:
+            # toString() tells -0.0 from 0.0 and gives NaN and infinity
+            return sprintf(\"float:%s\", v.toString());
+        case NT_DATE:
+            return sprintf(\"date:%s:%s:%s\", v.format(\"YYYY-MM-DD HH:mm:SS.us Z\"), v.relative() ? \"rel\" : \"abs\",
+                v.typeCode());
+        case NT_BINARY:
+            return sprintf(\"binary:%d:%s\", v.size(), make_hex_string(v));
+        case NT_STRING:
+            return sprintf(\"string:%s:%s:%d\", v.encoding(), v, v.strlen());
+        case NT_NUMBER:
+            return sprintf(\"number:%s\", v.toString());
+    }
+    return sprintf(\"%s:%y\", v.type(), v);
+}
+
+# top-level stores: flat and chained, to locals of the base type and the or-nothing type
+int i0 = 9223372036854775807;
+int i1 = -9223372036854775807 - 1;
+int i2 = 7;
+int ia; int ib; int ic;
+ia = i0; ib = ic = i1; int ip; int iq; int ir = (ip = iq = i2);
+printf(\"int %s %s %s %s\\n\", d(ia), d(ib), d(ic), d(ir));
+*int na; *int nb = 3; *int nn;
+na = i0; nb = nn; *int nc = (nb = i2);
+*int nd = 4; nd = nn;
+printf(\"*int %s %s %s %s\\n\", d(na), d(nb), d(nc), d(nd));
+
+float f0 = -0.0; float f1 = @nan@; float f2 = -M_PI; float f3 = @inf@;
+float fa; float fb; float fc; float fd;
+fa = f0; fb = f1; fc = f2; fd = f3; float fp; float fq; float fr = (fp = fq = f0);
+printf(\"float %s %s %s %s %s %s\\n\", d(fa), d(fb), d(fc), d(fd), d(fr), d(fb));
+*float nfa; *float nfb = 2.5; *float nfn;
+nfa = f1; nfb = nfn;
+printf(\"*float %s %s\\n\", d(nfa), d(nfb));
+
+bool b0 = True; bool b1 = False;
+bool ba; bool bb;
+ba = b0; bb = b1; bool bp; bool bq; bool br = (bp = bq = b0);
+printf(\"bool %s %s %s\\n\", d(ba), d(bb), d(br));
+*bool nba; *bool nbn;
+nba = b1; nba = nbn;
+printf(\"*bool %s\\n\", d(nba));
+
+number m0 = 123456789012345678901234567890.123456789n; number m1 = -0n; number m2 = @nan@n; number m3 = @inf@n;
+number ma; number mb; number mc; number md;
+ma = m0; mb = m1; mc = m2; md = m3; number mp; number mq; number mr = (mp = mq = m1);
+printf(\"number %s %s %s %s %s\\n\", d(ma), d(mb), d(mc), d(md), d(mr));
+*number nma; *number nmn;
+nma = m0; *number nmr = (nma = nmn);
+printf(\"*number %s %s\\n\", d(nma), d(nmr));
+
+date t0 = 2026-01-02T03:04:05.123456+05:30; date t1 = 1969-12-31T23:59:59Z; date t2 = 3D;
+date t3 = 2026-07-01T12:00:00-04:00;
+date ta; date tb; date tc; date td;
+ta = t0; tb = t1; tc = t2; td = t3; date tp; date tq; date tr = (tp = tq = t0);
+printf(\"date %s %s %s %s %s\\n\", d(ta), d(tb), d(tc), d(td), d(tr));
+*date nta; *date ntn;
+nta = t2; *date ntr = (nta = ntn);
+printf(\"*date %s %s\\n\", d(nta), d(ntr));
+
+binary x0 = binary(); binary x1 = <00ff10>;
+binary xa; binary xb;
+xa = x0; xb = x1; binary xp; binary xq; binary xr = (xp = xq = x1);
+printf(\"binary %s %s %s\\n\", d(xa), d(xb), d(xr));
+*binary nxa; *binary nxn;
+nxa = x1; *binary nxr = (nxa = nxn);
+printf(\"*binary %s %s\\n\", d(nxa), d(nxr));
+
+string s0 = \"\"; string s1 = \"äöü€\"; string s2 = convert_encoding(\"äö\", \"ISO-8859-1\");
+string sa; string sb; string sc;
+sa = s0; sb = s1; sc = s2; string sp; string sq; string sr = (sp = sq = s2);
+printf(\"string %s %s %s %s\\n\", d(sa), d(sb), d(sc), d(sr));
+*string nsa; *string nsn;
+nsa = s1; *string nsr = (nsa = nsn);
+printf(\"*string %s %s\\n\", d(nsa), d(nsr));
+
+# top-level chained self-assignments of heap-backed int/float scalars (regression for UAF when reload_tracker is sole owner)
+*int cy = 0; cy = cy = 9223372036854775807; cy = cy = cy = -9223372036854775807 - 1;
+int cyi = 0; cyi = cyi = 9223372036854775807; cyi = cyi = cyi = -9223372036854775807 - 1;
+*float cfy = 0.0; cfy = cfy = @nan@; cfy = cfy = -0.0;
+float cfyi = 0.0; cfyi = cfyi = @nan@; cfyi = cfyi = -0.0;
+printf(\"self_chain %s %s %s %s\\n\", d(cy), d(cyi), d(cfy), d(cfyi));
+
+# stores that convert or raise
+enum EInt : int { A = 1, B = 2 }
+enum EStr : string { X = \"x\", Y = \"y\" }
+EInt ei = EInt::A;
+EStr es = EStr::X;
+int ei_to_int; ei_to_int = ei;
+string es_to_str; es_to_str = es;
+EInt ei_ok = EInt::B;
+try {
+    EInt ei_bad; auto ei_b = 2; ei_bad = ei_b;
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"enum_bad %s\\n\", ex.err);
+}
+string hx = \"0102\"; hexbinary chb; chb = hx;
+string b64 = \"AQID\"; base64binary cb64; cb64 = b64;
+date<absolute> dabs; dabs = t0;
+date<relative> drel; drel = t2;
+try {
+    date<absolute> dbad; auto da_rel = t2; dbad = da_rel;
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"date_abs_bad %s\\n\", ex.err);
+}
+softfloat csf; csf = i2;
+softbool csb; csb = i2;
+softstring css; css = i2;
+timeout cto; cto = i2;
+nothing sub ret_nothing() {}
+*int ni_from_fn = 9; ni_from_fn = ret_nothing();
+float cf; cf = i2;
+number cn; cn = i2; number cm; cm = f2;
+softint cs; cs = i2;
+*int cnull; cnull = NULL;
+*int nothing_int;
+int raised = 1;
+try {
+    auto a = nothing_int;
+    raised = a;
+} catch (hash<ExceptionInfo> ex) {
+    printf(\"raised %s\\n\", ex.err);
+}
+printf(\"converted %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s\\n\", d(cf), d(cn), d(cm), d(cs), d(cnull), d(raised), d(ei_to_int), d(es_to_str), d(ni_from_fn), d(ei_ok), d(chb), d(cb64), d(dabs), d(drel), d(csf), d(csb), d(css), d(cto));
+
+# chained self-assignment in a sub with opaque local access (map) — body local and parameter
+sub t_self_chain(bool c) {
+    *int x = 9223372036854775807;
+    *int y = 0;
+    hash<auto> h = map {\$1: \$1}, (\"a\",);
+    x = x = 9223372036854775807;
+    x = c ? x : y;
+    *float fx = 0.0;
+    fx = fx = @nan@;
+    printf(\"t_self_chain %s %s %y\\n\", d(x), d(fx), h);
+}
+sub t_param_self_chain(*int x, *float fx) {
+    hash<auto> h = map {\$1: \$1}, (\"b\",);
+    x = x = 9223372036854775807;
+    fx = fx = @nan@;
+    printf(\"t_param_self_chain %s %s %y\\n\", d(x), d(fx), h);
+}
+t_self_chain(True);
+t_self_chain(False);
+t_param_self_chain(9223372036854775807, -0.0);
+t_param_self_chain(NOTHING, NOTHING);
+
+# the same stores in functions, whose locals are declared without a value
+sub t_int(int x, *int nx) { int a; int b; *int c; a = b = x; c = nx; printf(\"t_int %s %s %s\\n\", d(a), d(b), d(c)); }
+sub t_float(float x) { float a; float b; a = b = x; printf(\"t_float %s %s\\n\", d(a), d(b)); }
+sub t_bool(bool x) { bool a; a = x; printf(\"t_bool %s\\n\", d(a)); }
+sub t_number(number x, *number nx) { number a; *number b = 1n; a = x; b = nx; printf(\"t_number %s %s\\n\", d(a), d(b)); }
+sub t_date(date x) { date a; date b; a = b = x; printf(\"t_date %s %s\\n\", d(a), d(b)); }
+sub t_binary(binary x) { binary a; a = x; printf(\"t_binary %s\\n\", d(a)); }
+sub t_string(string x, *string nx) { string a; *string b = \"q\"; a = x; b = nx; printf(\"t_string %s %s\\n\", d(a), d(b)); }
+for (int k = 0; k < 2; ++k) {
+    t_int(k ? i0 : i1, k ? NOTHING : 5);
+    t_float(k ? f1 : f0);
+    t_bool(k == 1);
+    t_number(k ? m2 : m0, k ? NOTHING : m1);
+    t_date(k ? t2 : t0);
+    t_binary(k ? x1 : x0);
+    t_string(k ? s2 : s1, k ? NOTHING : s0);
+}
+
+# values read through a reference: the lvalue that it designates can be assigned a value of another type after the
+# reference was made, which the local's type converts (NULL to NOTHING, an int to a float) or refuses
+our auto rg;
+sub r_int(reference<*int> r) { rg = \"abc\"; *int x = r; printf(\"r_int %s\\n\", d(x)); }
+sub r_str(reference<*string> r) { rg = 42; *string x = r; printf(\"r_str %s\\n\", d(x)); }
+sub r_null_str(reference<*string> r) { rg = NULL; *string x = r; printf(\"r_null_str %s\\n\", d(x)); }
+sub r_null_int(reference<*int> r) { rg = NULL; *int x = r; printf(\"r_null_int %s\\n\", d(x)); }
+sub r_float(reference<*float> r) { rg = 3; *float x = r; printf(\"r_float %s\\n\", d(x)); }
+sub r_float2(reference<float> r) { rg = 4; float x = r; printf(\"r_float2 %s\\n\", d(x)); }
+sub r_num(reference<number> r) { rg = 2; number x = r; printf(\"r_num %s\\n\", d(x)); }
+sub r_str2(reference<string> r) { rg = 7; string x = r; printf(\"r_str2 %s\\n\", d(x)); }
+sub r_run() {
+    rg = 1; try { r_int(\\rg); } catch (hash<ExceptionInfo> ex) { printf(\"r_int %s\\n\", ex.err); }
+    rg = \"a\"; try { r_str(\\rg); } catch (hash<ExceptionInfo> ex) { printf(\"r_str %s\\n\", ex.err); }
+    rg = \"a\"; try { r_null_str(\\rg); } catch (hash<ExceptionInfo> ex) { printf(\"r_null_str %s\\n\", ex.err); }
+    rg = 1; try { r_null_int(\\rg); } catch (hash<ExceptionInfo> ex) { printf(\"r_null_int %s\\n\", ex.err); }
+    rg = 1.5; try { r_float(\\rg); } catch (hash<ExceptionInfo> ex) { printf(\"r_float %s\\n\", ex.err); }
+    rg = 1.5; try { r_float2(\\rg); } catch (hash<ExceptionInfo> ex) { printf(\"r_float2 %s\\n\", ex.err); }
+    rg = 1.5n; try { r_num(\\rg); } catch (hash<ExceptionInfo> ex) { printf(\"r_num %s\\n\", ex.err); }
+    rg = \"s\"; try { r_str2(\\rg); } catch (hash<ExceptionInfo> ex) { printf(\"r_str2 %s\\n\", ex.err); }
+}
+r_run();
+
+# values whose facts must not prove them assigned: an int local cleared by a callee through a reference, an int that a
+# closure deletes, a read before a delete later in the loop, and a loop-carried variable that changes its type
+sub c_clear(reference r) { remove r; }
+sub c_callee() { int c = 5; c_clear(\\c); int y = c; printf(\"c_callee %s\\n\", d(y)); }
+sub c_closure() { int k = 3; code f = sub () { delete k; }; f(); int y = k; printf(\"c_closure %s\\n\", d(y)); }
+sub c_loop_delete() {
+    int z = 1;
+    for (int i = 0; i < 2; ++i) { int y = z; printf(\"c_loop_delete %d %s\\n\", i, d(y)); delete z; }
+}
+sub c_loop_type() {
+    auto a = 1;
+    for (int i = 0; i < 2; ++i) { int y = a; printf(\"c_loop_type %d %s\\n\", i, d(y)); a = \"s\"; }
+}
+sub c_loop_type_str() {
+    auto b = \"s\";
+    for (int i = 0; i < 2; ++i) { string y = b; printf(\"c_loop_type_str %d %s\\n\", i, d(y)); b = 1; }
+}
+foreach code c in ((\\c_callee(), \\c_closure(), \\c_loop_delete(), \\c_loop_type(), \\c_loop_type_str())) {
+    try { c(); } catch (hash<ExceptionInfo> ex) { printf(\"%s\\n\", ex.err); }
+}
+
+# *T parameter and definitely-assigned *T local stored into a base T local (qore#8143 fu1/fu2):
+# facts have type_info=*T, assigned_state=Assigned, never_nothing=false; coercion must NOT be skipped
+int sub c_or_nothing_int(*int p) {
+    int y = 0;
+    y = p;
+    return 1;
+}
+string sub c_or_nothing_str(*string p) {
+    string y = \"\";
+    y = p;
+    return \"ok\";
+}
+string sub c_or_nothing_local(bool drop) {
+    *string v = \"a\";
+    if (drop) { v = NOTHING; }
+    string y = \"\";
+    y = v;
+    return \"ok\";
+}
+try { printf(\"or_nothing_int %d\\n\", c_or_nothing_int(NOTHING)); } catch (hash<ExceptionInfo> ex) { printf(\"or_nothing_int %s\\n\", ex.err); }
+try { printf(\"or_nothing_str %s\\n\", c_or_nothing_str(NOTHING)); } catch (hash<ExceptionInfo> ex) { printf(\"or_nothing_str %s\\n\", ex.err); }
+try { printf(\"or_nothing_local %s\\n\", c_or_nothing_local(True)); } catch (hash<ExceptionInfo> ex) { printf(\"or_nothing_local %s\\n\", ex.err); }
+";
+
+        #! the functions of the script, which every native run must compile natively
+        const Functions = ("d", "ret_nothing", "t_self_chain", "t_param_self_chain", "t_int", "t_float", "t_bool",
+            "t_number", "t_date", "t_binary", "t_string", "r_int", "r_str", "r_null_str", "r_null_int", "r_float",
+            "r_float2", "r_num", "r_str2", "r_run", "c_clear", "c_callee", "c_closure", "c_loop_delete", "c_loop_type",
+            "c_loop_type_str", "c_or_nothing_int", "c_or_nothing_str", "c_or_nothing_local");
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        string prefix;
+    }
+
+    constructor() : QUnit::Test("exact scalar store parity", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libqore_dir) + " DYLD_LIBRARY_PATH=" + quote(libqore_dir) + " ";
+        addTestCase("every execution mode prints the output of the AST", \testModes());
+        addTestCase("qcc executables print the output of the AST", \testCompiled());
+        set_return_value(main());
+    }
+
+    testModes() {
+        TmpDir tmp("qore-exact-scalar-store-");
+        string path = writeScript(tmp);
+        string expected = getAstOutput(path);
+        # the AST output covers every line of the script
+        assertEq(56, expected.split("\n").size(), "AST output: " + expected);
+        assertTrue(expected.find("\nraised RUNTIME-TYPE-ERROR\n") >= 0, "NOTHING stored to an int local raises");
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(prefix + quote(qore_bin)
+                + " -b --exec-mode=" + mode + " " + quote(path), False, ExecModeHarness::TraceEnv);
+            assertEq(0, res.rc, mode + ": exit status (output: " + res.out + ")");
+            assertEq(expected, res.stdout, mode);
+            assertEq("", res.stderr, mode + ": stderr");
+            ExecModeHarness::check_native(res);
+            if (mode == "jit" || mode == "tiered") {
+                # every function ran as native code, and the top-level code too with JIT execution
+                list<string> names = Functions;
+                if (mode == "jit") {
+                    push names, "_toplevel";
+                }
+                foreach string name in (names) {
+                    # a callee can be compiled with each batch that calls it
+                    assertTrue((select res.trace, ExecModeHarness::is_native_compilation($1)
+                        && $1.find("'" + name + "@") >= 0).size() >= 1, sprintf("%s: %s() compiled natively: %s", mode,
+                        name, res.trace.join("\n")));
+                }
+            }
+        }
+        string out = ExecModeHarness::run_ir_tier(prefix + quote(qore_bin) + " -b --exec-mode=tiered "
+            + quote(path));
+        assertEq(expected, out, ExecModeHarness::IRTierName);
+    }
+
+    testCompiled() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-exact-scalar-store-qcc-");
+        string path = writeScript(tmp);
+        string expected = getAstOutput(path);
+        foreach int opt in (0, 3) {
+            string exe = tmp.path + DirSep + sprintf("exact-scalar-store-O%d", opt);
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(prefix + quote(qcc_bin)
+                + sprintf(" -O%d -o ", opt) + quote(exe) + " " + quote(path), False);
+            ExecModeHarness::check_loader_warnings(res);
+            assertEq(0, res.rc, sprintf("qcc -O%d: exit status (output: %s)", opt, res.out));
+            res = ExecModeHarness::run_command(prefix + quote(exe), False);
+            ExecModeHarness::check_loader_warnings(res);
+            assertEq(0, res.rc, sprintf("qcc -O%d executable: exit status (output: %s)", opt, res.out));
+            assertEq(expected, res.stdout, sprintf("qcc -O%d executable", opt));
+            assertEq("", res.stderr, sprintf("qcc -O%d executable: stderr", opt));
+        }
+    }
+
+    private string getAstOutput(string path) {
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(prefix + quote(qore_bin)
+            + " -b --exec-mode=ast " + quote(path), False);
+        assertEq(0, res.rc, "AST exit status (output: " + res.out + ")");
+        assertEq("", res.stderr, "AST stderr");
+        return res.stdout;
+    }
+
+    private string writeScript(TmpDir tmp) {
+        string path = tmp.path + DirSep + "exact-scalar-store.q";
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(Script);
+        return path;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}
