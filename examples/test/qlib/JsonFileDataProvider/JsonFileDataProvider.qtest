@@ -48,6 +48,7 @@ class JsonFileDataProviderTest inherits QUnit::Test {
         addTestCase("read JSON mixed array from data", \testReadMixedArray());
         addTestCase("read JSON advertises an open record type", \testOpenRecordType());
         addTestCase("read JSON from path", \testReadFromPath());
+        addTestCase("descriptions with user information in the path", \testDescUserInfo());
         addTestCase("read JSON from stream", \testReadFromStream());
         addTestCase("read compact JSON", \testReadCompact());
         addTestCase("write and read roundtrip", \testWriteReadRoundtrip());
@@ -151,6 +152,35 @@ class JsonFileDataProviderTest inherits QUnit::Test {
             "arbitrary JSON fields have no invented static schema");
         assertEq({}, provider.getOrNothingRecordTypeWithOptions(),
             "soft record-type projection exposes no invented fields");
+    }
+
+    #! the descriptions of the providers give their path with any password masked
+    testDescUserInfo() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        string dir = tmp_location() + "/json_test_" + get_random_string(8) + "/usr:" + secret + "@hostx";
+        mkdir(dir, 0700, True);
+        string path = dir + "/data.json";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(JsonArray);
+        }
+        on_exit {
+            unlink(path);
+            rmdir(dir);
+            rmdir(dirname(dir));
+        }
+
+        JsonFileDataProvider::JsonFileReadDataProvider reader({"path": path});
+        assertRegex("^JSON file data provider for file: ", reader.getDesc());
+        assertEq(-1, reader.getDesc().find(secret));
+        JsonFileDataProvider::JsonFileWriteDataProvider writer({"path": "ftp://usr:" + secret + "@hostx/out.json"});
+        assertRegex("^JSON file data provider for output file: ftp://usr:", writer.getDesc());
+        assertEq(-1, writer.getDesc().find(secret));
+        # an ordinary path is given as is
+        JsonFileDataProvider::JsonFileWriteDataProvider plain({"path": "/data/out.json"});
+        assertEq("JSON file data provider for output file: /data/out.json", plain.getDesc());
     }
 
     testReadFromPath() {

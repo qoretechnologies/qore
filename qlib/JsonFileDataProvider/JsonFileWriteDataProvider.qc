@@ -183,7 +183,8 @@ public class JsonFileWriteDataProvider inherits DataProvider::AbstractDataProvid
     #! Returns the data provider description
     *string getDesc() {
         if (path) {
-            return sprintf("JSON file data provider for output file: %s", path);
+            # the location is given with any password masked (qore#9022)
+            return sprintf("JSON file data provider for output file: %s", get_masked_url(path));
         }
         return "JSON file data provider for writing";
     }
