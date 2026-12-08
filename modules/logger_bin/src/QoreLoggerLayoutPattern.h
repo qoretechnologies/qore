@@ -47,8 +47,8 @@
 
 class QoreLoggerLayoutPattern : public QoreLoggerPattern {
 public:
-    static SimpleRefHolder<QoreStringNode> HostName;
-    static SimpleRefHolder<QoreStringNode> LineDelimeter;
+    static SimpleRefHolder<QoreStringNode>& HostName;
+    static SimpleRefHolder<QoreStringNode>& LineDelimeter;
 
     DLLLOCAL QoreLoggerLayoutPattern(QoreObject* self) : QoreLoggerPattern(self),
             host_info(callerMayReadExternalInfo()) {
