@@ -31337,7 +31337,9 @@ struct DbgConditionalAccessObjectState {
     int64 calls = 0;
     int64 static_calls = 0;
 };
-static DbgConditionalAccessObjectState dbg_ca_object_state;
+// never destroyed: code run at exit can use it (qore#8450)
+static QoreNeverDestroyed<DbgConditionalAccessObjectState> dbg_ca_object_state_storage;
+static DbgConditionalAccessObjectState& dbg_ca_object_state = dbg_ca_object_state_storage.value;
 
 //! the check of DbgConditionalAccess that gets the object of the call (qore#8566): refuses the variants with
 //! QCF_CONDITIONAL_ACCESS for an object of the class that dbg_conditional_access_set_object_check() names, and
@@ -31366,10 +31368,17 @@ static bool dbg_conditional_access_object_check(const QoreClass& qc, const void*
 static QoreValue f_dbg_conditional_access_set_object_check(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     assert(dbg_conditional_access_class);
-    const QoreStringNode* denied = get_param_value(params, 0).get<const QoreStringNode>();
+    // a string or NOTHING; a string value can be an inline short string (issue #7038)
+    QoreValue arg = get_param_value(params, 0);
+    const bool denied = !arg.isNothing();
+    std::string denied_class;
+    if (denied) {
+        QoreStringValueHelper str(arg);
+        denied_class = str->c_str();
+    }
     {
         std::lock_guard<std::mutex> guard(dbg_ca_object_state.lock);
-        dbg_ca_object_state.denied_class = denied ? denied->c_str() : "";
+        dbg_ca_object_state.denied_class = std::move(denied_class);
         dbg_ca_object_state.last_class.clear();
         dbg_ca_object_state.calls = 0;
         dbg_ca_object_state.static_calls = 0;
