@@ -17,6 +17,7 @@
 %requires WebSocketHandler
 %requires WebSocketClient
 %requires ../../TestCertificates.qm
+%requires ../../BoolOptionTestValues.qm
 
 %exec-class WebSocketClientSslVerifyCertStringsTest
 
@@ -43,7 +44,7 @@ class WebSocketClientSslVerifyCertStringsTest inherits QUnit::Test {
         const NoServerUrl = "wss://127.0.0.1:1";
 
         #! a string that the error must not show: it is in the values that can hold it
-        const Sentinel = "SENTINEL-8875-VALUE";
+        const Sentinel = BoolOptionSentinel;
     }
 
     private {
@@ -88,43 +89,22 @@ class WebSocketClientSslVerifyCertStringsTest inherits QUnit::Test {
         return NOTHING;
     }
 
-    #! Returns a label for a value: a string that is not valid in its encoding cannot be written with %y
-    static string lbl(auto v) {
-        if (v.typeCode() == NT_STRING && !v.isEncodingValid()) {
-            return sprintf("invalid %s string %y", v.encoding(), binary(v));
-        }
-        return sprintf("%y", v);
-    }
-
-    #! Returns strings that are not valid in their encoding; the sentinel is in those that can hold it (qore#8875)
-    static list<string> invalidStrings() {
-        return (
-            # UTF-8 with an invalid byte, an overlong form and an encoded surrogate
-            binary_to_string(binary("SENTINEL-8875-VALUE") + <ff>, "UTF-8"),
-            binary_to_string(<c0af>, "UTF-8"),
-            binary_to_string(<eda080>, "UTF-8"),
-            # UTF-16LE with a lone surrogate
-            binary_to_string(binary(convert_encoding("SENTINEL-8875-VALUE", "UTF-16LE")) + <00d8>, "UTF-16LE"),
-        );
-    }
-
     badStrings() {
-        foreach string str in (BadStrings + (Sentinel, " " + Sentinel) + invalidStrings()) {
+        foreach string str in (BadStrings + (Sentinel, " " + Sentinel) + bool_option_invalid_strings()) {
             foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
                 *hash<ExceptionInfo> ex = createError({opt: str});
-                assertEq("WEBSOCKET-ERROR", ex.err, sprintf("%s: %s", opt, lbl(str)));
+                assertEq("WEBSOCKET-ERROR", ex.err, sprintf("%s: %s", opt, bool_option_label(str)));
                 assertEq(sprintf("option %y was passed with a string that is not a boolean value; expecting for "
                     "example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", opt), ex.desc,
-                    sprintf("%s: %s", opt, lbl(str)));
-                assertEq(-1, (ex.desc ?? "").find("SENTINEL"), sprintf("%s: %s", opt, lbl(str)));
+                    sprintf("%s: %s", opt, bool_option_label(str)));
+                assertEq(-1, (ex.desc ?? "").find("SENTINEL"), sprintf("%s: %s", opt, bool_option_label(str)));
             }
         }
     }
 
     otherTypes() {
         # 0.0, an empty list and an empty hash turned verification off before
-        foreach auto val in ((0.0, 1.5, -1.0, 0n, 1n, (), {}, (Sentinel,), (True,), {Sentinel: Sentinel},
-                {"a": True}, binary(), binary(Sentinel), 2026-12-07, 0s, NULL, new Mutex())) {
+        foreach auto val in (bool_option_other_type_values()) {
             foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
                 *hash<ExceptionInfo> ex = createError({opt: val});
                 assertEq("WEBSOCKET-ERROR", ex.err, sprintf("%s: %y", opt, val));

@@ -11,6 +11,7 @@
 %requires Util
 %requires ConnectionProvider
 %requires Pop3Client
+%requires ../../BoolOptionTestValues.qm
 
 %exec-class ConnectionBoolOptionStringsTest
 
@@ -195,26 +196,6 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
         }
     }
 
-    #! Returns a label for a value: a string that is not valid in its encoding cannot be written with %y
-    static string lbl(auto v) {
-        if (v.typeCode() == NT_STRING && !v.isEncodingValid()) {
-            return sprintf("invalid %s string %y", v.encoding(), binary(v));
-        }
-        return sprintf("%y", v);
-    }
-
-    #! Returns strings that are not valid in their encoding; the sentinel is in those that can hold it (qore#8875)
-    static list<string> invalidStrings() {
-        return (
-            # UTF-8 with an invalid byte, an overlong form and an encoded surrogate
-            binary_to_string(binary("SENTINEL-8875-VALUE") + <ff>, "UTF-8"),
-            binary_to_string(<c0af>, "UTF-8"),
-            binary_to_string(<eda080>, "UTF-8"),
-            # UTF-16LE with a lone surrogate
-            binary_to_string(binary(convert_encoding("SENTINEL-8875-VALUE", "UTF-16LE")) + <00d8>, "UTF-16LE"),
-        );
-    }
-
     #! Returns the exception of a call, or NOTHING
     static *hash<ExceptionInfo> getError(code c) {
         try {
@@ -234,8 +215,8 @@ class ConnectionBoolOptionStringsTest inherits QUnit::Test {
                 "secret_flag": <ConnectionOptionInfo>{"type": "bool", "sensitive": True},
             },
         };
-        foreach string str in (invalidStrings()) {
-            string label = lbl(str);
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
             # OptionHelper::getBool(): the error does not give the value
             *hash<ExceptionInfo> ex = getError(sub () { OptionHelper::getBool({"flag": str}, "flag"); });
             assertEq("OPTION-ARG-ERROR", ex.err, label);

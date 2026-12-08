@@ -219,7 +219,8 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     \c HTTP-CLIENT-URL-ERROR, and such a credential origin is refused with \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR.
 
     @anchor httpclient_bool_strings
-    The \c ssl_verify_cert option of the constructor must be a boolean value: a \c bool; an \c int, where \c 0 is
+    The \c ssl_verify_cert option of the constructor, and the \c ssl key of an entry of its \c protocols option,
+    must be a boolean value: a \c bool; an \c int, where \c 0 is
     @ref False "False" and any other value @ref True "True"; or a string that is a boolean value: exactly \c "true",
     \c "on", \c "yes" or \c "y", or \c "enable" alone or followed by ASCII letters only (ex: \c "enabled"), for
     @ref True "True"; exactly \c "false", \c "off", \c "no" or \c "n", or \c "disable" alone or followed by
@@ -680,7 +681,10 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       the URI unreserved character <tt>~</tt> is accepted unencoded (ex: <tt>/~user/catalog.xsd</tt>)
     - \c protocols: A hash describing new protocols, the key is the protocol name and the value is either an integer
       giving the default port number or a hash with \c "port" and \c "ssl" keys giving the default port number and a
-      boolean value to indicate that an SSL connection should be established
+      boolean value to indicate that an SSL connection should be established; \c "ssl" must be a \c bool, an \c int
+      or a boolean string as described in @ref httpclient_bool_strings, else \c HTTP-CLIENT-OPTION-ERROR is raised,
+      which names the key (as \c "protocols.<name>.ssl") but not the value; without it, the protocol does not use TLS
+      (since %Qore 3.0, issue #9017; before, this key was converted leniently, as \c ssl_verify_cert was)
     - \c proxy: The proxy URL for connecting through a proxy
     - \c http_fields_at_top_level: if @ref False "False", the fields of a response are given only under the
       \c "headers" and \c "trailers" keys of the hash that the send methods return, and not at its top level too

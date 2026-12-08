@@ -9,6 +9,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires FileLocationHandler
+%requires ../../BoolOptionTestValues.qm
 
 %exec-class FileLocationHandlerBoolOptionStringsTest
 
@@ -76,10 +77,8 @@ class FileLocationHandlerBoolOptionStringsTest inherits QUnit::Test {
 
         # a string that is not valid in its encoding raises LOCATION-ERROR, and not the INVALID-ENCODING of a regular
         # expression; the error does not give the value (qore#8875)
-        foreach string str in ((binary_to_string(binary("SENTINEL-8875-VALUE") + <ff>, "UTF-8"),
-                binary_to_string(<c0af>, "UTF-8"),
-                binary_to_string(binary(convert_encoding("SENTINEL-8875-VALUE", "UTF-16LE")) + <00d8>, "UTF-16LE"))) {
-            string label = sprintf("invalid %s string %y", str.encoding(), binary(str));
+        foreach string str in (bool_option_invalid_strings()) {
+            string label = bool_option_label(str);
             *hash<ExceptionInfo> ex;
             try {
                 FileLocationHandler::checkOptions(loc, https, {"ssl_verify_cert": str}, True);

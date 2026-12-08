@@ -19,6 +19,7 @@
 %requires RestClientIo
 %requires ServerSentEventClient
 %requires ../../TestCertificates.qm
+%requires ../../BoolOptionTestValues.qm
 
 %exec-class RestClientIoSslVerifyCertStringsTest
 
@@ -78,7 +79,7 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
         const NoServerUrl = "https://127.0.0.1:1";
 
         #! a string that the error must not show: it is in the values that can hold it
-        const Sentinel = "SENTINEL-8875-VALUE";
+        const Sentinel = BoolOptionSentinel;
 
         #! the expected forms in the errors
         const Expecting = "expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"";
@@ -109,30 +110,10 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
         remove ep;
     }
 
-    #! Returns a label for a value: a string that is not valid in its encoding cannot be written with %y
-    static string lbl(auto v) {
-        if (v.typeCode() == NT_STRING && !v.isEncodingValid()) {
-            return sprintf("invalid %s string %y", v.encoding(), binary(v));
-        }
-        return sprintf("%y", v);
-    }
-
-    #! Returns strings that are not valid in their encoding; the sentinel is in those that can hold it (qore#8875)
-    static list<string> invalidStrings() {
-        return (
-            # UTF-8 with an invalid byte, an overlong form and an encoded surrogate
-            binary_to_string(binary("SENTINEL-8875-VALUE") + <ff>, "UTF-8"),
-            binary_to_string(<c0af>, "UTF-8"),
-            binary_to_string(<eda080>, "UTF-8"),
-            # UTF-16LE with a lone surrogate
-            binary_to_string(binary(convert_encoding("SENTINEL-8875-VALUE", "UTF-16LE")) + <00d8>, "UTF-16LE"),
-        );
-    }
-
     #! Returns values that are not boolean values: strings and values of other types than bool, int and string
     static list<auto> badValues() {
-        return BadStrings + invalidStrings() + (Sentinel, " " + Sentinel, 0.0, 1.5, -1.0, 0n, 1n, (), {}, (Sentinel,),
-            (True,), {Sentinel: Sentinel}, {"a": True}, binary(), binary(Sentinel), 2026-12-07, 0s, NULL, new Mutex());
+        return BadStrings + bool_option_invalid_strings() + (Sentinel, " " + Sentinel)
+            + bool_option_other_type_values();
     }
 
     #! Returns the error of a value that is not a boolean value from the clients of the modules
@@ -174,7 +155,7 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
                 string opt = opts.firstKey();
                 checkRefused("RESTCLIENTIO-OPTION-ERROR", moduleError(opt, val), sub () {
                     RestClientIo::RestClientIo rest({"url": NoServerUrl} + opts);
-                }, sprintf("%s: %s", opt, lbl(val)));
+                }, sprintf("%s: %s", opt, bool_option_label(val)));
             }
         }
     }
@@ -222,7 +203,7 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
         foreach auto val in (badValues()) {
             checkRefused("HTTP-CLIENT-OPTION-ERROR", httpClientError(val), sub () {
                 RestClient rest({"url": NoServerUrl, "ssl_verify_cert": val});
-            }, lbl(val));
+            }, bool_option_label(val));
         }
     }
 
@@ -266,7 +247,7 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
         foreach auto val in (badValues()) {
             checkRefused("SSE-ERROR", moduleError("ssl_verify_cert", val), sub () {
                 ServerSentEventClientIo sse({"url": NoServerUrl, "ssl_verify_cert": val});
-            }, lbl(val));
+            }, bool_option_label(val));
         }
         # the server's certificate is self-signed: a client that verifies the server refuses it; the server is no SSE
         # server, so a client that does not verify the server either connects or fails after the TLS handshake
@@ -298,11 +279,11 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
         foreach auto val in (badValues()) {
             foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
                 checkRefused("RESTCLIENT-ERROR", moduleError(opt, val),
-                    sub () { rest_service_tls_options({opt: val}); }, sprintf("%s: %s", opt, lbl(val)));
+                    sub () { rest_service_tls_options({opt: val}); }, sprintf("%s: %s", opt, bool_option_label(val)));
                 # also with force, which overrides both
                 checkRefused("RESTCLIENT-ERROR", moduleError(opt, val),
                     sub () { rest_service_tls_options({opt: val}, NOTHING, True); },
-                    sprintf("force: %s: %s", opt, lbl(val)));
+                    sprintf("force: %s: %s", opt, bool_option_label(val)));
             }
         }
         # ints are taken as for a bool location option (qore#8897) and returned as bool values
@@ -336,7 +317,7 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
         foreach auto val in (badValues()) {
             checkRefused("RESTCLIENT-ERROR", moduleError("ssl_verify_cert", val), sub () {
                 rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_cert": val}, client_url, other_url);
-            }, lbl(val));
+            }, bool_option_label(val));
         }
         assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_cert": 1},
             client_url, other_url));
