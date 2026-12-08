@@ -483,7 +483,7 @@ hash<auto> sub probe_context() {
         denied(auto sub () { return SandboxManager::callWithSystemPolicy(auto sub () { return sb_opener.run(); }); },
             "a method of a sandbox-created object inside a host barrier");
         # nor can the host make a capability of the sandboxed code
-        assertEq("SANDBOX-CAPABILITY-ERROR", run(sub () { SandboxManager::createSystemPolicyCall(sb_closure); }),
+        assertEq("SANDBOX-CAPABILITY-ERROR", run(sub () { return SandboxManager::createSystemPolicyCall(sb_closure); }),
             "a capability made of a sandbox-created closure");
         # the sandboxed code cannot establish a barrier itself
         assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("system_policy", make_open),
