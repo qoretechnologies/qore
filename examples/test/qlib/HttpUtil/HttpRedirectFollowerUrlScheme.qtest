@@ -79,16 +79,20 @@ public class HttpRedirectFollowerUrlSchemeTest inherits QUnit::Test {
         foreach string url in (getUrls()) {
             string label = sprintf("URL %d", $#);
             HttpRedirectFollower rf;
+            bool raised = False;
             try {
                 rf = new HttpRedirectFollower(url, "/", "GET", NOTHING, NOTHING);
             } catch (hash<ExceptionInfo> ex) {
+                raised = True;
                 assertEq("HTTP-CLIENT-URL-ERROR", ex.err, label);
                 checkException(ex, label);
             }
+            # the URL is refused
+            assertTrue(raised, label + ": the constructor raises an exception");
             if (!rf) {
                 continue;
             }
-            # the object was created: no result and no error of it may give the URL
+            # the object was created: no result and no error of it may give the URL either
             checkNoUrlText(rf.getOrigin(), label + " getOrigin()");
             checkNoUrlText(rf.getRequestUrl(), label + " getRequestUrl()");
             foreach *hash<auto> hdr in ({"location": "/next"}, NOTHING) {
