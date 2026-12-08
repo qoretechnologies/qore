@@ -13,23 +13,29 @@ and would otherwise write `__pycache__` into the scanned source tree.
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 RUNNER_DIR = Path(__file__).resolve().parent
+#: CI suite-selection variables stripped from child environments so import-time suite skips do not fail `--help`
+STRIPPED_ENV_VARS = ("QORE_CI_CMAKE_SUITE",)
 
 
 def check_isolated_import(path, cwd):
     """Runs `python3 -I -B -W error <path> --help` from `cwd` and returns the CompletedProcess."""
+    env = {k: v for k, v in os.environ.items() if k not in STRIPPED_ENV_VARS}
     return subprocess.run(
         [sys.executable, "-I", "-B", "-W", "error", str(path), "--help"],
         capture_output=True,
         text=True,
         timeout=30,
         cwd=str(cwd),
+        env=env,
     )
 
 
@@ -86,6 +92,10 @@ class RunnerIsolatedImportTest(unittest.TestCase):
             self.assert_isolated_imports(tmp_dir)
             self.assertFalse((tmp_dir / "__pycache__").exists(),
                              "isolated-import check must not create __pycache__ in scanned directory")
+
+    def test_ignores_ci_suite_selection_env(self):
+        with patch.dict(os.environ, {"QORE_CI_CMAKE_SUITE": "runner"}):
+            self.assert_isolated_imports(RUNNER_DIR)
 
 
 if __name__ == "__main__":
