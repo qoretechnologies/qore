@@ -69,7 +69,8 @@ MongoClient client("mongodb://user:password@localhost:27017/mydb?authSource=admi
 MongoClient client("mongodb://host1:27017,host2:27017/?replicaSet=rs0");
     @endcode
 
-    @throw MONGODB-CLIENT-ERROR failed to parse URI or create client
+    @throw MONGODB-CLIENT-ERROR failed to parse URI or create client; the description of an error of the parsing
+    masks the values of the URI (see @ref mongodberrors)
     @throw INVALID-ENCODING the URI is not valid text in its encoding (it is converted to UTF-8 for the driver)
     @throw FILESYSTEM-ACCESS-DENIED the sandbox of the calling program does not allow a file named by the
     \c tlsCAFile or \c tlsCertificateKeyFile option of the URI to be read

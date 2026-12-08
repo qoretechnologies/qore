@@ -26,6 +26,7 @@
 */
 
 #include "QoreMongoStream.h"
+#include "QoreMongoErrorMask.h"
 
 #include <arpa/inet.h>
 #include <cerrno>
@@ -60,7 +61,14 @@ static void qore_mongoc_log_handler(mongoc_log_level_t level, const char* domain
     if ((level == MONGOC_LOG_LEVEL_DEBUG || level == MONGOC_LOG_LEVEL_TRACE) && !qore_mongoc_verbose_enabled()) {
         return;
     }
-    mongoc_log_default_handler(level, domain, message, user_data);
+    // the driver's messages can contain the error texts of servers and so the credentials of a client: they are
+    // masked with the credentials of every client (qoretechnologies/qore#8944)
+    try {
+        std::string masked = qore_mongo_mask_log_message(message);
+        mongoc_log_default_handler(level, domain, masked.c_str(), user_data);
+    } catch (std::exception&) {
+        mongoc_log_default_handler(level, domain, "(message not shown: it could not be masked)", user_data);
+    }
 }
 
 void qore_mongo_set_log_handler() {

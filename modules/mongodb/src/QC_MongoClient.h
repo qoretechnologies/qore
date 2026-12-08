@@ -32,6 +32,7 @@
 
 #include <mongoc/mongoc.h>
 
+#include "QoreMongoErrorMask.h"
 #include "QoreMongoStream.h"
 #include "bson_conversion.h"
 
@@ -48,8 +49,12 @@ public:
     DLLLOCAL QoreMongoClient(const char* uri_string, ExceptionSink* xsink) {
         bson_error_t error;
         uri = mongoc_uri_new_with_error(uri_string, &error);
+        // the driver's error texts can contain the URI's values, credentials among them: every text passed on is
+        // masked with the URI's mask (qoretechnologies/qore#8944)
+        mask = std::make_shared<const QoreMongoErrorMask>(uri_string, uri);
+        qore_mongo_register_error_mask(mask);
         if (!uri) {
-            xsink->raiseException("MONGODB-CLIENT-ERROR", "failed to parse MongoDB URI: %s", error.message);
+            mask->raise(xsink, "MONGODB-CLIENT-ERROR", "failed to parse MongoDB URI", error, true);
             return;
         }
         // libmongoc reads the TLS files the URI names when the client is created, on behalf of the calling program,
@@ -124,7 +129,7 @@ public:
         bson_error_t error;
         char** names = mongoc_client_get_database_names_with_opts(client, nullptr, &error);
         if (!names) {
-            xsink->raiseException("MONGODB-CLIENT-ERROR", "failed to list databases: %s", error.message);
+            mask->raise(xsink, "MONGODB-CLIENT-ERROR", "failed to list databases", error);
             return nullptr;
         }
         // the names from the server are UTF-8 text, checked where they enter the program
@@ -147,7 +152,7 @@ public:
         bson_destroy(cmd);
         bson_destroy(&reply);
         if (!result) {
-            xsink->raiseException("MONGODB-CLIENT-ERROR", "ping failed: %s", error.message);
+            mask->raise(xsink, "MONGODB-CLIENT-ERROR", "ping failed", error);
         }
         return result;
     }
@@ -159,6 +164,11 @@ public:
         }
         // the URI given to the constructor, which was checked and converted to UTF-8
         return new QoreStringNode(mongoc_uri_get_string(uri), QCS_UTF8);
+    }
+
+    //! Returns the mask of the driver's error texts
+    DLLLOCAL const qore_mongo_error_mask_t& getErrorMask() const {
+        return mask;
     }
 
     //! Reference self
@@ -173,6 +183,8 @@ private:
     QoreSandboxCapture creation;
     mongoc_client_t* client = nullptr;
     mongoc_uri_t* uri = nullptr;
+    //! the mask of the driver's error texts, shared with the client's databases, collections and cursors
+    qore_mongo_error_mask_t mask;
 };
 
 #endif // _QORE_MODULE_MONGODB_QC_MONGOCLIENT_H
