@@ -8,6 +8,7 @@
 %requires FsUtil
 %requires reflection
 %requires ProviderIndexUtil
+%requires ../../ProviderIndexTestHelper.qm
 
 %exec-class ProviderIndexCallerPermissionsTest
 
@@ -172,15 +173,7 @@ class ProviderIndexCallerPermissionsTest inherits QUnit::Test {
     }
 
     private static code useIndexDir(string dir) {
-        *string saved = ENV{ProviderIndexEnvVar};
-        ProviderIndexUtil::setEnvironmentVariable(dir);
-        return sub () {
-            ProviderIndexUtil::setEnvironmentVariable(saved ?? "");
-            if (!exists saved) {
-                unsetenv(ProviderIndexEnvVar);
-                remove ENV{ProviderIndexEnvVar};
-            }
-        };
+        return ProviderIndexTestHelper::use_provider_index_dir(dir);
     }
 }
 

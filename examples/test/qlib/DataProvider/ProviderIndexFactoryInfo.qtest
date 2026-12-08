@@ -8,6 +8,7 @@
 %requires Util
 %requires QUnit
 %requires ../../TestInterpreter.qm
+%requires ../../ProviderIndexTestHelper.qm
 %requires FsUtil
 %requires DataProvider
 %requires ProviderIndex
@@ -50,7 +51,13 @@ public class ProviderIndexFactoryInfoTest inherits QUnit::Test {
         }
 
         tmp_root = make_tmp_dir("provider-index-factory-info-");
-        on_exit remove_tree(tmp_root);
+        on_exit {
+            if (is_dir(tmp_root) && rmdir(tmp_root)) {
+                # Leave a non-empty tmp_root so QORE_TEST_TMP_LEAKS remains a second guard
+                stderr.printf("WARNING: temporary root %y is not empty at exit: %s\n",
+                    tmp_root, strerror(errno()));
+            }
+        }
 
         # the errors of the index that the test cases cause are checked by them, not printed
         if (m_options.verbose <= 2) {
@@ -81,6 +88,8 @@ public class ProviderIndexFactoryInfoTest inherits QUnit::Test {
         # must run last among build tests: its factory, whose info is not plain data, stays registered and blocks any
         # later build
         addTestCase("factory info that is not plain data blocks publication", \nonPlainDataTest());
+        addTestCase("provider index dir restore helper handles set and unset branches",
+            \restoreIndexDirBranchesTest());
         addTestCase("no temporary entries remain after all test cases", \noTempLeaksTest());
 
         set_return_value(main());
@@ -114,12 +123,19 @@ public class ProviderIndexFactoryInfoTest inherits QUnit::Test {
 
     #! Restores the environment variables changed by setEnv(), and the index state of this process
     private restoreEnv() {
+        on_exit {
+            saved_env = {};
+            resetIndexState();
+        }
         foreach hash<auto> i in (saved_env.pairIterator()) {
             if (i.key == ProviderIndexEnvVar) {
-                # ProviderIndexUtil caches QORE_PROVIDER_INDEX_DIR in its own module ENV hash via
-                # setEnvironmentVariable(); clearing only this Program's ENV leaves ProviderIndexUtil pointing at the
-                # deleted temp dir, which tryGetIndexDirIntern() then re-creates on the next lookup (qore#8989)
-                ProviderIndexUtil::setEnvironmentVariable(i.value ?? "");
+                ProviderIndexTestHelper::restore_provider_index_dir(i.value);
+                if (exists i.value) {
+                    ENV{i.key} = i.value;
+                } else {
+                    remove ENV{i.key};
+                }
+                continue;
             }
             if (exists i.value) {
                 setenv(i.key, i.value);
@@ -129,8 +145,6 @@ public class ProviderIndexFactoryInfoTest inherits QUnit::Test {
                 remove ENV{i.key};
             }
         }
-        saved_env = {};
-        resetIndexState();
     }
 
     #! Uses the given index directory until restoreEnv() is called
@@ -142,8 +156,7 @@ public class ProviderIndexFactoryInfoTest inherits QUnit::Test {
 
     #! Discards the index state of this process, so that the next lookup reads the published index
     private static resetIndexState() {
-        ProviderIndexUtil::setBuildMode(True);
-        ProviderIndexUtil::setBuildMode(False);
+        ProviderIndexTestHelper::reset_provider_index_state();
     }
 
     #! Returns the info of a factory in the index, as getInfoAsData() returns it with type information
@@ -1136,6 +1149,50 @@ printf(\"%s\\n\", make_json({
         assertEq(("string",), result.data_info.provider_info.constructor_options.url.type);
         # the built-in known factories are listed, since the index does not say which are available
         map assertTrue(inlist($1, result.known), $1), keys DataProvider::FactoryMap;
+    }
+
+    restoreIndexDirBranchesTest() {
+        *string outer = ProviderIndexTestHelper::save_provider_index_dir();
+        on_exit ProviderIndexTestHelper::restore_provider_index_dir(outer, True);
+
+        # Branch 1: originally unset -> restored to unset in both process env and ProviderIndexUtil module ENV
+        ProviderIndexTestHelper::restore_provider_index_dir(NOTHING, True);
+        assertNothing(getenv(ProviderIndexEnvVar));
+        string unset_dir = makeTestTmpDir();
+        {
+            on_exit remove_tree(unset_dir);
+            code<nothing()> restore = ProviderIndexTestHelper::use_provider_index_dir(unset_dir, True);
+            on_exit restore();
+            assertEq(unset_dir, getenv(ProviderIndexEnvVar));
+            assertEq(unset_dir, ProviderIndexUtil::tryGetIndexDir());
+        }
+        assertFalse(is_dir(unset_dir), "unset_dir removed before lookup");
+        assertNothing(getenv(ProviderIndexEnvVar));
+        # Direct lookup reads ProviderIndexUtil's module-local ENV; must not return or re-create unset_dir
+        assertNothing(ProviderIndexUtil::tryGetIndexDir());
+        assertNothing(DataProvider::getFactory("__nonexistent_provider_index_test_factory__"));
+        assertFalse(is_dir(unset_dir), "deleted dir must not be re-created after restoring unset branch");
+
+        # Branch 2: originally set -> restored to the prior directory in both process env and module ENV
+        string prior_dir = makeTestTmpDir();
+        on_exit remove_tree(prior_dir);
+        {
+            code<nothing()> restore_prior = ProviderIndexTestHelper::use_provider_index_dir(prior_dir, True);
+            on_exit restore_prior();
+            assertEq(prior_dir, getenv(ProviderIndexEnvVar));
+            assertEq(prior_dir, ProviderIndexUtil::tryGetIndexDir());
+            string inner_dir = makeTestTmpDir();
+            {
+                on_exit remove_tree(inner_dir);
+                code<nothing()> restore_inner = ProviderIndexTestHelper::use_provider_index_dir(inner_dir, True);
+                on_exit restore_inner();
+                assertEq(inner_dir, getenv(ProviderIndexEnvVar));
+                assertEq(inner_dir, ProviderIndexUtil::tryGetIndexDir());
+            }
+            assertFalse(is_dir(inner_dir), "inner_dir removed after restore");
+            assertEq(prior_dir, getenv(ProviderIndexEnvVar));
+            assertEq(prior_dir, ProviderIndexUtil::tryGetIndexDir());
+        }
     }
 
     noTempLeaksTest() {

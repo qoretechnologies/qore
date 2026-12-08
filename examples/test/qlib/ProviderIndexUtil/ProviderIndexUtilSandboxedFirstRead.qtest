@@ -12,6 +12,7 @@
 %requires Util
 %requires Logger
 %requires ProviderIndexUtil
+%requires ../../ProviderIndexTestHelper.qm
 %requires reflection
 
 %exec-class ProviderIndexUtilSandboxedFirstReadTest
@@ -79,7 +80,7 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
         if (m_options.verbose <= 2) {
             ProviderIndexUtil::setGlobalLogger(new Logger("provider-index-test", LoggerLevel::LevelOff));
         }
-        saved_dir = ENV{ProviderIndexEnvVar};
+        saved_dir = ProviderIndexTestHelper::save_provider_index_dir();
         addTestCase("an index read first by a sandboxed reader is the index of the process", \firstReadTest());
         addTestCase("a canonical index read first by a sandboxed reader is the index of the process",
             \firstReadCanonicalTest());
@@ -99,13 +100,7 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
     }
 
     globalTearDown() {
-        if (exists saved_dir) {
-            ProviderIndexUtil::setEnvironmentVariable(saved_dir);
-        } else {
-            unsetenv(ProviderIndexEnvVar);
-            remove ENV{ProviderIndexEnvVar};
-        }
-        ProviderIndexUtilSandboxedFirstReadTest::resetIndexState();
+        ProviderIndexTestHelper::restore_provider_index_dir(saved_dir, True);
     }
 
     firstReadTest() {
