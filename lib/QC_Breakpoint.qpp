@@ -94,6 +94,11 @@ qclass Breakpoint [dom=DEBUGGER; arg=QoreBreakpoint* bkpt;];
  *
  */
 Breakpoint::constructor() {
+    // as DebugProgram::constructor(): no breakpoint is made in a lent call for a borrower that does not allow the
+    // debugger, also by module code (qore#8782)
+    if (qore_lent_call_check_debugger_class(*self->getClass(), xsink)) {
+        return;
+    }
    self->setPrivate(CID_BREAKPOINT, new QoreBreakpoint);
 }
 

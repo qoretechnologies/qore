@@ -75,10 +75,12 @@ of the walk.
   grant (decision C) and uses its debugger: a Program that allows the debugger must not hand out such code.
 - No object of a class of the DEBUGGER domain (also by a base class, such as a module's subclass of `DebugProgram`
   like `LineCoverage::Recorder`) is created while a lent record applies to the calling code, also module code, unless
-  every borrower of the lent calls on the thread's stack allows the debugger (`qore_lent_call_check_debugger_class()`
-  in `qore_class_private::execConstructorImpl()`, `INVALID-FUNCTION-ACCESS`; fails closed).  The object outlives the
-  call: the builtin base constructor of a module's subclass runs as module code, which the rule above does not decide,
-  and the borrower would use the debugger with the object after the call.
+  every borrower of the lent calls on the thread's stack allows the debugger (`qore_lent_call_check_debugger_class()`,
+  `INVALID-FUNCTION-ACCESS`; fails closed).  The object outlives the call: the builtin base constructor of a module's
+  subclass runs as module code, which the rule above does not decide, and the borrower would use the debugger with the
+  object after the call.  The check is made by the constructors of `DebugProgram` and `Breakpoint`, which every object
+  of a class of the domain runs (a module cannot declare the domain, and the constructor of `ProgramControl` always
+  raises an exception), not in the construction of every object; a builtin class added to the domain calls it too.
 - No operation that gives the code, the data or the control of a Program runs while a lent record
   applies to the calling code (`qore_lent_call_check_program_control()`, `PROGRAM-ERROR`), whatever Program it is
   made on and whether the borrower allows the debugger or not: `createEvalProgram()`, `getGlobalVariable()`,

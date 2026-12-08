@@ -1790,7 +1790,13 @@ DLLLOCAL int qore_lent_call_check_program_control(const char* method, ExceptionS
 //! whose record could not be pushed, unless every borrower of the lent calls on the thread's stack allows the debugger;
 //! returns 0 otherwise (qore#8782)
 /** The object outlives the call: a debugger made in the call, such as a subclass of DebugProgram of a module, whose
-    builtin base constructor runs as module code, would give the borrower the debugger of the Program of the call
+    builtin base constructor runs as module code, would give the borrower the debugger of the Program of the call.
+
+    Called by the constructors of the builtin classes of the DEBUGGER domain that can be instantiated
+    (DebugProgram::constructor(), Breakpoint::constructor()), which every object of a class of the domain runs: a
+    module cannot declare the domain, and the constructor of ProgramControl always raises an exception; a builtin
+    class added to the domain must call it in its constructor too.  Not in the construction of every object, which
+    would cost a test in each
 */
 DLLLOCAL int qore_lent_call_check_debugger_class(const QoreClass& cls, ExceptionSink* xsink);
 

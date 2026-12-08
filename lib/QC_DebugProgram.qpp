@@ -232,6 +232,11 @@ qclass DebugProgram [dom=DEBUGGER; arg=QoreDebugProgramWithQoreObject* dpgm;];
  *
  */
 DebugProgram::constructor() {
+    // no debugger is made in a lent call for a borrower that does not allow the debugger, also by module code, such
+    // as a module's subclass, whose constructor calls this one (qore#8782)
+    if (qore_lent_call_check_debugger_class(*self->getClass(), xsink)) {
+        return;
+    }
    self->setPrivate(CID_DEBUGPROGRAM, new QoreDebugProgramWithQoreObject(self));
 }
 
