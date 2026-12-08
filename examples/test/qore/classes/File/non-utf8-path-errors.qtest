@@ -3,7 +3,7 @@
 # test-platform: macos - filesystem error message UTF-8 sanitization in File, ReadOnlyFile, Dir, streams, and ql_file
 
 %modern
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 
 %requires QUnit
 %requires FsUtil
