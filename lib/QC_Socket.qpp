@@ -4931,14 +4931,37 @@ int Socket::sendi8LSB(softint value = 0, timeout timeout_ms = -1) [flags=NAMED_A
 
     @par Example:
     @code{.py}
-string data = sock.recv(-1); # read all data available
+string data = sock.recv(-1); # read currently available data (up to ~2 MiB)
     @endcode
 
     @par Events:
     @ref EVENT_PACKET_READ
 
-    @param size the amount of data to read in bytes; to read until the remote closes the connection, use -1; a value of 0 means to read all data currently available or available up until the timeout period (if non-negative)
-    @param timeout_ms the timeout in milliseconds (1/1000 second). If no timeout is passed, then the call will not time out and will not return until all the data has been read or the remote end closes the connection. Note that like all %Qore functions and methods taking timeout values, a @ref relative_dates "relative date/time value" can be used to make the units clear (i.e. \c 2m = two minutes, etc.)
+    @param size the amount of data to read in bytes; any value <= 0 (including \c 0 and \c -1) returns as soon as any
+    data is available (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any data already in the
+    socket buffer) and never waits for the remote end to close the connection; if no data is available yet, waits up to
+    \a timeout_ms for data to arrive (\c SOCKET-TIMEOUT); when the remote end has closed the connection and no data
+    remains, returns an empty string and closes the socket (if the last data and the peer's close arrive in the same
+    read, returns the data and closes the socket, so a subsequent call throws \c SOCKET-NOT-OPEN rather than returning
+    an empty string).  To read until the remote end closes the connection, loop while Socket::isOpen() is @ref True
+    and stop on an empty string (handling \c SOCKET-NOT-OPEN / \c SOCKET-CLOSED if the socket may close concurrently),
+    or use Socket::recvToOutputStream() with \a size \c -1:
+    @code{.py}
+string data = "";
+while (sock.isOpen()) {
+    string chunk = sock.recv(0, timeout_ms);
+    if (chunk.empty()) {
+        break;
+    }
+    data += chunk;
+}
+    @endcode
+    @param timeout_ms the timeout in milliseconds (1/1000 second). If no timeout is passed (or a negative value is
+    passed), then the call will not time out: for \a size \c > \c 0 it waits until all \a size bytes have been read or
+    the remote end closes the connection; for \a size \c <= \c 0 it waits until at least some data is available or the
+    remote end closes the connection (returning immediately once any data is available). Note that like all %Qore
+    functions and methods taking timeout values, a @ref relative_dates "relative date/time value" can be used to make
+    the units clear (i.e. \c 2m = two minutes, etc.)
 
     @return the data read, returned as a string tagged with the Socket's character encoding; for the generic
     \c "UTF-16" or \c "UTF-32" encoding, a leading byte order mark is resolved only on the first non-empty read of
@@ -4948,7 +4971,9 @@ string data = sock.recv(-1); # read all data available
     \c "UTF-32BE"/\c "UTF-32LE" encoding instead of the generic name (see @ref utf16_byte_order)
 
     @throw SOCKET-NOT-OPEN the socket is not connected
-    @throw SOCKET-CLOSED the remote end has closed the connection.
+    @throw SOCKET-CLOSED the remote end closed the connection before \a size bytes were read (when \a size \c > \c 0),
+    or another thread closed the socket while the read was waiting (when \a size \c <= \c 0, a peer close returns any
+    remaining data or an empty string and closes the socket instead of throwing \c SOCKET-CLOSED)
     @throw SOCKET-RECV-ERROR there was an error receiving the data, or the memory for the data could not be
     allocated; the memory grows as the data arrives, and a read whose memory cannot grow shuts the connection down, as
     the rest of the data cannot be told apart from what follows it
@@ -4968,19 +4993,44 @@ string Socket::recv(softint size = 0, timeout timeout_ms = -1) [flags=NAMED_ARGS
 
     @par Example:
     @code{.py}
-binary data = sock.recvBinary(-1); # read all data available
+binary data = sock.recvBinary(-1); # read currently available data (up to ~2 MiB)
     @endcode
 
     @par Events:
     @ref EVENT_PACKET_READ
 
-    @param size the amount of data to read in bytes; to read until the remote closes the connection, use -1; a value of 0 means to read all data currently available or available up until the timeout period (if non-negative)
-    @param timeout_ms the timeout in milliseconds (1/1000 second). If no timeout is passed, then the call will not time out and will not return until all the data has been read or the remote end closes the connection. Note that like all %Qore functions and methods taking timeout values, a @ref relative_dates "relative date/time value" can be used to make the units clear (i.e. \c 2m = two minutes, etc.)
+    @param size the amount of data to read in bytes; any value <= 0 (including \c 0 and \c -1) returns as soon as any
+    data is available (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any data already in the
+    socket buffer) and never waits for the remote end to close the connection; if no data is available yet, waits up to
+    \a timeout_ms for data to arrive (\c SOCKET-TIMEOUT); when the remote end has closed the connection and no data
+    remains, returns an empty binary and closes the socket (if the last data and the peer's close arrive in the same
+    read, returns the data and closes the socket, so a subsequent call throws \c SOCKET-NOT-OPEN rather than returning
+    an empty binary).  To read until the remote end closes the connection, loop while Socket::isOpen() is @ref True
+    and stop on an empty binary (handling \c SOCKET-NOT-OPEN / \c SOCKET-CLOSED if the socket may close concurrently),
+    or use Socket::recvToOutputStream() with \a size \c -1:
+    @code{.py}
+binary data = binary();
+while (sock.isOpen()) {
+    binary chunk = sock.recvBinary(0, timeout_ms);
+    if (!chunk) {
+        break;
+    }
+    data += chunk;
+}
+    @endcode
+    @param timeout_ms the timeout in milliseconds (1/1000 second). If no timeout is passed (or a negative value is
+    passed), then the call will not time out: for \a size \c > \c 0 it waits until all \a size bytes have been read or
+    the remote end closes the connection; for \a size \c <= \c 0 it waits until at least some data is available or the
+    remote end closes the connection (returning immediately once any data is available). Note that like all %Qore
+    functions and methods taking timeout values, a @ref relative_dates "relative date/time value" can be used to make
+    the units clear (i.e. \c 2m = two minutes, etc.)
 
     @return the data read, returned as a binary object
 
     @throw SOCKET-NOT-OPEN the socket is not connected
-    @throw SOCKET-CLOSED the remote end has closed the connection.
+    @throw SOCKET-CLOSED the remote end closed the connection before \a size bytes were read (when \a size \c > \c 0),
+    or another thread closed the socket while the read was waiting (when \a size \c <= \c 0, a peer close returns any
+    remaining data or an empty binary and closes the socket instead of throwing \c SOCKET-CLOSED)
     @throw SOCKET-RECV-ERROR there was an error receiving the data, or the memory for the data could not be
     allocated; the memory grows as the data arrives, and a read whose memory cannot grow shuts the connection down, as
     the rest of the data cannot be told apart from what follows it
