@@ -1422,7 +1422,11 @@ public hashdecl RestResponseInfo {
     *string request_method;
 
     #! The request path
-    /** @since RestClient 2.4
+    /** A diagnostic value: \c RestClientIo gives it with its secret URL path segments (see the URL path mask of the
+        client) and the values of its sensitive query parameters masked (see
+        @ref HttpServer::mask_sensitive_url_query_values() "mask_sensitive_url_query_values()")
+
+        @since RestClient 2.4
     */
     *string request_path;
 
@@ -1454,14 +1458,17 @@ public hashdecl RestResponseInfo {
     *string status_message;
 
     #! The absolute URL of the request that produced the response, after any redirects, without user information
-    /** Set by \c RestClientIo, which follows redirects with all of its request APIs
+    /** Set by \c RestClientIo, which follows redirects with all of its request APIs; a diagnostic value, with any
+        password, the secret URL path segments and the values of the sensitive query parameters masked as in
+        \c request_path
 
         @since RestClient 2.7
     */
     *string effective_url;
 
     #! The redirects followed to get the response, in the order followed; not set if no redirect was followed
-    /** Set by \c RestClientIo
+    /** Set by \c RestClientIo; diagnostic values: the URLs and locations of the redirects and their \c Location
+        headers are masked as \c effective_url is
 
         @since RestClient 2.7
     */
