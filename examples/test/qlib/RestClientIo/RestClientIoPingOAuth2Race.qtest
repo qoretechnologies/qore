@@ -302,6 +302,11 @@ class PingHandler inherits AbstractHttpRequestHandler {
 
 #! A polling ping that gives the test the connection to the token endpoint that it tracks, and that client
 class TestPingOp inherits RestClientIoPingPollOperation {
+    private:internal {
+        #! the number of acquisitions of the connection to the OAuth2 token endpoint (startOAuth2ConnectionAsync())
+        *int oauth2_acquisitions;
+    }
+
     constructor(RestClient::RestConnection conn, hash<auto> ping_opts)
             : RestClientIoPingPollOperation(conn, ping_opts) {
     }
@@ -320,12 +325,26 @@ class TestPingOp inherits RestClientIoPingPollOperation {
     RestClientIo getClient() {
         return rcio;
     }
+
+    #! Returns the number of acquisitions of the connection to the OAuth2 token endpoint since the ping was created
+    int getOAuth2Acquisitions() {
+        return oauth2_acquisitions ?? 0;
+    }
+
+    #! Counts the acquisitions of the connection to the OAuth2 token endpoint
+    private *EventNotifier startOAuth2ConnectionAsync() {
+        # the ping's constructor makes the first acquisition, before the members of this class are initialized
+        oauth2_acquisitions = (oauth2_acquisitions ?? 0) + 1;
+        return RestClientIoPingPollOperation::startOAuth2ConnectionAsync();
+    }
 }
 
 public class RestClientIoPingOAuth2RaceTest inherits QUnit::Test {
     constructor() : Test("RestClientIoPingOAuth2RaceTest", "1.0") {
         addTestCase("a losing HTTP/3 candidate of the token endpoint is not a failed connection attempt",
             \losingH3TokenCandidateTest());
+        addTestCase("the ping does not join the race of the token endpoint again on the poll timeout ticks",
+            \tokenRaceTicksTest());
         set_return_value(main());
     }
 
@@ -359,22 +378,7 @@ public class RestClientIoPingOAuth2RaceTest inherits QUnit::Test {
         token_server.hold(1);
 
         # the token expires soon, so the ping refreshes it before the first request
-        RestConnection rc("ping-oauth2-race", "ping-oauth2-race", sprintf("http://127.0.0.1:%d", ping_port), {}, {
-            "data": "json",
-            "ping_method": "GET",
-            "ping_path": "/ping",
-            "oauth2_grant_type": "client_credentials",
-            "oauth2_client_id": "test-client-id",
-            "oauth2_client_secret": "test-client-secret",
-            "oauth2_token_url": token_server.getTokenUrl(),
-            "token": "initial-access-token",
-            "token_type": "Bearer",
-            "oauth2_refresh_token": "initial-refresh-token",
-            "oauth2_token_expiry": now_us() + 5s,
-            # the token endpoint's certificate is self-signed: the test is not about its verification (qore#8721)
-            "ssl_verify_cert": False,
-        });
-        TestPingOp op(rc, {"ping_method": "GET", "ping_path": "/ping"});
+        TestPingOp op(newConnection(token_server, ping_port), {"ping_method": "GET", "ping_path": "/ping"});
         on_exit op.abort();
 
         # the token endpoint is reached through a race of automatic protocol selection, whose HTTP/3 candidate the
@@ -406,6 +410,107 @@ public class RestClientIoPingOAuth2RaceTest inherits QUnit::Test {
         assertEq(("/oauth/token",), token_server.getRequests());
         # the ping was made with the new token
         assertEq(("Bearer " + TokenServer::AccessToken,), ping_handler.authorizations);
+    }
+
+    #! The ping does not acquire the connection to the token endpoint again on the poll timeout ticks of its race
+    /** The HTTP/2 candidate of the token endpoint is held, so the race cannot end; the test drives the ping as its
+        poll timeout does, on a notifier that is not signaled.  Each wake while the candidate that the ping tracks is a
+        leg of the race in flight waits again on the same notifier.  Before the fix, each tick re-entered the
+        acquisition, which joined the race again with one more waiter, until the race ended.  Once the HTTP/2
+        candidate is released, the race's end signals the ping's notifier, and the ping acquires the pooled winner once
+        and refreshes its token on it
+    */
+    tokenRaceTicksTest() {
+        HttpServer ping_server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit ping_server.stop();
+        int ping_port = ping_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        PingHandler ping_handler();
+        ping_server.setHandler("ping", "", NOTHING, ping_handler);
+        ping_server.setDefaultHandler("ping", ping_handler);
+
+        TokenServer token_server();
+        on_exit token_server.stop();
+        # connection 1 is the HTTP/2 candidate of the race; it is held, so the race stays in flight
+        token_server.hold(1);
+
+        TestPingOp op(newConnection(token_server, ping_port), {"ping_method": "GET", "ping_path": "/ping"});
+        on_exit op.abort();
+        *RestClientIo token_client = op.getOAuth2Client();
+        assertTrue(exists token_client, "the token request was started");
+        HttpClientIo::HttpClientConnectionManager mgr = token_client.getConnectionManager();
+        *HttpClientIo::HttpClientConnectionStatus h3 = op.getTrackedOAuth2Connection();
+        assertEq("h3", h3.getProtocol(), "the ping tracks the HTTP/3 candidate of the race");
+        assertTrue(h3.isUnresolvedRaceLeg(mgr), "the ping waits for the race of the token endpoint's client");
+        assertEq(1, op.getOAuth2Acquisitions(), "the constructor acquires the connection once");
+
+        *hash<SocketPollInfo> info = op.continuePoll();
+        assertTrue(exists info, "the ping waits for the connection to the token endpoint");
+        EventNotifier n = info.socket;
+        int other_notifiers = 0;
+        for (int i = 0; i < 5; ++i) {
+            # a wake of the poll timeout: the notifier is not signaled
+            info = op.continuePoll();
+            assertTrue(exists info, "the ping still waits for the connection to the token endpoint");
+            if (info.socket !== n) {
+                ++other_notifiers;
+            }
+            assertTrue(h3.isUnresolvedRaceLeg(mgr), "the race is still in flight");
+        }
+        assertEq(1, op.getOAuth2Acquisitions(), "the ticks do not acquire the connection again while the race runs");
+        assertEq(0, other_notifiers, "the ping waits on the same notifier on each tick");
+
+        token_server.release(1);
+        *hash<ExceptionInfo> ex = driveToEnd(op);
+        on_error if (ex) {
+            printf("ping error: %s: %s\n", ex.err, ex.desc);
+        }
+        assertNothing(ex, "the ping succeeds");
+        assertTrue(op.goalReached(), "the ping succeeds");
+        assertFalse(h3.isUnresolvedRaceLeg(mgr), "the race has ended");
+        assertEq(2, op.getOAuth2Acquisitions(), "the ping acquires the pooled winner once the race has ended");
+        assertEq(("/oauth/token",), token_server.getRequests(), "the token was requested once");
+        assertEq(("Bearer " + TokenServer::AccessToken,), ping_handler.authorizations);
+    }
+
+    #! Returns a REST connection to the ping target whose token expires soon, so that the ping refreshes it first
+    private RestConnection newConnection(TokenServer token_server, int ping_port) {
+        return new RestConnection("ping-oauth2-race", "ping-oauth2-race", sprintf("http://127.0.0.1:%d", ping_port),
+            {}, {
+            "data": "json",
+            "ping_method": "GET",
+            "ping_path": "/ping",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "test-client-id",
+            "oauth2_client_secret": "test-client-secret",
+            "oauth2_token_url": token_server.getTokenUrl(),
+            "token": "initial-access-token",
+            "token_type": "Bearer",
+            "oauth2_refresh_token": "initial-refresh-token",
+            "oauth2_token_expiry": now_us() + 5s,
+            # the token endpoint's certificate is self-signed: the test is not about its verification (qore#8721)
+            "ssl_verify_cert": False,
+        });
+    }
+
+    #! Drives the ping until it ends
+    /** @return the exception that ended the ping, if any
+    */
+    private *hash<ExceptionInfo> driveToEnd(TestPingOp op) {
+        try {
+            while (True) {
+                *hash<SocketPollInfo> info = op.continuePoll();
+                if (!info) {
+                    return;
+                }
+                # waits for the notifier of the ping; the bound is a fail-safe, and the ping handles a wakeup without
+                # a notification like its own poll timeout
+                Socket::poll((info,), TokenServer::EventTimeout);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
     }
 
     #! Drives the ping until it ends, releasing the HTTP/2 candidate of the token endpoint once HTTP/3 has closed

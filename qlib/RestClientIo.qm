@@ -6954,9 +6954,10 @@ class RestClientIoCookieAccess {
     connection turns into a tight reconnect loop that never reports the error.
 
     Failed attempts are bounded by the connection manager's \c max_request_retries option, like synchronous
-    requests; the last failure is raised with the same \c HTTPCLIENT-CONNECT-ERROR exception.  A losing leg of
-    an unresolved HTTP/3 + HTTP/2 happy-eyeballs race is not a failed attempt: the race continues with the other
-    protocol.
+    requests; the last failure is raised with the same \c HTTPCLIENT-CONNECT-ERROR exception.  A leg of an
+    HTTP/3 + HTTP/2 happy-eyeballs race is not a failed attempt: the connection manager drives the race to its end
+    and signals the notifier then; a leg that lost the race is not a failed attempt either, while the error of a race
+    that failed is raised as it is (qore#8913).
 */
 class RestClientIoAsyncConnector {
     private {
@@ -7022,17 +7023,33 @@ class RestClientIoAsyncConnector {
         back a new connection as soon as it sees the old one die — an attempt that no notifier ever reported
         and that the failed-attempt bound therefore never counted.
 
-        A leg of an unresolved HTTP/3 + HTTP/2 happy-eyeballs race is never pending in this sense: the race
-        is advanced by the acquisition step itself, which starts the second protocol.
+        A leg of an unresolved HTTP/3 + HTTP/2 happy-eyeballs race is pending as well, whether or not it has
+        settled itself: the connection manager drives the race to its end, which signals the notifier (qore#8913).
     */
     bool connectionPending() {
-        return exists tracked && !tracked.failed() && !tracked.isReady() && !tracked.isUnresolvedRaceLeg(mgr);
+        if (!exists tracked) {
+            return False;
+        }
+        if (!tracked.failed() && !tracked.isReady()) {
+            return True;
+        }
+        return tracked.isUnresolvedRaceLeg(mgr);
     }
 
     #! Counts the tracked connection as a failed attempt if it failed before it could be used
+    /** A leg of a happy-eyeballs race that another candidate won is not a failed attempt (qore#8922), and the error
+        of a race that failed is raised as it is (qore#8913)
+    */
     private checkFailure() {
         *HttpClientIo::HttpClientConnectionStatus conn = remove tracked;
         if (!conn || !conn.failed() || conn.isUnresolvedRaceLeg(mgr)) {
+            return;
+        }
+        # the outcome of a race is recorded before the race leaves the races in flight
+        if (*hash<ExceptionInfo> race_err = conn.getRaceError()) {
+            throw race_err.err, race_err.desc, race_err.arg;
+        }
+        if (conn.lostRace()) {
             return;
         }
         *hash<auto> err = conn.getError();
@@ -8623,6 +8640,16 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                         "poll_timeout_ms": AsyncNotifierPollTimeoutMs,
                     };
                 }
+                # a wake while the connection is a candidate of a race in flight is a poll timeout tick: the ping
+                # waits again on the same notifier, which the connection manager signals when it ends the race, and
+                # does not join the race again on every tick (see racePending())
+                if (racePending(oauth2_connection_ready_conn, True)) {
+                    return <SocketPollInfo>{
+                        "events": SOCK_POLLIN,
+                        "socket": oauth2_conn_notifier,
+                        "poll_timeout_ms": AsyncNotifierPollTimeoutMs,
+                    };
+                }
                 # Notifier fired — connection ready, still establishing, or closed
                 oauth2_conn_notifier.acknowledge();
                 delete oauth2_conn_notifier;
@@ -8689,6 +8716,18 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                         "poll_timeout_ms": AsyncNotifierPollTimeoutMs,
                     };
                 }
+                # A wake while the connection is a candidate of a race in flight
+                # is a poll timeout tick (every AsyncNotifierPollTimeoutMs): the
+                # ping waits again on the same notifier, which the connection
+                # manager signals when it ends the race (qore#8913), and does
+                # not join the race again on every tick (see racePending()).
+                if (racePending(connection_ready_conn, False)) {
+                    return <SocketPollInfo>{
+                        "events": SOCK_POLLIN,
+                        "socket": connection_ready_notifier,
+                        "poll_timeout_ms": AsyncNotifierPollTimeoutMs,
+                    };
+                }
                 # Notifier fired because the connection became READY or left
                 # CONNECTING.  A ready connection can submit the ping directly.
                 # A closed/draining connection ends this ping cycle with the
@@ -8709,14 +8748,14 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                 }
                 # Re-drive the connect via doStartConnecting(), which re-invokes
                 # acquireConnectionAsync().  This is REQUIRED for the happy-eyeballs
-                # path: the winning connection is only committed to the pool when
-                # advanceAsyncHE()/finishAsyncRace() runs *inside*
-                # acquireConnectionAsync().  Submitting the ping directly here on a
-                # ready-but-not-yet-pooled HE winner leaves acquireStream() unable to
-                # find it, so the QUIC request stream is never created and the ping
-                # hangs in io-waiting.  doStartConnecting() submits the ping once the
-                # connection is ready AND pooled, or re-registers a notifier while it
-                # is still establishing.
+                # path: the notifier of a race fires when the connection manager has
+                # ended the race and pooled its winner (qore#8913), which the new
+                # acquisition hands back from the pool; the tracked connection is the
+                # race's HTTP/3 candidate, which may have lost the race.  Submitting
+                # the ping directly on the tracked connection would use a connection
+                # that is not the pooled winner.  doStartConnecting() submits the ping
+                # once the connection is ready AND pooled, or waits again while it is
+                # still establishing (a wake that came from a poll timeout).
                 on_error conn.authFailure();
                 doStartConnecting();
                 continue;
@@ -8996,7 +9035,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         # restores a real H3/H2 race for brand-new keys.  The SPS_CONNECTING
         # state polls the returned per-call notifier via the controller under
         # this op's own owner, so cancelByOwner() interrupts it immediately; the
-        # race is torn down by abandonAsyncHEForUrl() in cancelPendingWork().
+        # connection manager drives the race to its end whether or not the op
+        # still waits for it (qore#8913).
         *EventNotifier rv = rcio.getConnectionManager().acquireConnectionStatusAsync(
             rcio.getUrl(), \connection_ready_conn);
         if (!rv) {
@@ -9024,6 +9064,24 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         return rv;
     }
 
+    #! Returns @ref True while the connection of the last acquisition step is a candidate of a race in flight
+    /** A candidate of a happy-eyeballs race that its connection manager has not ended yet is pending, whether or not
+        it settled itself, as for the requests (RestClientIoAsyncConnector::connectionPending()): the notifier of
+        the acquisition is signaled only when the manager ends the race (qore#8913), so a wake while the race is in
+        flight is a poll timeout tick, which must not re-enter the acquisition and join the race again.
+
+        @param tracked_conn the connection handed back by the last acquisition step, if any
+        @param oauth2 @ref True if the connection is to the OAuth2 token endpoint, acquired with the client of the
+        token endpoint, @ref False if it is to the ping target
+    */
+    private bool racePending(*HttpClientIo::HttpClientConnectionStatus tracked_conn, bool oauth2) {
+        if (!tracked_conn) {
+            return False;
+        }
+        *RestClientIo owner = oauth2 ? oauth2_rcio : rcio;
+        return owner ? tracked_conn.isUnresolvedRaceLeg(owner.getConnectionManager()) : False;
+    }
+
     #! Records a connect failure for a closed tracked connection and counts the attempt
     /** Only an actually closed/failed connection is recorded and counted; a connection
         that is still establishing, or a closed candidate of an unresolved happy-eyeballs
@@ -9048,14 +9106,21 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         # failing against a host that does not serve HTTP/3 is the expected outcome and the race goes on with the
         # other candidates, so counting it as a failed connection attempt would fail the ping of every "auto"
         # connection to such a host.  Nothing is recorded for such a candidate: the caller acquires the
-        # connection again, which lets the race start its next candidate or hand back the winner.  The race
+        # connection again, which waits for the race that the connection manager drives, or hands back its
+        # pooled winner once it has ended (qore#8913).  The race
         # belongs to the connection manager of the client that acquired the connection: the OAuth2 token
         # endpoint is reached with a client and a connection manager of its own (see doStartOAuth2Refresh()).
         *RestClientIo owner = oauth2 ? oauth2_rcio : rcio;
         if (owner && tracked_conn.isUnresolvedRaceLeg(owner.getConnectionManager())) {
             return False;
         }
-        *hash<auto> err = tracked_conn.getError();
+        # the connection manager drives the race to its end and records its outcome on each candidate before the race
+        # leaves the races in flight: a candidate that lost the race is not a failed attempt either (qore#8922), and a
+        # race that failed gives its own error, such as a refused certificate (qore#8913)
+        if (tracked_conn.lostRace()) {
+            return False;
+        }
+        *hash<auto> err = tracked_conn.getRaceError() ?? tracked_conn.getError();
         hash<ExceptionInfo> ex = err
             ? <ExceptionInfo>{
                 "err": err.err,
@@ -9115,21 +9180,10 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
     }
 
     private cancelPendingWork() {
-        # Tear down any in-flight async happy-eyeballs race started by
-        # startMainConnectionAsync()/startOAuth2ConnectionAsync() so a
-        # cancelByOwner("pcm:<name>") from PollingConnectionMonitor::stopClear()
-        # leaves no leaked H3/H2 socket or stagger timer.  Idempotent and safe
-        # when no race exists.
-        try {
-            rcio.getConnectionManager().abandonAsyncHEForUrl(rcio.getUrl());
-        } catch (hash<ExceptionInfo> ex) {
-        }
-        if (oauth2_rcio) {
-            try {
-                oauth2_rcio.getConnectionManager().abandonAsyncHEForUrl(oauth2_rcio.getUrl());
-            } catch (hash<ExceptionInfo> ex) {
-            }
-        }
+        # An async happy-eyeballs race started by startMainConnectionAsync()/startOAuth2ConnectionAsync() is not
+        # abandoned: the connection manager drives it to its end, within its bound, and releases its candidates, its
+        # timers and its claim then, also when no operation waits for it any more, and its winner is pooled for the
+        # next ping; abandoning it would end it for the other requests that wait for it too (qore#8913)
         if (pending_stream) {
             try {
                 pending_stream.cancel();
