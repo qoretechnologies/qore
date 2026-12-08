@@ -7445,9 +7445,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 #printf("HTTP DEBUG: handler: %y (auth: %y) hdr: %y\n", cx.handler_name,
                 #    exists handler.auth && handler.auth.requiresAuthentication(), hdr);
 
-                # allow the handler to remove any authentication information in thread-local data, for example
-                on_exit if (handler.auth) {
-                    handler.auth.endRequest();
+                # allow the handler to remove any authentication information in thread-local data, for example; the
+                # authenticator that the handler has when the request starts is the one that is told (the member is
+                # read once: code of the handler or of other threads can change it while the request is served)
+                auto request_auth = handler.auth;
+                on_exit if (request_auth) {
+                    request_auth.endRequest();
                 }
 
                 *hash<auto> tld_save = handler.saveThreadLocalData();

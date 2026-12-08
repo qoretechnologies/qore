@@ -6368,7 +6368,7 @@ public class AbstractHttpRequestHandler {
         (AbstractAuthenticator::getPlatformCredentialHeaders()) is then read at once, so that restricted code that
         assigns the member before the handler serves a request cannot make the handler forget it.  The declaration of
         an authenticator that was assigned to the member is recorded when the handler is registered with the server
-        or serves its first request; restricted code that assigns the member in between is not prevented from
+        or serves a request; restricted code that assigns the member in between is not prevented from
         dropping it.  A declaration that cannot be read now makes the handler refuse requests until it can be; the
         obligation is not cancelled by setting another authenticator (or none), so the handler refuses requests
         until the declaration of that authenticator can be read.

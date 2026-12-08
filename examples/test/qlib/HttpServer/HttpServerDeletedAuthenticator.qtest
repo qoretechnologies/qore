@@ -44,6 +44,28 @@ class TestAuthenticator inherits AbstractAuthenticator {
     }
 }
 
+#! counts the requests that it is told have ended
+class EndCountingAuthenticator inherits TestAuthenticator {
+    public {
+        int ended = 0;
+    }
+
+    endRequest() {
+        ++ended;
+    }
+}
+
+#! removes its authenticator while it serves a request
+class ClearingHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        auth = NOTHING;
+        return <HttpResponseInfo>{"code": 200, "body": "served"};
+    }
+}
+
 #! records each request that it serves
 class ServingHandler inherits AbstractHttpRequestHandler {
     public {
@@ -100,6 +122,7 @@ hash<string, int> sub get_calls() {
         addTestCase("a handler without an authenticator is served", \noAuthTest());
         addTestCase("a handler with an authenticator authenticates its requests", \liveAuthTest());
         addTestCase("a handler whose authenticator was deleted fails closed", \deletedAuthTest());
+        addTestCase("the authenticator that the request started with is told that it ended", \endRequestTest());
         addTestCase("an authenticator deleted after it authenticated requests", \deletedAfterUseTest());
         foreach hash<auto> i in (getFamilies().pairIterator()) {
             string name = i.key;
@@ -163,6 +186,22 @@ hash<string, int> sub get_calls() {
         r = send(h);
         assertEq(401, r[0], "no credentials");
         assertEq(1, h.served, "only the authenticated request is served");
+    }
+
+    endRequestTest() {
+        # the authenticator is read once for the request: a handler that removes its authenticator while it serves the
+        # request (as code that is not trusted can) does not keep the authenticator from being told (qore#9011)
+        EndCountingAuthenticator a();
+        ClearingHandler h(a);
+        assertEq(200, send(h, GoodCredentials)[0], "the request is served");
+        assertEq(1, a.ended, "the authenticator that authenticated the request is told that it ended");
+        assertNothing(h.auth, "the handler removed its authenticator");
+        # a handler that keeps its authenticator tells it once for each request
+        EndCountingAuthenticator b();
+        ServingHandler s(b);
+        assertEq(200, send(s, GoodCredentials)[0]);
+        assertEq(200, send(s, GoodCredentials)[0]);
+        assertEq(2, b.ended, "once for each request");
     }
 
     deletedAuthTest() {
