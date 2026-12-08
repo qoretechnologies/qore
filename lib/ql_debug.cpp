@@ -138,6 +138,7 @@
 #include "qore/intern/FileStreamIo.h"
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreSandboxNetworkLease.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
@@ -33505,6 +33506,20 @@ static QoreValue f_dbg_sandbox_held_rule_read(const QoreListNode* params, Runtim
     return h.release();
 }
 
+//! Moves the clock of the network fixture lease deadlines forward by the given number of microseconds; returns the
+//! total offset (qore#8854)
+static QoreValue f_dbg_sandbox_network_lease_clock_advance(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 us = get_param_value(params, 0).getAsBigInt();
+    if (us < 0) {
+        // an expired lease never becomes active again
+        xsink->raiseException("DBG-SANDBOX-LEASE-CLOCK-ERROR", "the clock of the leases only moves forward (got "
+            QLLD " us)", us);
+        return QoreValue();
+    }
+    return qore_dbg_sandbox_network_lease_clock_advance(us);
+}
+
 //! Returns the accesses of published sandbox rule sets by the checks since the process started (qore#8727)
 /** Returns a hash with \c checked (the accesses) and \c unprotected (those made outside a read section of the rules,
     each of which is an error), so that a test that drives a check shows that the check reads the rules in a read
@@ -55534,6 +55549,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_held_rule_read", f_dbg_sandbox_held_rule_read, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 2, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm", codeTypeInfo,
         QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_sandbox_network_lease_clock_advance", f_dbg_sandbox_network_lease_clock_advance,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "us");
     qns.addBuiltinVariant("dbg_sandbox_rule_read_stats", f_dbg_sandbox_rule_read_stats, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     // no functional domain: it does no I/O and changes nothing, so that sandboxed code whose uncontrolled APIs are

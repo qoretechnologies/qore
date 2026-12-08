@@ -47,8 +47,11 @@ DLLLOCAL TypedHashDecl* init_hashdecl_NetworkSecurityConfigInfo(QoreNamespace& n
 DLLLOCAL TypedHashDecl* init_hashdecl_SandboxConfigInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_SandboxTimeZonePathInfo(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_ImmediateCallerInfo(QoreNamespace& ns);
+DLLLOCAL TypedHashDecl* init_hashdecl_SandboxNetworkFixture(QoreNamespace& ns);
 
 //! the ImmediateCallerInfo hashdecl (SandboxManager::getImmediateCaller(), qore#7302)
 DLLLOCAL extern const TypedHashDecl* hashdeclImmediateCallerInfo;
+//! the SandboxNetworkFixture hashdecl (SandboxManager::leaseNetworkFixture(), qore#8854)
+DLLLOCAL extern const TypedHashDecl* hashdeclSandboxNetworkFixture;
 
 #endif // _QORE_CLASS_QC_SANDBOXMANAGER_H

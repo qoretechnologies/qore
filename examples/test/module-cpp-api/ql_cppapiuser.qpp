@@ -2963,6 +2963,67 @@ hash<auto> sb_reset_restricts() {
     return rv.release();
 }
 
+//! Calls QoreNetworkSecurityManager::reset() on the network manager of a sandbox manager (qore#8854)
+/** @param sm the SandboxManager
+
+    @throw OBJECT-INCOMPATIBLE the object given is not a SandboxManager
+*/
+nothing cpp_api_sandbox_network_reset(object sm) {
+    ReferenceHolder<QoreSandboxManager> m(static_cast<QoreSandboxManager*>(
+        sm->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!m) {
+        return QoreValue();
+    }
+    try {
+        m->network().reset();
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+    }
+}
+
+//! Calls QoreNetworkSecurityManager::copyFrom() on the network managers of two sandbox managers (qore#8854)
+/** @param dst the SandboxManager whose network rules are replaced
+    @param src the SandboxManager whose network rules are copied
+
+    @throw OBJECT-INCOMPATIBLE an object given is not a SandboxManager
+*/
+nothing cpp_api_sandbox_network_copy_from(object dst, object src) {
+    ReferenceHolder<QoreSandboxManager> d(static_cast<QoreSandboxManager*>(
+        dst->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!d) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreSandboxManager> s(static_cast<QoreSandboxManager*>(
+        src->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!s) {
+        return QoreValue();
+    }
+    try {
+        d->network().copyFrom(s->network());
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+    }
+}
+
+//! Calls QoreNetworkSecurityManager::checkHostname() on the network manager of a sandbox manager (qore#8854)
+/** @param sm the SandboxManager
+    @param host the host to check
+    @param port the port
+    @param proto the protocol
+
+    @return the result of QoreNetworkSecurityManager::checkHostname()
+
+    @throw OBJECT-INCOMPATIBLE the object given is not a SandboxManager
+*/
+bool cpp_api_sandbox_network_check_hostname(object sm, string host, int port, int proto) {
+    ReferenceHolder<QoreSandboxManager> m(static_cast<QoreSandboxManager*>(
+        sm->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!m) {
+        return QoreValue();
+    }
+    return m->network().checkHostname(host->c_str(), (int)port, (int)proto);
+}
+
 //! Returns the restrictions of a callable value or object as a scheduler sees them (qore_callable_origin_restrictions())
 /** @param v the value
 

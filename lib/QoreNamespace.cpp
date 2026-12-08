@@ -90,6 +90,7 @@
 #include "qore/intern/QC_FilePollOperation.h"
 #include "qore/intern/QC_SandboxManager.h"
 #include "qore/intern/QC_HostAttestation.h"
+#include "qore/intern/QoreSandboxNetworkLease.h"
 #include "qore/intern/QC_QoreParseOptions.h"
 #include "qore/intern/QC_Channel.h"
 #include "qore/intern/QC_ChannelIterator.h"
@@ -278,6 +279,7 @@ StaticSystemNamespace* staticSystemNamespace;
 // the structured information of runtime errors that match a language trap; see QoreRuntimeDiagnostic.h
 const TypedHashDecl* hashdeclRuntimeDiagnosticInfo = nullptr;
 const TypedHashDecl* hashdeclImmediateCallerInfo = nullptr;
+const TypedHashDecl* hashdeclSandboxNetworkFixture = nullptr;
 const TypedHashDecl* hashdeclSandboxTimeZonePathInfo = nullptr;
 // the hashdecls of the data breakpoints of the debugger (qore#5565)
 const TypedHashDecl* hashdeclDataBreakpointTarget = nullptr;
@@ -2742,6 +2744,7 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     hashdeclNetworkSecurityConfigInfo = init_hashdecl_NetworkSecurityConfigInfo(qns);
     hashdeclSandboxConfigInfo = init_hashdecl_SandboxConfigInfo(qns);
     hashdeclImmediateCallerInfo = init_hashdecl_ImmediateCallerInfo(qns);
+    hashdeclSandboxNetworkFixture = init_hashdecl_SandboxNetworkFixture(qns);
     hashdeclSandboxTimeZonePathInfo = init_hashdecl_SandboxTimeZonePathInfo(qns);
 
     enumHTTP2Mode = init_enum_HTTP2Mode(qns);
@@ -2878,6 +2881,8 @@ StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root
     // the host attestation classes (qore#8257): before SandboxManager, whose createHostAttestation() returns one
     qns.addSystemClass(initHostAttestationSnapshotClass(qns));
     qns.addSystemClass(initHostAttestationClass(qns));
+    // the network fixture lease class (qore#8854): before SandboxManager, whose leaseNetworkFixture() returns one
+    qns.addSystemClass(initSandboxNetworkLeaseClass(qns));
     qns.addSystemClass(initSandboxManagerClass(qns));  // must be before Program class
     qns.addSystemClass(initParseOptionsClass(qns));  // must be before Program class
     qns.addSystemClass(initExpressionClass(qns));

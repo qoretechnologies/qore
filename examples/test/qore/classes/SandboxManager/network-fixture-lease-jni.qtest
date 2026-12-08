@@ -1,0 +1,134 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%try-module jni
+%define NoJni
+%endtry
+
+%ifndef NoJni
+%module-cmd(jni) import org.qore.jni.QoreSandbox
+%endif
+
+%exec-class SandboxNetworkFixtureLeaseJniTest
+
+#! A network fixture lease and the sandbox check of Java code (qore#8854)
+/** The jni module checks a host before it resolves it (QoreNetworkSecurityManager::checkHostname() of the C++ API)
+    and then every address that it resolves to; a lease of a numeric host must apply to both checks, as it does to a
+    connection of Qore code.  The checks run governed by the sandbox of a Program
+    (@ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()"), whose manager allows uncontrolled
+    APIs so that the Java check can be called.
+*/
+class SandboxNetworkFixtureLeaseJniTest inherits QUnit::Test {
+    public {
+        #! the error of a connection that the rules deny
+        const Denied = "NETWORK-ACCESS-DENIED";
+
+        #! the port of the fixtures: no connection is made, the checks only
+        const Port = 8854;
+    }
+
+    constructor() : QUnit::Test("SandboxManager network fixture lease and Java code", "1.0", \ARGV) {
+        addTestCase("a lease of a numeric host applies to the check of Java code", \numericHostTest());
+        addTestCase("a lease of an IPv6 host applies to the check of Java code", \ipv6HostTest());
+        addTestCase("a lease applies over the port rules to the check of Java code", \portRulesTest());
+        set_return_value(main());
+    }
+
+    numericHostTest() {
+        Program p = getProgram(denyAll());
+        SandboxManager sm = p.getSandboxManager();
+        assertEq(Denied, check(p, "127.0.0.1"));
+
+        SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture("127.0.0.1"), 1h);
+        assertEq("allowed", check(p, "127.0.0.1"));
+        # the IPv4-mapped IPv6 form of the address
+        assertEq("allowed", check(p, "::ffff:127.0.0.1"));
+        # another address, port or protocol
+        assertEq(Denied, check(p, "127.0.0.2"));
+        assertEq(Denied, check(p, "127.0.0.1", Port + 1));
+        assertEq(Denied, check(p, "127.0.0.1", Port, QSEC_NET_UDP));
+        # a host name is not allowed by a lease before it is resolved
+        assertEq(Denied, check(p, "localhost"));
+
+        assertTrue(lease.revoke());
+        assertEq(Denied, check(p, "127.0.0.1"));
+    }
+
+    ipv6HostTest() {
+        Program p = getProgram(denyAll());
+        SandboxManager sm = p.getSandboxManager();
+        SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture("::1"), 1h);
+        assertEq("allowed", check(p, "::1"));
+        assertEq(Denied, check(p, "::2"));
+        assertEq(Denied, check(p, "127.0.0.1"));
+        assertEq(1, sm.revokeNetworkLeases());
+        assertFalse(lease.isActive());
+        assertEq(Denied, check(p, "::1"));
+    }
+
+    portRulesTest() {
+        # a manager that allows every host at port 443 only
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.addNetworkAllowedPort(443, QSEC_NET_TCP);
+        Program p = getProgram(sm);
+        assertEq("allowed", check(p, "127.0.0.1", 443));
+        assertEq(Denied, check(p, "127.0.0.1"));
+
+        SandboxNetworkLease lease = sm.leaseNetworkFixture(fixture("127.0.0.1"), 1h);
+        assertEq("allowed", check(p, "127.0.0.1"));
+        assertEq(Denied, check(p, "127.0.0.2"));
+        assertTrue(lease.revoke());
+        assertEq(Denied, check(p, "127.0.0.1"));
+        assertEq("allowed", check(p, "127.0.0.1", 443));
+    }
+
+    #! Returns the result of the jni module's check of a network destination, governed by the sandbox of the Program
+    /** @return \c "allowed" or the error raised
+    */
+    private string check(Program governed, string host, int port = Port, int proto = QSEC_NET_TCP) {
+%ifdef NoJni
+        testSkip("the jni module is not available");
+        return "skipped";
+%else
+        try {
+            SandboxManager::callGoverned(sub () { QoreSandbox::checkNetworkAccess(host, port, proto); }, governed);
+            return "allowed";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+%endif
+    }
+
+    #! returns the fixture of the address, for TCP
+    private static hash<SandboxNetworkFixture> fixture(string address) {
+        return <SandboxNetworkFixture>{
+            "address": address,
+            "port": Port,
+            "proto": QSEC_NET_TCP,
+        };
+    }
+
+    #! returns a manager that denies every network destination and allows the Java check to be called
+    private static SandboxManager denyAll() {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setNetworkDefaultPolicy(False);
+        return sm;
+    }
+
+    #! returns a Program governed by the manager, in whose sandbox the checks run
+    private static Program getProgram(SandboxManager sm) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        return p;
+    }
+}
