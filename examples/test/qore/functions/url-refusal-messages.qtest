@@ -129,8 +129,10 @@ public class UrlRefusalMessagesTest inherits QUnit::Test {
             "http" + Sep + ui + host + "[x]/p": "URL has a '[' or ']' in a host that is not an IPv6 address in "
                 "brackets; a '[' or ']' can only enclose an IPv6 address (ex: \"http://[::1]:8080\"), and one in a "
                 "user name or a password must be given as \"%5B\" or \"%5D\"",
-            # a password with a raw '/' or '?' (qore#8827)
-            "http" + Sep + user + ":" + secret + "/x@" + host + "/p": AmbiguousMsg,
+            # a password with a raw '/' or '?' (qore#8827); a letter comes before each '/', as a random part can end
+            # with a digit, and the text after the ':' is then read as a port when a digit comes before a '/' or the
+            # end in it (as release 2.2.1 read it), which is refused for that port
+            "http" + Sep + user + ":" + secret + "z/x@" + host + "z/p": AmbiguousMsg,
             "http" + Sep + user + ":" + secret + "?x@" + host + "/p": AmbiguousMsg,
             # an '@' in a query after a ':', without credentials (qore#8827)
             "http" + Sep + host + "/p?t=12:00&e=" + user + "@" + secret: AmbiguousMsg,
