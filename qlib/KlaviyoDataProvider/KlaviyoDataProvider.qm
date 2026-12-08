@@ -104,20 +104,11 @@ module KlaviyoDataProvider {
                 }
                 push batch, action;
             }
-            DataProviderActionCatalog::registerActions(batch);
-
-            # register the record-based table actions; declaring the tables is only half of it, and a table no
-            # action reaches is offered to nobody
-            RestSchemaTablesDataProvider::registerRecordActions(KlaviyoDataProvider::AppName,
-                "/" + KlaviyoDataProvider::TablesChildName, action_set, KlaviyoRecordTables::Tables,
-                KlaviyoRecordTables::RecordActionIds, {
-                    "groups": (KlaviyoRecordTables::RecordGroup,),
-                });
-
-            # register the nine hand-written actions; see @ref klaviyomanifest_handwritten for why they are
-            # not generated
+            # the nine hand-written actions (see @ref klaviyomanifest_handwritten for why they are not generated)
+            # and the polling event actions are registered with the generated ones, so that they are published
+            # together, in one walk (qore#6947)
             foreach hash<KlaviyoRelationshipActionInfo> ri in (KlaviyoRelationshipActions.iterator()) {
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "app": KlaviyoDataProvider::AppName,
                     "path": "/" + ri.action,
                     "action": ri.action,
@@ -128,10 +119,10 @@ module KlaviyoDataProvider {
                     "groups": (ri.group,),
                     "options": DataProviderActionCatalog::getActionOptionFromFields(
                         KlaviyoRelationshipDataProvider::getRequestType(ri).getFields()),
-                });
+                };
             }
             foreach hash<auto> ai in (KlaviyoWrittenActions) {
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "app": KlaviyoDataProvider::AppName,
                     "path": "/" + ai.action,
                     "action": ai.action,
@@ -141,12 +132,10 @@ module KlaviyoDataProvider {
                     "action_code": DPAT_API,
                     "groups": (ai.group,),
                     "options": DataProviderActionCatalog::getActionOptionFromFields(ai.type.getFields()),
-                });
+                };
             }
-
-            # register the polling event actions
             foreach hash<auto> event in (KlaviyoEvents) {
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "app": KlaviyoDataProvider::AppName,
                     "path": "/" + KlaviyoDataProvider::EventsChildName + "/" + event.event,
                     "action": event.event,
@@ -156,8 +145,17 @@ module KlaviyoDataProvider {
                     "action_code": DPAT_EVENT,
                     "action_val": event.event,
                     "groups": ("Events",),
-                });
+                };
             }
+            DataProviderActionCatalog::registerActions(batch);
+
+            # register the record-based table actions; declaring the tables is only half of it, and a table no
+            # action reaches is offered to nobody
+            RestSchemaTablesDataProvider::registerRecordActions(KlaviyoDataProvider::AppName,
+                "/" + KlaviyoDataProvider::TablesChildName, action_set, KlaviyoRecordTables::Tables,
+                KlaviyoRecordTables::RecordActionIds, {
+                    "groups": (KlaviyoRecordTables::RecordGroup,),
+                });
         });
     };
 }

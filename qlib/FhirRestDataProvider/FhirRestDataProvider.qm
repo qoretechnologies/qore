@@ -404,12 +404,15 @@ namespace Priv {
         throw "FHIR-DATA-PROVIDER-ERROR", sprintf("unsupported generated resource operation: %y", operation);
     }
 
+    # the generated actions are registered in one list, so that the types that they share are published together, in
+    # one walk (qore#6947)
     sub registerGeneratedResourceActions() {
+        list<hash<DataProviderActionInfo>> batch = ();
         foreach string resource_type in (FhirRestDataProvider::FhirR4GeneratedResourceTypeList) {
             string path_name = resource_type.lwr();
             foreach hash<auto> spec in (GeneratedResourceActionSpecs) {
                 string operation = spec.operation;
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "app": FhirRestDataProvider::AppName,
                     "path": sprintf("/resources/%s/%s", path_name, operation),
                     "action": sprintf("%s-%s", operation, path_name),
@@ -421,9 +424,10 @@ namespace Priv {
                     "mutates_state": spec.mutates_state,
                     "options": getGeneratedResourceActionOptions(resource_type, operation),
                     "output_type": getGeneratedResourceActionOutputType(resource_type, operation),
-                });
+                };
             }
         }
+        DataProviderActionCatalog::registerActions(batch);
     }
 
     sub priv_init() {

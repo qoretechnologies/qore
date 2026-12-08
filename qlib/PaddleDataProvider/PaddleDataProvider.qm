@@ -105,19 +105,10 @@ module PaddleDataProvider {
                 }
                 push batch, action;
             }
-            DataProviderActionCatalog::registerActions(batch);
-
-            # register the record-based table actions; declaring the tables is only half of it, and a table no
-            # action reaches is offered to nobody
-            RestSchemaTablesDataProvider::registerRecordActions(PaddleDataProvider::AppName,
-                "/" + PaddleDataProvider::TablesChildName, action_set, PaddleRecordTables::Tables,
-                PaddleRecordTables::RecordActionIds, {
-                    "groups": (PaddleRecordTables::RecordGroup,),
-                });
-
-            # register the webhook event actions
+            # the webhook event actions, which share PaddleEventDataType, are registered with the generated ones, so
+            # that they are published together, in one walk (qore#6947)
             foreach hash<PaddleEventRegistrationInfo> event in (PaddleEvents) {
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "app": PaddleDataProvider::AppName,
                     "path": "/" + PaddleDataProvider::EventsChildName + "/" + event.event,
                     "action": event.event,
@@ -129,8 +120,17 @@ module PaddleDataProvider {
                     "action_val": event.event,
                     "groups": ("Events",),
                     "output_type": PaddleEventDataType,
-                });
+                };
             }
+            DataProviderActionCatalog::registerActions(batch);
+
+            # register the record-based table actions; declaring the tables is only half of it, and a table no
+            # action reaches is offered to nobody
+            RestSchemaTablesDataProvider::registerRecordActions(PaddleDataProvider::AppName,
+                "/" + PaddleDataProvider::TablesChildName, action_set, PaddleRecordTables::Tables,
+                PaddleRecordTables::RecordActionIds, {
+                    "groups": (PaddleRecordTables::RecordGroup,),
+                });
         });
     };
 }

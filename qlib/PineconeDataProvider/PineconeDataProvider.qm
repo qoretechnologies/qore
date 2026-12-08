@@ -123,8 +123,13 @@ module PineconeDataProvider {
         # them, not when the module is loaded; see the DataProvider module's lazy action registration
         DataProviderActionCatalog::registerLazyAppActions(PineconeDataProvider::AppName, sub () {
             # every action generated from the vendored Pinecone API descriptions; see PineconeManifest for
-            # what is exported and why
-            map $1.registerActions(PineconeDataProvider::AppName), PineconeSchema::getActionSets();
+            # what is exported and why; the actions of all sets are registered in one list, so that they are published
+            # together, in one walk (qore#6947)
+            list<hash<DataProviderActionInfo>> batch = ();
+            foreach RestSchemaActionSet action_set in (PineconeSchema::getActionSets()) {
+                batch += action_set.getActionInfoList(PineconeDataProvider::AppName);
+            }
+            DataProviderActionCatalog::registerActions(batch);
             RestSchemaTablesDataProvider::registerRecordActions(PineconeDataProvider::AppName, "tables",
                 PineconeSchema::getActionSets(), PineconeRecordTables::Tables,
                 <RestSchemaRecordActionIds>{}, {"groups": ("Record-Based",)});

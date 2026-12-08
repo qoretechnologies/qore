@@ -103,9 +103,10 @@ module BflDataProvider {
                 }
                 push batch, action;
             }
-            DataProviderActionCatalog::registerActions(batch);
+            # the job helpers and the generate-image action are registered with the generated actions, so that they are
+            # published together, in one walk (qore#6947)
             foreach hash<auto> helper in (BflJobDataProvider::Helpers.pairIterator()) {
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "billing": helper.key == "generate-video" ? <DataProviderBillingInfo>{"unit": "credit"}
                         : <DataProviderBillingInfo>{"model": "included"},
                     "app": BflDataProvider::AppName, "action": helper.key, "path": "/" + helper.key,
@@ -117,9 +118,9 @@ module BflDataProvider {
                     "action_code": DPAT_API, "mutates_state": helper.key == "generate-video",
                     "options": DataProviderActionCatalog::getActionOptionFromFields(BflJobDataProvider::requestType(helper.key).getFields()),
                     "output_type": helper.key == "download-result" ? BflDownloadedAsset : BflCompletedJob,
-                });
+                };
             }
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": BflDataProvider::AppName,
                 "path": "/generate-image",
                 "action": "generate-image",
@@ -149,7 +150,8 @@ module BflDataProvider {
                     )
                 ),
                 "output_type": BflGenerateImageDataProvider::ResponseType,
-            });
+            };
+            DataProviderActionCatalog::registerActions(batch);
         });
     };
 }

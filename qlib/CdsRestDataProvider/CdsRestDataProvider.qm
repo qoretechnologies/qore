@@ -170,10 +170,12 @@ module CdsRestDataProvider {
             "data_provider_info": ODataEntityDataProvider::CdsProviderInfo,
         });
 
-        # register the polling event actions; the IDs come from the same map the child providers
-        # are built from, so an event cannot be registered without being reachable
+        # register the polling event actions in one list, so that they are published together, in one walk
+        # (qore#6947); the IDs come from the same map the child providers are built from, so an event cannot be
+        # registered without being reachable
+        list<hash<DataProviderActionInfo>> events = ();
         foreach hash<auto> i in (CdsEntityEvents.pairIterator()) {
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push events, <DataProviderActionInfo>{
                 "app": CdsRestDataProvider::DynamicsAppName,
                 "path": "/" + CdsRestDataProvider::EventsChildName + "/" + i.key,
                 "action": i.key,
@@ -183,10 +185,9 @@ module CdsRestDataProvider {
                 "action_code": DPAT_EVENT,
                 "action_val": i.key,
                 "groups": ("Events",),
-            });
+            };
         }
-
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push events, <DataProviderActionInfo>{
             "app": CdsRestDataProvider::DynamicsAppName,
             "path": "/" + CdsRestDataProvider::EventsChildName + "/"
                 + CdsCustomEntityWatchDataProvider::EventName,
@@ -197,7 +198,8 @@ module CdsRestDataProvider {
             "action_code": DPAT_EVENT,
             "action_val": CdsCustomEntityWatchDataProvider::EventName,
             "groups": ("Events",),
-        });
+        };
+        DataProviderActionCatalog::registerActions(events);
 
         # Register Business Central app and actions
         DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{

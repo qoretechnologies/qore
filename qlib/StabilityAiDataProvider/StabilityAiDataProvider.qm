@@ -108,9 +108,10 @@ module StabilityAiDataProvider {
                 }
                 push batch, action;
             }
-            DataProviderActionCatalog::registerActions(batch);
+            # the wait helpers and the generate-image action are registered with the generated actions, so that they are
+            # published together, in one walk (qore#6947)
             foreach hash<auto> job in (StabilityAiWaitDataProvider::Jobs.pairIterator()) {
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "billing": <DataProviderBillingInfo>{"model": "included"},
                     "app": StabilityAiDataProvider::AppName, "action": job.key, "path": "/" + job.key,
                     "display_name": job.value[1], "short_desc": job.value[2],
@@ -119,9 +120,9 @@ module StabilityAiDataProvider {
                     "action_code": DPAT_API, "mutates_state": False,
                     "options": DataProviderActionCatalog::getActionOptionFromFields(StabilityAiWaitDataProvider::RequestType.getFields()),
                     "output_type": StabilityAiOperation::MediaType,
-                });
+                };
             }
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push batch, <DataProviderActionInfo>{
                 "app": StabilityAiDataProvider::AppName,
                 "path": "/generate-image",
                 "action": "generate-image",
@@ -153,7 +154,8 @@ module StabilityAiDataProvider {
                     )
                 ),
                 "output_type": StabilityAiGenerateImageDataProvider::responseType(),
-            });
+            };
+            DataProviderActionCatalog::registerActions(batch);
         });
     };
 }
