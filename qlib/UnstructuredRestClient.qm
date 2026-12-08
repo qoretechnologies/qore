@@ -520,7 +520,10 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         @throw REST-RESPONSE-ERROR any other error response of the submission
 
         Once the job is accepted, every exception's argument has its \c job_id and \c poll_url, so that the job
-        can be followed rather than submitted again.
+        can be followed rather than submitted again.  \c poll_url is the location of the job as the server gave it:
+        it can carry a credential that the server issued for the job (such as a signature in its query), so it must
+        not be logged as given; the message of the exception gives the location with its password and the values of
+        its query masked.
 
         @par Example
         @code{.py}
@@ -843,9 +846,12 @@ printf("%y\n", result.extracted_data[0].data);
         };
     }
 
-    #! Returns the origin of a URL, lower case and with its default port
+    #! Returns the origin of the Transform API URL, lower case and with its default port
+    /** The user information of the URL (credentials that the client sends to its own server) is not part of its
+        origin
+    */
     private static string getUrlOrigin(string url) {
-        *list<*string> parts = (url =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/([^\/?#]*)/);
+        *list<*string> parts = (url =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/(?:[^\/?#]*@)?([^\/?#@]*)/);
         if (!parts) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the Transform API URL %y has no origin",
                 UnstructuredRestClient::get_diagnostic_url(url));
@@ -853,7 +859,7 @@ printf("%y\n", result.extracted_data[0].data);
         return UnstructuredRestClientIo::getOrigin(parts[0], parts[1]);
     }
 
-    #! Returns an origin from a scheme and an authority, lower case and with the default port
+    #! Returns an origin from a scheme and the authority of a job location, lower case and with the default port
     private static string getOrigin(string scheme, string authority) {
         if (authority =~ /@/) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", "the extract API returned a job location with credentials";
