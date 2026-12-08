@@ -1217,8 +1217,8 @@ hash<auto> opts = rest_tls_options_for_url({"ssl_pinned_cert": pem, "ssl_verify_
 
     @return the TLS options for the new client; other options are not returned
 
-    @throw RESTCLIENT-ERROR for a client with \c ssl_pinned_cert and a URL of another origin: \c ssl_verify_cert is
-    not a boolean value (a \c bool, an \c int or a string that
+    @throw RESTCLIENT-ERROR for a client with \c ssl_pinned_cert and a URL of another origin: \c ssl_verify_cert or
+    \c accept_all_certs is not a boolean value (a \c bool, an \c int or a string that
     @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts)
 
     @since RestClient 2.7 (qore#8723)
@@ -1262,7 +1262,7 @@ hash<auto> opts = rest_tls_options_for_other_server({"ssl_pinned_cert": pem, "ss
 
     @return the TLS options for a client of another server; other options are not returned
 
-    @throw RESTCLIENT-ERROR with \c ssl_pinned_cert, \c ssl_verify_cert or \c accept_all_certs is not a boolean value
+    @throw RESTCLIENT-ERROR with \c ssl_pinned_cert: \c ssl_verify_cert or \c accept_all_certs is not a boolean value
     (a \c bool, an \c int or a boolean string; see
     @ref RestClient::rest_service_tls_options() "rest_service_tls_options()"), although it is not returned
 
