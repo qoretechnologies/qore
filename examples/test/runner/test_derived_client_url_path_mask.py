@@ -16,8 +16,9 @@ removed from, a hash literal that sets it, or a method that returns options with
 option in its constructor (with the source argument given, for a class that sets it only when a source is given), or
 the object is created in a variable that inheritUrlPathMaskFrom() is called on.  It also fails if a client class has a
 method that gives the mask out, and if the constructor body of a subclass of RestClientIo makes a call that
-CONSTRUCTOR_CALLS does not list by the class that defines the method that it runs: a request is made there only with
-constructorLogin(), which masks the exceptions of the login with the mask of the client.
+CONSTRUCTOR_CALLS does not list by the class that defines the method that it runs (a call of another method of the
+class hierarchy is followed into that method): a request is made there only with constructorLogin(), which masks the
+exceptions of the login with the mask of the client, or in a body whose first statement masks its exceptions.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -93,10 +94,14 @@ CONSTRUCTOR_CALLS = {
     "DataStreamClientIo::setProtocol": "sets an option",
     "RestClientIo::getDefaultHeaders": "returns options",
     "BedrockRestConnection::getControlPlaneUrl": "computes a URL",
+    # BedrockEndpointRestClientIo::createControl(), which the scan follows
+    "RestClientIo::getConnectionManager": "returns the connection manager",
+    "RestClientIo::getTlsOptionsForUrl": "computes TLS options",
+    "RestClient::rest_tls_options_for_other_server": "computes TLS options",
+    "new AwsRestClientIo": "the control-plane client of the Bedrock router, created with url_path_mask_source: its "
+    "constructor masks its exceptions with the mask of the router",
     "RestClientIo::getCredentialTlsOptions": "returns the TLS options of a credential exchange",
     "UnstructuredRestClientBase::normalizeTransportUrl": "rewrites the scheme of a URL",
-    "BedrockEndpointRestClientIo::createControl": "creates the control-plane client, with url_path_mask_source (its "
-    "construction is masked with the mask of the router), and a copy of the connection manager; no request",
     # functions and objects
     "ds_process_opts": "computes options",
     "ds_get_ds_accept_enc_header": "computes a header",
@@ -114,7 +119,7 @@ OTHER_REQUEST_RE = re.compile(r"\.\s*(\w*[Rr]equest\w*|rest[A-Z]\w*|connect|chec
 # a call of a function, of a static method or of a method of the object itself, or an object creation
 CALL_RE = re.compile(r"(?<![\w.])(self\s*\.\s*)?(new\s+)?((?:[A-Za-z_]\w*::)*)([A-Za-z_]\w*)\s*\(")
 NOT_CALLS = {"if", "while", "for", "foreach", "switch", "return", "in", "string", "int", "bool", "sub", "inlist",
-             "sprintf", "replace", "exists", "elements", "keys", "remove", "delete", "cast"}
+             "sprintf", "replace", "exists", "elements", "keys", "remove", "delete", "cast", "catch"}
 
 
 def strip_closures(body):
@@ -195,13 +200,49 @@ def resolve_call(m, cls, parents, defined):
     return (qual + "::" + name) if qual else name
 
 
+def ancestors(cls, parents, seen=()):
+    """Returns a class and the classes that it inherits, directly or not"""
+    rv = {cls}
+    for p in parents.get(cls, ()):
+        if p not in seen:
+            rv |= ancestors(p, parents, seen + (cls,))
+    return rv
+
+
 def find_constructor_requests(files, root=QLIB, allowed=None, used=None):
     """Returns the calls in the constructor bodies of the subclasses of RestClientIo that may make a request without
     constructorLogin(): every call must be listed in CONSTRUCTOR_CALLS by the class that defines the method that it
-    runs, so that a method of a subclass with the name of a listed method is not taken for it"""
+    runs, so that a method of a subclass with the name of a listed method is not taken for it; a call of another
+    method of the class or of a class that it inherits is followed into the body of that method, whose calls are
+    checked in the same way"""
     allowed = CONSTRUCTOR_CALLS if allowed is None else allowed
     classes = rest_client_io_classes(files)
     parents, defined = class_tree(files)
+    bodies = {}
+    for path in files:
+        for cls, method, _line, body in scan(path)[2]:
+            bodies.setdefault(f"{cls}::{method}", body)
+
+    def calls_of(cls, body, seen):
+        """Returns the calls that a body makes and that are not allowed, following the methods of the hierarchy"""
+        # a declaration with constructor arguments creates an object of its type
+        body = re.sub(r"\b([A-Z][\w:]*)(?:<[^>;]*>)?\s+[a-z_]\w*\s*\(", r"new \1(", strip_closures(body))
+        keys = {resolve_call(m, cls, parents, defined) for m in CALL_RE.finditer(body)
+                if m.group(4) not in NOT_CALLS}
+        if used is not None:
+            used.update(keys & set(allowed))
+        rv = set()
+        for key in keys - set(allowed):
+            owner = key.split("::")[0]
+            if "::" in key and owner in ancestors(cls, parents) and key in bodies and owner != "RestClientIo":
+                if key not in seen:
+                    seen.add(key)
+                    rv |= {key + " -> " + c for c in calls_of(cls, bodies[key], seen)}
+                continue
+            rv.add(key)
+        rv |= {"." + m.group(1) for m in OTHER_REQUEST_RE.finditer(body)}
+        return rv
+
     found = []
     for path in files:
         rel = path.relative_to(root).as_posix()
@@ -210,15 +251,7 @@ def find_constructor_requests(files, root=QLIB, allowed=None, used=None):
                 continue
             if MASKED_BODY_RE.match(body.lstrip("{")):
                 continue
-            # a declaration with constructor arguments creates an object of its type
-            body = re.sub(r"\b([A-Z][\w:]*)(?:<[^>;]*>)?\s+[a-z_]\w*\s*\(", r"new \1(", strip_closures(body))
-            keys = {resolve_call(m, cls, parents, defined) for m in CALL_RE.finditer(body)
-                    if m.group(4) not in NOT_CALLS}
-            if used is not None:
-                used.update(keys & set(allowed))
-            calls = sorted(keys - set(allowed))
-            calls += sorted({"." + m.group(1) for m in OTHER_REQUEST_RE.finditer(body)})
-            for call in calls:
+            for call in sorted(calls_of(cls, body, set())):
                 found.append(f"qlib/{rel}:{line}: {cls}::constructor(): {call}()")
     return found
 
@@ -728,6 +761,18 @@ public class YLateIo inherits RestClientIo {
     }
 }
 
+# a request in a method of the class that the constructor calls
+public class YFollowIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+        setup(opts);
+    }
+
+    private:internal setup(hash<auto> opts) {
+        hash<auto> o = opts;
+        mgr.request("GET");
+    }
+}
+
 public class YNotRest {
     constructor() {
         checkLogin();
@@ -736,14 +781,15 @@ public class YNotRest {
 """)
             files = qlib_sources(root)
             self.assertEqual(["qlib/Y.qc:18: YClientIo::constructor(): checkLogin()",
-                              "qlib/Y.qc:25: YOtherIo::constructor(): new YReq()",
                               "qlib/Y.qc:25: YOtherIo::constructor(): .request()",
-                              "qlib/Y.qc:35: YOwnIo::constructor(): YOwnIo::getCredentials()",
-                              "qlib/Y.qc:35: YOwnIo::constructor(): YOwnIo::getUrl()",
-                              "qlib/Y.qc:52: YHashIo::constructor(): checkLogin()",
+                              "qlib/Y.qc:25: YOtherIo::constructor(): new YReq()",
+                              "qlib/Y.qc:35: YOwnIo::constructor(): YOwnIo::getCredentials -> restGet()",
+                              "qlib/Y.qc:35: YOwnIo::constructor(): YOwnIo::getUrl -> restGet()",
                               "qlib/Y.qc:52: YHashIo::constructor(): .request()",
+                              "qlib/Y.qc:52: YHashIo::constructor(): checkLogin()",
                               "qlib/Y.qc:73: YLateIo::constructor(): checkLogin()",
-                              "qlib/Y.qc:73: YLateIo::constructor(): maskDiagnosticException()"],
+                              "qlib/Y.qc:73: YLateIo::constructor(): maskDiagnosticException()",
+                              "qlib/Y.qc:86: YFollowIo::constructor(): YFollowIo::setup -> .request()"],
                              find_constructor_requests(files, root))
 
     def test_mask_not_given_out(self):

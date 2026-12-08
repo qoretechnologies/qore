@@ -136,7 +136,6 @@ class CaptureLogAppender inherits LoggerAppenderWithLayout {
     }
 }
 
-#! records the calls of setUrlPathMask()
 #! a subclass of RestClient that logs with the logger of the client
 class LoggingSubclass inherits RestClient::RestClient {
     constructor(hash<auto> opts) : RestClient(opts, True) {
@@ -147,6 +146,7 @@ class LoggingSubclass inherits RestClient::RestClient {
     }
 }
 
+#! records the calls of setUrlPathMask()
 class MaskRecorder inherits RestClientIo {
     public {
         int calls = 0;
@@ -452,6 +452,10 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
             assertTrue(exists copy_control, label + ": premise: the copy has a control-plane client");
             assertTrue(copy_control != rc.controlClient(), label + ": premise: the copy has a control-plane client "
                 "of its own");
+            if (pinned) {
+                assertTrue(copy_control.getConnectionManager() != cast<TestBedrockRouter>(copy).getConnectionManager(),
+                    label + ": premise: the copy's control-plane client has a manager of its own");
+            }
             assertEq("/links/<router>/x", copy_control.maskDiagnosticPath(path),
                 label + ": the copy's control-plane client has the copy's mask");
         }
