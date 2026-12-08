@@ -1,0 +1,421 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Restricted code (that a restricting sandbox governs, also trusted code that acts for it) uses a table object in a
+# query of a table (an in_select sub-select in both forms, a join, a set operation, a member of a recursive query, the
+# source of an insert-select or a create-as-select) only if it was given the object on the table's connection, or if
+# it created both the object and the table's connection; any other object raises TABLE-ACCESS-DENIED, as the SQL of
+# the object runs on the table's connection.  Trusted code and code that only a trusted sandbox governs use any
+# object as before (qore#8947).
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires SqlUtil
+%requires DbDataProvider
+
+%exec-class SqlUtilSandboxTableObjectsTest
+
+class SqlUtilSandboxTableObjectsTest inherits QUnit::Test {
+    public {
+        #! the uses of a table object in a query of a table
+        const Uses = ("in_hash", "in_exp", "join", "union", "recursive", "recursive_join", "insert_select",
+            "create_as_select");
+
+        #! the functions of the code that a sandbox governs
+        const TenantSource = "%requires SqlUtil
+%requires DataProvider
+%requires DbDataProvider
+
+# uses the table object in a query of the table; returns the ids that the query gives or the code of its error
+auto sub use(string u, AbstractTable t, AbstractTable o, *AbstractDataProvider prov, *AbstractTable target) {
+    try {
+        switch (u) {
+            case \"in_hash\":
+                return map $1.id.toInt(), t.selectRows({\"where\": {\"id\": op_in_select(o, {\"columns\": \"id\"})},
+                    \"orderby\": \"id\"});
+            case \"in_exp\":
+                if (!prov) {
+                    return \"skip\";
+                }
+                return map $1.id.toInt(), prov.searchRecords(<DataProviderExpression>{
+                    \"exp\": \"in_select\",
+                    \"args\": (<DataProviderFieldReference>{\"field\": \"id\"}, o, {\"columns\": \"id\"}),
+                }, {\"orderby\": \"id\"});
+            case \"join\":
+                return map $1.id.toInt(), t.selectRows({\"columns\": \"id\",
+                    \"join\": join_inner(o, \"s\", {\"id\": \"id\"}), \"orderby\": \"id\"});
+            case \"union\":
+                return sort(map $1.id.toInt(), t.selectRows({\"columns\": \"id\",
+                    \"union\": {\"table\": o, \"select\": {\"columns\": \"id\"}}}));
+            case \"recursive\":
+                return sort(map $1.id.toInt(), t.selectRows({\"recursive\": {
+                    \"name\": \"tree\",
+                    \"columns\": (\"id\", \"parent_id\"),
+                    \"anchor\": {\"table\": o, \"select\": {\"columns\": (\"id\", \"parent_id\")}},
+                    \"step\": {\"select\": {\"alias\": \"e\", \"columns\": (\"e.id\", \"e.parent_id\"),
+                        \"join\": join_inner_recursive(\"tree\", {\"parent_id\": \"id\"})}},
+                }}));
+            case \"recursive_join\":
+                return sort(map $1.id.toInt(), t.selectRows({\"recursive\": {
+                    \"name\": \"tree\",
+                    \"columns\": (\"id\", \"parent_id\"),
+                    \"anchor\": {\"alias\": \"a\", \"columns\": (\"j.id\", \"j.parent_id\"),
+                        \"join\": join_inner(o, \"j\", {\"id\": \"id\"})},
+                    \"step\": {\"select\": {\"alias\": \"e\", \"columns\": (\"e.id\", \"e.parent_id\"),
+                        \"join\": join_inner_recursive(\"tree\", {\"parent_id\": \"id\"})}},
+                }}));
+            case \"insert_select\": {
+                list<auto> args;
+                return t.getInsertFromSelectSql((\"id\",), o, {\"columns\": \"id\"}, \\args) =~ /\\bselect\\b/
+                    ? \"sql\" : \"no sql\";
+            }
+            case \"create_as_select\": {
+                list<auto> args;
+                return target.getCreateAsSelectSql(o, {\"columns\": \"id\"}, \\args) =~ /\\bselect\\b/
+                    ? \"sql\" : \"no sql\";
+            }
+        }
+        return \"unknown use\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# a table object of the connection of the given table with the given name
+AbstractTable sub table_of(AbstractTable t, string name) {
+    return (new Table(t.getDatasource(), name)).getTable();
+}
+
+# an object of a class of its own of the connection of the given table
+AbstractTable sub own_class_table_of(AbstractTable t, string name) {
+    return new OwnTable(t.getDatasource(), name);
+}
+
+class OwnTable inherits Sqlite3Table {
+    constructor(AbstractDatasource ds, string name) : Sqlite3Table(ds, name) {
+    }
+}
+
+# calls the given code, as code that acts for this code
+auto sub call_code(code c, auto a, auto b, auto c2, auto d) {
+    return c(a, b, c2, d);
+}
+";
+
+        #! the functions of the code that open a connection of its own
+        const OwnConnectionSource = "
+# a table object of a connection of its own with the given name
+AbstractTable sub own_table(string connstr, string name) {
+    return (new Table(new Datasource(connstr), name)).getTable();
+}
+
+# an object of a class of its own of a connection of its own
+AbstractTable sub own_class_own_table(string connstr, string name) {
+    return new OwnTable(new Datasource(connstr), name);
+}
+";
+
+        #! the code of a Program that a trusted sandbox governs, which uses the object for its caller
+        const DeputySource = "auto sub deputy_use(string u, AbstractTable t, AbstractTable o,
+        *AbstractDataProvider prov) {
+    return use(u, t, o, prov);
+}
+";
+    }
+
+    private {
+        *Datasource ds;
+        string dir;
+        string own_dir;
+        string own_connstr;
+        *DbDataProvider dp;
+        *AbstractTable pub;
+        *AbstractTable secret;
+        *AbstractTable copy;
+    }
+
+    constructor() : Test("SqlUtil table objects of sandboxed code", "1.0") {
+        addTestCase("trusted code uses any table object", \trustedTest());
+        addTestCase("restricted code: an object of its own connection with the name of a table of the host",
+            \ownConnectionObjectTest());
+        addTestCase("restricted code: an object that it created on the host's connection", \createdObjectTest());
+        addTestCase("restricted code: an object of a class that restricted code declared", \restrictedClassTest());
+        addTestCase("restricted code: an object that the host gave it", \givenObjectTest());
+        addTestCase("restricted code: its own object on its own connection", \ownObjectTest());
+        addTestCase("restricted code: an object that the host created for it", \createdForTest());
+        addTestCase("code restricted from database access without a sandbox", \noDatabaseTest());
+        addTestCase("trusted code that acts for restricted code", \actsForTest());
+        addTestCase("code that only a trusted sandbox governs", \trustedGovernedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir();
+        own_dir = dir + DirSep + "own";
+        mkdir(own_dir);
+%ifndef NoSqlite
+        ds = new Datasource(sprintf("sqlite3:x/x@%s", dir + DirSep + "host.db"));
+        ds.exec("create table pub_t (id integer, parent_id integer)");
+        ds.exec("insert into pub_t values (1, null)");
+        ds.exec("insert into pub_t values (3, null)");
+        ds.exec("create table secret_t (id integer, parent_id integer)");
+        ds.exec("insert into secret_t values (1, null)");
+        ds.exec("insert into secret_t values (2, null)");
+        ds.commit();
+        dp = new DbDataProvider(ds);
+        pub = (new Table(ds, "pub_t")).getTable();
+        secret = (new Table(ds, "secret_t")).getTable();
+        copy = (new Table(ds, "copy_t")).getTable();
+
+        # the restricted code's own connection, with tables named as the host's
+        own_connstr = sprintf("sqlite3:x/x@%s", own_dir + DirSep + "own.db");
+        Datasource own(own_connstr);
+        own.exec("create table pub_t (id integer, parent_id integer)");
+        own.exec("insert into pub_t values (1, null)");
+        own.exec("insert into pub_t values (5, null)");
+        own.exec("create table secret_t (id integer, parent_id integer)");
+        own.exec("insert into secret_t values (5, null)");
+        own.exec("insert into secret_t values (6, null)");
+        own.commit();
+        own.close();
+%endif
+    }
+
+    globalTearDown() {
+        delete pub;
+        delete secret;
+        delete copy;
+        delete dp;
+        if (ds) {
+            ds.close();
+        }
+        remove_tree(dir);
+    }
+
+    private skipNoDb() {
+        if (!ds) {
+            testSkip("the sqlite3 module is not available");
+        }
+    }
+
+    #! a Program that a restricting sandbox governs, which may open a connection of its own
+    private Program tenant() {
+        SandboxManager sm();
+        sm.setRawDatasourcePolicy(True);
+        sm.setFilesystemSandboxRoot(own_dir);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("Sqlite3SqlUtil");
+        p.parse(TenantSource + OwnConnectionSource, "tenant");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! a Program that a trusted sandbox governs
+    private static Program trustedGoverned(string extra = "") {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("Sqlite3SqlUtil");
+        p.parse(TenantSource + OwnConnectionSource + extra, "trusted-governed");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! a Program that no sandbox governs, as the host's own code
+    private static Program host() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("Sqlite3SqlUtil");
+        p.parse(TenantSource + OwnConnectionSource, "host");
+        return p;
+    }
+
+    #! the results of every use of the object in a query of the host's table by the given code
+    private hash<auto> uses(Program p, AbstractTable o) {
+        AbstractDataProvider prov = dp.getChildProviderEx("pub_t");
+        return map {$1: p.callFunction("use", $1, pub, o, prov, copy)}, Uses;
+    }
+
+    #! the results of the uses of an object that the host's connection accepts
+    private static hash<auto> acceptedSecret() {
+        return {
+            "in_hash": (1,),
+            "in_exp": (1,),
+            "join": (1,),
+            "union": (1, 2, 3),
+            "recursive": (1, 2),
+            "recursive_join": (1,),
+            "insert_select": "sql",
+            "create_as_select": "sql",
+        };
+    }
+
+    #! the results of uses that are all refused
+    private static hash<auto> refused() {
+        return map {$1: "TABLE-ACCESS-DENIED"}, Uses;
+    }
+
+    trustedTest() {
+        skipNoDb();
+        Program p = tenant();
+        # the host uses the objects of its connection and an object of another connection with a name of one of its
+        # tables, whose SQL runs on its connection, as before
+        assertEq(acceptedSecret(), uses(host(), secret));
+        AbstractTable foreign = p.callFunction("own_table", own_connstr, "secret_t");
+        hash<auto> res = uses(host(), foreign);
+        assertEq((1,), res.in_hash);
+        assertEq((1,), res.join);
+        # the set operations, recursive members and sources of an insert-select are checked to use the same connection
+        assertEq("DATASOURCE-ERROR", res.union);
+        assertEq("DATASOURCE-ERROR", res.insert_select);
+    }
+
+    ownConnectionObjectTest() {
+        skipNoDb();
+        Program p = tenant();
+        AbstractTable foreign = p.callFunction("own_table", own_connstr, "secret_t");
+        assertEq(refused(), uses(p, foreign));
+        # also with a class of its own
+        AbstractTable own_class = p.callFunction("own_class_own_table", own_connstr, "secret_t");
+        assertEq(refused(), uses(p, own_class));
+    }
+
+    createdObjectTest() {
+        skipNoDb();
+        Program p = tenant();
+        # an object that it created on the connection of a table that the host lent it
+        AbstractTable created = p.callFunction("table_of", pub, "secret_t");
+        assertEq(refused(), uses(p, created));
+        # the host uses it
+        assertEq(acceptedSecret(), uses(host(), created));
+    }
+
+    restrictedClassTest() {
+        skipNoDb();
+        # an object of a class that other restricted code declared, on the host's connection, that the host gives it
+        Program other = tenant();
+        AbstractTable other_class = other.callFunction("own_class_table_of", pub, "secret_t");
+        assertTrue(SandboxManager::isFromRestrictedProgram(other_class));
+        Program p = tenant();
+        assertEq(refused(), uses(p, other_class));
+        # as is an object of a class of the library that the module created for the other code
+        AbstractTable other_table = other.callFunction("table_of", pub, "secret_t");
+        assertFalse(SandboxManager::isFromRestrictedProgram(other_table));
+        assertEq(refused(), uses(p, other_table));
+        # and the code that declared the class does not use it either, as it created it
+        assertEq(refused(), uses(other, other_class));
+    }
+
+    givenObjectTest() {
+        skipNoDb();
+        Program p = tenant();
+        assertEq(acceptedSecret(), uses(p, secret));
+        # the table itself
+        hash<auto> res = uses(p, pub);
+        assertEq((1, 3), res.in_hash);
+        assertEq((1, 3), res.union);
+    }
+
+    ownObjectTest() {
+        skipNoDb();
+        Program p = tenant();
+        AbstractTable own_pub = p.callFunction("own_table", own_connstr, "pub_t");
+        # an object of its own connection, created with the connection of the table
+        AbstractTable own_secret = p.callFunction("table_of", own_pub, "secret_t");
+        assertEq((5,), p.callFunction("use", "in_hash", own_pub, own_secret));
+        assertEq((5,), p.callFunction("use", "join", own_pub, own_secret));
+        assertEq((1, 5, 6), p.callFunction("use", "union", own_pub, own_secret));
+        assertEq((5, 6), p.callFunction("use", "recursive", own_pub, own_secret));
+        assertEq((5,), p.callFunction("use", "recursive_join", own_pub, own_secret));
+        assertEq("sql", p.callFunction("use", "insert_select", own_pub, own_secret));
+        # also of a class of its own
+        AbstractTable own_class = p.callFunction("own_class_table_of", own_pub, "secret_t");
+        assertEq((5,), p.callFunction("use", "in_hash", own_pub, own_class));
+        assertEq((5,), p.callFunction("use", "join", own_pub, own_class));
+        # its own table object of another connection of its own is not of the table's connection
+        AbstractTable other_secret = p.callFunction("own_table", own_connstr, "secret_t");
+        assertEq("TABLE-ACCESS-DENIED", p.callFunction("use", "in_hash", own_pub, other_secret));
+    }
+
+    createdForTest() {
+        skipNoDb();
+        Program p = tenant();
+        # a table object that the host's code creates while it serves the restricted code is the restricted code's,
+        # also though no sandbox owns it
+        code factory = AbstractTable sub (AbstractTable t, string name) {
+            return (new Table(t.getDatasource(), name)).getTable();
+        };
+        AbstractTable made = p.callFunction("call_code", factory, pub, "secret_t", NOTHING, NOTHING);
+        assertFalse(SandboxManager::isFromRestrictedProgram(made));
+        assertEq(refused(), uses(p, made));
+        # the same object that the host's code creates for itself is one that it can give
+        assertEq(acceptedSecret(), uses(p, factory(pub, "secret_t")));
+    }
+
+    noDatabaseTest() {
+        skipNoDb();
+        Program p(PO_NEW_STYLE | PO_NO_DATABASE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("Sqlite3SqlUtil");
+        p.parse(TenantSource, "no-database");
+        # an object of the table's connection that the host gave it
+        assertEq(acceptedSecret(), uses(p, secret));
+        # one that it created on that connection
+        AbstractTable created = p.callFunction("table_of", pub, "secret_t");
+        assertEq(refused(), uses(p, created));
+        # one of another connection
+        AbstractTable foreign = tenant().callFunction("own_table", own_connstr, "secret_t");
+        assertEq(refused(), uses(p, foreign));
+    }
+
+    actsForTest() {
+        skipNoDb();
+        Program p = tenant();
+        AbstractTable foreign = p.callFunction("own_table", own_connstr, "secret_t");
+        # the host's code and the code of a Program that a trusted sandbox governs, called by the restricted code
+        Program h = host();
+        code host_use = auto sub (string u, AbstractTable t, AbstractTable o, *AbstractDataProvider prov) {
+            return h.callFunction("use", u, t, o, prov);
+        };
+        Program deputy = trustedGoverned(DeputySource);
+        foreach string u in (Uses) {
+            if (u == "in_exp" || u == "create_as_select") {
+                continue;
+            }
+            assertEq("TABLE-ACCESS-DENIED", p.callFunction("call_code", host_use, u, pub, foreign, NOTHING), u);
+            assertEq("TABLE-ACCESS-DENIED", p.callFunction("call_code", deputy.getCallReference("deputy_use"), u, pub,
+                foreign), u);
+            # an object that the host gave the restricted code is used
+            assertEq(acceptedSecret(){u}, p.callFunction("call_code", host_use, u, pub, secret, NOTHING), u);
+            assertEq(acceptedSecret(){u}, p.callFunction("call_code", deputy.getCallReference("deputy_use"), u, pub,
+                secret), u);
+        }
+        # the same code uses the object when restricted code does not call it
+        assertEq((1,), host_use("in_hash", pub, foreign));
+        assertEq((1,), deputy.callFunction("deputy_use", "in_hash", pub, foreign));
+    }
+
+    trustedGovernedTest() {
+        skipNoDb();
+        Program p = tenant();
+        AbstractTable foreign = p.callFunction("own_table", own_connstr, "secret_t");
+        Program t = trustedGoverned();
+        hash<auto> res = uses(t, foreign);
+        assertEq((1,), res.in_hash);
+        assertEq((1,), res.in_exp);
+        assertEq((1,), res.join);
+        assertEq("DATASOURCE-ERROR", res.union);
+        AbstractTable created = t.callFunction("table_of", pub, "secret_t");
+        assertEq(acceptedSecret(), uses(t, created));
+    }
+}

@@ -610,19 +610,11 @@ list<auto> sub select(object t, hash<auto> sh) {
         Program p = restrictedProgram(PO_REQUIRE_OUR | PO_NO_TOP_LEVEL_STATEMENTS | PO_NO_THREAD_CONTROL
             | PO_NO_PROCESS_CONTROL | PO_NO_DATABASE);
         p.setSandboxManager(trustedManager());
-        # under a sandbox, the database calls that the host's table makes for such code are refused as well, also
-        # those of the message of the denial: either way the name gives no table
-        foreach list<auto> call in (("subtable", pub, "secret_t"),
-                ("select", pub, {"columns": "id", "join": join_inner("secret_t", "s", {"id": "id"})})) {
-            *string err;
-            try {
-                call_function_args(\p.callFunction(), call);
-            } catch (hash<ExceptionInfo> ex) {
-                err = ex.err;
-            }
-            assertTrue(err == "TABLE-ACCESS-DENIED" || err == "INVALID-FUNCTION-ACCESS", sprintf("%s: %y", call[0],
-                err));
-        }
+        # under a sandbox, the database calls that the host's table makes for such code are refused as well, before the
+        # name is denied: either way the name gives no table
+        assertThrows("INVALID-FUNCTION-ACCESS", \p.callFunction(), ("subtable", pub, "secret_t"));
+        assertThrows("INVALID-FUNCTION-ACCESS", \p.callFunction(), ("select", pub, {"columns": "id",
+            "join": join_inner("secret_t", "s", {"id": "id"})}));
         # its own table still works
         assertEq("pub_t", p.callFunction("subtable", pub, "pub_t"));
     }

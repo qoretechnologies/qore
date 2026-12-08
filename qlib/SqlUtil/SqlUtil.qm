@@ -214,27 +214,42 @@ module SqlUtil {
     the source's native type under its driver key. Reading a table after inserting rows preserves the declared
     start. PostgreSQL recognizes the owned sequence that supplies a serial default. A default referencing an
     independent sequence keeps its expression. See @ref SqlUtil::AbstractDatabase::getSequence() "getSequence()".
-    @section sqlutil_sandbox_table_names Table Names in Restricted Code and Code Without Database Access
 
-    A table name in a sub-select (\c in_select), a join, a set operation or a member of a recursive query is resolved
-    to a table on the connection of the table that generates the SQL
-    (@ref SqlUtil::AbstractTable::getSubtableFromString() "AbstractTable::getSubtableFromString()").  Code that has
-    no access of its own to the application's data gets only the tables that it was given from such a name:
+    @section sqlutil_sandbox_table_names Table Names and Table Objects in Restricted Code and Code Without Database Access
+
+    A table in a sub-select (\c in_select, also in the \c "in_select"
+    @ref DataProvider::DataProviderExpression "data provider expression"), a join, a set operation, a member of a
+    recursive query or the source of an insert-select or a create-as-select is written in SQL that runs on the
+    connection of the table that generates it.  Code that has no access of its own to the application's data:
     - code that is restricted or acts for restricted code: code that a restricting sandbox governs
       (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), also trusted code that such code
       calls and the methods of a table or data provider that the host lent it
     - code restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also without a sandbox
 
-    The application can give such code a table, for example through a @ref dbdataproviderintro "DbDataProvider",
-    whose connection the code has no access to; a name would give it any other table of that connection.  For such
-    code a name gives:
-    - the table itself, for a name that the database resolves to the table
-      (@ref SqlUtil::AbstractTable::isOwnTableName() "AbstractTable::isOwnTableName()")
-    - for restricted code, a table of a connection that its sandbox created (not one that the host created and lent
-      it), resolved without the application's table resolver, which such code does not get either
-      (@ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()")
-    - otherwise nothing: the name raises \c TABLE-ACCESS-DENIED, and the code gives table objects instead, also in
-      the \c "in_select" @ref DataProvider::DataProviderExpression "data provider expression"
+    The application can give such code a table through a @ref dbdataproviderintro "DbDataProvider", whose connection
+    the code has no access to; a name or a table object of its own would give it any other table of that
+    connection.  For such code:
+    - a table name gives the table itself, for a name that the database resolves to the table
+      (@ref SqlUtil::AbstractTable::isOwnTableName() "AbstractTable::isOwnTableName()"); for restricted code, a table
+      of a connection that its sandbox created (not one that the host created and lent it), resolved without the
+      application's table resolver, which such code does not get either
+      (@ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()"); any other name raises
+      \c TABLE-ACCESS-DENIED
+      (@ref SqlUtil::AbstractTable::getSubtableFromString() "AbstractTable::getSubtableFromString()")
+    - a table object is used if it is the table itself, a table object of the table's connection that the code was
+      given (one that was not created for such code, by its sandbox or by other code that served it, of a class that
+      restricted code did not declare), or, for restricted code, a table object of a connection that its sandbox
+      created (one that its sandbox created or of a class that restricted code did not declare); any other table
+      object raises \c TABLE-ACCESS-DENIED
+      (@ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()")
+
+    These rules keep such code to the tables that it was given only where it has no access to their connection.  A
+    table object gives its connection to the code that holds it
+    (@ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()") and runs any SQL on it
+    (@ref SqlUtil::AbstractTable::tryExec() "tryExec()",
+    @ref SqlUtil::AbstractTable::tryExecArgs() "tryExecArgs()",
+    @ref SqlUtil::AbstractTable::tryExecRaw() "tryExecRaw()"), so a host that lends such code a table object, rather
+    than a data provider, lends it the connection, with every table of it.
 
     Code that only a trusted (governed) sandbox governs (one that allows uncontrolled APIs, which a host attaches to
     trusted code to interrupt it and limit its resources), and code that other @ref parse_options "parse options"
@@ -315,12 +330,15 @@ module SqlUtil {
       sub-select, join, set operation or the member of a recursive query, also through a data provider) only its own
       table (a name that the database resolves to it, also with its schema; see
       @ref SqlUtil::AbstractTable::isOwnTableName() "AbstractTable::isOwnTableName()") or, for restricted code, a
-      table of a connection that its sandbox created; any other name raises \c TABLE-ACCESS-DENIED (see
+      table of a connection that its sandbox created; any other name raises \c TABLE-ACCESS-DENIED, and a table
+      object in such a query (also the source of an insert-select or a create-as-select) is used only if it was given
+      to the code on the table's connection, or, for restricted code, if its sandbox created the connection
+      (@ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"; see
       @ref sqlutil_sandbox_table_names;
       <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - the \c "in_select" @ref DataProvider::DataProviderExpression "data provider expression" takes a table object as
-      well as a table name (@ref SqlUtil::DataProviderSignatureTableValueType "DataProviderSignatureTableValueType";
-      <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
+      well as a table name, under the same rules (@ref SqlUtil::DataProviderSignatureTableValueType
+      "DataProviderSignatureTableValueType"; <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - added @ref SqlUtil::AbstractSqlUtilBase::getSqlStringLiteral() "AbstractSqlUtilBase::getSqlStringLiteral()" and
       @ref SqlUtil::AbstractSqlUtilBase::checkSqlStringValue() "AbstractSqlUtilBase::checkSqlStringValue()": a string
       given in an SQL string literal whose encoding is invalid or that has a NUL character is refused with
@@ -6024,9 +6042,11 @@ int rows_updated = t.update(("counter": uop_divide(2)));
     public const string OP_IN_SELECT = "in_select";
 
     #! The data provider expression signature type of a table argument: a table name or a table object
-    /** A table object is used as it is given; a table name is resolved on the connection of the table that generates
-        the SQL with @ref SqlUtil::AbstractTable::getSubtableFromString() "AbstractTable::getSubtableFromString()"
-        (see @ref sqlutil_sandbox_table_names)
+    /** A table object is used under the rules of
+        @ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"; a table name is
+        resolved on the connection of the table that generates the SQL with
+        @ref SqlUtil::AbstractTable::getSubtableFromString() "AbstractTable::getSubtableFromString()" (see
+        @ref sqlutil_sandbox_table_names)
 
         @since %SqlUtil 3.11.0
     */
@@ -6361,10 +6381,10 @@ int rows_updated = t.update(("counter": uop_divide(2)));
             },
             "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                 string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."any");
-                # a table object is used as given, as with op_in_select(); a name is resolved under the caller policy
-                # of getSubtableFromString() (qore#8947)
+                # a name and a table object are used under the caller policy of getSubtableFromString() and
+                # getSubtableFromObject(), as with op_in_select() (qore#8947)
                 AbstractTable subtable = args[1] instanceof AbstractTable
-                    ? args[1]
+                    ? info.table.getSubtableFromObject(args[1])
                     : info.table.getSubtableFromString(args[1], info.query_options);
                 list<auto> subargs;
                 # issue #3544: the WITH clause of a recursive query is at the start of the statement
@@ -8056,11 +8076,15 @@ int rows_updated = t.update(("counter": uop_divide(2)));
         OP_IN_SELECT: {
             "code": string sub (reference<hash<QueryInfo>> info, string cn, auto arg,
                     *hash<auto> opt) {
-                object subtable;
+                # a name and a table object are used under the caller policy of getSubtableFromString() and
+                # getSubtableFromObject() (qore#8947)
+                AbstractTable subtable;
                 if (arg.table.typeCode() == NT_STRING) {
                     subtable = info.table.getSubtableFromString(arg.table, opt);
                 } else {
-                    subtable = arg.table;
+                    subtable = info.table.getSubtableFromObject(arg.table instanceof Table
+                        ? cast<Table>(arg.table).getTable()
+                        : arg.table);
                 }
 
                 list<auto> subargs;
