@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
+    @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and
+    @ref Qore::absolute_path_windows() now convert non-ASCII-compatible paths (UTF-16, UTF-32, stateful, EBCDIC) via
+    UTF-8 and raise \c ENCODING-CONVERSION-ERROR on invalid input
+    (<a href="https://github.com/qoretechnologies/qore/issues/9026">issue 9026</a>).
+
     @par Multiplying the Result of a Function Named deprecated
     When a call to a function named \c deprecated takes a string literal and is multiplied by a variable, put the
     call in parentheses, as in <tt>(deprecated("text")) * n</tt>, to distinguish it from the

@@ -2385,6 +2385,35 @@ const char* q_find_last_path_sep(const char* path) {
 }
 
 size_t q_find_last_path_sep(const QoreString& path) {
+    const QoreEncoding* enc = path.getEncoding();
+    if (enc != QCS_UTF8) {
+        const qore_char_boundary b = qore_string_private::get_char_alignment(enc);
+        if (b.charlen) {
+            // ASCII-compatible multi-byte encodings (Shift_JIS, CP932, GBK, Big5, EUC-*): walk character
+            // boundaries from the start so a trail byte equal to '\\' (0x5c on Windows) or '/' is never
+            // mistaken for a separator, while keeping the raw bytes intact (no lossy UTF-8 round trip)
+            const char* p = path.c_str();
+            const size_t len = path.size();
+            size_t last = (size_t)-1;
+            size_t i = 0;
+            while (i < len) {
+                qore_offset_t clen = b.charlen(p + i, len - i);
+                if (clen == 1) {
+#ifdef _Q_WINDOWS
+                    if (p[i] == '/' || p[i] == '\\') {
+                        last = i;
+                    }
+#else
+                    if (p[i] == QORE_DIR_SEP) {
+                        last = i;
+                    }
+#endif
+                }
+                i += (clen > 0 ? static_cast<size_t>(clen) : 1);
+            }
+            return last;
+        }
+    }
 #ifdef _Q_WINDOWS
     // on windows we have to find either '\\' (standard directory separator character) or '/' (UNIX-style, also
     // accepted on Windows)
