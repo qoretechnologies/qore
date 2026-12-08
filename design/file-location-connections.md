@@ -178,8 +178,11 @@ connections as their native tier 1b handler) refuses location `headers` that nam
 credentials (`HttpIoSupport::checkBoundHeaders()`: `Host`, `Authorization`, `Cookie`, `Forwarded`,
 `X-Host`, `X-HTTP-Host-Override`, `X-Rewrite-URL`, `Proxy` (httpoxy), `Proxy-*`, `X-Forwarded*`,
 `X-Original-*`, pseudo-headers, the client-address family `X-Real-IP`, `True-Client-IP`, `X-Client-IP`,
-`X-Cluster-Client-IP`, `Client-IP`, `X-Originating-IP`, `X-Remote-Addr`, `X-ProxyUser-Ip`, and names that
-are not HTTP tokens, checked before lower-casing as `lwr()` folds some non-ASCII letters; names are
+`X-Cluster-Client-IP`, `Client-IP`, `X-Originating-IP`, `X-Remote-Addr`, `X-ProxyUser-Ip`,
+`CF-Connecting-IP`, `Fastly-Client-IP`, `X-Azure-ClientIP`, `X-Envoy-External-Address`, the path and scheme
+headers `X-Envoy-Original-Path`, `Front-End-Https`, `X-Url-Scheme`, `X-Scheme`, and names that are not HTTP
+tokens, checked before lower-casing as `lwr()` folds some non-ASCII letters and anchored with `\z` (a `$`
+also matches before a final newline); names are
 compared case-insensitively with `_` taken as `-`, as CGI/WSGI-style servers fold them; `.` is part of a
 name, so `X.Forwarded.For` is another header), that frame the message, apply to the connection or route
 it (`Transfer-Encoding`, `Content-Length`, `TE`, `Connection`, `Upgrade`, `Expect`, `Keep-Alive`,
@@ -188,7 +191,9 @@ proxy), or that
 override the request method (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`: refused
 rather than treated as a write method, as a server may honor them on any request). A deny-list
 is used rather than an allow-list, as locations legitimately send application headers (`Accept`,
-`Content-Type`, `If-Match`, API-specific headers) that no fixed list can enumerate.
+`Content-Type`, `If-Match`, API-specific headers) that no fixed list can enumerate. The list is
+best-effort: it covers the common framing, routing, override and client-address headers; a server that
+trusts other custom headers for routing or authentication must not rely on it.
 
 A new connection type with a redirect, or a new option of a target handler, must be checked against these
 rules.

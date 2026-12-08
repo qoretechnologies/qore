@@ -446,7 +446,8 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
         @ref FtpClientIo::FtpClientPollOperation "FtpClientPollOperation"
     - added support for named-connection file locations (\c "conn://" in the \c FileLocationHandler module):
       - @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect", whose \c fixed_opts and
-        \c secret_opts members name the options that a location cannot change or give (issue #8931)
+        \c secret_opts members name the options that a location cannot change or give
+        (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
       - @ref ConnectionProvider::HttpConnection::HttpFileLocationFixedOptions
         "HttpConnection::HttpFileLocationFixedOptions" and
         @ref ConnectionProvider::HttpConnection::HttpFileLocationSecretOptions
