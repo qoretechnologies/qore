@@ -1478,6 +1478,9 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         hash<string, string> body_cache;
 
         foreach hash<auto> config in (configs) {
+            # set when parse_url() accepts the webhook URL: a URL that it refuses is not given in the error, as the
+            # credentials in it cannot be found reliably (qore#8959)
+            bool url_parsed = False;
             try {
                 string version = config{PushConfigVersionKey} ?? A2aVersionV03;
                 if (!exists body_cache{version}) {
@@ -1494,6 +1497,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
                 }
                 # user information in the webhook URL is sent as basic authentication
                 hash<UrlInfo> url_info = parse_url(config.url);
+                url_parsed = True;
                 if (url_info.username.val()) {
                     hdr.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", url_info.username,
                         url_info.password ?? ""));
@@ -1502,12 +1506,17 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
                     get_http_request_target(config.url), hdr, body_cache{version});
                 if (resp.status_code < 200 || resp.status_code >= 300) {
                     error("Push notification delivery failed for task %y to %y: HTTP status code %d received: "
-                        "message: %s", task_id, get_safe_url(config.url), resp.status_code,
+                        "message: %s", task_id, get_masked_url(config.url), resp.status_code,
                         resp.status_message ?? "<no message>");
                 }
             } catch (hash<ExceptionInfo> ex) {
-                error("Push notification delivery failed for task %y to %y: %s: %s",
-                    task_id, get_safe_url(config.url), ex.err, ex.desc);
+                # the error is logged and the other webhooks are still notified
+                if (url_parsed) {
+                    error("Push notification delivery failed for task %y to %y: %s: %s",
+                        task_id, get_masked_url(config.url), ex.err, ex.desc);
+                } else {
+                    error("Push notification delivery failed for task %y: %s: %s", task_id, ex.err, ex.desc);
+                }
             }
         }
     }

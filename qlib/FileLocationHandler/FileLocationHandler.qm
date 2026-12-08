@@ -465,6 +465,8 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
     @section filelocationhandler_v3_0 FileLocationHandler v3.0
     - the \c max_response_body_size option of \c http and \c https locations limits the size of a response body
       received into memory (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
+    - the error of an SFTP location when the \c ssh2 module cannot be loaded gives the location with any
+      password masked (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - the \c ssl_pinned_cert option of HTTP and REST locations pins the certificate of the server, and a handler
       bound to an @ref Qore::HTTPClient "HTTPClient" keeps the client's pinned certificate
       (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>)

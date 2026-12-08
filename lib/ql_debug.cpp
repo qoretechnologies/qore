@@ -42,6 +42,7 @@
 #include "qore/intern/RuntimeConfig.h"
 #include "qore/intern/QC_CallContext.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/QoreUriReference.h"
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QoreObjectIntern.h"
@@ -29373,6 +29374,67 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         xsink.clear();
     }
 
+    // a URL whose text before the first "://" outside the fragment is not a valid scheme is refused, as parse_url()
+    // refuses it, with a fixed message that gives no text of the URL: it is not read as a URL without a scheme, which
+    // would connect without TLS to the host after the "://" (qore#8959)
+    {
+        const char* bad_cases[] = {
+            // a "://" after the authority of a URL without a scheme
+            "proxy.example.com:3128/a://b",
+            "proxy.example.com?u=http://x",
+            // characters that are not in a scheme
+            "my_x://proxy.example.com:3128",
+            "a b://proxy.example.com",
+            "1http://proxy.example.com",
+            "://proxy.example.com",
+            // user information before the "://"
+            "user:secret@proxy.example.com/p?u=x://y",
+        };
+        int i = 0;
+        for (const char* url : bad_cases) {
+            ++i;
+            // the case is named by its index: a URL can hold a password, which is not printed
+            std::string label = "proxy URL with an invalid scheme case " + std::to_string(i) + ": ";
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = url;
+            ReferenceHolder<HttpClientConnectionManagerBase> mgr(
+                new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
+            UT_ASSERT(c, xsink.isException(), (label + "the URL is refused").c_str());
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                    (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                std::string expect = std::string("the proxy URL cannot be parsed: ") + q_url_invalid_scheme_text;
+                UT_ASSERT(c, expect == desc->c_str(), (label + "the message is fixed").c_str());
+            }
+            xsink.clear();
+        }
+    }
+
+    // the scheme rule is the one of QoreUriReference::isValidScheme() and get_masked_url_scheme() (qore#8959)
+    {
+        UT_ASSERT(c, q_url_scheme_end("svn+ssh://h") == 10, "a scheme with '+' ends after its \"://\"");
+        UT_ASSERT(c, q_url_scheme_end("Z39.50s-X://h") == 12, "a scheme with '.' and '-' in mixed case");
+        UT_ASSERT(c, !q_url_scheme_end("my_x://h"), "'_' is not in a scheme");
+        UT_ASSERT(c, !q_url_scheme_end("://h"), "an empty scheme is not a scheme");
+        UT_ASSERT(c, !q_url_scheme_end("1x://h"), "a scheme starts with a letter");
+        UT_ASSERT(c, !q_url_scheme_end("host"), "no \"://\"");
+        UT_ASSERT(c, q_url_has_invalid_scheme("a b://h"), "a space before \"://\" is refused");
+        UT_ASSERT(c, q_url_has_invalid_scheme("h/p?u=x://y"), "a \"://\" in the query of a URL without a scheme");
+        UT_ASSERT(c, !q_url_has_invalid_scheme("h/p#u=x://y"), "a \"://\" in the fragment is not refused");
+        UT_ASSERT(c, !q_url_has_invalid_scheme("http://h/p?u=x_y://z"), "a valid scheme before a later \"://\"");
+        UT_ASSERT(c, !q_url_has_invalid_scheme("user:pw@host:80/p"), "no \"://\" is not refused");
+        // RFC 3986 ALPHA and DIGIT are ASCII: a byte of another letter or digit is not in a scheme in any locale
+        UT_ASSERT(c, !QoreUriReference::isValidScheme("h\xe9llo", 5), "a high byte is not in a scheme");
+        UT_ASSERT(c, !QoreUriReference::isValidScheme("\xc0x", 2), "a scheme does not start with a high byte");
+        UT_ASSERT(c, !QoreUriReference::isValidScheme("x\xb2", 2), "a superscript digit byte is not in a scheme");
+        UT_ASSERT(c, !QoreUriReference::isValidScheme("h\xc3\xa9llo", 6), "a UTF-8 letter is not in a scheme");
+        UT_ASSERT(c, QoreUriReference::isValidScheme("zZ09+-.", 7), "every ASCII character of a scheme");
+        UT_ASSERT(c, !q_url_scheme_end("h\xe9llo://h"), "a high byte before \"://\" is no scheme");
+        UT_ASSERT(c, q_url_has_invalid_scheme("h\xe9llo://h"), "a high byte before \"://\" is refused");
+    }
+
     // an invalid scheme is quoted only up to 16 characters; a longer one is not given (qore#8674)
     {
         struct {
@@ -29402,10 +29464,11 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
     // given in the message, not even a number out of range: a raw '/', '?' or '#' in a password ends the authority,
     // and then the "port" is the start of the password, which can be all digits (qore#8674)
     {
-        static constexpr const char* BadPort = "has an invalid port; a port is a decimal number from 1 to 65535";
+        static constexpr const char* BadPort = "the proxy URL has an invalid port; a port is a decimal number from 1 "
+            "to 65535";
         struct {
             const char* url;
-            //! the expected text of the message
+            //! the whole text of the message, which gives no text of the URL
             const char* expect;
         } bad_cases[] = {
             {"http://proxy.example.com:port", BadPort},
@@ -29423,9 +29486,9 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"http://[::1]:3128abc", BadPort},
             {"http://[::1]:70000", BadPort},
             {"http://[::1]:-80", BadPort},
-            {"http://user:70000/x@proxy.example.com:3128", BadPort},
             // user information is refused before the port is read (qore#8674)
-            {"https://user:secret@proxy.example.com", "has user information"},
+            {"https://user:secret@proxy.example.com", "the proxy URL has user information, which is not supported; "
+                "the proxy credentials are given separately"},
         };
         int i = 0;
         for (auto& tc : bad_cases) {
@@ -29442,11 +29505,48 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
                 UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
                     (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
                 QoreStringValueHelper desc(xsink.getExceptionDesc());
-                UT_ASSERT(c, strstr(desc->c_str(), tc.expect), (label + "the message is: " + tc.expect).c_str());
-                // the port text can contain the password of the proxy URL
-                UT_ASSERT(c, !strchr(desc->c_str(), '\''), (label + "no port text is given in the message").c_str());
+                // the port text can contain the password of the proxy URL: no text of the URL is given, quoted or
+                // not, so the message is exactly the fixed one
+                UT_ASSERT(c, !strcmp(desc->c_str(), tc.expect),
+                    (label + "the message is exactly: " + tc.expect).c_str());
                 UT_ASSERT(c, !strstr(desc->c_str(), "secret") && !strstr(desc->c_str(), "70000"),
                     (label + "the proxy password is not given in the message").c_str());
+            }
+            xsink.clear();
+        }
+    }
+
+    // a proxy URL with a NUL character is refused: it was parsed as a C string, cut at the NUL character, so that the
+    // text before a NUL character in the host gave the proxy; parse_url() refuses it too; the message is fixed and
+    // gives no text of the URL (qore#8674)
+    {
+        const std::string nul_cases[] = {
+            std::string("http://proxy\0:secret@x", sizeof("http://proxy\0:secret@x") - 1),
+            std::string("http://proxy.example.com:3128\0", sizeof("http://proxy.example.com:3128\0") - 1),
+            std::string("\0http://proxy.example.com", sizeof("\0http://proxy.example.com") - 1),
+            std::string("http://proxy.example.com/a\0b", sizeof("http://proxy.example.com/a\0b") - 1),
+            std::string("http://[::1\0]:3128", sizeof("http://[::1\0]:3128") - 1),
+            std::string("\0", sizeof("\0") - 1),
+        };
+        int i = 0;
+        for (const std::string& url : nul_cases) {
+            ++i;
+            // the case is named by its index: a URL can hold a password, which is not printed
+            std::string label = "proxy URL with a NUL character case " + std::to_string(i) + ": ";
+            UT_ASSERT(c, url.find('\0') != std::string::npos, (label + "the URL has a NUL character").c_str());
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = url;
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, xsink.isException(), (label + "the URL is refused").c_str());
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                    (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, !strcmp(desc->c_str(), "proxy URL contains a NUL character; proxy URLs cannot contain "
+                    "NUL characters"), (label + "the message is fixed and gives no text of the URL").c_str());
+            } else if (mgr->hasProxy()) {
+                printf("  FAIL: %sthe URL gave a proxy on port %d\n", label.c_str(), mgr->proxyPort());
             }
             xsink.clear();
         }
@@ -29480,8 +29580,8 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         }
     }
 
-    // a raw '/' in a password ends the authority, so the password is the "port": it is not given in the error
-    // (qore#8674)
+    // a raw '/' in a password ends the authority before the '@' that ends the user information, so the URL is
+    // ambiguous and refused; the user and the password are not given in the error (qore#8674, qore#8827)
     {
         HttpClientConnectionManagerBase::Options opts;
         opts.proxy_url = "http://user:se/cret@proxy.example.com:3128";
@@ -29490,9 +29590,10 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         UT_ASSERT(c, xsink.isException(), "a proxy URL with a raw '/' in its password is refused");
         if (xsink) {
             QoreStringValueHelper desc(xsink.getExceptionDesc());
-            // no text of the URL is quoted in the message, and neither the user nor the password is given
-            UT_ASSERT(c, !strchr(desc->c_str(), '\'') && !strstr(desc->c_str(), "user:")
-                    && !strstr(desc->c_str(), "cret"),
+            // the message is the fixed one for an ambiguous authority, which gives no text of the URL
+            UT_ASSERT(c, std::string("the proxy URL ") + q_url_ambiguous_authority_text == desc->c_str(),
+                "the error for a raw '/' in the password is the fixed one for an ambiguous authority");
+            UT_ASSERT(c, !strstr(desc->c_str(), "user:") && !strstr(desc->c_str(), "cret"),
                 "the error for a raw '/' in the password does not give the user or the password");
         }
         xsink.clear();
@@ -29517,7 +29618,8 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
     }
 
     // the authority ends at the first '/', '?' or '#' (RFC 3986 section 3.2): an '@' or a colon after it is part of
-    // the path, the query or the fragment and is accepted (qore#8674)
+    // the path, the query or the fragment and is accepted (qore#8674), unless release 2.2.1 or parse_url() take that
+    // '@' for the end of the user information (see the ambiguous authority cases below; qore#8827)
     {
         struct {
             const char* url;
@@ -29525,18 +29627,15 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             int port;
         } ok_cases[] = {
             {"http://proxy.example.com:3128/a@b", "proxy.example.com", 3128},
-            {"http://proxy.example.com:3128?u=a@b", "proxy.example.com", 3128},
-            {"http://proxy.example.com:3128#a@b", "proxy.example.com", 3128},
-            {"http://proxy.example.com/p?x=a@b:1", "proxy.example.com", 80},
             {"http://proxy.example.com?x=1", "proxy.example.com", 80},
             {"https://proxy.example.com#f", "proxy.example.com", 443},
             {"https://[::1]:3128/path@x", "::1", 3128},
-            {"http://[::1]?a=b@c", "::1", 80},
             {"proxy.example.com:3128", "proxy.example.com", 3128},
             {"http://proxy.example.com:65535", "proxy.example.com", 65535},
-            // a "://" after the authority of a URL without a scheme is not a scheme separator
-            {"proxy.example.com:3128/a://b", "proxy.example.com", 3128},
-            {"proxy.example.com?u=http://x", "proxy.example.com", 80},
+            // a "://" in the fragment is not a scheme separator
+            {"proxy.example.com:3128#a_b://c", "proxy.example.com", 3128},
+            // valid schemes in any case (RFC 3986 section 3.1)
+            {"hTtP://proxy.example.com:3128", "proxy.example.com", 3128},
             // a trailing '/' only is an empty path
             {"http://proxy.example.com/", "proxy.example.com", 80},
             // a scheme is case-insensitive (RFC 3986 section 3.1)
@@ -29570,17 +29669,27 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         }
     }
 
-    // user information in the authority (also an empty one), a password with a raw '/', '?' or '#' (which ends the
-    // authority, so the password is taken as the port), an unbracketed IPv6 address, a scheme without "//", an empty
-    // host and a port that is not a decimal number from 1 to 65535 are refused, and the message does not give the
-    // password or any other text of the URL (qore#8674)
+    // user information in the authority (also an empty one), an unbracketed IPv6 address, a scheme without "//", an
+    // empty host and a port that is not a decimal number from 1 to 65535 are refused, and the message does not give
+    // the password or any other text of the URL (qore#8674); a password with a raw '/', '?' or '#' is refused as an
+    // ambiguous authority (see below; qore#8827)
     {
-        // the expected text of each message: the messages are fixed and give no text of the URL
-        static constexpr const char* UserInfo = "has user information";
-        static constexpr const char* NoHost = "has no host";
-        static constexpr const char* BadPort = "has an invalid port";
-        static constexpr const char* Colons = "has more than one colon; a scheme must be followed by \"//\"";
-        static constexpr const char* BadIpv6 = "invalid IPv6 address literal";
+        // the whole text of each message: the messages are fixed and give no text of the URL, quoted or not, so the
+        // message must be exactly the expected one; a check for quote marks and for the password only did not see
+        // the user name of a URL without a password given in the message (qore#8674)
+        static constexpr const char* UserInfo = "the proxy URL has user information, which is not supported; the "
+            "proxy credentials are given separately";
+        static constexpr const char* NoHost = "the proxy URL has no host";
+        static constexpr const char* BadPort = "the proxy URL has an invalid port; a port is a decimal number from 1 "
+            "to 65535";
+        static constexpr const char* Colons = "the proxy URL authority has more than one colon; a scheme must be "
+            "followed by \"//\", and an IPv6 address literal must be enclosed in brackets";
+        static constexpr const char* BadIpv6 = "invalid IPv6 address literal in the proxy URL";
+        const std::string ambiguous_msg = std::string("the proxy URL ") + q_url_ambiguous_authority_text;
+        const char* Ambiguous = ambiguous_msg.c_str();
+        const std::string invalid_scheme_msg = std::string("the proxy URL cannot be parsed: ")
+            + q_url_invalid_scheme_text;
+        const char* InvalidScheme = invalid_scheme_msg.c_str();
         struct {
             const char* url;
             const char* expect;
@@ -29592,8 +29701,10 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"http://@[::1]:3128", UserInfo},
             {"user:secret@proxy.example.com:3128", UserInfo},
             {"http://proxy.example.com@other.example.com/", UserInfo},
-            {"user:secret@proxy.example.com:3128/x://y", UserInfo},
-            {"user:secret@proxy.example.com?u=http://x", UserInfo},
+            // the text before the "://" is not a scheme: the URL is refused before its user information is read
+            // (qore#8959)
+            {"user:secret@proxy.example.com:3128/x://y", InvalidScheme},
+            {"user:secret@proxy.example.com?u=http://x", InvalidScheme},
             {"http://::1", Colons},
             {"http://::1:3128", Colons},
             {"http://2001:db8::1", Colons},
@@ -29611,9 +29722,6 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"http://proxy.example.com:0", BadPort},
             {"http://proxy.example.com:65536", BadPort},
             {"http://proxy.example.com:99999999999999999999", BadPort},
-            {"http://user:secret/x@proxy.example.com:3128", BadPort},
-            {"http://user:secret?x@proxy.example.com", BadPort},
-            {"http://user:secret#x@proxy.example.com", BadPort},
             // brackets that do not hold an IPv6 address, and an empty zone
             {"http://[zzz]", BadIpv6},
             {"http://[1.2.3.4]", BadIpv6},
@@ -29621,6 +29729,10 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"http://[fe80::1%]:3128", BadIpv6},
             {"http://[%eth0]", BadIpv6},
             {"http://[::1::2]", BadIpv6},
+            // text in brackets that is not an IPv6 address, which can be the password of a URL with a raw '#' after
+            // it, is refused before it is read as an address, as the authority is ambiguous (qore#8827)
+            {"http://[u:secret]#x@proxy:3128", Ambiguous},
+            {"http://[v7.fe80::a+en1]:3128", BadIpv6},
         };
         int i = 0;
         for (auto& tc : bad_cases) {
@@ -29636,15 +29748,191 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
                 UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
                     (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
                 QoreStringValueHelper desc(xsink.getExceptionDesc());
-                UT_ASSERT(c, strstr(desc->c_str(), tc.expect), (label + "the message is: " + tc.expect).c_str());
+                // no text of the URL is given in the message, quoted or not (only an invalid scheme is given, which
+                // none of these URLs has): the message is exactly the fixed one
+                UT_ASSERT(c, !strcmp(desc->c_str(), tc.expect),
+                    (label + "the message is exactly: " + tc.expect).c_str());
                 UT_ASSERT(c, !strstr(desc->c_str(), "secret"),
                     (label + "the message does not give the password").c_str());
-                // no text of the URL is quoted in the message (only an invalid scheme is given, which none of these
-                // URLs has)
-                UT_ASSERT(c, !strchr(desc->c_str(), '\''),
-                    (label + "the message does not give any text of the URL").c_str());
             } else if (mgr->hasProxy()) {
                 printf("  FAIL: %sthe URL gave a proxy on port %d\n", label.c_str(), mgr->proxyPort());
+            }
+            xsink.clear();
+        }
+    }
+
+    // an authority that ends at a raw '/', '?' or '#' before the '@' that release 2.2.1 took for the end of the user
+    // information is ambiguous: a user name and a password that looks like a port before it were read as the proxy
+    // host and port, and an '@' in the text after it would make that text user information followed by another host;
+    // the URL is refused with the rule and the fixed message of parse_url(), so that the two parsers cannot read it
+    // differently; the message gives no text of the URL (qore#8827)
+    {
+        const std::string ambiguous = std::string("the proxy URL ") + q_url_ambiguous_authority_text;
+        const std::string url_ambiguous = std::string("URL ") + q_url_ambiguous_authority_text;
+        // the cases are named by their index, as a URL can hold a password
+        struct {
+            const char* url;
+            //! 0: parse_url() refuses the URL with the same message; 1: parse_url() reads it as release 2.2.1 did,
+            //! with user information up to the '@', as it does not end the authority at a '/' or '?' that the proxy
+            //! parser ends it at (a password with a raw '?' that both read up to the '@', or a path that release 2.2.1
+            //! ended at a later '/'); 2: parse_url() refuses it before the rule, for its port
+            int parse_url;
+        } ambiguous_cases[] = {
+            // a password of digits before a raw '#', '?' or '/'
+            {"http://user:12#pw@proxy.example.com", 0},
+            {"http://user:1234#secret@proxy.example.com:8080", 0},
+            {"HTTP://user:12#pw@proxy.example.com", 0},
+            {"https://user:1234?secret@proxy.example.com", 1},
+            {"http://user:1234?secret@proxy.example.com/p", 1},
+            {"http://user:1234/x#y@proxy.example.com:1", 0},
+            {"http://user:70000/x@proxy.example.com:3128", 1},
+            {"http://12:34#secret@proxy.example.com", 0},
+            {"http://user:12:34#secret@proxy.example.com:8080", 2},
+            // a user name of digits before a raw '#' or '?'
+            {"http://1234#x@proxy.example.com", 0},
+            {"http://1234#x:5678@proxy.example.com:8080", 0},
+            {"http://1234?x@proxy.example.com/p", 0},
+            // an empty user name before a password of digits
+            {"http://:1234?secret@proxy.example.com/p", 0},
+            {"http://:1234#secret@proxy.example.com", 0},
+            // an IPv6 address in brackets before a password of digits
+            {"http://[::1]:1234#secret@proxy.example.com", 0},
+            // no scheme: release 2.2.1 took the text up to the first "://" for the scheme
+            {"user:1234#://x@proxy.example.com", 0},
+            // a password that is not a port
+            {"http://user:secret/x@proxy.example.com:3128", 1},
+            {"http://user:secret?x@proxy.example.com", 1},
+            {"http://user:secret#x@proxy.example.com", 2},
+            // a password of digits before a raw '?', and a host or a port after the '@' that parse_url() refuses after
+            // it has read the user information
+            {"http://user:1234?secret@proxy.example.com:70000", 2},
+            {"http://user:1234?secret@proxy.example.com]", 2},
+            {"http://user:1234?secret@[zz]:8080", 2},
+            // an '@' in a fragment, or in a query after a path, that release 2.2.1 took for the end of the user
+            // information
+            {"http://proxy.example.com:3128#@other.example.com:80", 0},
+            {"http://proxy.example.com:3128#a@b", 0},
+            {"https://proxy.example.com#x@other.example.com", 0},
+            {"http://proxy.example.com/p?x=a@b:1", 1},
+            // an '@' in a query that parse_url() takes for the end of a password with a raw '?'
+            {"http://proxy.example.com:3128?u=a@b", 1},
+            {"http://[::1]?a=b@c", 1},
+        };
+        int i = 0;
+        for (auto& tc : ambiguous_cases) {
+            ++i;
+            const char* url = tc.url;
+            std::string label = "ambiguous proxy URL authority case " + std::to_string(i) + ": ";
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = url;
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, xsink.isException(), (label + "the URL is refused").c_str());
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                    (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, ambiguous == desc->c_str(),
+                    (label + "the message is exactly the fixed one for an ambiguous authority").c_str());
+                UT_ASSERT(c, !strstr(desc->c_str(), "secret") && !strstr(desc->c_str(), "example"),
+                    (label + "the message gives no text of the URL").c_str());
+            } else if (mgr->hasProxy()) {
+                // only the port is printed, which is the start of the user information; the case is named by its
+                // index
+                printf("  FAIL: %sthe URL gave a proxy on port %d\n", label.c_str(), mgr->proxyPort());
+            }
+            xsink.clear();
+
+            QoreURL qurl(&xsink, url, 0);
+            if (tc.parse_url == 2) {
+                // the message of parse_url() for an invalid port masks the password and gives no port text
+                UT_ASSERT(c, xsink.isException(), (label + "parse_url() refuses the URL too").c_str());
+                if (xsink) {
+                    QoreStringValueHelper desc(xsink.getExceptionDesc());
+                    UT_ASSERT(c, !strstr(desc->c_str(), "secret"),
+                        (label + "parse_url() does not give the password").c_str());
+                }
+                xsink.clear();
+                continue;
+            }
+            if (tc.parse_url == 1) {
+                // parse_url() reads the user information up to the '@' as release 2.2.1 did, which the proxy URL
+                // cannot have: it is refused rather than read with the authority up to the '/' or '?'
+                UT_ASSERT(c, !xsink, (label + "parse_url() reads the URL as release 2.2.1 did").c_str());
+                UT_ASSERT(c, !xsink && qurl.getUserName() && !qurl.getUserName()->empty(),
+                    (label + "parse_url() reads user information in the URL").c_str());
+                xsink.clear();
+                continue;
+            }
+            // parse_url() refuses it with the same rule and the same message
+            UT_ASSERT(c, xsink.isException(), (label + "parse_url() refuses the URL too").c_str());
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, !strcmp(err->c_str(), "PARSE-URL-ERROR"),
+                    (label + "parse_url() raises PARSE-URL-ERROR").c_str());
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, url_ambiguous == desc->c_str(),
+                    (label + "parse_url() gives the same fixed message").c_str());
+            }
+            xsink.clear();
+        }
+    }
+
+    // QoreURL parses a std::string with an ExceptionSink: the temporary QoreString made from it was destroyed before
+    // the URL was parsed, which read freed memory (qore#8827); the freed buffer usually still holds the URL, so this
+    // test finds the bug only under valgrind or ASan (the C++ unit tests are run under valgrind for this change)
+    {
+        const std::string url_str("http://user:pw@host.example.com:8080/p");
+        QoreURL qurl(&xsink, url_str, 0);
+        UT_ASSERT(c, !xsink, "QoreURL parses a std::string with an ExceptionSink");
+        if (!xsink) {
+            UT_ASSERT(c, qurl.getHost() && !strcmp(qurl.getHost()->c_str(), "host.example.com"),
+                "QoreURL gives the host of a std::string URL");
+            UT_ASSERT(c, qurl.getPort() == 8080, "QoreURL gives the port of a std::string URL");
+            UT_ASSERT(c, qurl.getPath() && !strcmp(qurl.getPath()->c_str(), "/p"),
+                "QoreURL gives the path of a std::string URL");
+        }
+        xsink.clear();
+    }
+
+    // a URL that both readings agree on is accepted, with the host and the port that parse_url() gives: no '@' after
+    // the end of the authority, or a path that release 2.2.1 ended before that '@' too (qore#8827)
+    {
+        struct {
+            const char* url;
+            const char* host;
+            int port;
+        } ok_cases[] = {
+            {"http://user:1234/x@proxy.example.com", "user", 1234},
+            {"http://proxy.example.com:3128/a@b#c@d", "proxy.example.com", 3128},
+            {"http://proxy.example.com:3128/p#a@b", "proxy.example.com", 3128},
+            {"http://proxy.example.com:3128?u=a#b@c", "proxy.example.com", 3128},
+            {"http://proxy.example.com:3128#frag", "proxy.example.com", 3128},
+            {"http://[::1]:3128?a=b", "::1", 3128},
+        };
+        int i = 0;
+        for (auto& tc : ok_cases) {
+            ++i;
+            std::string label = "unambiguous proxy URL authority case " + std::to_string(i) + ": ";
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = tc.url;
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, !xsink, (label + "the URL parses").c_str());
+            UT_ASSERT(c, mgr->hasProxy(), (label + "the URL gives a proxy").c_str());
+            if (!xsink && mgr->hasProxy()) {
+                UT_ASSERT(c, mgr->proxyHost() == tc.host, (label + "the proxy host is the expected host").c_str());
+                UT_ASSERT(c, mgr->proxyPort() == tc.port, (label + "the proxy port is the expected port").c_str());
+            }
+            xsink.clear();
+
+            // parse_url() accepts it with the same host and port (no port is the default port 80)
+            QoreURL qurl(&xsink, tc.url, 0);
+            UT_ASSERT(c, !xsink, (label + "parse_url() accepts the URL too").c_str());
+            if (!xsink) {
+                UT_ASSERT(c, qurl.getHost() && !strcmp(qurl.getHost()->c_str(), tc.host),
+                    (label + "parse_url() gives the same host").c_str());
+                UT_ASSERT(c, qurl.getPort() == tc.port || (!qurl.getPort() && tc.port == 80),
+                    (label + "parse_url() gives the same port").c_str());
             }
             xsink.clear();
         }

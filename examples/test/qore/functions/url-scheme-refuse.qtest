@@ -1,0 +1,256 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A URL whose text before the first "://" outside the fragment is not a valid RFC 3986 scheme is refused by
+    parse_url(), parseURL(), get_safe_url() and the builtin clients, with a fixed message that gives no text of the
+    URL; valid schemes and URLs without a "://" are parsed as before (qore#8959)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+
+%exec-class UrlSchemeRefuseTest
+
+public class UrlSchemeRefuseTest inherits QUnit::Test {
+    public {
+        #! the scheme separator, given apart so that no string below is a URL as written
+        const Sep = ":" + "//";
+
+        #! the fixed text of the refusal
+        const SchemeText = "the text before \"://\" is not a valid URL scheme; a scheme is a letter followed by "
+            "letters, digits, '+', '-' or '.' (RFC 3986 section 3.1)";
+
+        #! the message of parse_url() and get_safe_url()
+        const ParseDesc = "URL cannot be parsed: " + SchemeText;
+    }
+
+    private {
+        #! the placeholder password given in the URLs
+        string secret = "pw" + get_random_string(12);
+        #! the placeholder user name given in the URLs
+        string user = "us" + get_random_string(12);
+    }
+
+    constructor() : QUnit::Test("URL scheme refusal test", "1.0") {
+        addTestCase("parse_url() refuses", \parseUrlRefuseTest());
+        addTestCase("parseURL() refuses", \parseURLRefuseTest());
+        addTestCase("get_safe_url() refuses", \getSafeUrlRefuseTest());
+        addTestCase("get_masked_url() masks", \getMaskedUrlTest());
+        addTestCase("valid schemes", \validSchemeTest());
+        addTestCase("no scheme", \noSchemeTest());
+        addTestCase("a \"://\" in the fragment", \fragmentTest());
+        addTestCase("HTTPClient refuses", \httpClientTest());
+        addTestCase("FtpClient refuses", \ftpClientTest());
+        set_return_value(main());
+    }
+
+    #! returns the URLs to refuse: each has a text before its first "://" that is not a valid scheme
+    /** @param host the host and port given in the URLs: after the "://" in some of them, before it in others
+    */
+    list<string> getBadUrls(string host = "host") {
+        return (
+            # user information before the "://"
+            user + ":" + secret + "@" + host + "/p?u=x" + Sep + "y",
+            # a user name only before the "://"
+            user + "@" + host + "/p?u=x" + Sep + "y",
+            # a character that is not in a scheme, with user information after the "://"
+            "my" + "_x" + Sep + user + ":" + secret + "@" + host + "/p",
+            # a space in the scheme
+            "a" + " b" + Sep + user + ":" + secret + "@" + host + "/p",
+            # a '/' before the "://"
+            host + "/a" + Sep + user + ":" + secret + "@b",
+            # a '?' before the "://"
+            host + "?a" + Sep + user + ":" + secret + "@b",
+            # a scheme that starts with a digit
+            "1" + "x" + Sep + user + ":" + secret + "@" + host + "/p",
+            # an empty scheme
+            Sep + user + ":" + secret + "@" + host + "/p",
+            # a port before the "://"
+            host + ":80" + Sep + user + ":" + secret + "@b",
+        );
+    }
+
+    parseUrlRefuseTest() {
+        foreach string url in (getBadUrls()) {
+            string label = sprintf("parse_url() case %d", $#);
+            checkRefused("PARSE-URL-ERROR", ParseDesc, label, \parse_url(), url);
+            checkRefused("PARSE-URL-ERROR", ParseDesc, label + " with brackets kept", \parse_url(), url, True);
+            checkRefused("PARSE-URL-ERROR", ParseDesc, label + " with options", \parse_url(), url, QURL_DECODE);
+            checkRefused("PARSE-URL-ERROR", ParseDesc, label + " keeping the case", \parse_url(), url,
+                QURL_MAINTAIN_CASE);
+        }
+    }
+
+    parseURLRefuseTest() {
+        foreach string url in (getBadUrls()) {
+            assertEq(NOTHING, parseURL(url), sprintf("parseURL() case %d", $#));
+            assertEq(NOTHING, parseURL(url, True), sprintf("parseURL() case %d with brackets kept", $#));
+        }
+    }
+
+    getSafeUrlRefuseTest() {
+        foreach string url in (getBadUrls()) {
+            checkRefused("PARSE-URL-ERROR", ParseDesc, sprintf("get_safe_url() case %d", $#), \get_safe_url(), url);
+        }
+    }
+
+    #! get_masked_url() never throws, and masks the password of a URL that is refused
+    getMaskedUrlTest() {
+        foreach string url in (getBadUrls()) {
+            string masked = get_masked_url(url);
+            assertEq(-1, masked.find(secret), sprintf("get_masked_url() case %d", $#));
+        }
+    }
+
+    validSchemeTest() {
+        # every character of a scheme, in any case, the protocol in lower case
+        assertEq(<UrlInfo>{"protocol": "svn+ssh", "host": "h", "path": "/p"}, parse_url("svn+ssh" + Sep + "h/p"));
+        assertEq(<UrlInfo>{"protocol": "coap-tcp", "host": "h", "port": 5683},
+            parse_url("coap-tcp" + Sep + "h:5683"));
+        assertEq(<UrlInfo>{"protocol": "z39.50s", "host": "h"}, parse_url("z39.50s" + Sep + "h"));
+        assertEq(<UrlInfo>{"protocol": "a+b-c.d9", "host": "h"}, parse_url("A+b-C.d9" + Sep + "h"));
+        assertEq(<UrlInfo>{"protocol": "a", "host": "h"}, parse_url("a" + Sep + "h"));
+        assertEq(<UrlInfo>{"protocol": "https", "host": "H", "path": "/P"}, parse_url("HtTpS" + Sep + "H/P"));
+        assertEq(<UrlInfo>{"protocol": "HtTpS", "host": "H"}, parse_url("HtTpS" + Sep + "H", QURL_MAINTAIN_CASE));
+        # user information after a valid scheme
+        assertEq(<UrlInfo>{"protocol": "x1", "username": "u", "password": "p", "host": "h", "path": "/p"},
+            parse_url("x1" + Sep + "u:p@h/p"));
+        # a "://" after the authority of a URL with a valid scheme
+        assertEq(<UrlInfo>{"protocol": "http", "host": "h", "path": "/p?u=x" + Sep + "y"},
+            parse_url("http" + Sep + "h/p?u=x" + Sep + "y"));
+        # the same for parseURL() and get_safe_url()
+        assertEq(<UrlInfo>{"protocol": "svn+ssh", "host": "h", "path": "/p"}, parseURL("svn+ssh" + Sep + "h/p"));
+        assertEq("svn+ssh" + Sep + "u:<masked>@h/p", get_safe_url("svn+ssh" + Sep + "u:p@h/p"));
+        assertEq("Svn+SSH" + Sep + "h/p", get_safe_url("Svn+SSH" + Sep + "h/p"));
+    }
+
+    #! a URL without a "://" is parsed as a URL without a scheme, as before
+    noSchemeTest() {
+        assertEq(<UrlInfo>{"host": "hostname"}, parse_url("hostname"));
+        assertEq(<UrlInfo>{"host": "host", "port": 8080, "path": "/p"}, parse_url("host:8080/p"));
+        assertEq(<UrlInfo>{"username": "user", "password": "pw", "host": "host", "port": 8080, "path": "/p"},
+            parse_url("user:pw@host:8080/p"));
+        assertEq(<UrlInfo>{"path": "/var/data/file"}, parse_url("/var/data/file"));
+        assertEq(<UrlInfo>{"path": "some/path"}, parse_url("some/path"));
+        assertEq(<UrlInfo>{"path": "host/p?q=1"}, parse_url("host/p?q=1"));
+        assertEq(<UrlInfo>{"host": "hostname"}, parseURL("hostname"));
+        assertEq("user:<masked>@host:8080/p", get_safe_url("user:pw@host:8080/p"));
+    }
+
+    #! a "://" in the fragment is no scheme separator: the text before it is not taken for a scheme
+    fragmentTest() {
+        assertEq(<UrlInfo>{"path": "host/p#a" + Sep + "b"}, parse_url("host/p#a" + Sep + "b"));
+        assertEq(<UrlInfo>{"host": "proxy", "port": 3128, "path": "#a_b" + Sep + "c"},
+            parse_url("proxy:3128#a_b" + Sep + "c"));
+        assertEq(<UrlInfo>{"host": "host", "path": "#a_b" + Sep + "c"}, parse_url("host#a_b" + Sep + "c"));
+        assertEq(<UrlInfo>{"protocol": "http", "host": "h", "path": "#x y" + Sep + "z"},
+            parse_url("http" + Sep + "h#x y" + Sep + "z"));
+    }
+
+    #! HTTPClient refuses the URL, the proxy URL and the redirect target before it connects: no connection reaches a
+    #! server at the host after the "://"
+    httpClientTest() {
+        Socket listener();
+        on_exit listener.close();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        string host = sprintf("127.0.0.1:%d", listener.getSocketInfo().port);
+
+        string desc = "URL cannot be parsed: " + SchemeText;
+        string proxy_desc = "proxy URL cannot be parsed: " + SchemeText;
+        foreach string url in (getBadUrls(host)) {
+            string label = sprintf("HTTPClient case %d", $#);
+            checkRefused("HTTP-CLIENT-URL-ERROR", desc, label + " constructor", sub () {
+                new HTTPClient({"url": url});
+            });
+            HTTPClient hc();
+            checkRefused("HTTP-CLIENT-URL-ERROR", desc, label + " setURL()", \hc.setURL(), url);
+            checkRefused("HTTP-CLIENT-URL-ERROR", proxy_desc, label + " setProxyURL()", \hc.setProxyURL(), url);
+            checkRefused("HTTP-CLIENT-URL-ERROR", proxy_desc, label + " proxy option", sub () {
+                new HTTPClient({"url": "http" + Sep + host, "proxy": url});
+            });
+            # the client keeps no URL and no proxy URL from the refused URLs
+            assertEq(-1, (hc.getURL() ?? "").find(host), label + " URL not kept");
+            assertEq(NOTHING, hc.getProxyURL(), label + " proxy URL not kept");
+        }
+        # no connection reached the listener
+        assertFalse(listener.isDataAvailable(0), "no connection to the host after the \"://\"");
+        # the check sees a connection (the control of the assertion above)
+        Socket s();
+        s.connect(host);
+        on_exit s.close();
+        assertTrue(listener.isDataAvailable(5s), "a connection is seen by the listener");
+    }
+
+    #! FtpClient refuses the URL before it connects, and does not connect to the host after the "://" with plain FTP
+    ftpClientTest() {
+        Socket listener();
+        on_exit listener.close();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        string host = sprintf("127.0.0.1:%d", listener.getSocketInfo().port);
+
+        string desc = "URL cannot be parsed: " + SchemeText;
+        foreach string url in (getBadUrls(host)) {
+            string label = sprintf("FtpClient case %d", $#);
+            checkRefused("FTP-URL-ERROR", desc, label + " constructor", sub () {
+                new FtpClient(url);
+            });
+            FtpClient fc();
+            checkRefused("FTP-URL-ERROR", desc, label + " setURL()", \fc.setURL(), url);
+            # the client has no host to connect to
+            try {
+                fc.connect();
+                fail(label + " connect(): expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(-1, ex.desc.find(secret), label + " connect() error");
+                assertEq(-1, ex.desc.find(user), label + " connect() error");
+            }
+        }
+        assertFalse(listener.isDataAvailable(0), "no connection to the host after the \"://\"");
+        Socket s();
+        s.connect(host);
+        on_exit s.close();
+        assertTrue(listener.isDataAvailable(5s), "a connection is seen by the listener");
+    }
+
+    #! Checks that the call is refused with the error and the fixed message, which gives no text of the URL
+    private checkRefused(string err, string desc, string label, code c, ...) {
+        try {
+            call_function_args(c, argv);
+            fail(label + ": expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, label + ": " + ex.desc);
+            assertEq(desc, ex.desc, label);
+            string arg = exists ex.arg ? sprintf("%y", ex.arg) : "";
+            foreach string s in ((secret, user, secret.lwr(), user.lwr())) {
+                assertEq(-1, ex.desc.find(s), label + ": the message gives no user information");
+                assertEq(-1, arg.find(s), label + ": the argument gives no user information");
+            }
+        }
+    }
+}

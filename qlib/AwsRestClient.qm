@@ -574,15 +574,18 @@ public class AwsRestClientBase {
             on_exit sts.close();
             resp = sts.restPost("/", form);
         } catch (hash<ExceptionInfo> ex) {
-            throw "AWSRESTCLIENT-STS-ERROR",
-                sprintf("AssumeRole call to %y failed: %s", url, ex.desc), ex;
+            # get_masked_url() gives an endpoint that parse_url() refuses as "<masked>": the user information in it
+            # cannot be found reliably (qore#8959)
+            throw "AWSRESTCLIENT-STS-ERROR", sprintf("AssumeRole call to %y failed: %s", get_masked_url(url),
+                ex.desc), ex;
         }
         try {
             return AwsRestClientBase::parseAssumeRoleResponse(resp.body);
         } catch (hash<ExceptionInfo> ex) {
             # the content type tells a reply from another server (a proxy's HTML page) from a broken STS reply; the
             # body is not given, as it can hold credentials
-            throw ex.err, sprintf("%s (response from %y with content type %y)", ex.desc, url, resp.content_type);
+            throw ex.err, sprintf("%s (response from %y with content type %y)", ex.desc, get_masked_url(url),
+                resp.content_type);
         }
     }
 
@@ -740,13 +743,13 @@ public class AwsRestClientBase {
         } catch (hash<ExceptionInfo> ex) {
             throw "AWSRESTCLIENT-IMDS-ERROR",
                 sprintf("IMDSv2 token request to %y failed: %s",
-                    endpoint, ex.desc), ex;
+                    get_masked_url(endpoint), ex.desc), ex;
         }
         string token = AwsRestClientBase::extractTextBody(token_resp.body,
             "IMDSv2 token response");
         if (!token.val()) {
             throw "AWSRESTCLIENT-IMDS-ERROR",
-                sprintf("IMDSv2 token response from %y was empty", endpoint);
+                sprintf("IMDSv2 token response from %y was empty", get_masked_url(endpoint));
         }
 
         # Step 2: list available roles (returns one role per line as text)
@@ -772,7 +775,7 @@ public class AwsRestClientBase {
         if (!roles) {
             throw "AWSRESTCLIENT-IMDS-ERROR",
                 sprintf("IMDS reports no instance roles at %y; instance has "
-                    "no attached IAM role", endpoint);
+                    "no attached IAM role", get_masked_url(endpoint));
         }
         string role = roles[0];
 
@@ -828,7 +831,7 @@ public class AwsRestClientBase {
         } catch (hash<ExceptionInfo> ex) {
             throw "AWSRESTCLIENT-IMDS-ERROR",
                 sprintf("ECS credentials request to %y failed: %s",
-                    url, ex.desc), ex;
+                    get_masked_url(url), ex.desc), ex;
         }
         return AwsRestClientBase::parseImdsCredentialsBody(resp.body);
     }
@@ -1160,7 +1163,7 @@ AwsRestClient rest({
         hash<UrlInfo> url_info = parse_url(opts.url);
         if (url_info{"username", "password"}) {
             throw "AWSRESTCLIENT-ERROR", sprintf("AWS URL must not contain a username or password; URL: %y",
-                get_safe_url(opts.url));
+                get_masked_url(opts.url));
         }
 
         # set the region automatically from the URL if not provided in an option
@@ -1648,7 +1651,7 @@ public class AwsRestClientIo inherits RestClientIo::RestClientIo, AwsRestClientB
         hash<UrlInfo> url_info = parse_url(opts.url);
         if (url_info{"username", "password"}) {
             throw "AWSRESTCLIENT-ERROR", sprintf("AWS URL must not contain a username or password; URL: %y",
-                get_safe_url(opts.url));
+                get_masked_url(opts.url));
         }
 
         # the Host header that is sent and signed: an IPv6 address literal in brackets (qore#8645)

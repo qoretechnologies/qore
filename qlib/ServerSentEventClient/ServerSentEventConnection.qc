@@ -433,7 +433,7 @@ public class SseConnectPollOperation inherits ConnectionProvider::HttpClientIoPo
                 HttpClientIoPollOperation::getOptions("sse-connect", http_opts, 0), logger) {
         opts.headers_only = True;
         if (logger) {
-            logger.logArgs("INFO", "SSE async connect start: url=%y method=%y", (base_url, sse_method));
+            logger.logArgs("INFO", "SSE async connect start: url=%y method=%y", (get_masked_url(base_url), sse_method));
         }
     }
 

@@ -114,6 +114,9 @@ module Util {
 
 
     @section util_3_0 Util 3.0
+    - @ref Util::get_file_from_url() "get_file_from_url()" gives the scheme of a URL in an error only if it is a
+      valid scheme, as the text that @ref Qore::parse_url() "parse_url()" returns as the scheme can hold the
+      password of a URL without one (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - added @ref Util::parse_boolean_strict() "parse_boolean_strict()", which returns @ref nothing for a string that
       is not a boolean value instead of @ref False "False"
       (<a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
@@ -2890,6 +2893,7 @@ public hashdecl UrlRetrievalOptions {
     @ref Util::UrlRetrievalOptions::ssh2_private_key "ssh2_private_key" and
     @ref Util::UrlRetrievalOptions::ssh2_public_key "ssh2_public_key" are local files that the caller names
 
+    @throw PARSE-URL-ERROR the URL cannot be parsed; the message gives no form of it
     @throw GET-FILE-FROM-URL-ERROR empty path string
     @throw PERMISSION-DENIED the @ref Util::UrlRetrievalOptions::ssh2_private_key "ssh2_private_key" option (with
     which the keys are read) is given and the calling code is restricted from the @ref Qore::DOM_FILESYSTEM
@@ -2902,9 +2906,11 @@ public hashdecl UrlRetrievalOptions {
     @since Util 1.5
 */
 public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOptions> options) [dom=NETWORK] {
+    # the URL is parsed first: the error for a URL that the parser refuses gives no form of it (qore#8959)
+    parse_url(url);
     string file = basename(path);
     if (!file) {
-        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_safe_url(url));
+        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_masked_url(url));
     }
     # the key files are read from the local file system for the caller, when the private key is given, as below
     # (qore#6954)
@@ -2934,6 +2940,7 @@ public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOp
     @param path the path to the file on the FTP server
     @param options connection options
 
+    @throw PARSE-URL-ERROR the URL cannot be parsed; the message gives no form of it
     @throw GET-FILE-FROM-URL-ERROR empty path string
 
     @note The function is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network
@@ -2943,9 +2950,11 @@ public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOp
     @since Util 1.5
 */
 public data sub get_file_from_ftp(string url, string path, *hash<UrlRetrievalOptions> options) [dom=NETWORK] {
+    # the URL is parsed first: the error for a URL that the parser refuses gives no form of it (qore#8959)
+    parse_url(url);
     string file = basename(path);
     if (!file) {
-        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_safe_url(url));
+        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_masked_url(url));
     }
     FtpClient f(url);
     f.connect();
@@ -2974,7 +2983,7 @@ public data sub get_file_from_ftp(string url, string path, *hash<UrlRetrievalOpt
     @throw HTTP-ENDPOINT-URL-ERROR the URL is not an absolute HTTP(S) URL with a host, or default_path
     is not a path, or either input contains a NUL character. Invalid URL errors do not include credentials.
 
-    @note The returned URL may contain credentials; use get_safe_url() when displaying it.
+    @note The returned URL may contain credentials; use get_masked_url() when displaying it.
     Both constructors of an RPC client apply these rules before creating its connection manager.
 
     @par Example
@@ -2994,7 +3003,8 @@ public string sub get_http_endpoint_url(string url, *string default_path) {
     }
     hash<UrlInfo> info;
     try {
-        # Parse only the authority: parse_url() treats a fragment after a bare port as part of that port.
+        # Parse only the authority, which the regular expression has found: parse_url() takes a raw '/' or '?'
+        # followed by '@' and ':' for part of a password (qore#8845), so the path and query are not given to it.
         info = parse_url(parts[0] + "/");
     } catch (hash<ExceptionInfo> ex) {
         throw "HTTP-ENDPOINT-URL-ERROR", "the endpoint has an invalid authority";
@@ -3249,21 +3259,22 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
 
         case /^ftp(s)?$/: {
             if (!url_info.path.val()) {
-                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", get_safe_url(url));
+                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", get_masked_url(url));
             }
             return get_file_from_ftp(url, url_info.path, options);
         }
 
         case "sftp": {
             if (!url_info.path.val()) {
-                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", get_safe_url(url));
+                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", get_masked_url(url));
             }
             return get_file_from_sftp(url, url_info.path, options);
         }
 
         default:
+            # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
             throw "GET-FILE-FROM-URL-ERROR", sprintf("do not know how to retrieve data with scheme %y given in "
-                "URL %y", url_info.protocol, get_safe_url(url));
+                "URL %y", get_masked_url_scheme(url_info.protocol), get_masked_url(url));
     }
 }
 

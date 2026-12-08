@@ -1769,12 +1769,45 @@ public bool sub is_websocket_extended_connect(hash<auto> cx, hash<auto> hdr) {
             || http_get_field(hdr, ":protocol") == "websocket");
 }
 
+#! Returns a bind address with an IPv6 address without brackets enclosed in brackets
+/** A bind address gives an IPv6 address as a socket bind address does: the port follows the last \c ":"
+    (\c "fe80::1:8011"), except in an address that starts with \c "::" and has no other \c ":" (\c "::", \c "::1"),
+    which has no port.  @ref Qore::parse_url() "parse_url()" refuses an IPv6 host without brackets, as its end and the
+    start of the port cannot be told apart in a URL, so the address is put in brackets first (qore#8827)
+*/
+string sub http_bind_ipv6_in_brackets(string bind) {
+    # the scheme, the authority (up to the first "/", "?" or "#") and the rest
+    *list<*string> m = bind =~ x/^([A-Za-z][-A-Za-z0-9+.]*:\/\/)?([^\/?#]*)(.*)$/s;
+    if (!m) {
+        return bind;
+    }
+    string authority = m[1] ?? "";
+    int at = authority.rfind("@");
+    string hostport = at >= 0 ? authority.substr(at + 1) : authority;
+    # an address in brackets, a UNIX domain socket and a host with at most one ":" are left as they are
+    if (hostport =~ /^\[/ || hostport.lwr().equalPartial("socket=") || hostport !~ /:.*:/) {
+        return bind;
+    }
+    int colon = hostport.rfind(":");
+    string rv = (m[0] ?? "") + (at >= 0 ? authority.substr(0, at + 1) : "");
+    if (colon == 1 && hostport[0] == ":") {
+        rv += "[" + hostport + "]";
+    } else {
+        rv += "[" + hostport.substr(0, colon) + "]:" + hostport.substr(colon + 1);
+    }
+    return rv + (m[2] ?? "");
+}
+
 #! returns a complete URL from a bind address
 /** @param bind the bind address; if for any reason there is a path in the bind address, it will be ignored
     @param host the hostname to use in case the bind string is only a port number; if none is passed or the value
     passed is equal to the return value of @ref Qore::gethostname(), then \c "localhost" is used
 
-    An IPv6 address (a host with a \c ":") is enclosed in brackets in the URL.  A bind address that is an absolute
+    An IPv6 address (a host with a \c ":") is enclosed in brackets in the URL.  An IPv6 address without brackets in
+    the bind address is taken as a socket bind address gives it: the port follows the last \c ":" (ex:
+    \c "fe80::1:8011" is the address \c "fe80::1" and the port \c 8011), except in an address that starts with
+    \c "::" and has no other \c ":" (ex: \c "::" or \c "::1"), which has no port; so an address without a port, such
+    as \c "fe80::1", must be given in brackets (\c "[fe80::1]").  A bind address that is an absolute
     path is the path of a UNIX domain socket as it is (it is not parsed as a URL); its URL has \c "socket=" and the path
     with every reserved character URL-encoded, as the HTTP client gives it.
 
@@ -1791,7 +1824,7 @@ public string sub http_get_url_from_bind(softstring bind, *string host) {
     bool host_info = SandboxManager::callerMayReadExternalInfo();
     # an absolute path is that of a UNIX domain socket as it is: it is not parsed as a URL, where a '@', ':', '?' or
     # '#' in it would be read as user information, a port, a query or a fragment (qore#8429)
-    hash<UrlInfo> h = bind =~ /^\// ? <UrlInfo>{"path": bind} : parse_url(bind);
+    hash<UrlInfo> h = bind =~ /^\// ? <UrlInfo>{"path": bind} : parse_url(http_bind_ipv6_in_brackets(bind));
     # if there is only a port number, it will appear in the "host" key
     if (h.size() == 1 && h.host && int(h.host) == h.host) {
         h.port = int(h.host);

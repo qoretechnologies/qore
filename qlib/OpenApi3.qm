@@ -702,7 +702,9 @@ public class OpenApi3Loader {
             }
         }
         on_error {
-            rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, get_safe_url(url));
+            # get_masked_url() gives a location that parse_url() refuses as "<masked>", as the credentials in it cannot
+            # be found reliably (qore#8959)
+            rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, get_masked_url(url));
         }
         return OpenApi3Loader::fromString(FileLocationHandler::getTextFileFromLocation(url), json, opts);
     }

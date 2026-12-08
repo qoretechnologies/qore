@@ -144,6 +144,9 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
                     {"Location": origin + JobPath});
                 case "foreign": return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING},
                     {"Location": "http://203.0.113.1:9" + JobPath});
+                # a location on another origin with a placeholder password that the origin check does not see
+                case "foreign-password": return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING},
+                    {"Location": "http://user:SECRET#x@203.0.113.1:9" + JobPath});
                 case "poll_url": return reply(202, {"id": "job-8146", "status": "queued", "source": NOTHING,
                     "poll_url": JobPath});
                 # relative to the extract endpoint
@@ -555,6 +558,18 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         handler.configure("foreign");
         assertThrows("UNSTRUCTURED-EXTRACT-ERROR", "another origin", \getProvider(getClient()).doRequest(),
             {"schema": Schema, "file_data": Pdf});
+        assertEq(1, handler.getRequests().size());
+
+        # the location is given with its password masked
+        handler.configure("foreign-password");
+        try {
+            getProvider(getClient()).doRequest({"schema": Schema, "file_data": Pdf});
+            fail("expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UNSTRUCTURED-EXTRACT-ERROR", ex.err, ex.desc);
+            assertRegex("another origin.*<masked>", ex.desc);
+            assertEq(-1, ex.desc.find("SECRET"), ex.desc);
+        }
         assertEq(1, handler.getRequests().size());
 
         handler.configure("nolocation");

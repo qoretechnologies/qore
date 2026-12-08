@@ -688,12 +688,13 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             }
             if (!purl.host) {
                 throw "HTTPCLIENT-OPTION-ERROR",
-                    sprintf("proxy URL %y has no host", get_safe_url(self.opts.proxy_url));
+                    sprintf("proxy URL %y has no host", get_masked_url(self.opts.proxy_url));
             }
             # an HTTP proxy is reached with plain HTTP or with TLS (an HTTPS proxy)
             if (purl.protocol && purl.protocol != "http" && purl.protocol != "https") {
                 throw "HTTPCLIENT-OPTION-ERROR", sprintf("proxy URL %y has unsupported scheme %y; expecting "
-                    "\"http\" or \"https\"", get_safe_url(self.opts.proxy_url), purl.protocol);
+                    "\"http\" or \"https\"", get_masked_url(self.opts.proxy_url),
+                    get_masked_url_scheme(purl.protocol));
             }
             bool proxy_ssl = (purl.protocol == "https");
             proxy_info = {
@@ -2362,8 +2363,9 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
 
     #! Logs a redirect that is about to be followed
     private logRedirect(HttpRedirectFollower rf, int status_code, *hash<auto> resp_headers) {
+        # the location is given with any password masked (qore#8912)
         log(LoggerLevel::DEBUG, "redirect %d/%d: %d -> %s", rf.getRedirects().size() + 1, rf.getMaxRedirects(),
-            status_code, resp_headers.location);
+            status_code, get_masked_url(resp_headers.location.toString()));
     }
 
     #! Returns request headers with the default headers of the manager added
@@ -2642,7 +2644,8 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                 if (ex.err == "HTTPCLIENT-CONNECT-ERROR" && !proxy_connect_retried
                         && processProxyConnectFailureIntern(url, ex.arg)) {
                     proxy_connect_retried = True;
-                    log(LoggerLevel::DEBUG, "answering the authentication challenge of the proxy for %s", url);
+                    log(LoggerLevel::DEBUG, "answering the authentication challenge of the proxy for %s",
+                        get_masked_url(url));
                     evictDeadConnections(url);
                     retried_error = ex;
                     retried_stream = stream;
@@ -3367,7 +3370,9 @@ printf("%d connection(s) migrated\n", migrated);
         try {
             url_info = parse_url(url);
         } catch (hash<ExceptionInfo> ex) {
-            throw "HTTPCLIENT-URL-ERROR", sprintf("invalid URL %y: %s", get_masked_url(url), ex.desc);
+            # the message of parse_url() only: a URL that it refuses is not given in any form, as the credentials in it
+            # cannot be found reliably (qore#8959)
+            throw "HTTPCLIENT-URL-ERROR", sprintf("invalid URL: %s", ex.desc);
         }
         if (!url_info.host) {
             throw "HTTPCLIENT-URL-ERROR", sprintf("invalid URL: %y (missing host)", get_masked_url(url));
@@ -3392,9 +3397,9 @@ printf("%d connection(s) migrated\n", migrated);
         if (!url_info.protocol) {
             url_info.protocol = "https";
         } else if (url_info.protocol != "http" && url_info.protocol != "https") {
-            # only the scheme is reported: the URL can carry credentials
+            # only the scheme is reported, and only if it is one: the URL can carry credentials (qore#8912)
             throw "HTTP-CLIENT-UNKNOWN-PROTOCOL", sprintf("URL scheme %y is not supported; expecting \"http\" or "
-                "\"https\"", url_info.protocol);
+                "\"https\"", get_masked_url_scheme(url_info.protocol));
         }
         if (!url_info.port) {
             url_info.port = url_info.protocol == "https" ? 443 : 80;
