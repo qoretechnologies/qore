@@ -72,12 +72,21 @@ def offenders(text):
     return rv
 
 
+def test_files(root=ROOT):
+    """returns every .qtest file under examples/test and modules/*/test, sorted"""
+    paths = list((root / "examples/test").rglob("*.qtest"))
+    modules = root / "modules"
+    if modules.is_dir():
+        paths.extend(modules.glob("*/test/**/*.qtest"))
+    return sorted(paths)
+
+
 class AddTestCaseLoopClosuresTest(unittest.TestCase):
     maxDiff = None
 
     def test_no_loop_variable_in_closures(self):
         bad = []
-        for path in sorted((ROOT / "examples/test").rglob("*.qtest")):
+        for path in test_files():
             found = offenders(path.read_text(errors="replace"))
             if found:
                 bad.append("%s (loop variable %s)" % (path.relative_to(ROOT), ", ".join(found)))
@@ -115,6 +124,23 @@ foreach string mode in (modes) {
 foreach string mode in (modes) {
     addTestCase(mode, sub () { log("quoted \"#)\"", '}'); check($#, mode); });
 }'''))
+
+    def test_scans_module_test_roots(self):
+        # qore#8822: test_files() includes modules/*/test as well as examples/test
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mod_test = root / "modules/sample/test/bad.qtest"
+            mod_test.parent.mkdir(parents=True)
+            mod_test.write_text('foreach string fmt in (("csv", "parquet")) {\n'
+                                '    addTestCase(fmt, sub () { run(fmt); });\n'
+                                '}\n')
+            ex_test = root / "examples/test/ok.qtest"
+            ex_test.parent.mkdir(parents=True)
+            ex_test.write_text('addTestCase("ok", sub () {});\n')
+            found = test_files(root)
+            self.assertEqual([ex_test, mod_test], found)
+            self.assertEqual(["fmt"], offenders(mod_test.read_text()))
 
 
 if __name__ == "__main__":
