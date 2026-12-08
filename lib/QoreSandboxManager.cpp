@@ -5478,6 +5478,9 @@ thread_local bool qore_private_data_visit_busy = false;
 //! the try-lock of the next publication walk of the thread that reports busy (1 for the first), 0 for none (tests,
 //! qore#6945)
 thread_local int qore_dbg_publication_busy_n = 0;
+//! the top-level publication calls of the thread that run before the one that qore_dbg_publication_busy_n applies to
+//! (tests, qore#8245)
+thread_local int qore_dbg_publication_busy_skip = 0;
 //! true while the thread publishes a value (qore_freeze_published_objects()), so that only its try-locks count
 //! (qore#6945)
 thread_local bool qore_dbg_publication_active = false;
@@ -9356,14 +9359,21 @@ struct DbgPublicationScope {
     bool active = qore_dbg_publication_active;
     int busy_n = qore_dbg_publication_busy_n;
     int stop = qore_dbg_registered_change_check_stop;
+    //! true for a top-level call that runs before the one that the busy try-lock applies to (qore#8245)
+    bool skipped = false;
 
     DbgPublicationScope() {
         qore_dbg_publication_active = true;
+        if (!active && busy_n > 0 && qore_dbg_publication_busy_skip > 0) {
+            --qore_dbg_publication_busy_skip;
+            qore_dbg_publication_busy_n = 0;
+            skipped = true;
+        }
     }
 
     ~DbgPublicationScope() {
         qore_dbg_publication_active = active;
-        qore_dbg_publication_busy_n = active ? busy_n : 0;
+        qore_dbg_publication_busy_n = active || skipped ? busy_n : 0;
         qore_dbg_registered_change_check_stop = active ? stop : 0;
     }
 };
@@ -9520,8 +9530,9 @@ int qore_resolve_publication_classes(const QoreListNode* paths, std::vector<qore
 }
 
 #ifdef DEBUG
-void qore_dbg_publication_busy_next(int n) {
+void qore_dbg_publication_busy_next(int n, int skip) {
     qore_dbg_publication_busy_n = n > 0 ? n : 0;
+    qore_dbg_publication_busy_skip = n > 0 && skip > 0 ? skip : 0;
 }
 
 void qore_dbg_publication_resolve_fail_next(int what) {

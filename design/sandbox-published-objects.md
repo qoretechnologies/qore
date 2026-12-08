@@ -632,8 +632,10 @@ module outside of library code that restricted code loads first and the lazy loa
 
 ## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
 
-- `dbg_publication_busy_next(int n)`: the n-th try-lock of the next publication of the thread reports busy (counted in
-  the check walks and in the marking walk's `readObject()`, only while a publication runs; reset when it ends)
+- `dbg_publication_busy_next(int n, int skip = 0)`: the n-th try-lock of the next publication of the thread reports
+  busy (counted in the check walks and in the marking walk's `readObject()`, only while a publication runs; reset when
+  it ends); with `skip`, the next `skip` top-level publication calls of the thread (publications or checks of one) run
+  without it and the one after them takes it, so that a test reaches a later publication call of a registration
 - `dbg_with_object_storage_locked(object o, code c)`: holds o's member-storage write lock while c runs (released also
   when c throws); a publication in another thread then refuses as busy, in the same thread as self-locked
 - the #7882 hooks apply: `dbg_registration_mark_hook()` runs between the first check and the marks in both flows;
