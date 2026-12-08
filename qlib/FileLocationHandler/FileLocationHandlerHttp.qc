@@ -730,7 +730,8 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             string default_method, *data body) {
         hash<HttpIoRequestInfo> info;
         if (bound_info) {
-            # the client already targets the right host; the location is a URI path on it
+            # the client already targets the right host; the location is a URI path on it, and its headers cannot
+            # change the target, the credentials, the framing or the method of the client's requests (qore#8931)
             info = bound_info;
             info.path = HttpIoSupport::encodeRequestTarget(AbstractFileLocationHandler::getUriPath(location));
             HttpIoSupport::checkBoundHeaders(scheme, opts.headers);
@@ -829,7 +830,12 @@ class HttpIoSupport {
             "cookie": True,
             "forwarded": True,
             "host": True,
+            "x-forwarded": True,
+            "x-host": True,
+            "x-original-host": True,
+            "x-original-url": True,
             "x-real-ip": True,
+            "x-rewrite-url": True,
             # message framing and hop-by-hop headers
             "connection": True,
             "content-length": True,
@@ -1057,14 +1063,17 @@ class HttpIoSupport {
         return info;
     }
 
-    #! Refuses the request headers of a location of a bound handler that could change where its credentials go
+    #! Refuses the request headers of a location of a bound handler that could change the target, the credentials,
+    #! the framing or the method of the client's requests
     /** A handler bound to a client sends its requests with the client's target and credentials; a location's
         \c headers option cannot give a header that names the target or carries credentials (\c Host,
-        \c Authorization, \c Cookie, \c Forwarded, \c X-Real-IP, any \c Proxy-*, \c X-Forwarded-* or
-        <tt>:</tt>-prefixed header), a header that frames the message or applies to the connection
-        (\c Transfer-Encoding, \c Content-Length, \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive,
-        \c Trailer), a header that overrides the request method (\c X-HTTP-Method-Override, \c X-HTTP-Method,
-        \c X-Method-Override), nor a header name that is not an HTTP token (qore#8931)
+        \c Authorization, \c Cookie, \c Forwarded, \c X-Real-IP, \c X-Host, \c X-Original-Host,
+        \c X-Original-URL, \c X-Rewrite-URL, any \c Proxy-*, \c X-Forwarded* or <tt>:</tt>-prefixed header), a
+        header that frames the message or applies to the connection (\c Transfer-Encoding, \c Content-Length,
+        \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive, \c Trailer), a header that overrides the
+        request method (\c X-HTTP-Method-Override, \c X-HTTP-Method, \c X-Method-Override), nor a header name that
+        is not an HTTP token.  Names are compared without case, and with \c "_" taken as \c "-", as servers that
+        map header names to variables do (qore#8931)
 
         @param scheme the scheme of the location, for the error message
         @param hdr the headers of the location's options
@@ -1074,8 +1083,13 @@ class HttpIoSupport {
     static checkBoundHeaders(string scheme, *hash<auto> hdr) {
         foreach string name in (keys hdr) {
             string lname = name.lwr();
-            if (lname !~ /^[!#$%&'*+.^_`|~0-9a-z-]+$/ || BoundRefusedHeaders{lname}
-                || lname =~ /^(proxy-|x-forwarded-)/) {
+            if (lname !~ /^[!#$%&'*+.^_`|~0-9a-z-]+$/) {
+                lname = "";
+            } else {
+                # a server can map "_" in a header name to "-" (qore#8931)
+                lname = replace(lname, "_", "-");
+            }
+            if (!lname.val() || BoundRefusedHeaders{lname} || lname =~ /^(proxy-|x-forwarded)/) {
                 throw "LOCATION-ERROR", sprintf("%s location of a handler bound to a client: the %y header cannot be "
                     "given in the location's headers option, as it would change the target, the credentials, the "
                     "framing or the method of the client's requests", scheme, name);

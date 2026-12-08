@@ -160,7 +160,7 @@ authenticated and how much of a response is received into memory:
 |---|---|---|---|
 |`FilesystemConnection`|none (the redirect gives no options; `readonly` is enforced before the redirect)|none|`encoding`, `max_file_len`, stream options, `append`, `file_permissions`|
 |`FtpConnection`|`ssl_verify_cert`; credentials and host are in the redirect's location, which the path check protects|none|`encoding`, `encoding_errors`|
-|`HttpConnection`|`HttpFileLocationFixedOptions`: `max_response_body_size`, `proxy`, `ssl_cert_data`, `ssl_cert_path`, `ssl_key_data`, `ssl_key_password`, `ssl_key_path`, `ssl_pinned_cert`, `ssl_verify_cert`|`HttpFileLocationSecretOptions`: `proxy`, `ssl_key_data`, `ssl_key_password`|`connect_timeout`, `timeout`, `encoding`, `method`, `http_version` and the pass-through flags|
+|`HttpConnection`|`HttpFileLocationFixedOptions`: `max_response_body_size`, `proxy`, `ssl_cert_data`, `ssl_cert_path`, `ssl_key_data`, `ssl_key_password`, `ssl_key_path`, `ssl_pinned_cert`, `ssl_verify_cert`|`HttpFileLocationSecretOptions`: `proxy`, `ssl_cert_path`, `ssl_key_data`, `ssl_key_password`, `ssl_key_path` (the paths name local files that an equality check would let a location confirm)|`connect_timeout`, `timeout`, `encoding`, `method`, `http_version` and the pass-through flags|
 
 `HttpConnection` gives the credentials of its URL, or else those of its `username` and `password`
 options, in the location's user information, as its own clients use them. `HttpConnection` and
@@ -176,7 +176,9 @@ allows it only if the connection filter allows the connection for writing (it is
 A handler bound to a client (`getHttpHandlerForClient()`, `getRestHandlerForClient()`, used by REST
 connections as their native tier 1b handler) refuses location `headers` that name the target or carry
 credentials (`HttpIoSupport::checkBoundHeaders()`: `Host`, `Authorization`, `Cookie`, `Forwarded`,
-`X-Real-IP`, `Proxy-*`, `X-Forwarded-*`, pseudo-headers and names that are not HTTP tokens), that frame
+`X-Real-IP`, `X-Host`, `X-Original-Host`, `X-Original-URL`, `X-Rewrite-URL`, `Proxy-*`, `X-Forwarded*`,
+pseudo-headers and names that are not HTTP tokens; names are compared case-insensitively with `_` taken
+as `-`, as CGI/WSGI-style servers fold them), that frame
 the message or apply to the connection (`Transfer-Encoding`, `Content-Length`, `TE`, `Connection`,
 `Upgrade`, `Expect`, `Keep-Alive`, `Trailer`: the client frames requests on a shared connection), or that
 override the request method (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`: refused

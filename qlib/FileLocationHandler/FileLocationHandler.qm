@@ -239,18 +239,19 @@ string csv = FileLocationHandler::getTextFileFromLocation("conn://prod-sftp/orde
     connection fixes its security settings in this way, so that a location string cannot send the connection's
     requests and credentials elsewhere or weaken how the server is authenticated:
     - an FTP connection fixes \c ssl_verify_cert
-    - an HTTP connection fixes \c max_response_body_size, \c ssl_cert_data, \c ssl_cert_path, \c ssl_key_path,
-      \c ssl_pinned_cert and \c ssl_verify_cert, and keeps \c proxy, \c ssl_key_data and \c ssl_key_password
-      secret
+    - an HTTP connection fixes \c max_response_body_size, \c ssl_cert_data, \c ssl_pinned_cert and
+      \c ssl_verify_cert, and keeps \c proxy, \c ssl_cert_path, \c ssl_key_data, \c ssl_key_password and
+      \c ssl_key_path secret (the paths name local files, which a location cannot confirm by a guess either)
 
     A read with a \c method option other than \c GET or \c HEAD can change data on the server, so it is allowed
     only if the connection may be written to (see @ref filelocationhandler_conn_filter).  A connection that serves
     its locations with a handler bound to its own client (such as a REST connection) does not take a header that
-    names the target or carries credentials (\c Host, \c Authorization, \c Cookie, \c Forwarded, \c X-Real-IP, or
-    any \c Proxy-* or \c X-Forwarded-* header), that frames the message or applies to the connection
-    (\c Transfer-Encoding, \c Content-Length, \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive,
-    \c Trailer), or that overrides the request method (\c X-HTTP-Method-Override, \c X-HTTP-Method,
-    \c X-Method-Override) in the \c headers option of a location.
+    names the target or carries credentials (\c Host, \c Authorization, \c Cookie, \c Forwarded, \c X-Real-IP,
+    \c X-Host, \c X-Original-Host, \c X-Original-URL, \c X-Rewrite-URL, or any \c Proxy-* or \c X-Forwarded*
+    header), that frames the message or applies to the connection (\c Transfer-Encoding, \c Content-Length,
+    \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive, \c Trailer), or that overrides the request method
+    (\c X-HTTP-Method-Override, \c X-HTTP-Method, \c X-Method-Override) in the \c headers option of a location;
+    header names are compared without case and with \c "_" taken as \c "-".
 
     @par Example: a location that repeats or leaves out a fixed option
     @code{.py}
