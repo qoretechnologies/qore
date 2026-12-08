@@ -84,6 +84,18 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         addTestCase("an inherited enum is not exported by a module that declares its namespace", sub () {
             inheritedNotExported("Enum", "Level::High", 2, "ReinjectedNoOriginEnumNs::Level::High");
         });
+        addTestCase("a class inherited by a grandchild Program is not exported by a module loaded into it", sub () {
+            inheritedNotExported("Class", "Api::Value", 1, "'ReinjectedNoOriginClassNs::Api::Value'", True);
+        });
+        addTestCase("a constant inherited by a grandchild Program is not exported by a module loaded into it",
+                sub () {
+            inheritedNotExported("Constant", "Answer", 42, "ReinjectedNoOriginConstantNs::Answer", True);
+        });
+        addTestCase("an enum inherited by a grandchild Program is not exported by a module loaded into it", sub () {
+            inheritedNotExported("Enum", "Level::High", 2, "ReinjectedNoOriginEnumNs::Level::High", True);
+        });
+        addTestCase("the run-time merge of a namespace keeps the marking of inherited constants",
+            \runtimeMergeInherited());
         addTestCase("another module that declares an inherited class is refused", sub () {
             otherModuleDuplicate("Class", "public class C {\n    public {\n        const Origin = \"%s\";\n    }\n}\n",
                 "class 'C' has already been defined");
@@ -374,31 +386,70 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         @param expr the expression in the namespace that reads the declaration's value
         @param inherited the value of \a expr in a Program created here
         @param missing the reference in the parse error of a module that requires the module
+        @param grandchild the module is loaded into a Program that a Program created here creates, which inherits the
+        declaration from its parent in turn
     */
-    private inheritedNotExported(string kind, string expr, auto inherited, string missing) {
+    private inheritedNotExported(string kind, string expr, auto inherited, string missing, *bool grandchild) {
         string ns = "ReinjectedNoOrigin" + kind + "Ns";
         string ref = ns + "::" + expr;
-        Program pgm = inheritingProgram();
-        {
+        Program pgm;
+        string suffix = "";
+        if (grandchild) {
+            # a Program created by the code of a Program created here
+            Program child = inheritingProgram();
+            child.parse("Program sub make() { return new Program(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE); }\n"
+                + sprintf("auto sub value(Program p) { p.parse(\"auto sub value() { return %s; }\", \"probe\"); "
+                    "return p.callFunction(\"value\"); }\n", ref), "child");
+            pgm = child.callFunction("make");
+            Program probe = child.callFunction("make");
+            assertEq(inherited, child.callFunction("value", probe), "inherited by the grandchild");
+            suffix = "Grandchild";
+        } else {
+            pgm = inheritingProgram();
             Program probe = inheritingProgram();
             probe.parse(sprintf("auto sub value() { return %s; }", ref), "probe");
             assertEq(inherited, probe.callFunction("value"), "inherited");
         }
 
-        string host = "InheritedNotExported" + kind + "Host";
+        string host = "InheritedNotExported" + kind + suffix + "Host";
         string host_path = writeModule(host, hostSource(host, ns));
         pgm.loadApplyToUserModule(host_path);
         assertEq(host, get_module_hash(){host}.name);
 
         # a module that requires the module does not get the inherited declaration
-        string user = "InheritedNotExported" + kind + "User";
+        string user = "InheritedNotExported" + kind + suffix + "User";
         assertThrows("PARSE-EXCEPTION", missing, \load_module(),
             writeModule(user, valueUserSource(user, host_path, ref)));
 
         # the module's own declaration is exported
-        string own_user = "InheritedNotExported" + kind + "OwnUser";
+        string own_user = "InheritedNotExported" + kind + suffix + "OwnUser";
         load_module(writeModule(own_user, valueUserSource(own_user, host_path, host + "::Loaded")));
-        assertTrue(call_function(own_user + "::value"));
+        assertEq(True, call_function(own_user + "::value"));
+    }
+
+    #! The run-time merge of a namespace moves the marking of an inherited constant with the constant
+    /** Checked with a debug builtin (dbg_constant_inherited_assimilate_test()), which a release build does not have
+    */
+    runtimeMergeInherited() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debug builtins");
+        }
+        # debug-builtin-guard: the case is skipped above without library debugging
+        hash<auto> h = call_function("dbg_constant_inherited_assimilate_test");
+        assertEq({
+            # the source exports its own constant; the copy marks both of its constants as inherited
+            "src_exports": True,
+            "copy_exports": False,
+            "copy_inherited": 2,
+            # the constant moved to the target is still not exported, while the target's own one is
+            "moved_exports": False,
+            "own_exports": True,
+            "target_inherited": 1,
+            # the constant that the copy keeps, as the target has one of that name, keeps its marking; the moved one
+            # no longer counts in the copy
+            "kept_exports": False,
+            "copy_inherited_after": 1,
+        }, h);
     }
 
     #! A module redeclares a declaration that this Program's own code made, which a Program created here inherits
