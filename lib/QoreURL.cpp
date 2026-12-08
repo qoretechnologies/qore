@@ -257,6 +257,12 @@ private:
         QoreString* protocol_lwr = nullptr;
         QoreString tmp;
 
+        // a URL with an '@' anywhere, also in its fragment, is not read as a Windows drive or UNC path, as in release
+        // 2.2.1: the fragment has been removed from sbuf, and a password with a raw '#' before the '@' that ends the
+        // user information would otherwise make the whole URL a path, with the password in it, which then would not
+        // be masked (qore#8827)
+        bool has_at = strchr(buf, '@');
+
         // look for the scheme, move 'pos' after the scheme (protocol) specification
         size_t protocol_separator = sbuf.find("://");
         if (protocol_separator != std::string::npos) {
@@ -283,7 +289,7 @@ private:
                     ((sbuf[0] == '/' || sbuf[0] == '\\')
                         && (qore_isalpha(sbuf[1]) && sbuf[2] == ':'
                             && !qore_isdigit(sbuf[3])))
-                    && sbuf.find('@') == std::string::npos) {
+                    && !has_at) {
                     path = new QoreStringNode(sbuf.c_str() + 1);
                     return 0;
                 }
@@ -297,7 +303,7 @@ private:
                     && !qore_isdigit(sbuf[2]))
                 || (sbuf[0] == '\\' && sbuf[1] == '\\')
                 || (sbuf[0] == '/' && sbuf[1] == '/'))
-            && sbuf.find('@') == std::string::npos)) {
+            && !has_at)) {
             path = new QoreStringNode(sbuf.c_str());
             return 0;
         }
@@ -787,6 +793,26 @@ static int q_url_parser_password_span(const std::string& str, size_t& pos, size_
     return 0;
 }
 
+bool q_url_path_hides_user_info(const std::string& url) {
+    size_t start = q_url_scheme_end(url);
+    size_t hash = url.find('#', start);
+    if (hash == std::string::npos) {
+        return false;
+    }
+    // a ':' that can start a password must come before the '#'
+    size_t colon = q_url_first_colon(url, start);
+    if (colon == std::string::npos || colon > hash) {
+        return false;
+    }
+    size_t at = url.rfind('@');
+    if (at == std::string::npos || at < hash) {
+        return false;
+    }
+    qore_url_private url_priv;
+    url_priv.parse(url.c_str());
+    return url_priv.isValid() && !url_priv.host && !url_priv.username && !url_priv.password;
+}
+
 bool q_url_legacy_password_differs(const std::string& url) {
     size_t legacy_pos, legacy_len;
     if (url.find('\0') != std::string::npos || !q_url_legacy_password_span(url, legacy_pos, legacy_len)
@@ -842,6 +868,14 @@ std::string q_mask_url_password(const std::string& url) {
     // "://" later in its path or query: neither then finds the password in it, so such a URL is masked as one that
     // cannot be parsed (qore#8827)
     if (valid && q_url_misreads_scheme(str)) {
+        valid = false;
+    }
+
+    // a URL that the parser reads as a path from its start, with no host and no user information, while a ':' and a
+    // raw '#' come before an '@': the text before the '#' can be a user name and a password with a raw '/' or '?' that
+    // neither the parser nor release 2.2.1 reads as such, as with a UNC-like path with an empty authority, so it is
+    // masked as a URL that cannot be parsed (qore#8827)
+    if (valid && q_url_path_hides_user_info(str)) {
         valid = false;
     }
 

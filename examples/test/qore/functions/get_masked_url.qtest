@@ -22,6 +22,7 @@ class GetMaskedUrlTest inherits QUnit::Test {
         addTestCase("HTTP and FTP client URL errors", \clientErrorTest());
         addTestCase("URL resolution errors", \resolveErrorTest());
         addTestCase("text before a \"://\" that is not a scheme", \nonSchemeTest());
+        addTestCase("a raw '#' before the '@' in a Windows drive or UNC path form", \windowsPathFormTest());
         set_return_value(main());
     }
 
@@ -192,6 +193,89 @@ class GetMaskedUrlTest inherits QUnit::Test {
         # brackets, as with a scheme
         assertEq("[:<masked>@h/a://b", get_masked_url("[::1]:pw:" + secret + "@h/a://b"));
         assertEq("http://[:<masked>@h/a://b", get_masked_url("http://[::1]:pw:" + secret + "@h/a://b"));
+    }
+
+    # a text with an '@' is not read as a Windows drive or UNC path, also when the '@' is after a raw '#', where the
+    # fragment starts: the user name and the password before the '#' were given as a path, and the password was not
+    # masked; a text that is read as a path from its start, with a raw '#' before an '@', is masked as a URL that
+    # cannot be parsed (qore#8827)
+    windowsPathFormTest() {
+        string secret = "SEC" + "RET";
+        # (URL, URL with the password masked, True if parse_url() refuses it)
+        list<list<auto>> cases = (
+            # without a scheme, with a user name of one letter
+            ("u:" + secret + "#1/x@h", "u:<masked>@h", True),
+            ("C:" + secret + "#1/x@h:80/p", "C:<masked>@h:80/p", True),
+            ("u:" + secret + "#12/x@h", "u:<masked>@h", True),
+            # in a file:// URL
+            ("file://u:" + secret + "#1/x@h", "file://u:<masked>@h", True),
+            ("FILE://C:" + secret + "#1/x@h/p", "FILE://C:<masked>@h/p", True),
+            ("file:///u:" + secret + "#1/x@h", "file:///u:<masked>@h", False),
+            # in a UNC-like path
+            ("//u:" + secret + "#1/x@h", "//u:<masked>@h", False),
+            ("//uqb:" + secret + "#1/x@h", "//uqb:<masked>@h", False),
+            ("//u:" + secret + "?1/x#2@h", "//u:<masked>@h", False),
+            ("file:////u:" + secret + "#1/x@h", "file:////u:<masked>@h", False),
+            ("\\\\u:" + secret + "#1/x@h", "\\\\u:<masked>@h", True),
+            ("file://\\\\u:" + secret + "#1/x@h", "file://\\\\u:<masked>@h", True),
+            # a '#' after the '@' as well
+            ("u:" + secret + "#1/x@h#1/x@g", "u:<masked>@g", True),
+            ("//u:" + secret + "#1/x@h/p#f@g", "//u:<masked>@g", False),
+        );
+        int i = 0;
+        foreach list<auto> c in (cases) {
+            ++i;
+            # the case is named by its index: the URL holds a password
+            string label = sprintf("case %d", i);
+            assertEq(c[1], get_masked_url(c[0]), label + ": get_masked_url()");
+            *hash<ExceptionInfo> ex = getException(\parse_url(), (c[0],));
+            if (c[2]) {
+                assertEq("PARSE-URL-ERROR", ex.err, label + ": parse_url() refuses it");
+                assertEq(-1, ex.desc.find(secret), label + ": the parse_url() error has no password");
+                *hash<ExceptionInfo> safe_ex = getException(\get_safe_url(), (c[0],));
+                assertEq("PARSE-URL-ERROR", safe_ex.err, label + ": get_safe_url() refuses it");
+                assertEq(-1, safe_ex.desc.find(secret), label + ": the get_safe_url() error has no password");
+            } else {
+                assertNothing(ex, label + ": parse_url() reads it");
+                assertEq(c[1], get_safe_url(c[0]), label + ": get_safe_url()");
+            }
+        }
+
+        # a sweep over the positions of a raw '#' before and after the '@', combined with the prefixes of the drive and
+        # UNC path forms: a password that get_masked_url() masks in the "http://" form of the text after the prefix
+        # is masked in the form with the prefix too, by get_masked_url() and get_safe_url()
+        list<string> prefixes = ("", "file://", "FILE://", "//", "\\\\", "file:////", "file://\\\\");
+        list<string> users = ("u", "C", "uqb");
+        list<string> passwords = (secret + "#1/x", secret + "#x", secret + "#1", secret + "#/1", secret + "#1:2/x",
+            secret + "/1#x", secret + "#1/x#2/y", secret + "?1/x#2", secret + "#c:/x", secret + "#1\\x");
+        list<string> hosts = ("h", "h/p", "h#f", "h/p#f@g", "h:80/x", "h#1/x@g");
+        int checked = 0;
+        foreach string pre in (prefixes) {
+            foreach string user in (users) {
+                foreach string pw in (passwords) {
+                    foreach string host in (hosts) {
+                        string core = user + ":" + pw + "@" + host;
+                        if (get_masked_url("http://" + core).find(secret) >= 0) {
+                            continue;
+                        }
+                        ++checked;
+                        string url = pre + core;
+                        # the shape is named by its number: the URL holds a password
+                        string label = sprintf("shape %d", checked);
+                        assertEq(-1, get_masked_url(url).lwr().find(secret.lwr()), label + ": get_masked_url()");
+                        string safe;
+                        try {
+                            safe = get_safe_url(url);
+                        } catch (hash<ExceptionInfo> ex) {
+                            safe = ex.desc;
+                        }
+                        assertEq(-1, safe.lwr().find(secret.lwr()), label + ": get_safe_url()");
+                    }
+                }
+            }
+        }
+        # the "http://" form masks the password in every shape of the sweep
+        assertEq(elements prefixes * elements users * elements passwords * elements hosts, checked);
     }
 
     resolveErrorTest() {

@@ -3559,6 +3559,15 @@ DLLLOCAL bool q_url_authority_is_ambiguous(const std::string& url, size_t author
 */
 DLLLOCAL bool q_url_parser_reads_user_info(const std::string& url);
 
+//! Returns true if the parser reads a URL as a path from its start while a ':' and a raw '#' come before an '@'
+/** The parser then reads no host and no user information, but the text before the '#' can be a user name and a
+    password with a raw '/' or '?' that neither the parser nor release 2.2.1 reads as such (as with a UNC-like path with
+    an empty authority), so that such a URL is masked as one that cannot be parsed (qore#8827).
+
+    @param url the URL as given, without a NUL character
+*/
+DLLLOCAL bool q_url_path_hides_user_info(const std::string& url);
+
 //! Returns true if a URL has a "://" whose preceding text is not a scheme (RFC 3986 section 3.1)
 /** The URL parser takes all text before the first "://" for the scheme, also user information and a host before a
     "://" in a path or a query of a URL without a scheme, so that such a URL is masked as one that cannot be parsed

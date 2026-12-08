@@ -19,6 +19,7 @@ public class parseUrlTest inherits QUnit::Test {
         addTestCase("authority end test", \authorityEndTest());
         addTestCase("raw hash before the end of the user information test", \rawHashUserInfoTest());
         addTestCase("unbracketed IPv6 host test", \unbracketedIpv6Test());
+        addTestCase("Windows drive and UNC path test", \windowsPathTest());
         addTestCase("high-byte (>= 0x80) URL components test", \highByteComponentsTest());
         addTestCase("decode_url high-byte (>= 0x80) test", \decodeUrlHighByteTest());
 
@@ -332,7 +333,11 @@ public class parseUrlTest inherits QUnit::Test {
         assertEq(<UrlInfo>{"host": "proxy", "port": 3128, "path": "#x://evil:80"}, parse_url("proxy:3128#x://evil:80"));
         # a "#" in a file path stays in the path
         assertEq(<UrlInfo>{"protocol": "file", "path": "/tmp/a#b"}, parse_url("file:///tmp/a#b"));
-        assertEq(<UrlInfo>{"protocol": "file", "path": "c:/dir#1/f@x"}, parse_url("file:///c:/dir#1/f@x"));
+        # a text with an '@', also in the fragment, is not read as a Windows drive path, as the text before the "#"
+        # can be user information; here the authority is empty, and the text that can be user information is masked
+        assertEq(<UrlInfo>{"protocol": "file", "path": "/c:/dir#1/f@x"}, parse_url("file:///c:/dir#1/f@x"));
+        assertEq("file:///c:<masked>@x", get_masked_url("file:///c:/dir#1/f@x"));
+        assertEq("file:///c:<masked>@x", get_safe_url("file:///c:/dir#1/f@x"));
         assertEq(<UrlInfo>{"path": "c:\\C#\\f"}, parse_url("c:\\C#\\f"));
         assertEq(<UrlInfo>{"path": "/tmp/a#b@c:1"}, parse_url("/tmp/a#b@c:1"));
         # a raw "#" in the password ends the host, so the URL cannot be parsed; the message does not give the password
@@ -512,6 +517,49 @@ public class parseUrlTest inherits QUnit::Test {
         # a "#" in a password given as "%23"
         assertEq(<UrlInfo>{"protocol": "http", "username": "user", "password": "1234#" + secret, "host": "proxy",
             "port": 8080}, parse_url("http://user:1234%23" + secret + "@proxy:8080", QURL_DECODE));
+    }
+
+    # a Windows drive or UNC path without an '@', without a scheme or in a file:// URL, is given whole as the path,
+    # with any '#' and fragment in it, and get_masked_url() and get_safe_url() give it unchanged (qore#8827)
+    windowsPathTest() {
+        # (URL, path, scheme)
+        list<list<*string>> paths = (
+            ("c:/dir/file.txt", "c:/dir/file.txt"),
+            ("C:\\dir\\file.txt", "C:\\dir\\file.txt"),
+            ("c:", "c:"),
+            ("c:/", "c:/"),
+            ("c:/dir#frag", "c:/dir#frag"),
+            ("c:/dir?q=1#frag", "c:/dir?q=1#frag"),
+            ("c:/dir/a:b#x:y", "c:/dir/a:b#x:y"),
+            ("c:/dir#1/x", "c:/dir#1/x"),
+            ("file:///c:/dir/file.txt", "c:/dir/file.txt", "file"),
+            ("file:///C:\\dir\\file.txt", "C:\\dir\\file.txt", "file"),
+            ("file://\\c:/dir", "c:/dir", "file"),
+            ("file:///c:/dir#frag", "c:/dir#frag", "file"),
+            ("FILE:///c:/dir/file#a:b", "c:/dir/file#a:b", "file"),
+            ("file://c:/dir/file.txt", "c:/dir/file.txt", "file"),
+            ("file://c:/dir#frag", "c:/dir#frag", "file"),
+            ("file://c:/dir#1/x", "c:/dir#1/x", "file"),
+            ("//server/share/file.txt", "//server/share/file.txt"),
+            ("\\\\server\\share\\file.txt", "\\\\server\\share\\file.txt"),
+            ("//server/share#frag", "//server/share#frag"),
+            ("\\\\server\\share#a:b/c", "\\\\server\\share#a:b/c"),
+            ("//server:1/share", "//server:1/share"),
+            ("//s:x#1/y", "//s:x#1/y"),
+            ("file:////server/share/file.txt", "//server/share/file.txt", "file"),
+            ("file://\\\\server\\share", "\\\\server\\share", "file"),
+            ("file:////server/share#frag", "//server/share#frag", "file"),
+        );
+        foreach list<*string> p in (paths) {
+            hash<UrlInfo> h = parse_url(p[0]);
+            hash<UrlInfo> expected = <UrlInfo>{"path": p[1]};
+            if (p[2]) {
+                expected.protocol = p[2];
+            }
+            assertEq(expected, h, p[0]);
+            assertEq(p[0], get_masked_url(p[0]), p[0]);
+            assertEq(p[0], get_safe_url(p[0]), p[0]);
+        }
     }
 
     # an IPv6 address must be enclosed in brackets (RFC 3986 section 3.2.2): without them, the end of the address and
