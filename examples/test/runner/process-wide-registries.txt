@@ -250,6 +250,7 @@ helper - qlib/DataProvider/DataProvider.qc DataProvider::checkNotRestricted
 helper - qlib/DataProvider/DataProvider.qc DataProvider::checkSharedRegistration
 helper - qlib/DataProvider/DataProvider.qc DataProvider::checkSharedRegistrationOf
 unchecked never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::checkStaticInit data-provider-static-init  # runs the registered initializers for any caller (lazy initialization)
+helper - qlib/DataProvider/DataProvider.qc DataProvider::checkTrustedInitialization
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::clearTemplateCallbacks data-provider-template-callbacks
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::deferStaticInitialization data-provider-static-init
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::deregisterShutdownHandler data-provider-shutdown-handlers
@@ -294,6 +295,7 @@ getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc Dat
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkModuleSandboxAccess
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkProcessWideCallback
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkSandboxAccess
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkTrustedInit
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkpointDiscoverySnapshot discovery  # needs the session that beginDiscovery() gave its caller
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::clearGenericApiCallActionBuilder generic-api-call-builder
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::clearSchemeLookupCallback scheme-lookup-callback
@@ -368,6 +370,7 @@ helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState:
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkRegistrationOf
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkSharedRegistration
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkSharedRegistrationOf
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkTrustedInitialization
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::detachRegistration
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::inCheckedRegistration
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayChangeShared

@@ -1898,6 +1898,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       only parse options restrict, and the factories and types of a module outside the library directories that
       restricted code loads first are refused with the module, its file and the remedy
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - the deferred registrations
+      (@ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()",
+      @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction() "registerPendingAppAction()",
+      @ref DataProvider::DataProviderActionCatalog::registerLazyAppActions() "registerLazyAppActions()" and
+      @ref DataProvider::DataProvider::registerStaticInitializer() "registerStaticInitializer()") of code with a
+      restricting parse option and no sandbox, also of a module that it loads first by its path, run at once, not as
+      trusted code, and raise their errors to the caller; code without restrictions cannot register an initialization
+      that restricted code created (see @ref sandbox_deferred_registrations)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13
     - @ref DataProvider::AbstractDataProvider::doRequestObserved() "doRequestObserved()" reports the effective

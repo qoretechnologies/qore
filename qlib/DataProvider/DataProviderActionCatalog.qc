@@ -1853,15 +1853,19 @@ public class DataProviderActionCatalog {
         app (see registerApp()); for a sandboxed reader, the registrations that trusted code made run on a catalog
         worker (see @ref dataprovider_lazy_actions).  When the module has no catalog worker (it was loaded first by
         sandboxed code, or by code that may not create the worker's capability), \a init runs at once for every
-        caller.  For code with a restricting parse option and no sandbox, outside of a module's initialization, \a init
-        runs at once, on the calling thread and not as trusted code, and its error is raised to the caller: the objects
-        that it creates record the caller's restrictions, which a registry that publishes them refuses (see
-        @ref sandbox_published_objects; qore#8245).
+        caller.  For code with a restricting parse option and no sandbox, also the initialization of a module that such
+        code loads first by its path, \a init runs at once, on the calling thread and not as trusted code, and its error
+        is raised to the caller: the objects that it creates record the caller's restrictions, which a registry that
+        publishes them refuses (see @ref sandbox_published_objects; qore#8245).  Other code (that no sandbox governs and
+        that has no such restrictions) cannot register an initialization that restricted code created, which would run
+        as trusted code: it is refused at once (see Qore::SandboxManager::checkPublication()).
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
-        Qore::SandboxManager::callDetached(); since %DataProvider 3.12)
+        Qore::SandboxManager::callDetached(); since %DataProvider 3.12); or code that no sandbox governs and that has
+        no restrictions registers an initialization that records the restrictions of the code that created it (since
+        %DataProvider 3.14)
 
         @since DataProvider 3.0
     */
@@ -1869,6 +1873,8 @@ public class DataProviderActionCatalog {
         # an app name taken by restricted code would be denied to the module that owns it; code that a sandbox governs
         # registers only an initialization that records no sandbox (qore#7745)
         DataProviderSandboxState::checkRegistrationOf("application", app, init);
+        # an initialization that runs as trusted code records no restrictions (qore#8245)
+        DataProviderActionCatalog::checkTrustedInit("application", app, init);
         # without a catalog worker (see initLazyWorker()), and for code that a sandbox governs, the registration runs
         # now, on this thread, so that no code registered under a sandbox runs later on another thread, where it could
         # block other tenants or trusted code; for code that a sandbox governs, detached from it (see runInitNow());
@@ -1925,19 +1931,25 @@ public class DataProviderActionCatalog {
         @param init the initialization code that will register the app
 
         When the module has no catalog worker, \a init runs at once, on the calling thread (see registerPendingApp());
-        for code with a restricting parse option and no sandbox, it runs at once and its error is raised to the caller
-        (see registerPendingApp()); sandboxed code cannot register a pending action (see registerAction())
+        for code with a restricting parse option and no sandbox, also the initialization of a module that such code
+        loads first by its path, it runs at once and its error is raised to the caller, and other code cannot register
+        an initialization that restricted code created (see registerPendingApp()); sandboxed code cannot register a
+        pending action (see registerAction())
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
-        Qore::SandboxManager::callDetached(); since %DataProvider 3.12)
+        Qore::SandboxManager::callDetached(); since %DataProvider 3.12); or code that no sandbox governs and that has
+        no restrictions registers an initialization that records the restrictions of the code that created it (since
+        %DataProvider 3.14)
 
         @since DataProvider 3.0
     */
     static registerPendingAppAction(string app, string action, code init) [dom=PROCESS_CONTROL] {
         # code that a sandbox governs registers only an initialization that records no sandbox (qore#7745)
         DataProviderSandboxState::checkRegistrationOf("action", app + "/" + action, init);
+        # an initialization that runs as trusted code records no restrictions (qore#8245)
+        DataProviderActionCatalog::checkTrustedInit("action", app + "/" + action, init);
         # without a catalog worker, for code that a sandbox governs, and for code with restrictions and no sandbox,
         # the registration runs now, on this thread (see registerPendingApp())
         if (DataProviderActionCatalog::registersNow()) {
@@ -1999,8 +2011,10 @@ public class DataProviderActionCatalog {
         application; see @ref dataprovider_lazy_actions.  Sandboxed code cannot make a lazy registration: its actions
         would be decided by the declarations of an app that it does not own (see registerAction()); a deferred
         initialization that trusted code registered may make one when it runs on a sandboxed reader's thread.  For code
-        with a restricting parse option and no sandbox, outside of a module's initialization, \a init runs at once, on
-        the calling thread, and its error is raised to the caller (see registerPendingApp()).
+        with a restricting parse option and no sandbox, also the initialization of a module that such code loads first
+        by its path, \a init runs at once, on the calling thread and not as trusted code, and its error is raised to
+        the caller; other code cannot register an initialization that restricted code created (see
+        registerPendingApp()).
 
         @param app the registered application whose actions \a init registers
         @param init the code that registers the actions; an exception it raises is retained as an initialization
@@ -2012,7 +2026,9 @@ public class DataProviderActionCatalog {
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
-        Qore::SandboxManager::callDetached(); since %DataProvider 3.12)
+        Qore::SandboxManager::callDetached(); since %DataProvider 3.12); or code that no sandbox governs and that has
+        no restrictions registers an initialization that records the restrictions of the code that created it (since
+        %DataProvider 3.14)
 
         @par Example
         @code{.py}
@@ -2031,6 +2047,8 @@ DataProviderActionCatalog::registerLazyAppActions(AppName, sub () {
     static registerLazyAppActions(string app, code init) [dom=PROCESS_CONTROL] {
         # code that a sandbox governs registers only an initialization that records no sandbox (qore#7745)
         DataProviderSandboxState::checkRegistrationOf("lazy action registration", app, init);
+        # an initialization that runs as trusted code records no restrictions (qore#8245)
+        DataProviderActionCatalog::checkTrustedInit("lazy action registration", app, init);
         # without a catalog worker (see initLazyWorker()), for code that a sandbox governs (a module that sandboxed
         # code loads, also under a policy barrier), and for code with restrictions and no sandbox (see
         # isRestrictedRegistrant()), the registration runs now, on this thread, as it did when it was not lazy: no code
@@ -2049,6 +2067,8 @@ DataProviderActionCatalog::registerLazyAppActions(AppName, sub () {
                 "module_context": DataProviderActionCatalog::registrationModulePath(),
                 "module_name": DataProviderActionCatalog::registrationModuleName(),
             };
+            # as runRegistrationNow(), but the error of a lazy registration that runs now is raised to the caller in
+            # both branches (doInitIntern(), not doInit(), which retains it as an initialization failure)
             if (DataProviderActionCatalog::isRestrictedRegistrant()) {
                 h.untrusted = True;
                 DataProviderActionCatalog::doInitIntern(h);
@@ -6966,19 +6986,39 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
     #! Returns @ref True if the calling code is restricted from a functional domain, as code with a restricting parse
-    #! option and no sandbox is, and is not the initialization of a module (qore#8245)
+    #! option and no sandbox is (qore#8245)
     /** Such code may register in the catalog (Qore::SandboxManager::isProcessWideRegistrationAllowed()), but the
         objects that its deferred initialization creates record its restrictions, whichever thread runs it, so the
         catalog refuses to publish them (see @ref sandbox_published_objects).  Its deferred registration therefore
         runs at once, on its own thread and not as trusted code, and an error is raised to it, as for a registration
         that it makes itself; stored as a trusted registration, it would fail later for an unrelated reader of the
-        app, and register with the rights of trusted code.  A module's initialization keeps its deferred
-        registrations: it registers for the module, whose restrictions are those of the code that loads it first (see
-        @ref sandbox_published_objects).  Code that a sandbox governs has its own rule (see runInitNow()).
+        app, and register with the rights of trusted code.
+
+        This includes the initialization of a module that restricted code loads first by its path: such a module takes
+        the restrictions of that code (see @ref sandbox_module_init), so the error is raised to the load.  The
+        initialization of a library module is not restricted, whichever code loads it first, and keeps its deferred
+        registrations.  Code that a sandbox governs has its own rule (see runInitNow()).
     */
     private:internal static bool isRestrictedRegistrant() {
-        return !DataProviderActionCatalog::isGoverned() && SandboxManager::isCallerRestricted(-1)
-            && !exists get_module_context_name();
+        return !DataProviderActionCatalog::isGoverned() && SandboxManager::isCallerRestricted(-1);
+    }
+
+    #! Refuses an initialization that restricted code created for a deferred registration that runs as trusted code
+    #! (qore#8245)
+    /** The deferred registration of code that no sandbox governs and that has no restrictions runs as trusted code
+        (see doInitIntern()), later or, without a catalog worker, now: an initialization that records the restrictions
+        of the code that created it (a closure of restricted code, or one that holds what restricted code created)
+        would register with the rights of trusted code, and what it creates would be refused later, for an unrelated
+        reader of the app.  It is refused to the registrant instead.  The registrations of restricted code run at once
+        and not as trusted code (see isRestrictedRegistrant()), and those of code that a sandbox governs are checked by
+        DataProviderSandboxState::checkRegistrationOf()
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED \a init records the restrictions of the code that created it
+    */
+    private:internal static checkTrustedInit(string what, string name, code init) {
+        if (!DataProviderActionCatalog::isGoverned() && !DataProviderActionCatalog::isRestrictedRegistrant()) {
+            DataProviderSandboxState::checkTrustedInitialization(what, name, init);
+        }
     }
 
     #! Runs a pending app or action registration now, on this thread (see registersNow())

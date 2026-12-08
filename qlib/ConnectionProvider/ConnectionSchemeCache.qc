@@ -459,6 +459,15 @@ public class ConnectionSchemeCache {
     #! Registers a scheme for deferred initialization / initialization on demand
     /** @param scheme the scheme to register
         @param init the initialization code that will register the scheme
+
+        The initialization runs later, when the scheme is first looked up, as the deferred initialization of trusted
+        code.  For code with a restricting parse option and no sandbox, also the initialization of a module that such
+        code loads first by its path, it runs at once, on the calling thread and not as trusted code, and its error is
+        raised to the caller; other code that no sandbox governs cannot register an initialization that records the
+        restrictions of the code that created it (see @ref sandbox_deferred_registrations; qore#8245)
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the registration is refused
+        @throw SCHEMA-ERROR the scheme is already registered or pending
     */
     static registerPendingScheme(string scheme, code init) [dom=PROCESS_CONTROL] {
         # only trusted code adds to the process-wide registry of schemes (qore#6747), and code that a trusted
@@ -470,21 +479,44 @@ public class ConnectionSchemeCache {
             ConnectionSchemeCache::runDetached(sub () { ConnectionSchemeCache::registerPendingScheme(scheme, init); });
             return;
         }
-        bool needs_lock = !lck.lockOwner();
-        if (needs_lock) {
-            lck.lock();
+        # the initialization of code with restrictions and no sandbox runs now, not as trusted code, with its error
+        # raised to it: stored, it would run later as trusted code, for another caller (qore#8245); that of other code
+        # that no sandbox governs, which runs as trusted code, records no restrictions; the detached registration of
+        # code that a trusted (governed) sandbox governs was checked by checkRegistration() (see runDetached())
+        bool restricted_registrant;
+        if (!Priv::_detached_scheme_registration && !SandboxManager::isSandboxed()) {
+            restricted_registrant = SandboxManager::isCallerRestricted(-1);
+            if (!restricted_registrant) {
+                DataProvider::checkTrustedInitialization("connection scheme", scheme, init);
+            }
         }
-        on_exit if (needs_lock) {
-            lck.unlock();
-        }
+        {
+            bool needs_lock = !lck.lockOwner();
+            if (needs_lock) {
+                lck.lock();
+            }
+            on_exit if (needs_lock) {
+                lck.unlock();
+            }
 
-        if (cache{scheme}) {
-            throw "SCHEMA-ERROR", sprintf("Scheme %y is already registered", scheme);
-        }
-        if (initmap{scheme}) {
-            throw "SCHEMA-ERROR", sprintf("Scheme %y is already pending", scheme);
-        }
+            if (cache{scheme}) {
+                throw "SCHEMA-ERROR", sprintf("Scheme %y is already registered", scheme);
+            }
+            if (initmap{scheme}) {
+                throw "SCHEMA-ERROR", sprintf("Scheme %y is already pending", scheme);
+            }
 
+            if (!restricted_registrant) {
+                ConnectionSchemeCache::storePendingScheme(scheme, init);
+                return;
+            }
+        }
+        # it registers the scheme itself, through the registry, outside of its lock
+        init();
+    }
+
+    #! Stores the initialization of a pending scheme; the caller holds the cache lock
+    private:internal static storePendingScheme(string scheme, code init) {
         # a closure that the initialization of its library module created runs as deferred module initialization when
         # a lookup runs it, also for code restricted from the domains of what it registers (qore#6337); the
         # qualification is tested now and again when it runs

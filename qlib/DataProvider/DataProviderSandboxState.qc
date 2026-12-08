@@ -137,6 +137,44 @@ class DataProviderSandboxState {
         }
     }
 
+    #! Refuses an initialization that records the restrictions of the code that created it, which would run later as
+    #! the code of a registrant that no sandbox governs and that has no restrictions (qore#8245)
+    /** A deferred initialization (a pending app or action, a lazy action registration or a static initializer) that
+        code without restrictions registers runs later, for an unrelated caller, as the registrant's code; one that
+        restricted code created, or that holds what restricted code created, would register with the rights of the
+        registrant, and what it creates would be refused later by a registry that publishes it (see
+        @ref sandbox_published_objects), for that caller.  It is refused to the registrant when
+        Qore::SandboxManager::checkPublication() refuses it for these restrictions (its causes
+        \c "creator-restrictions" and \c "restricted-provenance").  Its other causes keep the rules of
+        DataProviderSandboxState::checkRegistrationOf(): code that no sandbox governs may register an initialization
+        that calls the code of a sandboxed Program, such as a module's reader of its private value (qore#6843)
+
+        @param what the kind of registration, for the error
+        @param name the name registered
+        @param init the initialization
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED \a init records the restrictions of the code that created it; the
+        message gives its cause and remedy
+    */
+    static checkTrustedInitialization(string what, string name, code init) {
+        try {
+            SandboxManager::checkPublication(init);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-REGISTRATION-ERROR") {
+                if (ex.err == "SANDBOX-REGISTRATION-BUSY") {
+                    return;
+                }
+                rethrow;
+            }
+            # the causes of a refusal for the restrictions of the code that created a value
+            *string cause = ex.arg.typeCode() == NT_HASH ? ex.arg.cause : NOTHING;
+            if (cause == "creator-restrictions" || cause == "restricted-provenance") {
+                throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("the initialization of %s %y cannot be "
+                    "registered to run later as the code of the registrant: %s: %s", what, name, ex.err, ex.desc);
+            }
+        }
+    }
+
     #! Publishes a factory or type to every Program before the registry stores it (qore#8245)
     /** Registers the value process-wide and sets the shared mark on every object of the given classes that it
         reaches, with Qore::SandboxManager::freezePublishedObjects() (see @ref sandbox_published_objects), so that

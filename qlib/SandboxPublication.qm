@@ -64,7 +64,7 @@ try {
     @section sandboxpublication_relnotes Release Notes
 
     @subsection sandboxpublication_v1_0 SandboxPublication v1.0
-    - initial release of the module (<a href="https://github.com/qorelanguage/qore/issues/8245">issue 8245</a>)
+    - initial release
 */
 
 #! the SandboxPublication namespace contains all the definitions of the module

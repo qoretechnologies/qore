@@ -4515,6 +4515,61 @@ static void qore_append_parse_option_names(std::string& str, const QoreParseOpti
     }
 }
 
+namespace {
+//! The cause of a refusal that names the origin of a value (qore#8245): \c arg.cause of the exception of a refused
+//! Qore::SandboxManager::checkPublication()
+enum QoreRefusedOriginCause : unsigned char {
+    QRO_NONE = 0,
+    //! the value records the restrictions (parse options) of the code that created it or declared its class
+    QRO_CREATOR_RESTRICTIONS,
+    //! the value records the provenance of restricted code whose restrictions are not parse options
+    QRO_RESTRICTED_PROVENANCE,
+    //! the value records the provenance of a sandbox
+    QRO_SANDBOX_PROVENANCE,
+    //! the value runs the code of a sandboxed Program or is of a class that sandboxed code declared
+    QRO_SANDBOXED_CODE,
+};
+
+//! Returns the name of a cause, as documented for Qore::SandboxManager::checkPublication()
+const char* qore_refused_origin_cause_name(QoreRefusedOriginCause cause) {
+    switch (cause) {
+        case QRO_CREATOR_RESTRICTIONS: return "creator-restrictions";
+        case QRO_RESTRICTED_PROVENANCE: return "restricted-provenance";
+        case QRO_SANDBOX_PROVENANCE: return "sandbox-provenance";
+        case QRO_SANDBOXED_CODE: return "sandboxed-code";
+        default: return nullptr;
+    }
+}
+
+//! Receives the cause of the last refusal that named the origin of a value on this thread, with the description that
+//! it gave, so that a caller takes the cause only for the description that it raises
+struct QoreRefusedOriginSink {
+    QoreRefusedOriginCause cause = QRO_NONE;
+    std::string desc;
+};
+
+//! the sink of the current thread's publication check, if any
+thread_local QoreRefusedOriginSink* qore_refused_origin_sink = nullptr;
+
+//! Sets the sink of the current thread for the lifetime of the object, and restores the previous one
+class QoreRefusedOriginSinkScope {
+public:
+    QoreRefusedOriginSinkScope(QoreRefusedOriginSink* sink) : prev(qore_refused_origin_sink) {
+        qore_refused_origin_sink = sink;
+    }
+
+    ~QoreRefusedOriginSinkScope() {
+        qore_refused_origin_sink = prev;
+    }
+
+    QoreRefusedOriginSinkScope(const QoreRefusedOriginSinkScope&) = delete;
+    QoreRefusedOriginSinkScope& operator=(const QoreRefusedOriginSinkScope&) = delete;
+
+private:
+    QoreRefusedOriginSink* prev;
+};
+}
+
 //! Appends to \a desc why a value that its creator or its code makes governed or restricted is refused (qore#8245)
 /** Each cause gives the remedy that applies to it: a value that records the provenance of a sandbox is created in
     Qore::SandboxManager::callDetached(); one that runs the code of a sandboxed Program, with code that no sandbox
@@ -4529,21 +4584,30 @@ static void qore_append_parse_option_names(std::string& str, const QoreParseOpti
 */
 static void qore_append_refused_origin(std::string& desc, bool provenance, bool sandboxed_code,
         const QoreParseOptions& restrictions) {
+    QoreRefusedOriginCause cause;
     if (provenance) {
+        cause = QRO_SANDBOX_PROVENANCE;
         desc += " that records the provenance of a sandbox (create the value in SandboxManager::callDetached())";
     } else if (sandboxed_code) {
+        cause = QRO_SANDBOXED_CODE;
         desc += " that runs the code of a sandboxed Program or is of a class that sandboxed code declared (create the "
             "value with code and classes that no sandbox governs)";
     } else if (restrictions.empty()) {
         // restricted code whose restrictions are not recorded as parse options
+        cause = QRO_RESTRICTED_PROVENANCE;
         desc += " that records the provenance of restricted code (create the value, and declare its class, in code "
             "that is not restricted: a module's classes are declared by the code that loads the module first, unless "
             "it is in a directory of library code)";
     } else {
+        cause = QRO_CREATOR_RESTRICTIONS;
         desc += " that records the restrictions of the code that created it or declared its class (";
         qore_append_parse_option_names(desc, restrictions);
         desc += "; create the value, and declare its class, in code without these restrictions: a module's classes "
             "are declared by the code that loads the module first, unless it is in a directory of library code)";
+    }
+    if (qore_refused_origin_sink) {
+        qore_refused_origin_sink->desc = desc;
+        qore_refused_origin_sink->cause = cause;
     }
 }
 
@@ -7129,8 +7193,11 @@ int qore_publication_check(const QoreValue* values, size_t count, bool governed,
 //! Raises the exception of a refused registration or publication: \a rc is a code of
 //! qore_process_wide_registration_decision(), 6 for a value that kept changing, or 9 for a governed publication of a
 //! detached object whose creator cannot be compared with the publisher (qore#8574)
+/** \a cause, if given, is the cause of a refusal for the origin of a value (\a rc 3), which the exception gives as
+    \c arg.cause (qore#8245)
+*/
 void qore_registration_raise(int rc, const char* what, const std::string& desc, bool publication,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, const char* cause = nullptr) {
     switch (rc) {
         case 1:
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that is restricted or acts for restricted code "
@@ -7145,8 +7212,15 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
         case 3:
             // the description names the cause of the refusal and its remedy (qore#8245)
             if (publication) {
-                xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s: a published value is shared "
-                    "by the code of every Program in the process; nothing was marked as shared", what, desc.c_str());
+                QoreValue arg;
+                if (cause) {
+                    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+                    arg = h;
+                    h->setKeyValue("cause", new QoreStringNode(cause), nullptr);
+                }
+                xsink->raiseExceptionArg("SANDBOX-REGISTRATION-ERROR", arg, "cannot %s with %s: a published value is "
+                    "shared by the code of every Program in the process; nothing was marked as shared", what,
+                    desc.c_str());
                 return;
             }
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s: a "
@@ -7447,13 +7521,24 @@ int qore_check_publication_intern(const QoreValue value, ExceptionSink* xsink) {
     std::string desc;
     QoreRegisteredObjectList walked;
     bool governed = false;
-    int rc = qore_process_wide_registration_decision(&value, 1, &desc, &walked.objects, &governed, true);
-    walked.release(xsink);
-    if (!rc && !governed) {
-        rc = qore_publication_check(&value, 1, false, nullptr, desc);
+    // the cause of a refusal for the origin of the value, given as arg.cause of the exception (qore#8245)
+    // (the checks return 4 for a std::bad_alloc that recording the cause raises)
+    QoreRefusedOriginSink sink;
+    int rc;
+    {
+        QoreRefusedOriginSinkScope sink_scope(&sink);
+        rc = qore_process_wide_registration_decision(&value, 1, &desc, &walked.objects, &governed, true);
+        walked.release(xsink);
+        if (!rc && !governed) {
+            rc = qore_publication_check(&value, 1, false, nullptr, desc);
+        }
     }
     if (rc) {
-        qore_registration_raise(rc, "publish a value", desc, true, xsink);
+        // the cause is that of the description raised, which the last refusal for an origin gave
+        const char* cause = rc == 3 && sink.cause != QRO_NONE && sink.desc == desc
+            ? qore_refused_origin_cause_name(sink.cause)
+            : nullptr;
+        qore_registration_raise(rc, "publish a value", desc, true, xsink, cause);
         return -1;
     }
     return *xsink ? -1 : 0;

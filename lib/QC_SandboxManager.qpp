@@ -3268,6 +3268,18 @@ static nothing SandboxManager::freezePublishedObjects(auto value, list<string> c
     it, while and after it runs; freezePublishedObjects() makes all its checks again on the value that it publishes,
     which is the call that decides.  Since no class is selected, a class of the value is never resolved by name.
 
+    When the value is refused for the origin of an object or callback that it holds, the exception's \c arg is a hash
+    whose \c cause key gives that cause as a stable code, which library code can test instead of the description
+    (since %Qore 3.0; qore#8245):
+    |!Cause|!The object or callback
+    |\c "creator-restrictions"|records the restrictions (parse options) of the code that created it or declared its \
+    class
+    |\c "restricted-provenance"|records the provenance of restricted code whose restrictions are not parse options
+    |\c "sandbox-provenance"|records the provenance of a sandbox
+    |\c "sandboxed-code"|runs the code of a sandboxed %Program, or is of a class that sandboxed code declared
+    A refusal for another cause (the calling code, a value that cannot be checked, a stopped check, a busy lock) has no
+    \c arg.
+
     @param value the value to check; a list or hash for several values; @ref nothing passes for code that may
     publish
 

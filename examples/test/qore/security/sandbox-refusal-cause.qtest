@@ -52,6 +52,14 @@ public auto sub register_object() {
     return run(sub () { SandboxManager::checkProcessWideRegistrationOf('register a test value', new Own()); });
 }
 public object sub make() { return new Own(); }
+public hash<auto> sub check_cause(string what) {
+    try {
+        SandboxManager::checkPublication(new Own());
+        return {'err': NOTHING, 'cause': NOTHING};
+    } catch (hash<ExceptionInfo> ex) {
+        return {'err': ex.err, 'cause': ex.arg.typeCode() == NT_HASH ? ex.arg.cause : NOTHING};
+    }
+}
 # an object of a library class, of a subclass of one, and a call reference to library code, which record a provenance
 # with the restrictions of the code that created them and no sandbox
 class OwnType inherits DataProvider::HashDataType {}
@@ -117,6 +125,7 @@ class SandboxRefusalCauseTest inherits QUnit::Test {
         addTestCase("sandboxed code: provenance", \provenanceTest());
         addTestCase("sandboxed code: values created detached", \sandboxedCodeTest());
         addTestCase("sandboxed code: a registered object stored in a registered object", \registeredChangeTest());
+        addTestCase("the cause of a refused publication check is given as a code", \causeCodeTest());
         set_return_value(main());
     }
 
@@ -249,6 +258,53 @@ class SandboxRefusalCauseTest inherits QUnit::Test {
             + RestrictedCause + "PO_NO_TERMINAL_IO" + RestrictedRemedy + ": ", msg);
         checkNoOtherCause(msg, "registered change", "restrictions");
         assertEq(NOTHING, registered_holder.v);
+    }
+
+    causeCodeTest() {
+        # SandboxManager::checkPublication() gives the cause of a refusal for the origin of a value as arg.cause, which
+        # library code tests instead of the description
+        Program p = restricted(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        foreach string f in ("make", "make_closure") {
+            auto v = p.callFunction(f);
+            assertEq({"err": "SANDBOX-REGISTRATION-ERROR", "cause": "creator-restrictions"},
+                getCause(sub () { SandboxManager::checkPublication(v); }), f);
+            # also nested in a container
+            assertEq({"err": "SANDBOX-REGISTRATION-ERROR", "cause": "creator-restrictions"},
+                getCause(sub () { SandboxManager::checkPublication({"a": (1, v)}); }), f + ": nested");
+        }
+        # restricted code without a sandbox that checks its own value
+        assertEq({"err": "SANDBOX-REGISTRATION-ERROR", "cause": "creator-restrictions"},
+            p.callFunction("check_cause", "object"), "restricted code's own check");
+        # code that a sandbox that refuses uncontrolled APIs governs is refused as the calling code: no cause of the
+        # value is given
+        SandboxManager sm();
+        Program r(PO_NEW_STYLE);
+        r.setSandboxManager(sm);
+        r.parse(Source, "restricted-tenant");
+        assertEq({"err": "SANDBOX-REGISTRATION-ERROR", "cause": NOTHING}, r.callFunction("check_cause", "object"),
+            "refused caller");
+        Program t = tenant();
+        assertEq({"err": "SANDBOX-REGISTRATION-ERROR", "cause": "sandbox-provenance"}, t.callFunction("check_cause",
+            "object"), "sandbox provenance");
+        foreach string f in ("make_detached", "make_detached_closure") {
+            auto v = t.callFunction(f);
+            assertEq({"err": "SANDBOX-REGISTRATION-ERROR", "cause": "sandboxed-code"},
+                getCause(sub () { SandboxManager::checkPublication(v); }), f);
+        }
+        # a value that is not refused
+        assertEq({"err": NOTHING, "cause": NOTHING}, getCause(sub () {
+            SandboxManager::checkPublication({"m": new Mutex()});
+        }));
+    }
+
+    #! returns the error of \a c and the cause that its arg gives
+    private static hash<auto> getCause(code c) {
+        try {
+            c();
+            return {"err": NOTHING, "cause": NOTHING};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "cause": ex.arg.typeCode() == NT_HASH ? ex.arg.cause : NOTHING};
+        }
     }
 
     #! asserts that the message names no cause but \a cause, and no value of the object

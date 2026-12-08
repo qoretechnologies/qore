@@ -1892,6 +1892,24 @@ authenticate();
     of a sandboxed or restricted reader, also one that only parse options restrict: the catalog's worker runs it as
     trusted code while the reader waits, so that what it registers is published with the provenance of trusted code.
 
+    @anchor sandbox_deferred_registrations
+    The deferred registrations of restricted code are not stored: for code with a restricting parse option and no
+    sandbox, also the initialization of a module that such code loads first by its path (which takes its
+    restrictions), @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()",
+    @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction() "registerPendingAppAction()",
+    @ref DataProvider::DataProviderActionCatalog::registerLazyAppActions() "registerLazyAppActions()",
+    @ref DataProvider::DataProvider::registerStaticInitializer() "DataProvider::registerStaticInitializer()" and
+    @ref ConnectionProvider::ConnectionSchemeCache::registerPendingScheme() "registerPendingScheme()" run the
+    initialization at once, on the calling thread and not as trusted code, and raise its error to the caller (to the
+    load, for a module's initialization).  Stored, it would run later for an unrelated reader, with the rights of
+    trusted code, and what it creates would be refused for the restrictions that it records, as a failure of that
+    reader.  The initialization of a library module has no restrictions, whichever code loads it first, and keeps its
+    deferred registrations.  Code without restrictions that no sandbox governs cannot register an initialization that
+    records the restrictions of the code that created it (\c DATA-PROVIDER-REGISTRATION-DENIED, with the cause that
+    @ref Qore::SandboxManager::checkPublication() "SandboxManager::checkPublication()" gives as
+    \c "creator-restrictions" or \c "restricted-provenance"); one that calls the code of a sandboxed %Program, such as
+    a module's reader of its private value, is still accepted.
+
     The provider factory registries of the LLM, RAG, media and speech modules (\c QoreLlmUtils::LlmProviderRegistry,
     \c QoreRagUtils::RagProviderRegistry, \c QoreMediaUtils::MediaProviderRegistry and
     \c QoreSpeechUtils::SpeechProviderRegistry) hand every caller the registered factory itself, so they publish each
