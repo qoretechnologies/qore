@@ -1100,6 +1100,7 @@ class QoreProcessorsTest inherits QUnit::Test {
         }
 
         *string saved_index_dir = ProviderIndexTestHelper::save_provider_index_dir();
+        *string saved_util_index_dir = ProviderIndexUtil::tryGetIndexDir();
         *hash<auto> filter;
         {
             code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
@@ -1133,6 +1134,8 @@ class QoreProcessorsTest inherits QUnit::Test {
         }
         assertEq(saved_index_dir, ProviderIndexTestHelper::save_provider_index_dir(),
             "ProviderIndexUtil index dir restored after indexRoundTripExpressionReturnType");
+        assertEq(saved_util_index_dir, ProviderIndexUtil::tryGetIndexDir(),
+            "ProviderIndexUtil::tryGetIndexDir() restored after indexRoundTripExpressionReturnType");
         assertEq(True, exists filter, "filter-records action exists");
         assertEq(True, exists filter.data_provider_info.expressions, "filter-records has expressions");
 

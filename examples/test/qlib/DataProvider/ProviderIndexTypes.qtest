@@ -47,9 +47,11 @@ class ProviderIndexTypesTest inherits QUnit::Test {
     private {
         string directory;
         *string saved_index_dir;
+        *string saved_util_index_dir;
     }
     constructor() : Test("Provider index type preservation", "1.0", \ARGV) {
         saved_index_dir = ProviderIndexTestHelper::save_provider_index_dir();
+        saved_util_index_dir = ProviderIndexUtil::tryGetIndexDir();
         directory = make_tmp_dir("provider-index-types-");
         on_exit remove_tree(directory);
         addTestCase("nested and media option type descriptions survive YAML and index readback",
@@ -64,6 +66,8 @@ class ProviderIndexTypesTest inherits QUnit::Test {
     private noLeftoverIndexDirTest() {
         assertEq(saved_index_dir, ProviderIndexTestHelper::save_provider_index_dir(),
             "ProviderIndexUtil index dir restored after publish()");
+        assertEq(saved_util_index_dir, ProviderIndexUtil::tryGetIndexDir(),
+            "ProviderIndexUtil::tryGetIndexDir() restored after publish()");
     }
     private hash<auto> publish() {
         return ProviderIndex::ProviderIndex::createDataProviderIndex(<DataProviderIndexInfo>{}, directory,

@@ -73,6 +73,8 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
     private {
         #! the original value of the index directory environment variable
         *string saved_dir;
+        #! the original index directory seen by ProviderIndexUtil
+        *string saved_index_dir;
         #! per-test restore closures registered by useIndexDir()/useIndex()
         list<code<nothing()>> active_restores = ();
     }
@@ -83,6 +85,7 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
             ProviderIndexUtil::setGlobalLogger(new Logger("provider-index-test", LoggerLevel::LevelOff));
         }
         saved_dir = ProviderIndexTestHelper::save_provider_index_dir();
+        saved_index_dir = ProviderIndexUtil::tryGetIndexDir();
         addTestCase("an index read first by a sandboxed reader is the index of the process", \firstReadTest());
         addTestCase("a canonical index read first by a sandboxed reader is the index of the process",
             \firstReadCanonicalTest());
@@ -98,20 +101,67 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
             \linkedDirTest());
         addTestCase("an index file replaced before it is opened is not read for a sandboxed reader",
             \replacedFileTest());
+        addTestCase("useIndexDir restores index dir on tearDown even when another restore throws",
+            \useIndexDirRestoreTest());
         addTestCase("no leftover index dir after sandboxed first-read tests", \noLeftoverIndexDirTest());
         set_return_value(main());
     }
 
     tearDown() {
+        *hash<ExceptionInfo> first_err;
         while (active_restores.val()) {
             code<nothing()> fn = pop active_restores;
-            fn();
+            try {
+                fn();
+            } catch (hash<ExceptionInfo> ex) {
+                if (!first_err) {
+                    first_err = ex;
+                }
+            }
         }
+        if (first_err) {
+            throw first_err.err, first_err.desc, first_err.arg;
+        }
+    }
+
+    useIndexDirRestoreTest() {
+        TmpDir tmp("provider-index-sandboxed-dir-");
+        # Verify useIndexDir() standalone (without a preceding useIndex()) registers a restore closure
+        useIndexDir(tmp.path);
+        assertEq(tmp.path, ProviderIndexUtil::tryGetIndexDir(), "useIndexDir() activated the temp directory");
+        tearDown();
+        assertEq(saved_dir, ProviderIndexTestHelper::save_provider_index_dir(),
+            "useIndexDir() restored process index dir env var on tearDown()");
+        assertEq(saved_index_dir, ProviderIndexUtil::tryGetIndexDir(),
+            "useIndexDir() restored ProviderIndexUtil::tryGetIndexDir() on tearDown()");
+
+        # Verify tearDown() runs remaining restores even when an earlier restore throws
+        useIndexDir(tmp.path);
+        assertEq(tmp.path, ProviderIndexUtil::tryGetIndexDir(),
+            "useIndexDir() activated the temp directory before throwing restore");
+        push active_restores, nothing sub () {
+            throw "TEARDOWN-TEST-ERROR", "simulated restore failure";
+        };
+        bool threw = False;
+        try {
+            tearDown();
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("TEARDOWN-TEST-ERROR", ex.err);
+        }
+        assertTrue(threw, "tearDown() rethrows the first restore exception");
+        assertEq(0, active_restores.size(), "tearDown() drained all restore closures");
+        assertEq(saved_dir, ProviderIndexTestHelper::save_provider_index_dir(),
+            "tearDown() restored process index dir env var despite throwing restore");
+        assertEq(saved_index_dir, ProviderIndexUtil::tryGetIndexDir(),
+            "tearDown() restored ProviderIndexUtil::tryGetIndexDir() despite throwing restore");
     }
 
     noLeftoverIndexDirTest() {
         assertEq(saved_dir, ProviderIndexTestHelper::save_provider_index_dir(),
             "ProviderIndexUtil index dir restored after sandboxed first-read tests");
+        assertEq(saved_index_dir, ProviderIndexUtil::tryGetIndexDir(),
+            "ProviderIndexUtil::tryGetIndexDir() restored after sandboxed first-read tests");
     }
 
     globalTearDown() {
@@ -307,7 +357,9 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
 
     #! Makes the given directory the index directory of the process, not read yet
     private useIndexDir(string dir) {
+        int before = active_restores.size();
         push active_restores, ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        assertEq(before + 1, active_restores.size(), "useIndexDir registered a restore closure");
     }
 
     private checkFirstRead(bool canonical) {
