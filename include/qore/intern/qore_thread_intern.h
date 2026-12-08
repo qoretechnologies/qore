@@ -4685,8 +4685,13 @@ private:
 /** 0 outside a module initialization that declared classes and outside a QoreModuleEnforcementScope, and for a
     builtin created in another module context than the one that the initialization or the scope started in (fail
     closed)
+
+    Not inlined: called once for each builtin variant made, from the member initializers of many constructors, and once
+    for each builtin class made (QoreClass.cpp), in module initialization, not a hot path; inlined there, its copies took GCC's unit growth budget of the single
+    compilation unit (--param inline-unit-growth) from hot inline candidates (qore#7832: qore_var_rwlock_priv::unlock()
+    into AutoVLock::del(), +5 Ir on a member write)
 */
-DLLLOCAL int64 qore_module_take_ambient_enforced_domains();
+DLLLOCAL QORE_INTERN_NOINLINE int64 qore_module_take_ambient_enforced_domains();
 
 //! makes \a enforced the default enforced restriction classes of the builtins created on the thread, outside any
 //! module initialization frame, for a QoreModuleEnforcementScope; \a active is false if the thread has no data

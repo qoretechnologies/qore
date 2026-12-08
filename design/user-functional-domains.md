@@ -137,8 +137,8 @@ rest (class domain, builtins) is checked as before.
   the variant check and the entered builtin method), and for a call reference that the module's code creates, whose
   creator options are relieved when the reference is created (`qore_current_creator_parse_options()` in
   lib/CallReferenceNode.cpp): the reference records both (`QoreCallRefCreatorOptions`: `po` with the relief,
-  `class_po` without), the call passes `class_po` down the run-time variant search (`user_dom_class_po`) to the entered
-  builtin method check, and `creatorContextIsCurrent()` compares both, so that the call paths that apply nothing of
+  `class_po` without), the call passes the reference's `QoreCallRefCreatorOptions` down the run-time variant search
+  (`call_ref_creator`) to the entered builtin method check, which reads `class_po` from it, and `creatorContextIsCurrent()` compares both, so that the call paths that apply nothing of
   the creator are not taken for a reference whose creator had a class that the relief removed.  A sandboxed caller's
   `PO_NO_EXTERNAL_PROCESS` still refuses an uncontrolled API that a module declaring
   `UNCONTROLLED_API,EXTERNAL_PROCESS` calls, directly or through a method or static method reference that its code

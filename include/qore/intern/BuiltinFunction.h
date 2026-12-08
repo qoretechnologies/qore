@@ -144,8 +144,8 @@ public:
 
 class QoreTypeDeclRefs;
 
-//! see qore_thread_intern.h
-DLLLOCAL int64 qore_module_take_ambient_enforced_domains();
+//! see qore_thread_intern.h (not inlined)
+DLLLOCAL QORE_INTERN_NOINLINE int64 qore_module_take_ambient_enforced_domains();
 
 class BuiltinFunctionVariantBase {
 public:
