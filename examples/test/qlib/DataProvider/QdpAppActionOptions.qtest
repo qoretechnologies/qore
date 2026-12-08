@@ -160,8 +160,10 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
         # present in get_module_hash() when installed on this host.  ProviderIndex is symlinked as a directory above,
         # exposing ProviderIndex.qmod (compiled against process when present, with no .without-process.qmod variant);
         # hiding process under QORE_MODULE_DIR_ONLY=1 causes BINARY-MODULE-SOURCE-FALLBACK on stderr in the child.
-        # (msgpack and xml are already loaded in the parent via DataProvider -> ProviderIndexUtil and also have
-        # .without-* variants; HttpServer.qm is linked as source, not HttpServer.qmod, so sysconf is not needed.)
+        # (xml, loaded by DataProvider.qm:47, and msgpack, loaded by ProviderIndexUtil.qm:35, are already loaded in
+        # the parent and are linked by the loop below — hiding either from the isolated child still triggers
+        # BINARY-MODULE-SOURCE-FALLBACK here even when .without-* variants exist; HttpServer.qm is linked as source,
+        # not HttpServer.qmod, so sysconf is not needed.)
         load_module("ProviderIndex");
         hash<auto> mhash = get_module_hash();
         hash<string, bool> linked_bin;
