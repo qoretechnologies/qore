@@ -43,10 +43,42 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires HttpClientIo
+%requires Logger
 # the gated server of the races
 %requires AsyncRaceTestServer
 
 %exec-class HttpClientAsyncRaceOwnerTest
+
+#! Keeps the log messages of a manager
+class CapturingLoggerAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages;
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%p %m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            messages += params;
+        }
+    }
+
+    #! Returns the number of the messages that contain the text
+    int countMessagesContaining(string text) {
+        AutoLock al(m);
+        int count = 0;
+        foreach string message in (messages) {
+            if (message.find(text) >= 0) {
+                ++count;
+            }
+        }
+        return count;
+    }
+}
 
 #! Gives the test the race state of the manager and the connections that it made
 class RaceManager inherits HttpClientConnectionManager {
@@ -116,6 +148,11 @@ class RaceManager inherits HttpClientConnectionManager {
         return in_flight.getCount();
     }
 
+    #! Returns the counter of the in-flight calls, so that a test can count work that holds no reference to the manager
+    Counter getInFlightCounter() {
+        return in_flight;
+    }
+
     #! Waits until nothing is in flight: the watch of a race is counted until its step has run, on a callback worker
     /** @return @ref True if nothing is in flight
     */
@@ -182,6 +219,12 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
 
         #! the connect timeout of the races that must not end by themselves: longer than any wait of a case
         const LongConnectTimeout = 60s;
+
+        #! the text of the warning of a drain of closeAll() that timed out
+        const DrainTimeoutText = "in-flight caller(s) to drain";
+
+        #! the wall time limit of the sandboxed call that deletes a manager: it ends the drain of the destructor
+        const SandboxLimitMs = 1000;
     }
 
     constructor() : Test("HttpClientAsyncRaceOwnerTest", "1.0") {
@@ -218,6 +261,10 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
             \testEndingStepCounted());
         addTestCase("a watch that completes while closeAll() waits for another step still gets its step",
             \testWatchCompletesWhileClosing());
+        addTestCase("the destructor completes the teardown when a sandbox time limit interrupts its drain",
+            \testDestructorInterruptedDrain());
+        addTestCase("closeAll() called in a call of the manager on the same thread does not wait for that call",
+            \testCloseAllInOwnCall());
         set_return_value(main());
     }
 
@@ -755,6 +802,8 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         string url2 = server2.getUrl();
         string key2 = mgr.getKey(url2);
         assertTrue(key1 != key2, "the races have keys of their own");
+        # the drain must wait for the held step, not time out
+        CapturingLoggerAppender capture = captureLog(mgr);
 
         Queue watch_events();
         Queue ended1();
@@ -862,8 +911,113 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         assertEq(0, close_done.waitForZero(GuardMs), "closeAll() returns once the steps have run");
         assertEq(NOTHING, close_err, "closeAll() succeeds");
         assertEq(0, mgr.getInFlight(), "nothing is left in flight");
+        assertEq(0, capture.countMessagesContaining(DrainTimeoutText),
+            "the drain of closeAll() waited for the held step and did not time out");
         setStepHook();
         delete mgr;
+    }
+
+    #! The destructor completes the teardown of the manager when a sandbox time limit interrupts its drain
+    /** Sandboxed code with a wall time limit drops the last reference to a manager while work that holds no reference
+        to the manager is counted in its in-flight calls, as the armed watch of a race is until its step runs; the test
+        counts it itself, so that no connection of a race keeps the manager.  The drain of the destructor waits for
+        the count until the time limit raises \c SANDBOX-TIMEOUT there.  The destructor then runs the teardown again
+        with the cancellation of the thread deferred: the step hook sees the second start of the teardown
+        (\c "closing"), which releases the count, and the drain ends.  Before the fix, the destructor swallowed the
+        exception and skipped the barriers and the pool close: the teardown was not started again
+    */
+    testDestructorInterruptedDrain() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the async race step hook");
+        }
+        *RaceManager mgr = newManager();
+        CapturingLoggerAppender capture = captureLog(mgr);
+        Counter in_flight = mgr.getInFlightCounter();
+
+        Mutex hm();
+        int closings = 0;
+        bool released;
+        setStepHook(sub (string hook_key, string point) {
+            if (hook_key == "" && point == "closing") {
+                AutoLock al(hm);
+                # the second start of the teardown is the destructor's: it releases the count
+                if (++closings == 2) {
+                    in_flight.dec();
+                    released = True;
+                }
+            }
+        });
+        on_exit setStepHook();
+        in_flight.inc();
+        on_exit {
+            AutoLock al(hm);
+            if (!released) {
+                in_flight.dec();
+            }
+        }
+
+        SandboxManager sm();
+        sm.setWallTimeLimit(SandboxLimitMs);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse("our *object held_mgr; sub hold(object o) { held_mgr = o; } sub drop() { remove held_mgr; }",
+            "sandboxed");
+        p.callFunction("hold", mgr);
+        remove mgr;
+        *hash<ExceptionInfo> drop_err;
+        try {
+            p.callFunction("drop");
+        } catch (hash<ExceptionInfo> ex) {
+            drop_err = ex;
+        }
+
+        {
+            AutoLock al(hm);
+            assertEq(2, closings, "the destructor ran the teardown again after its drain was interrupted");
+            assertTrue(released, "the second teardown released the count");
+        }
+        assertEq(0, in_flight.getCount(), "nothing is left in flight");
+        assertEq(0, capture.countMessagesContaining(DrainTimeoutText),
+            "the second drain waited for the count and did not time out");
+        # the time limit is raised at the first cancellation point after the destructor, if the call has one
+        assertTrue(!drop_err || drop_err.err == "SANDBOX-TIMEOUT",
+            sprintf("the sandboxed call ends normally or with its time limit: %y", drop_err));
+    }
+
+    #! closeAll() called in a call of the manager on the same thread does not wait for that call
+    /** User code that a call of the manager runs (here the hook of abandonAsyncHEByKey(); for example a callback of
+        a request) calls closeAll() on the same manager.  The call cannot end while closeAll() waits for it in its
+        drain, so the drain leaves out the calls of the calling thread.  Before the fix, closeAll() waited for its own
+        call until the drain's ceiling (the connect timeout plus 5 seconds) and logged that the drain timed out
+    */
+    testCloseAllInOwnCall() {
+        RaceManager mgr = newManager(1s);
+        CapturingLoggerAppender capture = captureLog(mgr);
+        string key = mgr.getKey("https://localhost:1");
+
+        bool closed;
+        *hash<ExceptionInfo> close_err;
+        int in_flight_in_call;
+        mgr.setAbandonHook(sub (string hook_key) {
+            if (hook_key == key) {
+                in_flight_in_call = mgr.getInFlight();
+                try {
+                    mgr.closeAll();
+                    closed = True;
+                } catch (hash<ExceptionInfo> ex) {
+                    close_err = ex;
+                }
+            }
+        });
+        on_exit mgr.setAbandonHook();
+
+        mgr.abandonAsyncHEByKey(key);
+        assertEq(1, in_flight_in_call, "the call is counted in the in-flight calls");
+        assertEq(NOTHING, close_err, "closeAll() in the call succeeds");
+        assertTrue(closed, "closeAll() in the call returns");
+        assertEq(0, capture.countMessagesContaining(DrainTimeoutText),
+            "closeAll() did not wait for the call that it runs in");
+        assertEq(0, mgr.getInFlight(), "the count of the call is released when it returns");
     }
 
     #! A cancellation of the callback worker in a step that the manager takes ends the race; its waiter sees an error
@@ -1125,6 +1279,15 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         if (!mgr.http3Available()) {
             testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
         }
+    }
+
+    #! Captures the log messages of the manager
+    private CapturingLoggerAppender captureLog(RaceManager mgr) {
+        CapturingLoggerAppender capture();
+        Logger logger("capture", LoggerLevel::getLevelInfo());
+        logger.addAppender(capture);
+        mgr.setLogger(logger);
+        return capture;
     }
 
     private setStepHook(*code hook) {
