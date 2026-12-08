@@ -512,6 +512,7 @@ gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::servesRestrictedCode
 gate - qlib/HttpServerUtil.qm AbstractStreamRequest::constructor
 gate - qlib/HttpServerUtil.qm HttpRawRequestScope::callerIsRestricted
 helper - qlib/HttpServerUtil.qm HttpRawRequestScope::callerIsSandboxed
+gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::beginRequest
 gate - qlib/HttpServerUtil.qm HttpServerDispatchCapability::enter
 entry data-only qlib/HttpServerUtil.qm HttpServerDispatchCapability::registerStreamViewClass
 entry never-handed-out+code qlib/HuggingFaceDataProvider/HuggingFaceDataProvider.qc HuggingFaceDataProvider::registerChild
