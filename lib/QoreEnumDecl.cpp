@@ -118,7 +118,12 @@ QoreValue QoreEnumTypeInfo::getDefaultQoreValueImpl() const {
 
 // QoreEnumMember implementation
 QoreEnumMember::QoreEnumMember(const char* name, QoreValue val, const QoreEnumDecl* parent)
-        : priv(new qore_enum_member_private(name, val, parent)) {
+        : QoreEnumMember(name, val, parent, qore_get_next_class_instance_serial()) {
+}
+
+QoreEnumMember::QoreEnumMember(const char* name, QoreValue val, const QoreEnumDecl* parent, uint64_t identity)
+        : priv(new qore_enum_member_private(name, val, parent)), identity(identity) {
+    assert(identity);
 }
 
 QoreEnumMember::~QoreEnumMember() {
@@ -167,7 +172,9 @@ qore_enum_decl_private::qore_enum_decl_private(const qore_enum_decl_private& old
     setParseLocation(old.loc);
     // Copy members - must ref the value since constructor takes ownership
     for (auto* member : old.members) {
-        QoreEnumMember* new_member = new QoreEnumMember(member->getName(), member->getValue().refSelf(), ed);
+        // a copy of a member is the same member: it keeps the identity
+        QoreEnumMember* new_member = new QoreEnumMember(member->getName(), member->getValue().refSelf(), ed,
+            member->getIdentity());
         members.push_back(new_member);
         member_map[new_member->getName()] = new_member;
     }

@@ -68,11 +68,25 @@ public:
     //! Releases a reference acquired with ref(); the member can be deleted by this call
     DLLEXPORT void deref() const;
 
+    //! returns the identity of the member: never 0, unique to the member of one declaration
+    /** All copies of an enum declaration (the copies a Program makes when it imports the enum from a module, for
+        example) carry the identities of the members of the declaration they were copied from, so two enum values are
+        the same member exactly when their identities are equal, whichever copy of the declaration they come from.
+    */
+    uint64_t getIdentity() const {
+        return identity;
+    }
+
 private:
+    //! creates a new member, with an identity of its own
     DLLLOCAL QoreEnumMember(const char* name, QoreValue val, const QoreEnumDecl* parent = nullptr);
+
+    //! creates the member with the given identity, which is not 0: the identity of the member this one is a copy of
+    DLLLOCAL QoreEnumMember(const char* name, QoreValue val, const QoreEnumDecl* parent, uint64_t identity);
     DLLLOCAL ~QoreEnumMember();
 
     class qore_enum_member_private* priv;
+    uint64_t identity;
 };
 
 //! Enum declaration

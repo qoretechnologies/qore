@@ -1,0 +1,121 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+%exec-class AOTEnumMemberIdentityTest
+
+#! the program that loads the modules and prints what it finds
+const Show = "%modern
+%requires EnumIdentityB
+
+sub t(bool b) {
+    print(b ? \"T\\n\" : \"F\\n\");
+}
+
+printf(\"%s\\n\", (map basename($1.filename), get_module_list(), $1.name =~ /^EnumIdentity/).join(\" \"));
+t(EnumIdentity::get_a() === EnumIdentity::E::A);
+t(EnumIdentity::E::A === EnumIdentity::get_a());
+t(EnumIdentity::get_b_a() === EnumIdentity::E::A);
+t(EnumIdentity::get_a() === EnumIdentity::get_b_a());
+t(EnumIdentity::get_b_a() === EnumIdentity::E::B);
+t(EnumIdentity::get_a() === EnumIdentity::get_b());
+t(EnumIdentity::get_a() !== EnumIdentity::get_b_a());
+hash<EnumIdentity::HB> h();
+t(h.e === EnumIdentity::E::A);
+t(h.e === EnumIdentity::get_a());
+";
+
+#! the identity of an enum member is the same in an AOT module and in the copies of its declaration (qore#8633)
+/** An enum value is the same member as another when it is the member of the same declaration or of a copy of it, which
+    a Program makes when it imports the enum from a module.  The members of the declaration that an AOT module loads
+    get an identity of their own, and the copy that another module (AOT or source) makes of it must keep it: a value
+    from the AOT module is === to the same member, whichever form the modules that use it are in.
+*/
+class AOTEnumMemberIdentityTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string env;
+        string src_dir;
+    }
+
+    constructor() : QUnit::Test("AOTEnumMemberIdentityTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir);
+        src_dir = get_script_dir() + "/../qore/enums/enum-import-identity";
+
+        addTestCase("enum members in AOT modules", \aotMembersTest());
+        set_return_value(main());
+    }
+
+    private string run(string cmd) {
+        return backquote(cmd + " 2>&1");
+    }
+
+    private write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(body);
+    }
+
+    #! returns the module path for the given directories, followed by the module path of this process, which has the
+    #! reflection module
+    private string modulePath(list<string> dirs) {
+        return (dirs + (ENV.QORE_MODULE_DIR ? (ENV.QORE_MODULE_DIR,) : ())).join(":");
+    }
+
+    #! compiles a module of the source directory into the given directory with the given module path
+    private compile(string name, string out_dir, list<string> dirs) {
+        mkdir(out_dir, 0755, True);
+        string qmod = out_dir + "/" + name + ".qmod";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string out = run(sprintf("%s QORE_MODULE_DIR=%s %s -m -o %s %s/%s.qm", env, modulePath(dirs), qcc_bin, qmod,
+            src_dir, name));
+        assertTrue(is_file(qmod), sprintf("compiled %s.qmod: %s", name, out));
+    }
+
+    aotMembersTest() {
+        TmpDir tmp("qore-aot-enum-identity-");
+        write(tmp.path + "/show.q", Show);
+
+        string aot_a = tmp.path + "/aot-a";
+        string aot_b_on_aot_a = tmp.path + "/aot-b-on-aot-a";
+        string aot_b_on_src_a = tmp.path + "/aot-b-on-src-a";
+        compile("EnumIdentityA", aot_a, (src_dir,));
+        # EnumIdentityB compiled against the AOT and against the source module EnumIdentityA
+        compile("EnumIdentityB", aot_b_on_aot_a, (aot_a, src_dir));
+        compile("EnumIdentityB", aot_b_on_src_a, (src_dir,));
+
+        # module path, loaded module files
+        list<list<auto>> cases = (
+            ((src_dir,), "EnumIdentityA.qm EnumIdentityB.qm"),
+            ((aot_a, src_dir), "EnumIdentityA.qmod EnumIdentityB.qm"),
+            ((aot_b_on_aot_a, aot_a, src_dir), "EnumIdentityA.qmod EnumIdentityB.qmod"),
+            ((aot_b_on_aot_a, src_dir), "EnumIdentityA.qm EnumIdentityB.qmod"),
+            ((aot_b_on_src_a, src_dir), "EnumIdentityA.qm EnumIdentityB.qmod"),
+            ((aot_b_on_src_a, aot_a, src_dir), "EnumIdentityA.qmod EnumIdentityB.qmod"),
+        );
+        # the values of the checks printed by Show: the same member is ===, other members are not
+        list<string> expected = ("T", "T", "T", "T", "F", "F", "F", "T", "T");
+        foreach list<auto> c in (cases) {
+            string out = trim(run(sprintf("%s QORE_MODULE_DIR=%s %s %s/show.q", env, modulePath(c[0]), qore_bin,
+                tmp.path)));
+            list<string> lines = out.split("\n");
+            string label = replace(c[0].join(":"), tmp.path + "/", "");
+            assertEq(expected.size() + 1, lines.size(), label + ": " + out);
+            if (lines.size() != expected.size() + 1) {
+                continue;
+            }
+            assertEq(c[1], lines[0], label + ": the modules are loaded in the forms of the case");
+            assertEq(expected, lines[1..], label + ": the identity of the members");
+        }
+    }
+}

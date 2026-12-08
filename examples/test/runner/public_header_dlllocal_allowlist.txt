@@ -74,6 +74,7 @@ include/qore/QoreEncoding.h|QoreEncodingManager|~QoreEncodingManager() # destruc
 include/qore/QoreEncoding.h|QoreEncoding|QoreEncoding(const char* code, const char* desc = nullptr, unsigned char minwidth = 1, unsigned char maxwidth = 1, mbcs_length_t l = nullptr, mbcs_end_t e = nullptr, mbcs_pos_t p = nullptr, mbcs_charlen_t c = nullptr, mbcs_get_unicode_t gu = nullptr, bool ascii_compat = true) # constructor
 include/qore/QoreEncoding.h|QoreEncoding|~QoreEncoding() # destructor
 include/qore/QoreEnumDecl.h|QoreEnumMember|QoreEnumMember(const char* name, QoreValue val, const QoreEnumDecl* parent = nullptr) # constructor
+include/qore/QoreEnumDecl.h|QoreEnumMember|QoreEnumMember(const char* name, QoreValue val, const QoreEnumDecl* parent, uint64_t identity) # constructor
 include/qore/QoreEnumDecl.h|QoreEnumMember|~QoreEnumMember() # destructor
 include/qore/QoreFile.h|QoreFile|QoreFile& operator=(const QoreFile&) # operator
 include/qore/QoreFile.h|QoreFile|QoreFile(const QoreFile&) # constructor
