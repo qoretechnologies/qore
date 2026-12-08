@@ -99,6 +99,8 @@ our *SandboxManager current_sm;
 our auto kept;
 #! a value that the host hands to a tenant
 our auto given;
+#! the global variable that a reference of a published closure designates (qore#9043)
+our auto ref_global;
 #! a restricted Program, and a model object and a subclass object that its code created
 our Program restricted_pgm;
 our object restricted_model;
@@ -696,7 +698,8 @@ string sub get_lazy(LazySharedValue v) {
             assertTrue(SandboxManager::isRegisteredObject(o), "not selected: registered: " + $#);
         }
 
-        # a reference that a closure captured and a weak reference to a hash are not followed
+        # a weak reference to a hash is not followed; a reference that a closure captured is followed to the variable
+        # that it designates, which the publication registers with what it holds (qore#9043)
         Model by_ref();
         Model by_weak();
         Model direct();
@@ -708,10 +711,20 @@ string sub get_lazy(LazySharedValue v) {
         h.w := weak_target;
         SandboxManager::freezePublishedObjects(h, Classes);
         assertTrue(SandboxManager::isSharedObject(direct));
-        assertFalse(SandboxManager::isSharedObject(by_ref));
+        assertTrue(SandboxManager::isSharedObject(by_ref));
         assertFalse(SandboxManager::isSharedObject(by_weak));
-        assertFalse(SandboxManager::isRegisteredObject(by_ref));
+        assertTrue(SandboxManager::isRegisteredObject(by_ref));
         assertFalse(SandboxManager::isRegisteredObject(by_weak));
+
+        # a reference to a global variable, which cannot be registered, refuses the publication before any mark
+        Model by_global();
+        ref_global = by_global;
+        reference<auto> rg = \ref_global;
+        code cg = auto sub () { return rg; };
+        assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::freezePublishedObjects(cg, Classes); }));
+        assertFalse(SandboxManager::isSharedObject(by_global));
+        assertFalse(SandboxManager::isRegisteredObject(by_global));
+        ref_global = NOTHING;
     }
 
     boundObjectTest() {

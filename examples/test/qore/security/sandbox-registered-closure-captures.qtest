@@ -95,6 +95,24 @@ list<code> sub host_self_pair() {
     return (get, set);
 }
 
+#! a closure of the host over a reference that its caller gives it (qore#9043)
+code sub host_ref_closure(reference<auto> r) {
+    return auto sub () { return r; };
+}
+
+#! an object of the host whose closure returns its member through a reference (qore#9043)
+class HostRefBox {
+    public {
+        auto m = 1;
+    }
+
+    #! a closure over a reference to the member m
+    code getter() {
+        reference<auto> r = \self.m;
+        return auto sub () { return r; };
+    }
+}
+
 class SandboxRegisteredClosureCapturesTest inherits QUnit::Test {
     public {
         #! the values of the variables of make_ops()
@@ -308,6 +326,74 @@ string sub callit(code c, auto x) {
 string sub own_object() {
     return 'unused';
 }
+
+class TRefBox {
+    public {
+        auto m = 1;
+    }
+}
+
+our auto g = 1;
+
+#! a closure of the host over a reference to w, and closures that write w directly and through a reference that
+#! is taken after the registration (qore#9043)
+list<code> sub make_ref(string key) {
+    auto w = 1;
+    code reg = host_ref_closure(\\w);
+    kept{key} = {
+        'direct': sub (auto x) { w = x; },
+        'ref': sub (auto x) { sub (reference<auto> r) { r = x; }(\\w); },
+    };
+    return (reg,);
+}
+
+#! the same through a chain of references: the host's closure captured a reference to the reference parameter r,
+#! which refers to w
+list<code> sub make_ref_chain(string key) {
+    auto w = 1;
+    list<code> l = make_ref_chain_intern(key, \\w);
+    kept{key}.w = sub (auto x) { w = x; };
+    return l;
+}
+
+list<code> sub make_ref_chain_intern(string key, reference<auto> r) {
+    code reg = host_ref_closure(\\r);
+    kept{key} = {
+        'direct': sub (auto x) { r = x; },
+    };
+    return (reg,);
+}
+
+#! a closure of the host over a reference to an element of the hash h
+list<code> sub make_ref_elem(string key) {
+    auto h = {'a': 1, 'z': 's'};
+    code reg = host_ref_closure(\\h.a);
+    kept{key} = {
+        'direct': sub (auto x) { h.a = x; },
+        'other': sub (auto x) { h.b = x; },
+    };
+    return (reg,);
+}
+
+#! a closure of the host over a reference to the member m of an object of the tenant
+list<code> sub make_ref_member(string key) {
+    TRefBox o();
+    code reg = host_ref_closure(\\o.m);
+    kept{key} = {
+        'direct': sub (auto x) { o.m = x; },
+    };
+    return (reg,);
+}
+
+#! a closure of the host over a reference to the global variable g
+code sub make_ref_global() {
+    return host_ref_closure(\\g);
+}
+
+#! writes the member m of the object o
+string sub set_member(object o, auto x) {
+    return run(sub () { o.m = x; return 'changed'; });
+}
 ";
     }
 
@@ -330,6 +416,9 @@ string sub own_object() {
         addTestCase("a closure that captured the variable written by the host", \selfCapturingTest());
         addTestCase("a weak reference inside the value of a captured variable", \nestedWeakTest());
         addTestCase("code under an isolation domain changes no captured variable", \isolationDomainTest());
+        addTestCase("a reference that a closure registered by the host captured", \capturedReferenceTest());
+        addTestCase("a reference to a member of the host's object", \capturedMemberReferenceTest());
+        addTestCase("a reference to a global variable", \capturedGlobalReferenceTest());
         set_return_value(main());
     }
 
@@ -352,7 +441,7 @@ string sub own_object() {
 
     private static Program tenant(*string domain) {
         Program p(PO_MODERN);
-        foreach string f in (("host_register", "host_registry_get", "host_new", "host_pair")) {
+        foreach string f in (("host_register", "host_registry_get", "host_new", "host_pair", "host_ref_closure")) {
             p.importFunction(f);
         }
         p.setSandboxManager(manager(domain));
@@ -602,6 +691,65 @@ string sub own_object() {
         pair[1](pair[0]);
         assertTrue(get_app_registry(key("self")) instanceof code);
         assertEq(pair[0], pair[0]());
+    }
+
+    #! registers the host's closure that the tenant function func made, and runs the tenant's writer what with x;
+    #! returns its result and the value of the registered closure afterwards (qore#9043)
+    private list<string> refCase(string func, string what, auto x) {
+        Program p = tenant();
+        string k = key("ref-" + func + "-" + what);
+        list<code> l = p.callFunction(func, k);
+        set_app_registry(k, l[0]);
+        string r = p.callFunction("use_kept", k, what, x);
+        return (r, sprintf("%y", get_app_registry(k)()));
+    }
+
+    capturedReferenceTest() {
+        # the writer of each tenant function, and the value of the registered closure after plain data is stored
+        list<list<string>> cases = (
+            ("make_ref", "direct", "5"),
+            ("make_ref", "ref", "5"),
+            ("make_ref_chain", "direct", "5"),
+            ("make_ref_chain", "w", "5"),
+            ("make_ref_elem", "direct", "5"),
+            ("make_ref_elem", "other", "1"),
+            ("make_ref_member", "direct", "5"),
+        );
+        foreach list<string> c in (cases) {
+            string desc = c[0] + " " + c[1];
+            # code or an object that the registered closure would return: refused, the variable keeps its value
+            list<string> l = refCase(c[0], c[1], sub () {});
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", l[0], desc + " code");
+            assertEq("1", l[1], desc + ": the variable keeps its value after code");
+            l = refCase(c[0], c[1], new HostBox());
+            assertEq("error: SANDBOX-REGISTRATION-ERROR", l[0], desc + " object");
+            assertEq("1", l[1], desc + ": the variable keeps its value after an object");
+            # plain data is stored
+            l = refCase(c[0], c[1], 5);
+            assertEq("null", l[0], desc + " plain data");
+            assertEq(c[2], l[1], desc + ": plain data stored");
+        }
+    }
+
+    capturedMemberReferenceTest() {
+        Program p = tenant();
+        HostRefBox b();
+        code c = b.getter();
+        set_app_registry(key("refmember"), c);
+        # the object whose member the reference designates is marked, though the closure is bound to it
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_member", b, sub () {}), "code");
+        assertEq(1, c(), "the member keeps its value");
+        assertEq("\"changed\"", p.callFunction("set_member", b, 5), "plain data");
+        assertEq(5, c(), "plain data stored");
+    }
+
+    capturedGlobalReferenceTest() {
+        Program p = tenant();
+        string k = key("refglobal");
+        code c = p.callFunction("make_ref_global");
+        # a global variable cannot be registered: the registration is refused
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "reference to a global variable", \set_app_registry(), (k, c));
+        assertEq(NOTHING, get_app_registry(k), "nothing registered");
     }
 
     governedRegistrationTest() {

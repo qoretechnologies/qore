@@ -129,6 +129,9 @@ enum QoreRegisteredMarkReason : int {
     QRMR_NOT_DETACHED,
     //! a checked walk found private data with no rule for the registration checks, which a governed registration refuses
     QRMR_NO_RULE,
+    //! a closure of the value captured a reference to storage that cannot be registered (a global variable; class_name
+    //! describes it), whose later writes would not be checked (qore#9043)
+    QRMR_REFERENCE,
 };
 
 //! The reason why a marking walk could not mark the whole graph of a value (qore#7882)

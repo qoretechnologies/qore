@@ -131,6 +131,33 @@ struct QoreClosureTypeContext {
     QoreTypeDeclRefs decls;
 };
 
+//! What the value-aware walks of the variables that a closure captured get for a variable that holds a reference
+//! (QoreClosureBase::getCapturedValuesForCheck(); qore#7745, qore#9043)
+enum class QoreCapturedReferenceMode : unsigned char {
+    //! the read fails: the registration checks, which cannot judge the target of the reference, refuse it
+    Fail,
+    //! the variable is left out: the check of a publication of code that no sandbox governs, which follows no
+    //! reference (qore#6945)
+    Skip,
+    //! the reference itself is given: the walk that marks a registered graph for code that no sandbox governs follows
+    //! it to the variable that it designates, which it registers and walks (qore#9043)
+    Give,
+};
+
+//! Reads the value of a variable that a reference that a closure captured designates, for the walk that marks a
+//! registered graph (qore#9043)
+/** The caller marks the variable as registered (ClosureVarValue::setRegistered()) before it calls this, so that a
+    write that the read does not see is checked.  The value is given as QoreClosureBase::getCapturedValuesForCheck()
+    gives a captured variable's with QoreCapturedReferenceMode::Give: a reference itself, the target of a weak
+    reference, nothing for the variable that the thread writes (ClosureVarValue::writeWalkCell()).
+
+    @param try_lock true to take the variable's lock only if it is free now (a walk whose thread holds a lock)
+
+    @return 0 for OK (\a rv is referenced), -1 if the thread holds the variable's write lock, -2 if another thread
+    holds its lock and \a try_lock is true
+*/
+DLLLOCAL int qore_closure_var_value_for_mark(const ClosureVarValue* cvv, QoreValue& rv, bool try_lock);
+
 class QoreClosureBase : public ResolvedCallReferenceNode {
 public:
     //! returns true if the closure's own Program is not the one that compiled its code (qore#7202); the closure then
@@ -178,9 +205,8 @@ public:
     /** The caller releases the values given, also when it fails.
 
         @param values the values given, referenced
-        @param skip_references true to leave out a captured variable that holds a reference, whose storage is not part
-        of the closure (the walk that marks a registered graph, which follows no reference, qore#7882); false to fail
-        for one, as the registration checks do, which cannot judge its target
+        @param refs what is given for a captured variable that holds a reference, whose storage is not part of the
+        closure: see QoreCapturedReferenceMode
 
         @param busy if not nullptr, the lock of a captured variable is taken only if it is free now (a walk whose thread
         holds the lock of an object, qore#7882); for one that another thread holds, it is set to the variable, and -2
@@ -191,9 +217,11 @@ public:
         of a sandbox, qore#7882)
 
         @return 0 for OK, -1 if a captured variable cannot be read safely now (the thread holds its lock), holds a
-        reference (with \a skip_references false), or an allocation failed (fails closed); -2: see \a busy
+        reference (with \a refs QoreCapturedReferenceMode::Fail), or an allocation failed (fails closed); -2: see
+        \a busy
     */
-    DLLLOCAL virtual int getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references = false,
+    DLLLOCAL virtual int getCapturedValuesForCheck(std::vector<QoreValue>& values,
+            QoreCapturedReferenceMode refs = QoreCapturedReferenceMode::Fail,
             const ClosureVarValue** busy = nullptr, bool with_bound_object = true) const;
 
     //! Returns the object that the closure is bound to (the \c self of the method that created it), or nullptr
@@ -546,7 +574,8 @@ public:
     }
 
     //! The captured values, and the object that the closure is bound to (qore#7745)
-    DLLLOCAL int getCapturedValuesForCheck(std::vector<QoreValue>& values, bool skip_references = false,
+    DLLLOCAL int getCapturedValuesForCheck(std::vector<QoreValue>& values,
+            QoreCapturedReferenceMode refs = QoreCapturedReferenceMode::Fail,
             const ClosureVarValue** busy = nullptr, bool with_bound_object = true) const override;
 
     DLLLOCAL const QoreObject* getBoundObjectForCheck() const override {

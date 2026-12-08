@@ -1082,9 +1082,11 @@ Further rules of the generic path:
   A binary module that calls the C++ member-write API of a registered object must not hold a lock that a thread
   holding an object's lock, a private-data visitor or a destructor can wait for, nor the lock of an object of the
   value.  A reference, or a weak reference to a list or a hash, that host code stores in a registered graph (a
-  registration, an attach, a member of an object of the value), also one that a closure captured (qore#9043), is not
-  followed by any walk: the storage that it designates is not part of the graph, and whoever else holds that storage can change
-  it.  Governed code cannot store one (the registration check and the change check refuse "a reference"); host code
+  registration, an attach, a member of an object of the value), is not followed by any walk: the storage that it
+  designates is not part of the graph, and whoever else holds that storage can change it.  The exception is a
+  reference that a closure of the value captured, which the walk of host code follows (qore#9043; see the captured
+  variables below); a reference inside a captured value (in a list or hash, or in a member of an object) is not.
+  Governed code cannot store one (the registration check and the change check refuse "a reference"); host code
   must not give a registered graph a reference to storage that governed code can reach.  This includes a hash or a
   list that governed code supplied and host code keeps in a context of its own (a member of a host object, a global
   variable): if the governed code still holds a reference to it, or to an lvalue that holds it, storing a reference to
@@ -1182,8 +1184,20 @@ Further rules of the generic path:
   that is being written (its thread holds the lock; `ClosureVarValue::writeWalkCell()`), so host code can store a
   closure that captured the variable in it.  The refusal of a write is raised when the lvalue helper ends, so an
   operation that holds several helpers (a list assignment) tests the exception sink after each helper has ended
-  (`QoreListAssignmentOperatorNode`).  Known limits: a captured variable that holds a reference is not followed by
-  the walk of host code (the target of the reference is not marked; qore#9043); a governed write to a captured list or hash that
+  (`QoreListAssignmentOperatorNode`).  A captured variable that holds a reference (qore#9043): a governed
+  registration refuses it (its check cannot judge the target); the walk of host code
+  (`QoreRegisteredGraphMarker::followCapturedReference()`) follows it to the storage that it designates
+  (`qore_reference_root()`, through the element, key and member steps of its path and through any chain of
+  references, a cycle ending the chain): a closure-bound variable (a local variable that a reference made one) is
+  registered before its value is read and its whole value is walked, so that a later write to it, directly or
+  through any reference, is checked as a write of a captured variable; the object of a reference to a member is
+  marked, also when the closure is bound to it (the reference makes the member what the closure returns); any other
+  storage (a global, thread-local or static class variable, the temporary variable of a builtin's
+  `ReferenceArgumentHelper`, an lvalue whose storage cannot be determined) cannot be registered, so the registration
+  fails (`QRMR_REFERENCE`, fails closed); a host publication's check follows the same references
+  (`QoreDetachedValueCheck::checkCapturedReference()`).  Marking the object of a member reference makes the whole
+  object registered, also a host object that the bound-object rule leaves out otherwise.  Known limits: a governed
+  write to a captured list or hash that
   already holds code is refused whatever it changes (the check compares what the value held with what it holds);
   a governed registration that fails after the registration marked the closure's variables leaves them registered
 
