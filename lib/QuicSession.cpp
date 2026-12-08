@@ -6230,6 +6230,92 @@ ngtcp2_ccerr QuicSession::getCloseError() const {
     return err;
 }
 
+std::string QuicSession::describeCloseError() const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (!conn_) {
+        return std::string();
+    }
+    const ngtcp2_ccerr* ccerr = ngtcp2_conn_get_ccerr(conn_);
+    return ccerr ? describeCloseError(*ccerr) : std::string();
+}
+
+std::string QuicSession::describeCloseError(const ngtcp2_ccerr& ccerr) {
+    // RFC 9000 section 20.1
+    static const char* transport_names[] = {
+        "NO_ERROR", "INTERNAL_ERROR", "CONNECTION_REFUSED", "FLOW_CONTROL_ERROR", "STREAM_LIMIT_ERROR",
+        "STREAM_STATE_ERROR", "FINAL_SIZE_ERROR", "FRAME_ENCODING_ERROR", "TRANSPORT_PARAMETER_ERROR",
+        "CONNECTION_ID_LIMIT_ERROR", "PROTOCOL_VIOLATION", "INVALID_TOKEN", "APPLICATION_ERROR",
+        "CRYPTO_BUFFER_EXCEEDED", "KEY_UPDATE_ERROR", "AEAD_LIMIT_REACHED", "NO_VIABLE_PATH",
+    };
+    // RFC 9114 section 8.1
+    static const char* h3_names[] = {
+        "H3_NO_ERROR", "H3_GENERAL_PROTOCOL_ERROR", "H3_INTERNAL_ERROR", "H3_STREAM_CREATION_ERROR",
+        "H3_CLOSED_CRITICAL_STREAM", "H3_FRAME_UNEXPECTED", "H3_FRAME_ERROR", "H3_EXCESSIVE_LOAD", "H3_ID_ERROR",
+        "H3_SETTINGS_ERROR", "H3_MISSING_SETTINGS", "H3_REQUEST_REJECTED", "H3_REQUEST_CANCELLED",
+        "H3_REQUEST_INCOMPLETE", "H3_MESSAGE_ERROR", "H3_CONNECT_ERROR", "H3_VERSION_FALLBACK",
+    };
+    // RFC 8446 section 6 (the alerts of TLS 1.3, which QUIC uses); the TLS library does not name all of them
+    static const std::pair<int, const char*> alert_names[] = {
+        {0, "close notify"}, {10, "unexpected message"}, {20, "bad record mac"}, {22, "record overflow"},
+        {40, "handshake failure"}, {42, "bad certificate"}, {43, "unsupported certificate"},
+        {44, "certificate revoked"}, {45, "certificate expired"}, {46, "certificate unknown"},
+        {47, "illegal parameter"}, {48, "unknown CA"}, {49, "access denied"}, {50, "decode error"},
+        {51, "decrypt error"}, {70, "protocol version"}, {71, "insufficient security"}, {80, "internal error"},
+        {86, "inappropriate fallback"}, {90, "user canceled"}, {109, "missing extension"},
+        {110, "unsupported extension"}, {112, "unrecognized name"}, {113, "bad certificate status response"},
+        {115, "unknown PSK identity"}, {116, "certificate required"}, {120, "no application protocol"},
+    };
+    const unsigned long long code = static_cast<unsigned long long>(ccerr.error_code);
+    char buf[160];
+    switch (ccerr.type) {
+        case NGTCP2_CCERR_TYPE_TRANSPORT:
+            if ((code & ~0xffull) == NGTCP2_CRYPTO_ERROR) {
+                int alert = static_cast<int>(code & 0xff);
+                const char* alert_name = "unknown alert";
+                for (const auto& [num, name] : alert_names) {
+                    if (num == alert) {
+                        alert_name = name;
+                        break;
+                    }
+                }
+                snprintf(buf, sizeof buf, "transport error 0x%llx (CRYPTO_ERROR: TLS alert %d: %s)", code, alert,
+                    alert_name);
+            } else if (code < sizeof transport_names / sizeof *transport_names) {
+                snprintf(buf, sizeof buf, "transport error 0x%llx (%s)", code, transport_names[code]);
+            } else {
+                snprintf(buf, sizeof buf, "transport error 0x%llx", code);
+            }
+            break;
+        case NGTCP2_CCERR_TYPE_APPLICATION:
+            if (code >= 0x100 && code - 0x100 < sizeof h3_names / sizeof *h3_names) {
+                snprintf(buf, sizeof buf, "application error 0x%llx (%s)", code, h3_names[code - 0x100]);
+            } else {
+                snprintf(buf, sizeof buf, "application error 0x%llx", code);
+            }
+            break;
+        default:
+            snprintf(buf, sizeof buf, "close type %d, error code 0x%llx", static_cast<int>(ccerr.type), code);
+            break;
+    }
+    std::string desc(buf);
+    if (ccerr.reason && ccerr.reasonlen) {
+        // the phrase is the peer's text: it is quoted and given as printable ASCII only, so that it cannot break the
+        // message or a log line
+        const size_t max_len = 256;
+        size_t len = std::min(ccerr.reasonlen, max_len);
+        desc += ", reason \"";
+        for (size_t i = 0; i < len; ++i) {
+            uint8_t c = ccerr.reason[i];
+            desc += (c >= 0x20 && c < 0x7f && c != '"' && c != '\\') ? static_cast<char>(c) : '?';
+        }
+        if (ccerr.reasonlen > len) {
+            desc += "...";
+        }
+        desc += '"';
+    }
+    return desc;
+}
+
 int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
 

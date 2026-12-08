@@ -50614,6 +50614,30 @@ static QoreValue f_dbg_http3_client_hide_error(const QoreListNode* params, Runti
     return dbg_h3_client_error_hidden.exchange(HARD_QORE_VALUE_BOOL(params, 0));
 }
 
+//! returns the description of a QUIC connection close error, as the text of an HTTP/3 or QUIC error gives it
+/** For a test of QuicSession::describeCloseError() (qore#8896)
+
+    @param type the type of the close error (an ngtcp2_ccerr_type value: 0 transport, 1 application)
+    @param code the error code
+    @param reason the reason phrase, if any
+
+    @return the description
+*/
+static QoreValue f_dbg_quic_describe_close_error(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ngtcp2_ccerr ccerr;
+    ngtcp2_ccerr_default(&ccerr);
+    ccerr.type = static_cast<ngtcp2_ccerr_type>(HARD_QORE_VALUE_INT(params, 0));
+    ccerr.error_code = static_cast<uint64_t>(HARD_QORE_VALUE_INT(params, 1));
+    QoreValue reason_val = get_param_value(params, 2);
+    const BinaryNode* reason = reason_val.getType() == NT_BINARY ? reason_val.get<const BinaryNode>() : nullptr;
+    if (reason && reason->size()) {
+        ccerr.reason = static_cast<const uint8_t*>(reason->getPtr());
+        ccerr.reasonlen = reason->size();
+    }
+    return new QoreStringNode(QuicSession::describeCloseError(ccerr));
+}
+
 //! makes an HTTP/3 client poll operation dispatch two items without data before the next body data of a streamed
 //! response (one-shot)
 /** For a test of how the reader of a stream handles an item of the stream that carries no data, status or end of the
@@ -56300,6 +56324,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_http3_client_error_hidden", f_dbg_http3_client_error_hidden, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_describe_close_error", f_dbg_quic_describe_close_error, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, stringTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "type", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "code", binaryOrNothingTypeInfo, QORE_PARAM_NO_ARG, "reason");
     qns.addBuiltinVariant("dbg_http3_client_inject_bodiless_items", f_dbg_http3_client_inject_bodiless_items,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_http3_client_inject_error_before_end", f_dbg_http3_client_inject_error_before_end,

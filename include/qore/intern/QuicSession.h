@@ -1153,6 +1153,22 @@ public:
     //! Get the connection close error (if any)
     DLLLOCAL ngtcp2_ccerr getCloseError() const;
 
+    //! Describes the connection close error received from the peer, for the text of an error (qore#8896)
+    /** See describeCloseError(const ngtcp2_ccerr&); the reason phrase is read under the session's lock, as it is
+        kept by the connection
+    */
+    DLLLOCAL std::string describeCloseError() const;
+
+    //! Describes a connection close error, for the text of an error (qore#8896)
+    /** Gives the kind of the error and its code, with the name of a QUIC transport or HTTP/3 error code, the TLS
+        alert of a QUIC \c CRYPTO_ERROR (such as \c certificate \c required when the server refuses the connection
+        without a client certificate), and the reason phrase of the peer, if any, quoted, with each character that is
+        not printable ASCII (and each quote and backslash) replaced by \c ?, and cut to 256 bytes
+
+        @param ccerr the close error
+    */
+    DLLLOCAL static std::string describeCloseError(const ngtcp2_ccerr& ccerr);
+
     //! Get the ngtcp2 connection handle
     /** @note Caller must hold the socket lock (priv->m) or be on the exclusive
         I/O path (e.g., during handshake or inside continuePoll).

@@ -1276,10 +1276,9 @@ int SocketQuicClientPollOperation::serviceAttempt(QuicConnectAttempt& a, Excepti
                 "sent nothing within the connect timeout", host.c_str(), static_cast<unsigned>(port_));
             return -1;
         }
-        ngtcp2_ccerr ccerr = a.session->getCloseError();
-        xsink->raiseException("QUIC-HANDSHAKE-ERROR",
-            "QUIC handshake failed: connection closed by peer (type=%d, error_code=0x%llx)",
-            (int)ccerr.type, (long long)ccerr.error_code);
+        // the peer's error tells a refused client certificate (a TLS alert) from other closes (qore#8896)
+        xsink->raiseException("QUIC-HANDSHAKE-ERROR", "QUIC handshake failed: connection closed by peer: %s",
+            a.session->describeCloseError().c_str());
         return -1;
     }
     if (a.session->isHandshakeComplete()) {
@@ -1808,11 +1807,11 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
                 // enters DRAINING state — without this check the handshake
                 // loop would poll forever.
                 if (quic_session->isClosed()) {
-                    ngtcp2_ccerr ccerr = quic_session->getCloseError();
+                    // the peer's error tells a refused client certificate (a TLS alert) from other closes
+                    // (qore#8896)
                     xsink->raiseException("QUIC-HANDSHAKE-ERROR",
-                        "QUIC handshake failed: connection closed by peer "
-                        "(type=%d, error_code=0x%llx)",
-                        (int)ccerr.type, (long long)ccerr.error_code);
+                        "QUIC handshake failed: connection closed by peer: %s",
+                        quic_session->describeCloseError().c_str());
                     return nullptr;
                 }
 
