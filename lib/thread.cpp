@@ -3330,16 +3330,17 @@ void qore_quiescent_wait_leave(void* state) noexcept {
         return;
     }
     uintptr_t s = reinterpret_cast<uintptr_t>(state);
-    ThreadData* td = reinterpret_cast<ThreadData*>(s & ~QORE_QUIESCENT_WAIT_CLEARED);
+    // the address of the ThreadData that the scope was entered with, as an integer only: no pointer is formed from it
+    uintptr_t entered = s & ~QORE_QUIESCENT_WAIT_CLEARED;
     // A scope that spans q_deregister_foreign_thread() is refused (debug builds assert), but a release build must not
     // write to the ThreadData that the deregistration freed, so the thread's live data is compared by address first
-    // (the freed pointer is only compared, never dereferenced).  The thread has no live data after the
+    // and is the only pointer used afterwards.  The thread has no live data after the
     // deregistration, or a new one after a re-registration, which can be allocated at the address of the freed one
     // (ABA): its quiescent_wait_depth is 0 then, as every scope that is open in the thread when it is left was entered
     // before the deregistration, and the scopes entered after it are strictly nested in it and are left first, so a
     // depth of 0 identifies the stale scope.
-    if (reinterpret_cast<uintptr_t>(td) != reinterpret_cast<uintptr_t>(thread_data.get())
-        || !td->quiescent_wait_depth) {
+    ThreadData* td = thread_data.get();
+    if (entered != reinterpret_cast<uintptr_t>(td) || !td->quiescent_wait_depth) {
 #ifdef DEBUG
         qore_quiescent_scope_misuse("a quiescent wait left after the thread was deregistered");
 #endif
