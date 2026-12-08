@@ -1,0 +1,296 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 (QUIC) and HTTP/2 (TLS) connection races driven by the async I/O controller's poll operation workers
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that a poll operation whose connection closed after the non-blocking acquisition gave it (an HTTP/3
+    connection that the server closes when it refuses the client certificate) acquires a connection again without a
+    wait in its continuePoll() (qore#8896): the async I/O controller runs one continuePoll() at a time, so the
+    synchronous happy-eyeballs race made there waited until the safety bound of its waits, after the request's
+    deadline, and a wait for a connection that another request was creating held every poll operation.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class HttpClientRaceInPollOperationTest
+
+#! Answers every request with 200
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+#! Captures the log messages of a connection manager
+class RaceLog inherits Logger {
+    private {
+        list<string> messages();
+        Mutex m();
+    }
+
+    constructor() : Logger("race-in-poll-operation", LoggerLevel::getLevelDebug()) {
+    }
+
+    log(int level, string message, ...) {
+        string formatted = argv ? vsprintf(message, argv) : message;
+        AutoLock al(m);
+        push messages, formatted;
+    }
+
+    #! Returns the messages that match the given pattern
+    list<string> getMatching(string pattern) {
+        AutoLock al(m);
+        return select messages, regex($1, pattern);
+    }
+}
+
+#! Tells whether an "auto" connection to an https URL runs a happy-eyeballs race
+class RaceManager inherits HttpClientConnectionManager {
+    #! Returns True if HTTP/3 is available, so that an "auto" connection to an https URL runs a happy-eyeballs race
+    bool http3Available() {
+        return canUseHttp3();
+    }
+}
+
+public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
+    public {
+        #! The log message of the synchronous happy-eyeballs race (the async race logs "happy eyeballs (async):")
+        const SyncRace = "HttpClientConnectionManager: happy eyeballs: starting H3 \\+ H2 race";
+        #! The log message of a wait for the connection that another request is creating
+        const CreationWait = "waiting for the connection that another request is creating";
+    }
+
+    private {
+        TmpDir tmp;
+        ServiceTlsPki pki;
+        HttpServer server;
+        #! a TLS endpoint that answers every request
+        string url;
+        #! the TID of the main thread
+        int main_tid = gettid();
+    }
+
+    constructor() : Test("HttpClientRaceInPollOperationTest", "1.0") {
+        addTestCase("a race in a poll operation after its connection closed", \raceInPollOperationTest());
+        addTestCase("a creation wait in a poll operation after its connection closed", \creationWaitTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (*string why = ServiceTlsPki::unavailable()) {
+            return;
+        }
+        tmp = new TmpDir("race-in-poll-op-");
+        pki = new ServiceTlsPki(tmp.path);
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        server.setDefaultHandler("ok", new OkHandler());
+        url = sprintf("https://localhost:%d", add_loopback_listeners(server, {
+            "cert": new SSLCertificate(pki.localhost_cert),
+            "key": new SSLPrivateKey(pki.localhost_key),
+        }));
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+        # the hooks are process-wide
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            setBeforeAcquireHook();
+            setCreationClaimedHook();
+        }
+    }
+
+    #! The connection of a poll operation closes before it acquires its stream: the race is made again without a wait
+    /** The operation runs on the controller's workers only (it is submitted to the controller directly, so its first
+        step is not made in the calling thread); the test hook closes the HTTP/3 winner of the async race when the
+        operation acquires its stream, as the server's close of a connection that it refuses does
+    */
+    raceInPollOperationTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        HttpClientConnectionManager mgr = getManager(log);
+        on_exit mgr.closeAll();
+
+        Counter closed();
+        setBeforeAcquireHook(closeWinnerOnce(mgr, url, closed));
+        on_exit setBeforeAcquireHook();
+
+        hash<auto> resp = runOnWorkers(mgr, url);
+        assertEq(200, resp.status_code);
+        assertEq("ok", resp.body);
+        assertEq(1, closed.getCount(), "the winner of the first race was closed in a worker");
+        assertEq((), log.getMatching(SyncRace), "no synchronous race was made in the poll operation");
+        assertEq(2, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(),
+            "the operation raced again with the async race");
+    }
+
+    #! The connection of a poll operation closes while another request creates a connection: no wait is made
+    creationWaitTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        HttpClientConnectionManager mgr = getManager(log);
+        on_exit mgr.closeAll();
+
+        # a synchronous request claims the creation of the connection and is held there
+        Counter claimed(1);
+        Counter release(1);
+        bool held;
+        Mutex hm();
+        setCreationClaimedHook(sub (string key) {
+            {
+                AutoLock al(hm);
+                if (held) {
+                    return;
+                }
+                held = True;
+            }
+            claimed.dec();
+            release.waitForZero(120s);
+        });
+        on_exit setCreationClaimedHook();
+        Counter creator(1);
+        *hash<auto> creator_resp;
+        *hash<ExceptionInfo> creator_ex;
+        background sub () {
+            on_exit creator.dec();
+            try {
+                creator_resp = mgr.request(url, "GET", "/");
+            } catch (hash<ExceptionInfo> ex) {
+                creator_ex = ex;
+            }
+        }();
+        # the creator is released and joined once, also when an assertion fails
+        bool released;
+        code release_creator = sub () {
+            if (!released) {
+                released = True;
+                release.dec();
+                creator.waitForZero();
+            }
+        };
+        on_exit release_creator();
+        assertEq(0, claimed.waitForZero(60s), "the synchronous request claimed the creation");
+
+        Counter closed();
+        setBeforeAcquireHook(closeWinnerOnce(mgr, url, closed));
+        on_exit setBeforeAcquireHook();
+
+        hash<auto> resp = runOnWorkers(mgr, url);
+        assertEq(200, resp.status_code);
+        assertEq(1, closed.getCount(), "the winner of the first race was closed in a worker");
+        assertEq((), log.getMatching(CreationWait), "the poll operation did not wait for the creation");
+
+        release_creator();
+        assertEq(NOTHING, creator_ex, "the synchronous request: " + (creator_ex ? get_exception_string(creator_ex) : ""));
+        assertEq(200, creator_resp.status_code);
+    }
+
+    #! Returns the hook that closes the winner of the first race when its stream is acquired in a worker
+    private code closeWinnerOnce(HttpClientConnectionManager mgr, string target, Counter closed) {
+        return sub (string u, *int deadline) {
+            if (gettid() == main_tid || closed.getCount()) {
+                return;
+            }
+            *HttpClientConnection conn;
+            *EventNotifier n = mgr.acquireConnectionAsync(target, \conn);
+            # the race was won: the winner is pooled and ready
+            if (!n && conn && conn.isReady()) {
+                closed.inc();
+                conn.close();
+            }
+        };
+    }
+
+    #! Runs a GET request in a poll operation that only the async I/O controller's workers drive, and returns the response
+    private hash<auto> runOnWorkers(HttpClientConnectionManager mgr, string target) {
+        HttpClientRequestPollOperation op(mgr, target + "/", "GET", NOTHING, NOTHING, <HttpClientRequestPollOptions>{
+            "timeout": 120s,
+        });
+        EventNotifier start();
+        start.notify();
+        Queue<hash<SocketPollResultInfo>> q = new Queue<hash<SocketPollResultInfo>>();
+        mgr.submitPollOperation(<SocketPollOperationInfo>{
+            "sock": start,
+            "spop": op,
+            "to": 180s,
+            "owner": sprintf("race-in-poll-op-%d-%d", gettid(), clock_get_monotonic_us()),
+            "resultQueue": q,
+        });
+        hash<SocketPollResultInfo> result = q.get();
+        if (result.ex) {
+            throw result.ex.err, result.ex.desc, result.ex.arg;
+        }
+        assertTrue(op.goalReached(), sprintf("the operation completed: %y", result));
+        return op.getOutput();
+    }
+
+    private HttpClientConnectionManager getManager(Logger log) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "ssl_ca_file": pki.ca_file,
+            "logger": log,
+            "connect_timeout": 10s,
+            "request_timeout": 120s,
+        });
+    }
+
+    private bool checkPrerequisites() {
+        if (*string why = ServiceTlsPki::unavailable()) {
+            testSkip(why);
+            return False;
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the test hooks of HttpClientConnectionManager");
+            return False;
+        }
+        RaceManager rm();
+        on_exit rm.closeAll();
+        if (!rm.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+            return False;
+        }
+        return True;
+    }
+
+    private static setBeforeAcquireHook(*code hook) {
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook", hook);
+    }
+
+    private static setCreationClaimedHook(*code hook) {
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetCreationClaimedHook", hook);
+    }
+}
