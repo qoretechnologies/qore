@@ -1428,11 +1428,11 @@ public:
     //! receive a certain number of bytes with a timeout value and return a QoreStringNode, caller owns the reference count returned
     /** The socket must be connected before this call is made.
         @param bufsize number of bytes to read from the socket; if <= 0, returns as soon as any data is available
-        (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any buffered data), waiting up to
-        \a timeout_ms only when no data is available; returns an empty string and closes the socket on peer EOF with
-        no data remaining (or returns the remaining data and closes the socket if data and EOF arrive together, so a
-        subsequent call fails with \c SOCKET-NOT-OPEN); never waits for the peer to close (loop while isOpen() until
-        an empty result to read until close)
+        (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any data already in the Socket's
+        internal read-ahead buffer), waiting up to \a timeout_ms only when no data is available; returns an empty
+        string and closes the socket on peer EOF with no data remaining (or returns the remaining data and closes the
+        socket if data and EOF arrive together, so a subsequent call fails with \c SOCKET-NOT-OPEN); never waits for
+        the peer to close (loop while isOpen() until an empty result to read until close)
         @param timeout_ms timeout in milliseconds, -1=never timeout, 0=do not block, return immediately if there is no data waiting
         @param prc output parameter: 0 for OK, not 0 for error
 
@@ -1445,11 +1445,11 @@ public:
     //! receive a certain number of bytes with a timeout value and return a QoreStringNode, caller owns the reference count returned
     /** The socket must be connected before this call is made.
         @param bufsize number of bytes to read from the socket; if <= 0, returns as soon as any data is available
-        (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any buffered data), waiting up to
-        \a timeout_ms only when no data is available; returns an empty string and closes the socket on peer EOF with
-        no data remaining (or returns the remaining data and closes the socket if data and EOF arrive together, so a
-        subsequent call fails with \c SOCKET-NOT-OPEN); never waits for the peer to close (loop while isOpen() until
-        an empty result to read until close)
+        (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any data already in the Socket's
+        internal read-ahead buffer), waiting up to \a timeout_ms only when no data is available; returns an empty
+        string and closes the socket on peer EOF with no data remaining (or returns the remaining data and closes the
+        socket if data and EOF arrive together, so a subsequent call fails with \c SOCKET-NOT-OPEN); never waits for
+        the peer to close (loop while isOpen() until an empty result to read until close)
         @param timeout_ms in milliseconds, -1=never timeout, 0=do not block, return immediately if there is no data waiting
         @param xsink if an error occurs, the Qore-language exception information will be added here
 
@@ -1462,11 +1462,11 @@ public:
     //! receive a certain number of bytes with a timeout value and return a BinaryNode, caller owns the reference count returned
     /** The socket must be connected before this call is made.
         @param bufsize number of bytes to read from the socket; if <= 0, returns as soon as any data is available
-        (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any buffered data), waiting up to
-        \a timeout_ms only when no data is available; returns an empty binary and closes the socket on peer EOF with
-        no data remaining (or returns the remaining data and closes the socket if data and EOF arrive together, so a
-        subsequent call fails with \c SOCKET-NOT-OPEN); never waits for the peer to close (loop while isOpen() until
-        an empty result to read until close)
+        (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any data already in the Socket's
+        internal read-ahead buffer), waiting up to \a timeout_ms only when no data is available; returns an empty
+        binary and closes the socket on peer EOF with no data remaining (or returns the remaining data and closes the
+        socket if data and EOF arrive together, so a subsequent call fails with \c SOCKET-NOT-OPEN); never waits for
+        the peer to close (loop while isOpen() until an empty result to read until close)
         @param timeout_ms timeout in milliseconds, -1=never timeout, 0=do not block, return immediately if there is no data waiting
         @param prc output parameter: 0 for OK, not 0 for error
 
@@ -1477,11 +1477,11 @@ public:
     //! receive a certain number of bytes with a timeout value and return a BinaryNode, caller owns the reference count returned
     /** The socket must be connected before this call is made.
         @param bufsize number of bytes to read from the socket; if <= 0, returns as soon as any data is available
-        (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any buffered data), waiting up to
-        \a timeout_ms only when no data is available; returns an empty binary and closes the socket on peer EOF with
-        no data remaining (or returns the remaining data and closes the socket if data and EOF arrive together, so a
-        subsequent call fails with \c SOCKET-NOT-OPEN); never waits for the peer to close (loop while isOpen() until
-        an empty result to read until close)
+        (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any data already in the Socket's
+        internal read-ahead buffer), waiting up to \a timeout_ms only when no data is available; returns an empty
+        binary and closes the socket on peer EOF with no data remaining (or returns the remaining data and closes the
+        socket if data and EOF arrive together, so a subsequent call fails with \c SOCKET-NOT-OPEN); never waits for
+        the peer to close (loop while isOpen() until an empty result to read until close)
         @param timeout_ms timeout in milliseconds, -1=never timeout, 0=do not block, return immediately if there is no data waiting
         @param xsink if an error occurs, the Qore-language exception information will be added here
 
