@@ -389,9 +389,8 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     - a host can close a client and know when its last callback has returned: each run of the client is registered
       with the host's \c "register_producer_close" capability (see @ref websocketclient_close;
       <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
-    - the \c raw_callback is called for a ping or a pong on HTTP/1.1 again, as on HTTP/2 and HTTP/3 and as in
-      version 2.2.1; its return value is ignored for them on every protocol, so @ref WSC_Continue no longer skips the
-      automatic pong
+    - the return value of the \c raw_callback is ignored for a ping or a pong, which it is called for on every
+      protocol, so @ref WSC_Continue no longer skips the automatic pong
       (<a href="https://github.com/qoretechnologies/qore/issues/8795">issue 8795</a>)
     - an exception of the \c raw_callback is logged and the data frame is skipped; the connection stays open
       (before, the connection was closed with code 1011), and the other frames received with the frame are delivered

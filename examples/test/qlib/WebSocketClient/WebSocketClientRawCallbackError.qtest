@@ -91,6 +91,7 @@ class ClientErrors inherits LoggerAppenderWithLayout {
     private {
         list<string> errors = ();
         Mutex lck();
+        Condition cond();
     }
 
     constructor() : LoggerAppenderWithLayout("raw-callback-errors", new LoggerLayoutPattern("%m")) {
@@ -103,10 +104,27 @@ class ClientErrors inherits LoggerAppenderWithLayout {
         }
         AutoLock al(lck);
         push errors, params;
+        cond.broadcast();
     }
 
     list<string> getErrors() {
         AutoLock al(lck);
+        return errors;
+    }
+
+    #! Waits until \a n errors were logged (or HangGuard passes), and returns the errors logged
+    /** The raw callback of a control frame is called, and its exception logged, in the I/O thread after the callback
+        has recorded the frame, so a test that has seen the frame must wait for the log entry (qore#8795).
+    */
+    list<string> waitForErrors(int n) {
+        date deadline = now_us() + HangGuard;
+        AutoLock al(lck);
+        while (errors.size() < n) {
+            date left = deadline - now_us();
+            if (left <= 0s || cond.wait(lck, left)) {
+                break;
+            }
+        }
         return errors;
     }
 }
@@ -254,13 +272,14 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
 
     #! "throw" logs the exception of the raw callback for a control frame once, the other modes log no error
     private checkControlLogged(Client c, string mode) {
-        list<string> errs = c.log.getErrors();
         if (mode == "throw") {
+            # the exception is logged after the raw callback has recorded the frame (see ClientErrors::waitForErrors())
+            list<string> errs = c.log.waitForErrors(1);
             assertEq(1, errs.size(), sprintf("the exception of the raw callback is logged once: %y", errs));
             assertRegex(ControlError, errs[0], "the log has the exception: " + mode);
             assertRegex("raw frame callback", errs[0], "the log names the raw frame callback");
         } else {
-            assertEq((), errs, "no error is logged: " + mode);
+            assertEq((), c.log.getErrors(), "no error is logged: " + mode);
         }
     }
 
