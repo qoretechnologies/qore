@@ -2832,12 +2832,17 @@ class DataProviderModuleLoader {
         return ProviderIndexUtil::hasConfiguredIndexDir();
     }
 
-    #! Loads every known data provider factory module unless a provider index directory is configured
-    /** @return True if known factory modules were loaded, False if skipped because a provider index directory is
-        configured
+    #! Loads every known data provider factory module unless a provider index directory is configured or a sandbox
+    #! governs the caller
+    /** A sandboxed caller resolves applications and actions only from already-registered modules or from a provider
+        index configured by the host; on a lookup miss without an index, it must not trigger loading every module in
+        @ref DataProvider::FactoryModuleList (qore#8930, qore#9002).
+
+        @return True if known factory modules were loaded, False if skipped because a provider index directory is
+        configured or a sandbox governs the caller
     */
     static bool loadKnownFactoriesIfNoIndex() {
-        if (DataProviderModuleLoader::hasProviderIndexDir()) {
+        if (DataProviderModuleLoader::hasProviderIndexDir() || SandboxManager::isSandboxed()) {
             return False;
         }
         DataProviderModuleLoader::loadKnownFactories();
@@ -2845,13 +2850,18 @@ class DataProviderModuleLoader {
     }
 
     #! Loads every known data provider factory module, as DataProvider::registerKnownFactories() does
-    /** Intentionally not cached across calls (qore#8930):
+    /** No-op when a sandbox governs the caller (qore#9002).
+
+        Intentionally not cached across calls (qore#8930):
         - the module search path can change at runtime (\c %%prepend-module-path, \c %%append-module-path,
           \c ModuleManager::addModuleDir()) and cannot be observed from Qore code;
-        - caching failed loads could carry a sandboxed caller's module-load denials over to later trusted callers;
+        - caching failed loads could carry a restricted caller's module-load failures over to later trusted callers;
         - \c DataProvider::registerKnownFactoriesWithReport() requires actual load failures on each call.
     */
     static loadKnownFactories() {
+        if (SandboxManager::isSandboxed()) {
+            return;
+        }
         map DataProviderModuleLoader::tryLoad($1, True), DataProvider::FactoryModuleList;
     }
 
