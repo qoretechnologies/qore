@@ -505,10 +505,15 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         assertFalse(mgr.hasAsyncRace(key), "the race has ended");
         list<HttpClientConnection> h1 = mgr.getMade("h1");
         assertEq(1, h1.size(), "the race made an HTTP/1.1 candidate");
-        # the HTTP/2 candidate (refused via ALPN) and the winner completed their handshakes; the winner is closed by
-        # its idle timeout
-        assertTrue(server.waitForAllClosed(2), "the winner is closed by its idle timeout");
-        assertEq(HttpClientConnectionState::Closed, h1[0].getConnectionState(), "the winner is closed");
+        # the winner is closed by its idle timeout: its poll operation closes the socket and records the error, and
+        # marks the connection closed only afterwards, so the test waits for the connection's own state (the server
+        # seeing the socket closed does not order the two)
+        assertEq(HttpClientConnectionState::Closed,
+            h1[0].waitForStateChange(HttpClientConnectionState::Ready, GuardMs), "the winner is closed");
+        assertEq("HTTP1-IDLE-TIMEOUT", h1[0].getPollOperation().getError().err,
+            "the winner was closed by its idle timeout");
+        # the HTTP/2 candidate (refused via ALPN) and the winner completed their handshakes
+        assertTrue(server.waitForAllClosed(2), "the server sees both connections closed");
         assertEq(0, server.getRequestCount(), "no request was made");
     }
 
