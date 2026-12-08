@@ -22,4 +22,14 @@ public namespace ParentRedeclareNs {
     public enum SharedEnum : string {
         Value = "value",
     }
+
+    #! returns the value of SharedPort that the module's code reads
+    public int sub sharedPort() {
+        return SharedPort;
+    }
+
+    #! returns True if the object is of the SharedClass that the module's code uses
+    public bool sub isSharedClass(object o) {
+        return o instanceof SharedClass;
+    }
 }

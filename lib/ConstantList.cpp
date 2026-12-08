@@ -1403,16 +1403,19 @@ void ConstantList::assimilate(ConstantList& n, const char* type, const char* nam
     for (cnemap_t::iterator i = n.cnemap.begin(), e = n.cnemap.end(); i != e; ++i) {
         ConstantEntry* existing = findEntry(i->first);
         if (existing) {
-            if (imported_ns && existing->isPublic() && i->second->isPublic()
-                && existing->getModuleName() && i->second->getModuleName()
-                && !strcmp(existing->getModuleName(), i->second->getModuleName())) {
-                // A child Program can parse a user module that redeclares public API constants inherited from the
-                // parent Program. Keep the inherited value and drop the redundant parsed declaration.  The Program
-                // declares the constant, so it exports the inherited one as its own from now on: a module loaded
-                // into it exports its API (qore#8948).  Only a constant of the same module is the same declaration: a
-                // constant of another module, or of no module, with the same name is a duplicate
-                // the record for the rollback is allocated before the setting is changed, so that the change is
-                // always recorded
+            // A child Program can parse a user module that redeclares public API constants inherited from the
+            // parent Program: the inherited constant is kept and the parsed declaration dropped, as given by
+            // q_inherited_redeclaration() (#5331, qore#8948)
+            QoreInheritedRedeclaration redecl = (imported_ns && existing->isPublic() && i->second->isPublic())
+                ? q_inherited_redeclaration(existing->getModuleName(), i->second->getModuleName())
+                : QoreInheritedRedeclaration::DUPLICATE;
+            if (redecl == QoreInheritedRedeclaration::KEEP) {
+                continue;
+            }
+            if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT) {
+                // the Program declares the constant, so it exports the inherited one as its own from now on; the
+                // record for the rollback is allocated before the setting is changed, so that the change is always
+                // recorded
                 std::string export_name(i->first);
                 if (pending_exports) {
                     pending_exports->reserve(pending_exports->size() + 1);

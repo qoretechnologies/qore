@@ -179,18 +179,19 @@ void EnumList::assimilate(EnumList& n, qore_ns_private& ns,
         } else if (QoreEnumDecl* existing = ns.enumList.find(i->first)) {
             qore_enum_decl_private* existing_priv = qore_enum_decl_private::get(*existing);
             const qore_enum_decl_private* new_priv = qore_enum_decl_private::get(*i->second);
-            // only an enum of the same module is the same declaration: an enum of another module, or of no module,
-            // with the same name is a duplicate (qore#8948)
-            if (!(ns.imported && existing_priv->isPublic() && new_priv->isPublic()
-                && existing_priv->getModuleName() && new_priv->getModuleName()
-                && !strcmp(existing_priv->getModuleName(), new_priv->getModuleName()))) {
-                parse_error(*qore_enum_decl_private::get(*i->second)->getParseLocation(), "enum '%s' has already " \
-                    "been defined in namespace '%s'", i->first, ns.name.c_str());
-            } else {
-                // the inherited enum is kept; the Program declares it, so it exports it as its own from now on: a
-                // module loaded into it exports its API (qore#8948); the copy of the enum is the Program's own.  The
-                // record for the rollback is allocated before the setting is changed, so that the change is always
-                // recorded
+            // A child Program can parse a user module that redeclares public API enums inherited from the parent
+            // Program: the inherited enum is kept and the parsed declaration dropped, as given by
+            // q_inherited_redeclaration() (#5331, qore#8948)
+            QoreInheritedRedeclaration redecl = (ns.imported && existing_priv->isPublic() && new_priv->isPublic())
+                ? q_inherited_redeclaration(existing_priv->getModuleName(), new_priv->getModuleName())
+                : QoreInheritedRedeclaration::DUPLICATE;
+            if (redecl == QoreInheritedRedeclaration::DUPLICATE) {
+                parse_error(*new_priv->getParseLocation(), "enum '%s' has already been defined in namespace '%s'",
+                    i->first, ns.name.c_str());
+            } else if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT) {
+                // the Program declares the enum, so it exports the inherited one as its own from now on; the copy of
+                // the enum is the Program's own.  The record for the rollback is allocated before the setting is
+                // changed, so that the change is always recorded
                 std::string export_name(i->first);
                 if (pending_exports) {
                     pending_exports->reserve(pending_exports->size() + 1);
