@@ -274,6 +274,11 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
             ("conn://rest-rec/f.txt{headers=zqvnothash}",));
         assertEq("LOCATION-ERROR", ex.err, "string (rest, text): " + ex.desc);
         assertRegex("the headers option must be a hash", ex.desc, "string (rest, text)");
+        # ... and by a REST location without a connection
+        ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            (sprintf("rest://127.0.0.1:%d/base/f.txt{headers=zqvnothash}", port),));
+        assertEq("LOCATION-ERROR", ex.err, "string (rest, unbound): " + ex.desc);
+        assertRegex("the headers option must be a hash", ex.desc, "string (rest, unbound)");
         assertEq(start, handler.getRequests().size(), "a request reached the server");
 
         # other headers are sent, with any token characters
