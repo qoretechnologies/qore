@@ -3,7 +3,6 @@
 # QORE_TEST_TMP_LEAKS=fail (CI).  One test per line, as a path from the root of the source tree; remove a test when it
 # no longer leaves anything (examples/test/runner/test_tmp_leak_known.py checks the list).
 examples/test/qlib/ConnectionProvider/ConnectionProvider.qtest
-examples/test/qlib/DataProvider/ProviderIndexFactoryInfo.qtest
 examples/test/qlib/DataProviderML/ExtractionAction.qtest
 examples/test/qlib/HttpServer/HttpServerAsyncHttp2Streaming.qtest
 examples/test/qlib/HttpServer/HttpServerAsyncStreamingResponse.qtest
