@@ -559,6 +559,18 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         assertThrows("UNSTRUCTURED-EXTRACT-ERROR", "another origin", \getProvider(getClient()).doRequest(),
             {"schema": Schema, "file_data": Pdf});
         assertEq(1, handler.getRequests().size());
+        # the values of the query of the location, which can hold credentials (a signature), are masked in the message
+        handler.configure("foreign");
+        try {
+            getProvider(getClient()).doRequest({"schema": Schema, "file_data": Pdf});
+            fail("the location on another origin is refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("UNSTRUCTURED-EXTRACT-ERROR", ex.err, ex.desc);
+            assertEq(-1, ex.desc.find("a%2Fb"), "the query value is not in the message: " + ex.desc);
+            assertNeq(-1, ex.desc.find("203.0.113.1:9/api/v2/jobs/job-8146?output=<masked>&sig=<masked>"),
+                "the message names the location with its query values masked: " + ex.desc);
+        }
+        assertEq(1, handler.getRequests().size());
 
         # the location is given with its password masked
         handler.configure("foreign-password");
