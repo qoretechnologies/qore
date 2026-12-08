@@ -285,6 +285,11 @@ module SqlUtil {
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option is
       the expression of the column without its alias, generated as SQL, so a value, a quoted name or a cast in the
       column is given as in the select list (see @ref select_option_column_positions)
+    - code that a sandbox governs, that is restricted or that may not access a database gets from a table name (in a
+      sub-select, join, set operation or the member of a recursive query, also through a data provider) only its own
+      table or a table of a connection that its sandbox created; any other name raises \c TABLE-ACCESS-DENIED (see
+      @ref SqlUtil::AbstractTable::getSubtableFromString() "AbstractTable::getSubtableFromString()";
+      <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - added @ref SqlUtil::AbstractSqlUtilBase::getSqlStringLiteral() "AbstractSqlUtilBase::getSqlStringLiteral()" and
       @ref SqlUtil::AbstractSqlUtilBase::checkSqlStringValue() "AbstractSqlUtilBase::checkSqlStringValue()": a string
       given in an SQL string literal whose encoding is invalid or that has a NUL character is refused with
