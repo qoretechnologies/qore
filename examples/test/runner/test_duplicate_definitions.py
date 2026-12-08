@@ -65,12 +65,94 @@ def _is_allowed_redefinition(node):
     return False
 
 
-def _references_name(expr, name):
-    """True if ``expr`` reads ``name`` as a variable (not as an attribute, keyword, or store target)."""
-    return any(
-        isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Load) and sub.id == name
-        for sub in ast.walk(expr)
-    )
+def _references_name(expr, name, in_class=False):
+    """True if ``expr`` eagerly reads the old binding of ``name`` at assignment time.
+
+    Skips deferred reads inside ``lambda`` bodies and generator expressions, names shadowed by
+    comprehension targets, reads after a walrus store of ``name``, and class-body comprehension
+    bodies/filters (where Python's comprehension scope cannot see class attributes; only the
+    outermost generator's iterable is evaluated eagerly in the enclosing scope).
+    """
+    def visit(node, shadowed):
+        if node is None:
+            return False, shadowed
+        if isinstance(node, ast.Name):
+            if isinstance(node.ctx, ast.Load) and node.id == name and not shadowed:
+                return True, shadowed
+            return False, shadowed
+        if isinstance(node, ast.Lambda):
+            for default in node.args.defaults:
+                reads, shadowed = visit(default, shadowed)
+                if reads:
+                    return True, shadowed
+            for default in node.args.kw_defaults:
+                if default is not None:
+                    reads, shadowed = visit(default, shadowed)
+                    if reads:
+                        return True, shadowed
+            return False, shadowed
+        if isinstance(node, ast.NamedExpr):
+            reads, shadowed = visit(node.value, shadowed)
+            if reads:
+                return True, shadowed
+            if isinstance(node.target, ast.Name) and node.target.id == name:
+                shadowed = True
+            return False, shadowed
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            reads, shadowed = visit(node.generators[0].iter, shadowed)
+            if reads:
+                return True, shadowed
+            if isinstance(node, ast.GeneratorExp) or in_class:
+                return False, shadowed
+            comp_shadowed = shadowed
+            for idx, gen in enumerate(node.generators):
+                if idx > 0:
+                    reads, comp_shadowed = visit(gen.iter, comp_shadowed)
+                    if reads:
+                        return True, shadowed
+                if name in _target_names(gen.target):
+                    comp_shadowed = True
+                    break
+                for cond in gen.ifs:
+                    reads, comp_shadowed = visit(cond, comp_shadowed)
+                    if reads:
+                        return True, shadowed
+            if not comp_shadowed:
+                if isinstance(node, ast.DictComp):
+                    for part in (node.key, node.value):
+                        reads, comp_shadowed = visit(part, comp_shadowed)
+                        if reads:
+                            return True, shadowed
+                else:
+                    reads, comp_shadowed = visit(node.elt, comp_shadowed)
+                    if reads:
+                        return True, shadowed
+            return False, shadowed
+        if isinstance(node, ast.IfExp):
+            reads, shadowed = visit(node.test, shadowed)
+            if reads:
+                return True, shadowed
+            reads_body, _ = visit(node.body, shadowed)
+            if reads_body:
+                return True, shadowed
+            reads_else, _ = visit(node.orelse, shadowed)
+            return reads_else, shadowed
+        if isinstance(node, ast.Dict):
+            for k, v in zip(node.keys, node.values):
+                reads, shadowed = visit(k, shadowed)
+                if reads:
+                    return True, shadowed
+                reads, shadowed = visit(v, shadowed)
+                if reads:
+                    return True, shadowed
+            return False, shadowed
+        for child in ast.iter_child_nodes(node):
+            reads, shadowed = visit(child, shadowed)
+            if reads:
+                return True, shadowed
+        return False, shadowed
+
+    return visit(expr, False)[0]
 
 
 def _target_names(target):
@@ -95,18 +177,20 @@ def _record_name(seen, name, lineno, kind, label, scope, problems):
         seen[name] = lineno
 
 
-def _walk_block(stmts, label, scope, problems, check_assigns=False):
+def _walk_block(stmts, label, scope, problems, check_assigns=False, in_class=False):
     seen = {}
     for node in stmts:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             if not _is_allowed_redefinition(node):
                 _record_name(seen, node.name, node.lineno, type(node).__name__, label, scope, problems)
+            is_class = isinstance(node, ast.ClassDef)
             _walk_block(
                 node.body,
                 label,
                 scope + node.name + ".",
                 problems,
-                check_assigns=isinstance(node, ast.ClassDef),
+                check_assigns=is_class,
+                in_class=is_class,
             )
             continue
 
@@ -114,32 +198,35 @@ def _walk_block(stmts, label, scope, problems, check_assigns=False):
             if isinstance(node, ast.Assign):
                 for target in node.targets:
                     for name in _target_names(target):
-                        if name in seen and _references_name(node.value, name):
+                        if name in seen and _references_name(node.value, name, in_class=in_class):
                             continue
                         _record_name(seen, name, node.lineno, "Assign", label, scope, problems)
                 continue
             if isinstance(node, ast.AnnAssign) and node.value is not None and isinstance(node.target, ast.Name):
                 name = node.target.id
-                if name != "_" and not (name in seen and _references_name(node.value, name)):
+                if name != "_" and not (name in seen and _references_name(node.value, name, in_class=in_class)):
                     _record_name(seen, name, node.lineno, "AnnAssign", label, scope, problems)
                 continue
 
         sub_check_assigns = check_assigns and isinstance(node, _CONDITIONAL_NODES)
+        sub_in_class = in_class and sub_check_assigns
         body = getattr(node, "body", None)
         if isinstance(body, list):
-            _walk_block(body, label, scope, problems, check_assigns=sub_check_assigns)
+            _walk_block(body, label, scope, problems, check_assigns=sub_check_assigns, in_class=sub_in_class)
         handlers = getattr(node, "handlers", None)
         if isinstance(handlers, list):
             for handler in handlers:
-                _walk_block(handler.body, label, scope, problems, check_assigns=sub_check_assigns)
+                _walk_block(handler.body, label, scope, problems, check_assigns=sub_check_assigns,
+                            in_class=sub_in_class)
         cases = getattr(node, "cases", None)
         if isinstance(cases, list):
             for case in cases:
-                _walk_block(case.body, label, scope, problems, check_assigns=sub_check_assigns)
+                _walk_block(case.body, label, scope, problems, check_assigns=sub_check_assigns,
+                            in_class=sub_in_class)
         for attr in ("orelse", "finalbody"):
             sub = getattr(node, attr, None)
             if isinstance(sub, list):
-                _walk_block(sub, label, scope, problems, check_assigns=sub_check_assigns)
+                _walk_block(sub, label, scope, problems, check_assigns=sub_check_assigns, in_class=sub_in_class)
 
 
 def find_duplicate_definitions(source, label):
@@ -493,6 +580,21 @@ class DuplicateDefinitionsTest(unittest.TestCase):
             "REBIND_DUP = 1\n"
             "REBIND_DUP = f(REBIND_DUP)\n"
             "REBIND_DUP = 2\n"
+            "LAM = 1\n"
+            "LAM = lambda: LAM\n"
+            "LAM_ANN: int = 1\n"
+            "LAM_ANN: object = lambda: LAM_ANN\n"
+            "LAM_PARAM = 1\n"
+            "LAM_PARAM = lambda LAM_PARAM: LAM_PARAM\n"
+            "COMP_SHADOW = 1\n"
+            "COMP_SHADOW = [COMP_SHADOW for COMP_SHADOW in range(3)]\n"
+            "GEN_LAZY = 1\n"
+            "GEN_LAZY = (GEN_LAZY for _ in range(3))\n"
+            "WAL_AFTER = 1\n"
+            "WAL_AFTER = (WAL_AFTER := 2) + WAL_AFTER\n"
+            "class CompCfg:\n"
+            "    Y = 1\n"
+            "    Y = [Y for _ in range(2)]\n"
         )
         problems = find_duplicate_definitions(src, "assigns.py")
         self.assertEqual(
@@ -517,6 +619,13 @@ class DuplicateDefinitionsTest(unittest.TestCase):
                 "assigns.py:45: duplicate Assign 'WRAP' (first defined at line 44)",
                 "assigns.py:47: duplicate AnnAssign 'WRAP_ANN' (first defined at line 46)",
                 "assigns.py:50: duplicate Assign 'REBIND_DUP' (first defined at line 48)",
+                "assigns.py:52: duplicate Assign 'LAM' (first defined at line 51)",
+                "assigns.py:54: duplicate AnnAssign 'LAM_ANN' (first defined at line 53)",
+                "assigns.py:56: duplicate Assign 'LAM_PARAM' (first defined at line 55)",
+                "assigns.py:58: duplicate Assign 'COMP_SHADOW' (first defined at line 57)",
+                "assigns.py:60: duplicate Assign 'GEN_LAZY' (first defined at line 59)",
+                "assigns.py:62: duplicate Assign 'WAL_AFTER' (first defined at line 61)",
+                "assigns.py:65: duplicate Assign 'CompCfg.Y' (first defined at line 64)",
             ],
             problems,
         )
@@ -541,6 +650,14 @@ class DuplicateDefinitionsTest(unittest.TestCase):
             "REBOUND = f(REBOUND)\n"
             "REBOUND_ANN: int = 1\n"
             "REBOUND_ANN: int = REBOUND_ANN + 1\n"
+            "LAM_DEFAULT = 1\n"
+            "LAM_DEFAULT = lambda x=LAM_DEFAULT: x\n"
+            "COMP_ITER = (1, 2)\n"
+            "COMP_ITER = [y for y in COMP_ITER]\n"
+            "GEN_ITER = (1, 2)\n"
+            "GEN_ITER = (y for y in GEN_ITER)\n"
+            "WAL_SELF = 1\n"
+            "WAL_SELF = (WAL_SELF := WAL_SELF + 1) + WAL_SELF\n"
             "TYPED: int\n"
             "TYPED = 1\n"
             "_: int = 1\n"
@@ -569,6 +686,8 @@ class DuplicateDefinitionsTest(unittest.TestCase):
             "    def test_a(self):\n"
             "        pass\n"
             "    test_a = unittest.skip('r')(test_a)\n"
+            "    ITEMS = (1, 2)\n"
+            "    ITEMS = [y for y in ITEMS]\n"
             "    if True:\n"
             "        OPT = 1\n"
             "    else:\n"
