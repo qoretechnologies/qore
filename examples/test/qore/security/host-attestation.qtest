@@ -351,6 +351,7 @@ class HostAttestationTest inherits QUnit::Test {
             "embedder-marked=mark=0 after=-1 attested=True",
             "embedder-unmarked=attested=False",
             "embedder-exception=mark=0 after=-1 result=null error=EMBEDDER-ERR",
+            "embedder-cxx-exception=mark=0 after=-1 result=null error=std::bad_alloc deregistered=True",
             "embedder-mark-from-qore=-1",
             "embedder-mark-library-thread=-1",
             "embedder-mark-library-thread-tenant=-1",

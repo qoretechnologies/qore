@@ -52340,7 +52340,6 @@ void* dbg_embedder_thread(void* arg) {
             if (xsink) {
                 QoreStringValueHelper err(xsink.getExceptionErr());
                 a->error = err->c_str();
-                xsink.clear();
             }
             // Qore code has run on the thread: it can no longer be marked clean
             a->mark_after_rc = qore_embedder_mark_thread_clean();

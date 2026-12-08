@@ -579,6 +579,35 @@ results."foreign-runtime-frame-unknown" = call_function("dbg_attest_call_with_fo
     h = call_function("dbg_attest_embedder_thread", auto sub () { throw "EMBEDDER-ERR", "boom"; }, True);
     results."embedder-exception" = sprintf("mark=%d after=%d result=%y error=%s", h.mark_rc, h.mark_after_rc, h.result,
         h.error);
+    # force a C++ std::bad_alloc outside Qore exception handling (inside QoreStringValueHelper converting the float
+    # exception err in dbg_embedder_thread()) to exercise the C++ catch handler, ClearXsink with a pending exception,
+    # and foreign-thread deregistration after a catch (qore#8973); count down so the post-invoke C++ allocation in
+    # dbg_embedder_thread() is hit before any allocation inside a native JIT/AOT frame (which intentionally calls
+    # qore_native_allocation_failure() under qore#7466)
+    {
+        *hash<auto> cxx_h;
+        int foreign_tid = -1;
+        for (int n = 20; n >= 1; --n) {
+            int fail_n = n;
+            int tid = -1;
+            hash<auto> h2 = call_function("dbg_attest_embedder_thread",
+                auto sub () {
+                    tid = gettid();
+                    dbg_fail_allocation(fail_n, 0);
+                    throw 1234567.875, "boom";
+                }, True);
+            if (h2.error == "std::bad_alloc") {
+                cxx_h = h2;
+                foreign_tid = tid;
+                break;
+            }
+        }
+        bool deregistered = foreign_tid > 0 && foreign_tid != gettid() && !inlist(foreign_tid, thread_list());
+        results."embedder-cxx-exception" = cxx_h
+            ? sprintf("mark=%d after=%d result=%y error=%s deregistered=%y", cxx_h.mark_rc, cxx_h.mark_after_rc,
+                cxx_h.result, cxx_h.error, deregistered)
+            : "NOT-TRIGGERED";
+    }
     results."embedder-mark-from-qore" = call_function("dbg_attest_mark_current_thread_clean");
     # a thread that the library starts for a binary module, before any Qore code runs on it: not a foreign thread, so
     # never marked, whatever the origin of the code that started it
