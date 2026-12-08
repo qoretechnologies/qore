@@ -51,22 +51,21 @@ bool sub read_dir(string dir) {
         #! the child: the module is loaded with PO_NO_UNCONTROLLED_APIS added to its options by a module parse option
         #! mask (a library module does not inherit the restrictions of the Program loading it: qore#6874), so it has no
         #! capability to read the index for sandboxed code; a sandboxed reader reads first, then a trusted one
-        const ChildSource = "%new-style
-%require-types
-%strict-args
+        const ChildSource = "%modern
 load_module_masked(\"ProviderIndexUtil\", 0, PO_NO_UNCONTROLLED_APIS);
-string code = \"%new-style
+string code = \"%modern
 *string sub app_desc(string app) { return ProviderIndexUtil::tryGetAppInfo(app).desc; }
 \";
-Program sandboxed(PO_NEW_STYLE);
+Program sandboxed(PO_MODERN);
 sandboxed.loadModule(\"ProviderIndexUtil\");
 sandboxed.parse(code, \"sandboxed\");
 sandboxed.setSandboxManager(new SandboxManager());
-Program trusted(PO_NEW_STYLE);
+Program trusted(PO_MODERN);
 trusted.loadModule(\"ProviderIndexUtil\");
 trusted.parse(code, \"trusted\");
 printf(\"sandboxed: %y\\n\", sandboxed.callFunction(\"app_desc\", \"QoreTestOrders\"));
 printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"));
+printf(\"exec-mode: %d\\n\", int((new Program(get_parse_options())).getExecMode()));
 ";
     }
 
@@ -233,14 +232,20 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
         if (ENV.QORE_MODULE_DIR) {
             module_dir += PathSep + ENV.QORE_MODULE_DIR;
         }
-        int rc = system(sprintf("QORE_MODULE_DIR='%s' '%s' '%s' > '%s' 2>&1", module_dir,
-            TestInterpreter::qore_interpreter(), script, output));
+        int rc = system(sprintf("QORE_MODULE_DIR='%s' '%s' %s '%s' > '%s' 2>&1", module_dir,
+            TestInterpreter::qore_interpreter(),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            script, output));
         string out = ReadOnlyFile::readTextFile(output);
         assertEq(0, rc, out);
         # without the capability, the sandbox refuses its reader the index files; the trusted reader then reads them
         # the module logs the refused read
-        list<string> results = select out.split("\n"), $1 =~ /^(sandboxed|trusted): /;
-        assertEq(("sandboxed: null", "trusted: \"orders\""), results, out);
+        list<string> results = select out.split("\n"), $1 =~ /^(sandboxed|trusted|exec-mode): /;
+        assertEq((
+            "sandboxed: null",
+            "trusted: \"orders\"",
+            sprintf("exec-mode: %d", TestInterpreter::expected_exec_mode(get_script_path())),
+        ), results, out);
     }
 
     linkedFilesStatTest() {
