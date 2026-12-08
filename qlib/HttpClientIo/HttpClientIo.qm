@@ -865,10 +865,13 @@ public namespace HttpClientIo {
         /** The creator of a manager registers them when it creates it, with no caller check, as the new manager logs
             only for the clients that its creator gives it to (a REST client created from another client registers
             the URL path mask of that client with the manager that it creates; qoretechnologies/qore#8810).  Each ID
-            must be random, as it is the proof of the registration
-            (@ref HttpClientConnectionManager::removeLogMask(), @ref HttpClientConnectionManager::copyLogMask()): an
-            ID of 32 hexadecimal digits, as @ref HttpClientConnectionManager::addLogMask() returns; the masks are not
-            kept in the options of the manager.
+            is the only proof of its registration: any code that has the manager and the ID can remove the mask
+            (@ref HttpClientConnectionManager::removeLogMask()) or copy its registration
+            (@ref HttpClientConnectionManager::copyLogMask()), with no caller check, so each ID must be random and
+            kept by its creator, such as <tt>get_random_bytes(16).toHex()</tt> (the form that
+            @ref HttpClientConnectionManager::addLogMask() returns: 32 lowercase hexadecimal digits, which the
+            manager requires); a fixed or guessable ID lets other code that has the manager remove the mask.  The
+            masks are not kept in the options of the manager.
 
             @since HttpClientIo 1.0
         */

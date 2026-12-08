@@ -3161,9 +3161,10 @@ rest.addSensitiveHeaders("Qorus-Token");
 
         Copies made with @ref copyWithUrl() have the callback of the client.  An asynchronous client created from
         this client (from its options) masks with this client's callback through @ref maskDiagnosticPath(), when it
-        is given it with \c RestClientIo::inheritUrlPathMaskFrom(), as the clients that the data providers of the
-        Qore distribution derive from their clients are (qoretechnologies/qore#8810); the callback itself is never
-        given to code outside of the client.  The methods inherited from
+        is given it with the \c url_path_mask_source constructor option of \c RestClientIo or with
+        \c RestClientIo::inheritUrlPathMaskFrom(), as the clients that the data providers of the Qore distribution
+        derive from their clients are (qoretechnologies/qore#8810); that client keeps a reference to this client while
+        it exists.  The callback itself is never given to code outside of the client.  The methods inherited from
         @ref Qore::HTTPClient "HTTPClient", which send requests without the REST layer, do not mask, nor do the
         native token poll operations (@ref startOAuth2PollSendRecv(), @ref startPollCustomGetToken()).  An exception
         chained to a masked exception (raised while the request ended, for example by an \c on_exit block) is not
