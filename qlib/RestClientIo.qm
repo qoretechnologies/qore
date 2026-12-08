@@ -8801,7 +8801,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         # failing against a host that does not serve HTTP/3 is the expected outcome and the race goes on with the
         # other candidates, so counting it as a failed connection attempt would fail the ping of every "auto"
         # connection to such a host.  Nothing is recorded for such a candidate: the caller acquires the
-        # connection again, which lets the race start its next candidate or hand back the winner.  The race
+        # connection again, which waits for the race that the connection manager drives, or hands back its
+        # pooled winner once it has ended (qore#8913).  The race
         # belongs to the connection manager of the client that acquired the connection: the OAuth2 token
         # endpoint is reached with a client and a connection manager of its own (see doStartOAuth2Refresh()).
         *RestClientIo owner = oauth2 ? oauth2_rcio : rcio;

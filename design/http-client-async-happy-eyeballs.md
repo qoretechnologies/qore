@@ -23,7 +23,10 @@ driven by the manager, never by its callers:
   `EventNotifier`, which is added to `race.waiters`, and the race's HTTP/3 candidate as the connection it
   tracks.  Every waiter is notified once, when the race ends, and the list is cleared then.  A waiter that is not
   polled any more (its request was cancelled, aborted, timed out or dropped, or its notifier was
-  dropped) costs only its notifier until the race ends; leaving needs no action.
+  dropped) costs only its notifier until the race ends; leaving needs no action.  Known cost: a caller that calls
+  again on each tick of its own poll timeout instead of on its notifier (the connection-monitor ping in its
+  `SPS_CONNECTING` state, with its 1 s tick) adds a waiter per tick; the list is bounded by the race's bound and
+  freed when the race ends.
 - **The race's notifier.**  `race.race_notifier` is registered on every candidate (`registerReadyNotifier()`),
   and the stagger and recheck timers signal it (only while the race is still the key's current one).
 - **Steps.**  `heWatchAsyncRace()` submits an `HttpClientRaceWatchOperation` on the race's notifier, owned by
@@ -52,6 +55,14 @@ Every end of a race goes through `removeAsyncRaceLocked()` with `async_race_lock
 the creation claim, drops the race's `in_flight` count (signalling the race's notifier, so that a pending watch
 completes at once and its step finds the race ended), and notifies the waiters, in this order, so that a waiter
 that wakes finds the race's work done.
+
+Each watch holds a count of its own in `in_flight`, taken under `async_race_lock` while the race is still current
+(`heWatchAsyncRaceIntern()`) and released by the one step of the watch (by its completion or its safety timer,
+whichever comes first) when that step is done, after it armed the next watch; a watch that cannot be submitted
+releases it at once.  The race's own count therefore can be dropped when the race is removed: a watch that a thread
+submits after the race ended, also after the `cancelByOwner()` and callback barrier of `closeAll()`, keeps the
+manager's drain waiting until its step has run, so no step runs against a deleted manager (as the synchronous
+background race keeps its count across each watch it submits again).
 
 - **Won.**  `heWinAsyncRace()` records the outcome of the losers, commits the winner (`heCommitWinner()` closes
   the losers and caches the protocol) and pools it (`finishAsyncRace()`), whether or not any caller still waits:

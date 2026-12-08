@@ -466,6 +466,13 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         */
         hash<string, AsyncRace> async_races;
 
+        #! heBeginAsyncRaceStep(): the watch was stepped already
+        const AsyncRaceStepStale = 0;
+        #! heBeginAsyncRaceStep(): the step of the watch, and the race has ended
+        const AsyncRaceStepEnded = 1;
+        #! heBeginAsyncRaceStep(): the step of the watch, and the race is in flight (the lock of the races is held)
+        const AsyncRaceStepCurrent = 2;
+
         #! Serializes access to @ref async_races and per-race fields
         /** Held only for short map/field operations — never across connection
             construction, @c controller.submit(), or @c pool_lock — so the lock
@@ -2743,7 +2750,9 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # the not-yet-pooled H3/H2/H1 candidates so the cancelByOwner() barrier
         # below has nothing left to leak, release their creation claims, drop their counts in in_flight and notify
         # their waiters, which see the shutdown (qore#8913).  The watch of a race completes when its notifier is
-        # signaled (or when cancelByOwner() below cancels it), and its step finds the race ended.
+        # signaled (or when cancelByOwner() below cancels it), and its step finds the race ended; each watch is counted
+        # in in_flight until its step has run, so the drain below waits for it, also for a watch submitted after the
+        # callback barrier.
         {
             AutoLock al(async_race_lock);
             foreach string race_key in (keys async_races) {
@@ -2927,7 +2936,10 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         is committed), \c "finish" (before the winner is pooled), \c "pooled" (the winner is pooled, with the lock of
         the pool held); the first step of a race runs in the thread of the caller that starts it, the others on a
         callback worker; a cancellation of the thread in the hook stays pending, while any other exception fails the
-        step there
+        step there.  Two points are called without the lock of the async races: \c "watch" (heWatchAsyncRaceIntern():
+        a watch of the race is counted in the in-flight calls and not yet submitted to the I/O controller), and
+        \c "ended" (the step of a watch that finds the race ended, before it releases the watch's count in the
+        in-flight calls)
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
     */
@@ -5498,7 +5510,10 @@ printf("%d connection(s) migrated\n", migrated);
     /** The race's notifier, which its candidates and its timers signal, is watched by an operation of the async I/O
         controller (@ref HttpClientRaceWatchOperation), as a synchronous race that goes on in the background is
         (@ref heWatchBackgroundRace()): its completion takes the next step of the race (@ref heStepAsyncRace()) on a
-        callback worker of the controller, counted for the manager's owner id, so that @ref closeAll() waits for it.
+        callback worker of the controller, counted for the manager's owner id.  Each watch is counted in @ref in_flight
+        from before it is submitted until its step has run, so that @ref closeAll() and the destructor wait for the step
+        even when the watch is submitted after the callback barrier of @ref closeAll() (as the count of a synchronous
+        race that goes on in the background is kept across each watch that it submits again).
         A safety timer, the race's bound plus @ref AsyncQueueSafetyGraceMs later, takes the step if the controller
         ever fails to deliver the watch's completion; each watch has a sequence number, so that the race is stepped
         once per watch.
@@ -5532,7 +5547,17 @@ printf("%d connection(s) migrated\n", migrated);
             }
             seq = ++race.watch_seq;
             wait_ms = max(1, ceilMs(race.race_deadline - clock_get_monotonic_us()));
+            # the watch is counted in the in-flight calls from here until its step runs (heStepAsyncRace()), also when
+            # the race ends before it is submitted: closeAll() and the destructor then wait for the step, which runs
+            # on a callback worker after the callback barrier of closeAll() whenever the watch is submitted after it
+            in_flight.inc();
         }
+        bool submitted;
+        # a watch that is not submitted has no step, which would release its count
+        on_error if (!submitted) {
+            in_flight.dec();
+        }
+        callAsyncRaceStepHook(race.key, "watch");
         HttpClientRaceWatchOperation op(race.race_notifier, sub () { heStepAsyncRace(race, seq, False); });
         controller.submit(<SocketPollOperationInfo>{
             "sock": race.race_notifier,
@@ -5541,6 +5566,7 @@ printf("%d connection(s) migrated\n", migrated);
             "to": wait_ms,
             "has_on_complete": True,
         });
+        submitted = True;
         int timer_id;
         try {
             timer_id = controller.addTimerDelay(wait_ms + AsyncQueueSafetyGraceMs, sub () {
@@ -5622,7 +5648,15 @@ printf("%d connection(s) migrated\n", migrated);
     private heStepAsyncRace(AsyncRace race, int seq, bool from_timer) {
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
-        if (!defer_thread_cancel(\heBeginAsyncRaceStep(), race, seq, from_timer)) {
+        int begin = defer_thread_cancel(\heBeginAsyncRaceStep(), race, seq, from_timer);
+        if (begin == AsyncRaceStepStale) {
+            return;
+        }
+        # the step of the watch releases the watch's count in the in-flight calls when it is done, after it armed the
+        # next watch, which is counted itself (see heWatchAsyncRaceIntern())
+        on_exit in_flight.dec();
+        if (begin == AsyncRaceStepEnded) {
+            callAsyncRaceStepHook(race.key, "ended");
             return;
         }
         bool watch;
@@ -5636,10 +5670,12 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Internal: takes the lock of the races for a step of an async race; see @ref heStepAsyncRace()
-    /** @return @ref True with the lock held if the step is the one of the race's current watch and the race is in
-        flight, @ref False without the lock otherwise
+    /** @return @ref AsyncRaceStepCurrent with the lock held if the step is the one of the race's current watch and the
+        race is in flight; @ref AsyncRaceStepEnded without the lock if it is the step of the watch and the race has
+        ended; @ref AsyncRaceStepStale without the lock if the watch was stepped already (by its completion or its
+        safety timer, whichever came first)
     */
-    private bool heBeginAsyncRaceStep(AsyncRace race, int seq, bool from_timer) {
+    private int heBeginAsyncRaceStep(AsyncRace race, int seq, bool from_timer) {
         async_race_lock.lock();
         bool current;
         on_exit if (!current) {
@@ -5647,7 +5683,7 @@ printf("%d connection(s) migrated\n", migrated);
         }
         # one step per watch: the completion of the watch or its safety timer, whichever comes first
         if (race.watch_seq != seq || race.stepped_seq == seq) {
-            return False;
+            return AsyncRaceStepStale;
         }
         race.stepped_seq = seq;
         *int safety_timer = remove race.safety_timer;
@@ -5663,7 +5699,7 @@ printf("%d connection(s) migrated\n", migrated);
         }
         # a race that ended (won, failed, abandoned or closed) has nothing left to step
         current = async_races{race.key} === race;
-        return current;
+        return current ? AsyncRaceStepCurrent : AsyncRaceStepEnded;
     }
 
     #! Internal: the body of a step of an async race that the manager drives; see @ref heStepAsyncRace()
@@ -5933,9 +5969,10 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Internal: ends a race removed from the map; see removeAsyncRaceLocked()
-    /** Its timers are cancelled, its claim is released, its count in @ref in_flight is dropped (the race's watch
-        completes at once, as its notifier is signaled, and its step finds it ended), and its waiters are notified, in
-        this order, so that a waiter that wakes finds the race's work done
+    /** Its timers are cancelled, its claim is released, the race's own count in @ref in_flight is dropped (the race's
+        watch completes at once, as its notifier is signaled; the watch keeps a count of its own until its step, which
+        finds the race ended, has run: see heWatchAsyncRaceIntern()), and its waiters are notified, in this order, so
+        that a waiter that wakes finds the race's work done
     */
     private endAsyncRace(string key, AsyncRace race) {
         on_exit {

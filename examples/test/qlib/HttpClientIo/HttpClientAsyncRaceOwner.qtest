@@ -183,6 +183,10 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         addTestCase("the winner of an unwaited race is closed if the pool of the origin is full", \testPoolFull());
         addTestCase("the winner of an unwaited race is pooled and closed by its idle timeout", \testIdleTimeout());
         addTestCase("closeAll() ends a race that the manager drives at once", \testCloseAll());
+        addTestCase("the waiters of a race see its abandonment", \testWaitersSeeEnd(), ("abandon",));
+        addTestCase("the waiters of a race see the closing of the manager", \testWaitersSeeEnd(), ("close",));
+        addTestCase("closeAll() waits for the step of a watch submitted after its callback barrier",
+            \testWatchAfterClose());
         addTestCase("a cancellation of a step that the manager takes ends the race for its waiters",
             \testManagerStepCancel());
         set_return_value(main());
@@ -534,6 +538,155 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
             assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(),
                 sprintf("the %s candidate is closed", conn.getProtocol()));
         }
+    }
+
+    #! The waiters of a race are woken when the race is abandoned or the manager is closed, and see why
+    /** A caller of acquireConnectionAsync() and a request operation wait for the race.  The race is abandoned
+        (abandonAsyncHEForUrl(), \c abandon) or the manager is closed (closeAll(), \c close): both waiters are woken;
+        the caller's next call raises \c HTTPCLIENT-CONNECT-ERROR (the race was abandoned) or \c HTTPCLIENT-SHUTDOWN,
+        and the request fails with the same error
+    */
+    testWaitersSeeEnd(string how) {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        RaceManager mgr = newManager();
+        on_exit mgr.closeAll();
+        checkRace(mgr);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        *HttpClientConnection conn;
+        *EventNotifier n = mgr.acquireConnectionAsync(url, \conn);
+        assertTrue(exists n, "the caller waits for the race");
+        HttpCancellableFuture f = newOp(mgr, url).startAsync();
+        assertTrue(mgr.hasAsyncRace(key), "the request waits for the race");
+
+        string err;
+        if (how == "abandon") {
+            mgr.abandonAsyncHEForUrl(url);
+            err = "HTTPCLIENT-CONNECT-ERROR";
+        } else {
+            mgr.closeAll();
+            err = "HTTPCLIENT-SHUTDOWN";
+        }
+        assertFalse(mgr.hasAsyncRace(key), "the race has ended");
+        assertTrue(mgr.getController().waitForNotifier(n, GuardMs, GuardMs), "the caller is woken");
+        n.acknowledge();
+        try {
+            mgr.acquireConnectionAsync(url, \conn);
+            fail("the caller's next call does not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, ex.desc);
+            if (how == "abandon") {
+                assertRegex("abandoned", ex.desc, "the error says that the race was abandoned");
+            }
+        }
+        assertEq(NOTHING, conn, "the caller no longer tracks the candidate");
+        assertThrows(err, \f.get(), GuardMs);
+        assertTrue(mgr.waitReleased(key, GuardMs), "the race's claim is released");
+        foreach HttpClientConnection c in (mgr.getMade()) {
+            assertEq(HttpClientConnectionState::Closed, c.getConnectionState(),
+                sprintf("the %s candidate is closed", c.getProtocol()));
+        }
+        assertEq(0, server.getRequestCount(), "no request was made");
+    }
+
+    #! closeAll() waits for the step of a watch that is submitted after its callback barrier
+    /** The caller that starts the race is held after its watch of the race is counted and before the watch is
+        submitted (the \c "watch" point of the step hook); closeAll() ends the race in another thread, cancels the
+        manager's operations and passes its callback barrier while the watch is not yet submitted, and waits for the
+        manager's in-flight calls.  The caller then submits the watch, whose notifier is signaled already, and its
+        step, which finds the race ended, is held (the \c "ended" point).  The watch is still counted in the in-flight
+        calls then, so closeAll() (and the destructor) cannot return before the step has run.  Before the fix, the
+        race's count was released when the race ended, and the step ran after closeAll() had returned, against a
+        manager that could be deleted (or that was being deleted, whose lock the step would take)
+    */
+    testWatchAfterClose() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the async race step hook");
+        }
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        *RaceManager mgr = newManager();
+        on_exit if (mgr) {
+            mgr.closeAll();
+        }
+        checkRace(mgr);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        Queue events();
+        Queue go_watch();
+        Queue go_step();
+        Mutex hm();
+        bool held_watch;
+        setStepHook(sub (string hook_key, string point) {
+            if (hook_key != key) {
+                return;
+            }
+            if (point == "watch") {
+                {
+                    AutoLock al(hm);
+                    if (held_watch) {
+                        return;
+                    }
+                    held_watch = True;
+                }
+                events.push("watch");
+                go_watch.get(GuardMs);
+            } else if (point == "ended") {
+                events.push("ended");
+                go_step.get(GuardMs);
+            }
+        });
+        on_exit setStepHook();
+        on_exit {
+            go_watch.push(True);
+            go_step.push(True);
+        }
+
+        Counter caller_done(1);
+        *hash<ExceptionInfo> caller_err;
+        background sub () {
+            on_exit caller_done.dec();
+            try {
+                *HttpClientConnection conn;
+                mgr.acquireConnectionAsync(url, \conn);
+            } catch (hash<ExceptionInfo> ex) {
+                caller_err = ex;
+            }
+        }();
+        assertEq("watch", events.get(GuardMs), "the caller is held before it submits the watch");
+
+        Counter close_done(1);
+        *hash<ExceptionInfo> close_err;
+        background sub () {
+            on_exit close_done.dec();
+            try {
+                mgr.closeAll();
+            } catch (hash<ExceptionInfo> ex) {
+                close_err = ex;
+            }
+        }();
+        # closeAll() ends the race (which releases its claim) before its barriers; it then waits for the caller
+        assertTrue(mgr.waitReleased(key, GuardMs), "closeAll() ended the race");
+        assertFalse(mgr.hasAsyncRace(key), "the race has ended");
+
+        go_watch.push(True);
+        assertEq(0, caller_done.waitForZero(GuardMs), "the caller returns");
+        assertEq(NOTHING, caller_err, "the caller's call succeeds");
+        assertEq("ended", events.get(GuardMs), "the step of the watch runs and finds the race ended");
+        # the caller has returned, and the step of its watch is held: the watch is still counted, so closeAll() and
+        # the destructor wait for the step
+        assertEq(1, mgr.getInFlight(), "the watch is counted in the in-flight calls until its step has run");
+
+        go_step.push(True);
+        assertEq(0, close_done.waitForZero(GuardMs), "closeAll() returns once the step has run");
+        assertEq(NOTHING, close_err, "closeAll() succeeds");
+        assertEq(0, mgr.getInFlight(), "nothing is left in flight");
+        setStepHook();
+        # the manager is deleted with nothing in flight: no step can run against it
+        delete mgr;
     }
 
     #! A cancellation of the callback worker in a step that the manager takes ends the race; its waiter sees an error
