@@ -181,25 +181,36 @@ class TokenCache {
         return entry.access_token;
     }
 
+    #! Stores a token in the cache, and drops the entries that can no longer be served
+    /** An entry that is expired or within the safety window is never returned by @ref getCached(), and its key is
+        often not used again (another credential file, scope or endpoint), so it is dropped here, when another token
+        is stored, so a long-running process that uses many credentials does not grow the cache
+        without limit; an entry that expires between two stores stays until the next store (qore#8846).
+        A lookup compares the time of one entry, as before.
+    */
     static put(string key, string access_token, int expires_in_seconds) {
         cache_lock.lock();
         on_exit cache_lock.unlock();
+        date now = now_us();
+        date threshold = now + milliseconds(TokenSafetyWindowMs);
+        foreach string k in (keys cache) {
+            if (cache{k}.expires_at <= threshold) {
+                remove cache{k};
+            }
+        }
         cache{key} = <GcpTokenCacheEntry>{
             "access_token": access_token,
-            "expires_at": now_us() + seconds(expires_in_seconds),
+            "expires_at": now + seconds(expires_in_seconds),
         };
     }
 
-    static invalidate(string key) {
+    #! Clears the entire cache (for tests) and returns the number of entries that it held
+    static int clear() {
         cache_lock.lock();
         on_exit cache_lock.unlock();
-        remove cache{key};
-    }
-
-    static clear() {
-        cache_lock.lock();
-        on_exit cache_lock.unlock();
+        int rv = cache.size();
         cache = {};
+        return rv;
     }
 }
 
@@ -697,11 +708,18 @@ sub rethrowCancellation(hash<ExceptionInfo> ex) {
 }
 
 #! Clears the entire token cache (for tests)
-/** @throw SANDBOX-REGISTRATION-ERROR called from code governed by a sandbox (qore#8834)
+/** The cache drops the tokens that it can no longer serve (expired, or within @ref TokenSafetyWindowMs of their
+    expiry) when it stores another one, so a long-running process does not keep a token of a credential that it no
+    longer uses.
+
+    @return the number of tokens that the cache held, those that it could no longer serve included if it has stored
+    no token since they expired
+
+    @throw SANDBOX-REGISTRATION-ERROR called from code governed by a sandbox (qore#8834)
 */
-public sub clearTokenCache() {
+public int sub clearTokenCache() {
     SandboxManager::checkProcessWideRegistration("clear the GcpAuth token cache");
-    TokenCache::clear();
+    return TokenCache::clear();
 }
 
 #! Parses a Google OAuth2 token response and returns (access_token, expires_in_seconds)
