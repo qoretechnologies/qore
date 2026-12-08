@@ -6626,9 +6626,11 @@ string sql = table.getSelectSql(sh, \args);
     /** The text cannot end the comment (\c "*" followed by \c "/") or open another one (\c "/" followed by \c "*",
         as comments nest in some databases), and cannot have the placeholder character \c "%", as some database
         drivers (ex: sqlite3) read placeholders in comments; a text with any of them is refused, as is a text with a
-        NUL character
+        NUL character.  A single or double quote in the text must be closed in it (a quoted text in it, in which a
+        doubled quote is a quote character, as in SQL)
 
-        @throw OPTION-ERROR the text has a character or a character sequence that is not allowed in a comment
+        @throw OPTION-ERROR the text has a character or a character sequence that is not allowed in a comment, or
+        a quote that is not closed in it
     */
     private static string checkCommentText(string option, string text) {
         if (text.find("*/") >= 0 || text.find("/*") >= 0 || text.find("\0") >= 0 || text.find("%") >= 0) {
@@ -6636,10 +6638,26 @@ string sql = table.getSelectSql(sh, \args);
                 "\"*/\", the placeholder character \"%%\", or a NUL character, as it is written into an SQL comment",
                 option);
         }
+        # a quote opens a quoted text that the same quote closes; a doubled quote in it closes it and opens another
+        *string quote;
+        foreach string c in (text =~ x/(['"])/g) {
+            if (!exists quote) {
+                quote = c;
+            } else if (c == quote) {
+                remove quote;
+            }
+        }
+        if (exists quote) {
+            throw "OPTION-ERROR", sprintf("the %y select option cannot contain a quote (%s) that is not closed in it, "
+                "as it is written into an SQL comment", option, quote);
+        }
         return text;
     }
 
-    private string getSelectSqlStringIntern(*hash<auto> qh, reference<list<auto>> args, *hash<auto> opt) {
+    # "into" is the table name of a select into (a create-as-select on SQL Server), written after the select list of the
+    # select that gives the rows
+    private string getSelectSqlStringIntern(*hash<auto> qh, reference<list<auto>> args, *hash<auto> opt,
+            *string into) {
         if (!columns) {
             l.lock();
             on_exit l.unlock();
@@ -6653,12 +6671,12 @@ string sql = table.getSelectSql(sh, \args);
 
         # we first get column & table info in case we are referencing a table through a synonym
         # so the getSelectSqlName() will refer to the proper schema owner
-        return getSelectSqlStringIntern(qh, getSelectSqlName(qh), \args, NOTHING, opt);
+        return getSelectSqlStringIntern(qh, getSelectSqlName(qh), \args, NOTHING, opt, NOTHING, into);
     }
 
     # column & table information must be retrieved before calling this method
     private string getSelectSqlStringIntern(*hash<auto> qh, string from, reference<list<auto>> args,
-            *hash<string, bool> subquery_column_map, *hash<auto> opt, *hash<auto> pseudo_column_map) {
+            *hash<string, bool> subquery_column_map, *hash<auto> opt, *hash<auto> pseudo_column_map, *string into) {
         hash<QueryInfo> info = <QueryInfo>{
             "table": self,
             # make sure query_hash stays "hash<auto>"
@@ -6749,6 +6767,8 @@ string sql = table.getSelectSql(sh, \args);
 
         string cstr;
         # make query
+        # the SQL of each column of the select list without its alias, for the numeric references of "groupby" and
+        # "orderby", which stand for the expression of the column
         list<auto> coll = ();
         if (info.query_hash.columns) {
             # column expressions
@@ -6761,13 +6781,16 @@ string sql = table.getSelectSql(sh, \args);
                             subquery_column_map{cv} = True;
                         }
                         ce += cn;
+                        coll += cn;
                         break;
                     }
 
                     case NT_HASH: {
                         if ((cv instanceof hash<DataProviderExpression>)
                             || (cv instanceof hash<DataProviderFieldReference>)) {
-                            ce += getExpressionArg(\info, ER_Field, cv, AbstractDataProviderTypeMap."any");
+                            string val = getExpressionArg(\info, ER_Field, cv, AbstractDataProviderTypeMap."any");
+                            ce += val;
+                            coll += AbstractTable::getSelectExpressionWithoutAliasIntern(info, cv) ?? val;
                         } else {
                             if (!cv.cop)
                                 throw "SELECT-ERROR", sprintf("%s: missing column operator in \"columns\" hash element "
@@ -6777,8 +6800,10 @@ string sql = table.getSelectSql(sh, \args);
                                     "operator; keys provided: %y", getDesc(), $# + 1, info.query_hash.columns.lsize(),
                                     cv.keys());
                             try {
-                                string val = doColumnOperatorIntern(\info, cv);
+                                string expr;
+                                string val = doColumnOperatorIntern(\info, cv, \expr);
                                 ce += val;
+                                coll += expr;
                             } catch (hash<ExceptionInfo> ex) {
                                 # rethrow exception with additional contextual information
                                 rethrow ex.err, sprintf("%s: %s: in \"columns\" hash element %d/%d: %s", get_ex_pos(ex),
@@ -6802,12 +6827,15 @@ string sql = table.getSelectSql(sh, \args);
                 }
             }
             cstr = foldl $1 + ", " + $2, ce.iterator();
-            coll = ce;
         } else {
             cstr = "*";
         }
 
-        string sql = sprintf("select %s from %s", cstr, getFromIntern(from, info.query_hash));
+        # the select list is kept for a driver that makes another select with it (ex: a locked page on Oracle)
+        info.select_list = cstr;
+        # the rows of a superquery are given by the superquery, and those of a set operation by a select from it
+        string sql = sprintf("select %s%s from %s", cstr, exists into && !info.query_hash.superquery && !setop_keys
+            ? " into " + into : "", getFromIntern(from, info.query_hash));
         if (info.query_hash.alias) {
             sql += " " + getSqlIdentifier(info.query_hash.alias);
         }
@@ -7061,7 +7089,7 @@ string sql = table.getSelectSql(sh, \args);
             if (info.query_hash.forupdate_no_key) {
                 doForNonKeyUpdate(\sql);
             } else {
-                doForUpdate(\sql);
+                doForUpdateQueryIntern(info, \sql);
             }
             if (lock_wait) {
                 doLockWait(\sql, lock_wait.mode, lock_wait.seconds);
@@ -7086,6 +7114,9 @@ string sql = table.getSelectSql(sh, \args);
 
         if (setop_keys) {
             sql = doSetOperationsIntern(\info, sql, setop_keys, opt);
+            if (exists into && !info.query_hash.superquery) {
+                sql = sprintf("select * into %s from (%s) qore_setop_into", into, sql);
+            }
         }
 
         if (info.query_hash.superquery) {
@@ -7097,7 +7128,7 @@ string sql = table.getSelectSql(sh, \args);
             # the columns of the subquery are known names of the superquery; the map is "hash<auto>", as an alias in
             # the superquery's columns sets its expression in it (issue #6592)
             return getSelectSqlStringIntern(info.query_hash.superquery, sprintf("(%s) subquery", sql), \info.args,
-                subquery_column_map, opt, {} + (map {$1: True}, keys info.pseudo_column_map));
+                subquery_column_map, opt, {} + (map {$1: True}, keys info.pseudo_column_map), into);
         }
 
         return sql;
@@ -7386,7 +7417,8 @@ string sql = table.getSelectSql(sh, \args);
         - \c select_sql: the select from the common table expression
         - \c rq: the prepared recursive query (see prepareRecursiveQueryIntern())
     */
-    private hash<auto> getRecursiveSelectSqlPartsIntern(hash<auto> qh, reference<list<auto>> args, *hash<auto> opt) {
+    private hash<auto> getRecursiveSelectSqlPartsIntern(hash<auto> qh, reference<list<auto>> args, *hash<auto> opt,
+            *string into) {
         foreach string key in (RecursiveQueryRefusedOptions) {
             if (exists qh{key}) {
                 throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the %y select option cannot be combined with the "
@@ -7403,7 +7435,8 @@ string sql = table.getSelectSql(sh, \args);
         # the values are bound in the order of the SQL: the anchor, the step and the select from the CTE
         string anchor_sql = anchor_table.getSelectSqlStringIntern(rq.anchor, \args, opt);
         string step_sql = step_table.getSelectSqlStringIntern(rq.step, \args, opt);
-        string select_sql = cte.getSelectSqlStringIntern(qh - "recursive", cte.getSqlName(), \args, NOTHING, opt);
+        string select_sql = cte.getSelectSqlStringIntern(qh - "recursive", cte.getSqlName(), \args, NOTHING, opt,
+            NOTHING, into);
         string with_sql = sprintf("%s %s (%s) as (%s %s %s)", getRecursiveWithSqlImpl(), cte.getSqlName(),
             (foldl $1 + ", " + $2, (map cte.getColumnSqlName($1), rq.columns)), anchor_sql,
             rq.union_all ? "union all" : "union", step_sql);
@@ -7904,9 +7937,8 @@ string sql = table.getSelectSql(sh, \args);
                     throw "SELECT-ERROR", sprintf("%s %d: %s does not support numeric column offsets for the %s "
                         "expression, and %d column%s %s given in the select argument", key, cv, ds.getDriverName(),
                         key, coll.size(), coll.size() == 1 ? "" : "s", coll.size() == 1 ? "was" : "were");
-                string val = coll[cv - 1];
-                val =~ s/ as .*$//;
-                ce += val;
+                # the SQL of the column's expression, without its alias
+                ce += coll[cv - 1];
             }
         };
 
@@ -7945,6 +7977,18 @@ string sql = table.getSelectSql(sh, \args);
 
     private doForUpdate(reference<string> sql) {
         sql += " for update";
+    }
+
+    #! Appends the locking clause of a select with the \c "forupdate" option
+    /** The default implementation calls doForUpdate(); a driver whose locking clause depends on the query overrides it
+
+        @param info the query information
+        @param sql the SQL of the select
+
+        @since %SqlUtil 3.11.0
+    */
+    private doForUpdateQueryIntern(hash<QueryInfo> info, reference<string> sql) {
+        doForUpdate(\sql);
     }
 
     private doForNonKeyUpdate(reference<string> sql) {
@@ -8066,9 +8110,46 @@ string sql = table.getSelectSql(sh, \args);
             (cvc.column ? getColumnExpressionIntern(\info, cvc.column) : NOTHING), cvc.column);
     }
 
+    #! Returns the SQL of a column operator and gives the SQL of its expression without any alias that it gives
+    /** @param info the query information
+        @param cvc the column operator description hash
+        @param expr the SQL of the expression without its alias: for an operator that gives an alias (such as
+        @ref SqlUtil::cop_as() "cop_as()"), the SQL that it gives the alias to; for any other operator, the SQL
+        returned
+
+        @return the SQL of the column operator
+    */
+    private:internal string doColumnOperatorIntern(reference<hash<QueryInfo>> info, hash<auto> cvc,
+            reference<string> expr) {
+        return doColumnOperatorIntern(\info, cvc.cop, cvc.arg,
+            (cvc.column ? getColumnExpressionIntern(\info, cvc.column) : NOTHING), cvc.column, \expr);
+    }
+
+    #! Returns the SQL of the expression of a select-list column given as an expression that gives it an alias
+    /** @param info the query information after the SQL of the column was generated; the alias expression records
+        the SQL of its expression under the alias
+        @param cv the column of the select list
+
+        @return the SQL of the expression without the alias, or @ref nothing if the column is not an alias
+        expression
+    */
+    private:internal static *string getSelectExpressionWithoutAliasIntern(hash<QueryInfo> info, hash<auto> cv) {
+        if (!(cv instanceof hash<DataProviderExpression>)) {
+            return;
+        }
+        if ((info.expression_map{cv.exp} ? cv.exp : OperatorAliasMap{cv.exp}) != COP_AS) {
+            return;
+        }
+        auto alias = cv.args[1];
+        if (alias.typeCode() == NT_STRING && info.pseudo_column_map{alias}.typeCode() == NT_STRING) {
+            return info.pseudo_column_map{alias};
+        }
+    }
+
     # "column" is the column designator of the operator as given, for an operator with "withcolumn"
+    # "expr" is given the SQL of the operator's expression without any alias that it gives
     private string doColumnOperatorIntern(reference<hash<QueryInfo>> info, auto cop, auto arg, *string cve,
-            auto column) {
+            auto column, *reference<string> expr) {
         if (cop.typeCode() != NT_STRING) {
             throw "SELECT-ERROR", sprintf("%s: invalid column operator code %y; use column operator functions to "
                 "create valid column specifications with supported column operators", getDesc(), cop);
@@ -8144,13 +8225,29 @@ string sql = table.getSelectSql(sh, \args);
                     break;
                 }
             }
-            return cmd.code(cve, arg, \info.pseudo_column_map);
-        } else if (cmd.withcolumn) {
-            # the operator is given the query and the column designator, so it can use the type of the column
-            return cmd.code(cve, arg, info, column);
-        } else {
-            return cmd.code(cve, arg);
+            string sql = cmd.code(cve, arg, \info.pseudo_column_map);
+            # the expression without the alias: an operator that takes the alias as its argument (cop_as()) gives
+            # the alias to its column, and one that takes it in the "as" key of its argument (cop_seq()) gives its
+            # SQL without it when it is called without it; both are generated SQL, never SQL cut from other SQL
+            if (arg.typeCode() == NT_STRING) {
+                expr = cve ?? sql;
+            } else if (arg.typeCode() == NT_HASH && exists arg.as) {
+                hash<auto> aliases = {};
+                expr = cmd.code(cve, arg - "as", \aliases);
+            } else {
+                expr = sql;
+            }
+            return sql;
         }
+        string sql;
+        if (cmd.withcolumn) {
+            # the operator is given the query and the column designator, so it can use the type of the column
+            sql = cmd.code(cve, arg, info, column);
+        } else {
+            sql = cmd.code(cve, arg);
+        }
+        expr = sql;
+        return sql;
     }
 
     #! returns the SQL for a column designator
@@ -8266,10 +8363,16 @@ string sql = table.getSelectSql(sh, \args);
 
     private *string getWhereExpressionIntern(reference<hash<QueryInfo>> info, hash<DataProviderExpression> cond,
             *string cprefix) {
-        string sql = getExpressionIntern(\info, ER_Search, cond, AbstractDataProviderTypeMap."bool");
+        *string sql = getWhereExpressionConditionIntern(\info, cond, cprefix);
         if (sql) {
             return " where " + sql;
         }
+    }
+
+    #! Returns the SQL of the condition of a where expression, without the \c where keyword
+    private:internal *string getWhereExpressionConditionIntern(reference<hash<QueryInfo>> info,
+            hash<DataProviderExpression> cond, *string cprefix) {
+        return getExpressionIntern(\info, ER_Search, cond, AbstractDataProviderTypeMap."bool");
     }
 
     private *string getExpressionIntern(reference<hash<QueryInfo>> info, int role,
@@ -8304,6 +8407,25 @@ string sql = table.getSelectSql(sh, \args);
     }
 
     private *string getWhereClauseIntern(reference<hash<QueryInfo>> info, *auto cond, *string cprefix) {
+        *string sql = getWhereConditionIntern(\info, cond, cprefix);
+        if (sql) {
+            return " where " + sql;
+        }
+    }
+
+    #! Returns the SQL of a where condition, without the \c where keyword, or @ref nothing if it gives no condition
+    /** For a driver that adds a condition of its own to the where clause of a select (ex: Oracle before 12c, which
+        limits the rows of a select with \c ROWNUM in its where clause)
+
+        @param info the query information; the arguments of the condition are added to its \c args
+        @param cond the where condition: a where hash, a list of where hashes or a where expression
+        @param cprefix the table or alias prefix of the columns, if any
+
+        @return the SQL of the condition, or @ref nothing if it gives no condition
+
+        @since %SqlUtil 3.11.0
+    */
+    private *string getWhereConditionIntern(reference<hash<QueryInfo>> info, *auto cond, *string cprefix) {
         if (!cond) {
             return;
         }
@@ -8313,7 +8435,7 @@ string sql = table.getSelectSql(sh, \args);
             getColumnsUnlocked();
         }
         if (cond instanceof hash<DataProviderExpression>) {
-            return getWhereExpressionIntern(\info, cast<hash<DataProviderExpression>>(cond), cprefix);
+            return getWhereExpressionConditionIntern(\info, cast<hash<DataProviderExpression>>(cond), cprefix);
         }
         if (!exists info.args) {
             info.args = ();
@@ -8336,7 +8458,7 @@ string sql = table.getSelectSql(sh, \args);
                 }
             }
             if (wl) {
-                return " where " + (foldl $1 + " or " + $2, wl);
+                return foldl $1 + " or " + $2, wl;
             }
         } else {
             if (cond.typeCode() != NT_HASH) {
@@ -8346,7 +8468,7 @@ string sql = table.getSelectSql(sh, \args);
             # no plain-"hash" coercion here either; see the comment in the list branch above
             wl = getWhereClauseListIntern(\info, cond, cprefix);
             if (wl) {
-                return " where " + (foldl $1 + " and " + $2, wl);
+                return foldl $1 + " and " + $2, wl;
             }
         }
     }
@@ -14918,8 +15040,9 @@ on_exit printf("SQL> %s\n", sql);
         }
         validateOptionsIntern("OPTION-ERROR", getCreateAsSelectOptions(), \opt);
 
+        # a database whose create-as-select is a select into gets the select with the table in its into clause
         hash<auto> select_parts = getSetOperationSelectSqlParts(source, select_hash, \args, opt,
-            "create-as-select");
+            "create-as-select", getCreateAsSelectIntoNameImpl(opt));
         # issue #6495: a recursive query is placed in the statement as the database needs it
         string create_sql = select_parts.rq
             ? getRecursiveCreateAsSelectSqlImpl(select_parts.with_sql, select_parts.select_sql, select_parts.rq,
@@ -14941,25 +15064,26 @@ on_exit printf("SQL> %s\n", sql);
         the parts of its SQL as getRecursiveSelectSqlPartsIntern() gives them
     */
     private hash<auto> getSetOperationSelectSqlParts(AbstractTable source, *hash<auto> select_hash,
-            reference<list<auto>> args, *hash<auto> opt, string operation) {
+            reference<list<auto>> args, *hash<auto> opt, string operation, *string into) {
         validateSetOperationDatasource(source, operation);
 
         source.validateOptionsIntern("OPTION-ERROR", source.getSelectOptions(), \select_hash);
         args = ();
         if (exists select_hash.recursive) {
-            return source.getRecursiveSelectSqlParts(select_hash, \args, opt);
+            return source.getRecursiveSelectSqlParts(select_hash, \args, opt, into);
         }
-        return {"select_sql": source.getSelectSqlStringIntern(select_hash, \args, opt)};
+        return {"select_sql": source.getSelectSqlStringIntern(select_hash, \args, opt, into)};
     }
 
     #! Returns the parts of the SQL of a recursive query, after retrieving the table's column information
-    private hash<auto> getRecursiveSelectSqlParts(hash<auto> qh, reference<list<auto>> args, *hash<auto> opt) {
+    private hash<auto> getRecursiveSelectSqlParts(hash<auto> qh, reference<list<auto>> args, *hash<auto> opt,
+            *string into) {
         if (!columns) {
             l.lock();
             on_exit l.unlock();
             getColumnsUnlocked();
         }
-        return getRecursiveSelectSqlPartsIntern(qh, \args, opt);
+        return getRecursiveSelectSqlPartsIntern(qh, \args, opt, into);
     }
 
     #! Returns @ref True if the database binds values in a create-as-select statement
@@ -15862,6 +15986,20 @@ on_exit printf("SQL> %s\n", sql);
         @since SqlUtil 3.11.0
     */
     private checkAlignChangesImpl(AbstractTable t, *hash<auto> opt) {
+    }
+
+    #! Returns the table name to write in the into clause of the select of a create-as-select, if any
+    /** A database whose create-as-select is a select into (SQL Server) returns the name of the table, which
+        is then written after the select list of the select given to getCreateAsSelectSqlImpl(); the default
+        implementation returns @ref nothing
+
+        @param opt the create-as-select options
+
+        @return the table name to write in the into clause of the select, or @ref nothing for no into clause
+
+        @since %SqlUtil 3.11.0
+    */
+    private *string getCreateAsSelectIntoNameImpl(*hash<auto> opt) {
     }
 
     #! Reimplement in subclasses to provide driver-specific create-as-select SQL
