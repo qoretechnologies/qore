@@ -1681,12 +1681,19 @@ int sub decision_of(code c) {
         hobj.v = ql;
         p.callFunction("keep", "step-bound", hobj);
         makePending(hobj, "step-bound");
+        # a pending object that holds a list of scalars, which the read on demand walks itself (not as the contents
+        # of a queue)
+        HostHolder hlist();
+        hlist.v = map $1, xrange(120000);
+        p.callFunction("keep", "step-bound-list", hlist);
+        makePending(hlist, "step-bound-list");
         string rk = key("step-bound-reg");
         # (the key is the same in each mode's case)
         set_app_registry(rk, NOTHING);
         list<int> big = map $1, xrange(120000);
         # the tenant's push of the pending object to a registered queue reads it on demand (qore#8153)
         Queue rq = registeredQueue("step-bound-queue");
+        Queue rq_list = registeredQueue("step-bound-list-queue");
         {
             call_function("dbg_registration_step_limit", 100000);
             on_exit call_function("dbg_registration_step_limit", 0);
@@ -1695,6 +1702,11 @@ int sub decision_of(code c) {
                 p.callFunction("push_desc", rq, hobj));
             assertEq(0, rq.size());
             assertTrue(call_function("dbg_registered_pending", hobj), "still pending");
+            # the read on demand of an object that holds a list of scalars
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*holds too many values to be checked",
+                p.callFunction("push_desc", rq_list, hlist));
+            assertEq(0, rq_list.size());
+            assertTrue(call_function("dbg_registered_pending", hlist), "the list holder is still pending");
             # a governed registration of a value of scalars only
             assertRegex("^SANDBOX-REGISTRATION-ERROR: .*holds too many values to be checked",
                 p.callFunction("call_desc", sub () { set_app_registry(rk, big); }));
@@ -1712,6 +1724,9 @@ int sub decision_of(code c) {
         assertEq("changed", p.callFunction("push_desc", rq, hobj));
         assertEq(1, rq.size());
         assertFalse(call_function("dbg_registered_pending", hobj), "read on demand");
+        assertEq("changed", p.callFunction("push_desc", rq_list, hlist));
+        assertEq(1, rq_list.size());
+        assertFalse(call_function("dbg_registered_pending", hlist), "the list holder is read on demand");
         assertEq("changed", p.callFunction("call_desc", sub () { set_app_registry(rk, big); }));
         assertEq(120000, get_app_registry(rk).size());
         assertEq("built 120000", p.callFunction("lazy_build_desc", 120000));
