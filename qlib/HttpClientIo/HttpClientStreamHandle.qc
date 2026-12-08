@@ -1048,7 +1048,8 @@ public class HttpClientStreamHandle {
 
         # Wait for connection to become ready
         if (!conn.isReady()) {
-            log(LoggerLevel::DEBUG, "request waits for its connection: %s %s", method, path);
+            log(LoggerLevel::DEBUG, "request waits for its connection: %s %s",
+                method, http_client_diagnostic_target(path));
             # The connect_timeout contract is enforced by the transport itself:
             # every protocol connection arms its own connect-phase deadline with
             # connect_timeout at creation (e.g. the QUIC handshake deadline that
@@ -1215,7 +1216,7 @@ public class HttpClientStreamHandle {
             }
         }
 
-        log(LoggerLevel::DEBUG, "submitting async request: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "submitting async request: %s %s", method, http_client_diagnostic_target(path));
 
         hash<auto> result;
         bool cancelled;
@@ -1289,7 +1290,8 @@ public class HttpClientStreamHandle {
             }
         }
 
-        log(LoggerLevel::DEBUG, "submitting async request with notifier: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "submitting async request with notifier: %s %s",
+            method, http_client_diagnostic_target(path));
 
         hash<auto> result;
         bool cancelled;
@@ -1341,7 +1343,8 @@ public class HttpClientStreamHandle {
             throw "HTTPCLIENT-STATE-ERROR", "connection not ready; use submitAsync() or waitForReady()";
         }
 
-        log(LoggerLevel::DEBUG, "submitting async request (non-blocking): %s %s", method, path);
+        log(LoggerLevel::DEBUG, "submitting async request (non-blocking): %s %s",
+            method, http_client_diagnostic_target(path));
         hash<auto> result;
         bool cancelled;
         try {
@@ -1423,7 +1426,8 @@ public class HttpClientStreamHandle {
             }
         }
 
-        log(LoggerLevel::DEBUG, "submitting async request with datagram: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "submitting async request with datagram: %s %s",
+            method, http_client_diagnostic_target(path));
 
         hash<auto> result;
         bool cancelled;

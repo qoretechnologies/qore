@@ -652,7 +652,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             ctl = controller_ref;
         }
 
-        log(LoggerLevel::DEBUG, "submitting request: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "submitting request: %s %s", method, http_client_diagnostic_target(path));
         Promise p();
         Future f = p.getFuture();
         int stream_id;
@@ -713,7 +713,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             ctl = controller_ref;
         }
 
-        log(LoggerLevel::DEBUG, "submitting request with notifier: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "submitting request with notifier: %s %s", method, http_client_diagnostic_target(path));
         Promise p();
         Future f = p.getFuture();
         int stream_id;

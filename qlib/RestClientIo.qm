@@ -29,6 +29,7 @@
 %requires Logger
 %requires DataProvider
 %requires(reexport) RestClient >= 2.7
+%requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo
 %requires(reexport) HttpClientStreamingIo
 %requires(reexport) RestSchemaValidator >= 1.0
@@ -4824,21 +4825,28 @@ rest.addSensitiveHeaders("Qorus-Token");
             return mask ? RestDiagnostics::maskUrlPathText(mask, text) : text;
         }
 
-        #! Masks secret segments in a diagnostic URL path using the configured @ref setUrlPathMask() callback
-        /** Fails closed to \c "/<masked>" if the callback raises an exception.
+        #! Masks secret segments and sensitive query values in a diagnostic URL path
+        /** The path is masked with the configured @ref setUrlPathMask() callback, if any, which fails closed to
+            \c "/<masked>" if it raises an exception; then the values of the query parameters with sensitive names in
+            the result are masked as with @ref HttpServer::mask_sensitive_url_query_values()
+            "mask_sensitive_url_query_values()" (the default @ref HttpServer::HttpQueryLogMasking::NameMasked
+            "NameMasked" mode), also without a callback.  The logs and the exceptions of the client give request paths
+            masked in this way.
 
             @since RestClientIo 1.0
         */
         string maskDiagnosticPath(string path) {
             *code<string(string)> mask = getUrlPathMask();
-            return mask ? RestDiagnostics::maskUrlPath(mask, path) : path;
+            return mask_sensitive_url_query_values(mask ? RestDiagnostics::maskUrlPath(mask, path) : path);
         }
 
-        #! Masks password and any secret URL path segments in a diagnostic URL string
-        /** @since RestClientIo 1.0
+        #! Masks the password, any secret URL path segments and sensitive query values in a diagnostic URL string
+        /** The query values are masked after the path, as with @ref maskDiagnosticPath().
+
+            @since RestClientIo 1.0
         */
         string maskDiagnosticUrl(string url_str) {
-            return RestDiagnostics::maskUrl(getUrlPathMask(), url_str);
+            return mask_sensitive_url_query_values(RestDiagnostics::maskUrl(getUrlPathMask(), url_str));
         }
 
         #! Returns the URL path mask callback, if any; it is never given to code outside of this class
@@ -5025,7 +5033,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (!exists first_data) {
                 throw "HTTPCLIENT-TIMEOUT",
                     sprintf("timeout waiting for SSE response headers for %s %s",
-                        method, path);
+                        method, maskDiagnosticPath(path));
             }
 
             *hash<auto> response = stream.getResponse();
@@ -6212,7 +6220,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                     }
                 }
                 string err_desc = sprintf("HTTP %d returned from custom token refresh %s %s",
-                    raw.status_code, c_method, c_path);
+                    raw.status_code, c_method, maskDiagnosticPath(c_path));
                 if (body_msg.val()) {
                     err_desc += sprintf(": %s", body_msg);
                 }
@@ -8806,7 +8814,7 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                 # the status code is given as the argument, so a caller can tell rate limiting and server
                 # errors from other failures
                 throw "REST-PING-ERROR", sprintf("HTTP %d from RestClientIo ping %s %y",
-                    status_code, ping_method, ping_path), {"status_code": status_code};
+                    status_code, ping_method, rcio.maskDiagnosticPath(ping_path)), {"status_code": status_code};
             }
 
             break;
