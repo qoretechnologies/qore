@@ -1,0 +1,143 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - SSE and EmpathicBuilding URL userinfo handling rejects ambiguous authorities without connecting
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ServerSentEventClient
+%requires EmpathicBuildingDataProvider
+
+%exec-class SseAndEmpathicUrlAuthorityTest
+
+class SseAndEmpathicUrlAuthorityTest inherits QUnit::Test {
+    public {
+        #! Ambiguous URL templates where a naive [^@\/]*@ regex would route to the second host
+        const AmbiguousTemplates = (
+            "http://127.0.0.2:%d?x@127.0.0.1:%d/events",
+            "http://127.0.0.2:%d#x@127.0.0.1:%d/events",
+            "http://127.0.0.2:%d/x:y@127.0.0.1:%d/events",
+            "http://127.0.0.2:%d/p?r=x:y@127.0.0.1:%d/events",
+            "sse://127.0.0.2:%d?x@127.0.0.1:%d/events",
+            "sse://127.0.0.2:%d#x@127.0.0.1:%d/events",
+        );
+    }
+
+    constructor() : Test("SseAndEmpathicUrlAuthorityTest", "1.0", \ARGV) {
+        addTestCase("ServerSentEventClientIo refuses ambiguous URLs with token/Authorization without connecting",
+            \testSseClientRefusesAmbiguousUrls());
+        addTestCase("ServerSentEventClientIo strips valid userinfo including @ without altering host",
+            \testSseClientStripsValidUserInfo());
+        addTestCase("EmpathicBuildingRestClientIo refuses ambiguous URLs without connecting",
+            \testEmpathicBuildingRefusesAmbiguousUrls());
+        addTestCase("EmpathicBuildingRestClientIo::getOptions() strips valid userinfo without altering host",
+            \testEmpathicBuildingStripsValidUserInfo());
+        set_return_value(main());
+    }
+
+    private static Socket getListener() {
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        return listener;
+    }
+
+    testSseClientRefusesAmbiguousUrls() {
+        Socket wrong_listener = getListener();
+        on_exit wrong_listener.close();
+        int wrong_port = wrong_listener.getSocketInfo().port;
+
+        foreach string tmpl in (AmbiguousTemplates) {
+            string url = sprintf(tmpl, wrong_port, wrong_port);
+            # Token path (previously skipped parse_url() and stripped past ?/#)
+            assertThrows("PARSE-URL-ERROR", "ambiguous authority", sub () {
+                ServerSentEventClientIo c({"url": url, "token": "test-bearer-token", "connect_timeout": 5s});
+                c.connect();
+            }, NOTHING, "SSE token: " + tmpl);
+            assertFalse(wrong_listener.isDataAvailable(0), "SSE token made no connection to wrong host: " + tmpl);
+
+            # Explicit Authorization header path
+            assertThrows("PARSE-URL-ERROR", "ambiguous authority", sub () {
+                ServerSentEventClientIo c({
+                    "url": url,
+                    "headers": {"Authorization": "Bearer test-header-token"},
+                    "connect_timeout": 5s,
+                });
+                c.connect();
+            }, NOTHING, "SSE Authorization header: " + tmpl);
+            assertFalse(wrong_listener.isDataAvailable(0), "SSE header made no connection to wrong host: " + tmpl);
+
+            # Basic auth / default path
+            assertThrows("PARSE-URL-ERROR", "ambiguous authority", sub () {
+                ServerSentEventClientIo c({"url": url, "connect_timeout": 5s});
+                c.connect();
+            }, NOTHING, "SSE default: " + tmpl);
+            assertFalse(wrong_listener.isDataAvailable(0), "SSE default made no connection to wrong host: " + tmpl);
+        }
+    }
+
+    testSseClientStripsValidUserInfo() {
+        # Valid URLs with userinfo (including '@' inside username/password) and '@' in path without ':'
+        foreach string url in (
+            "http://u:p@127.0.0.1:1/events",
+            "http://u@x:p@ss@127.0.0.1:1/events/a@b",
+            "http://127.0.0.1:1/events/a@b",
+            "http://u:p@[::1]:1/events",
+        ) {
+            ServerSentEventClientIo c({"url": url, "token": "test-bearer-token"});
+            assertEq(url, c.getUrl(), "constructed cleanly: " + url);
+        }
+    }
+
+    testEmpathicBuildingRefusesAmbiguousUrls() {
+        Socket wrong_listener = getListener();
+        on_exit wrong_listener.close();
+        int wrong_port = wrong_listener.getSocketInfo().port;
+
+        foreach string tmpl in (
+            "http://127.0.0.2:%d?x@127.0.0.1:%d/api",
+            "http://127.0.0.2:%d#x@127.0.0.1:%d/api",
+            "http://127.0.0.2:%d/x:y@127.0.0.1:%d/api",
+            "http://127.0.0.2:%d/p?r=x:y@127.0.0.1:%d/api",
+        ) {
+            string url = sprintf(tmpl, wrong_port, wrong_port);
+            assertThrows("PARSE-URL-ERROR", "ambiguous authority",
+                \EmpathicBuildingRestClientIo::getOptions(), ({"url": url},),
+                "getOptions(): " + tmpl);
+            assertThrows("PARSE-URL-ERROR", "ambiguous authority", sub () {
+                new EmpathicBuildingRestClientIo({
+                    "url": url,
+                    "username": "test-user",
+                    "password": "test-password",
+                    "connect_timeout": 5s,
+                });
+            }, NOTHING, "constructor with credentials: " + tmpl);
+            assertFalse(wrong_listener.isDataAvailable(0),
+                "EmpathicBuilding made no connection to wrong host: " + tmpl);
+        }
+    }
+
+    testEmpathicBuildingStripsValidUserInfo() {
+        hash<auto> opts = EmpathicBuildingRestClientIo::getOptions({
+            "url": "http://u:p@127.0.0.1:8080/api",
+        });
+        assertEq("http://127.0.0.1:8080/api", opts.url, "stripped basic userinfo");
+
+        opts = EmpathicBuildingRestClientIo::getOptions({
+            "url": "http://u@x:p@ss@127.0.0.1:8080/api?q=a@b",
+        });
+        assertEq("http://127.0.0.1:8080/api?q=a@b", opts.url, "stripped userinfo containing @");
+
+        opts = EmpathicBuildingRestClientIo::getOptions({
+            "url": "http://127.0.0.1:8080/api?q=a@b",
+        });
+        assertEq("http://127.0.0.1:8080/api?q=a@b", opts.url, "preserved URL without userinfo");
+
+        opts = EmpathicBuildingRestClientIo::getOptions({
+            "url": "http://u:p@[::1]:8080/api",
+        });
+        assertEq("http://[::1]:8080/api", opts.url, "stripped userinfo from IPv6 URL");
+    }
+}

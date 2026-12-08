@@ -297,11 +297,11 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             last_event_id = opts.last_event_id.toString();
         }
 
+        hash<UrlInfo> url_info = parse_url(url);
         connect_headers = {} + (opts.headers ?? {});
         if (opts.token.val() && !connect_headers.Authorization) {
             connect_headers.Authorization = sprintf("%s %s", opts.token_type ?? "Bearer", opts.token);
         } else if (!connect_headers.Authorization) {
-            hash<UrlInfo> url_info = parse_url(url);
             *string username = url_info.username;
             *string password = url_info.password;
             if ((!username.val() || !password.val()) && opts.username.val() && opts.password.val()) {
@@ -328,9 +328,8 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             request_body = opts.body;
         }
 
-        # the credentials are sent in the Authorization header built above
-        string rest_url = url;
-        rest_url =~ s/^([a-z][a-z0-9+.-]*:\/\/)[^@\/]*@/$1/i;
+        # the credentials are sent in the Authorization header built above; strip userinfo via parse_url()
+        string rest_url = stripUrlUserInfo(url, url_info);
         hash<auto> rest_opts = {
             "url": rest_url,
             "timeout": timeout_ms,
@@ -349,6 +348,29 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             }
         }
         rest = new RestClientIo::RestClientIo(rest_opts);
+    }
+
+    #! Strips user information from a URL using parsed components so authority boundaries are preserved
+    private static string stripUrlUserInfo(string raw_url, hash<UrlInfo> url_info) {
+        if (!exists url_info.username && !exists url_info.password) {
+            return raw_url;
+        }
+        *list<*string> parts = (raw_url =~ x/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s);
+        string prefix = parts ? parts[0] : "";
+        string rest_part = parts ? parts[1] : raw_url;
+        string user_info = (url_info.username ?? "")
+            + (exists url_info.password ? ":" + url_info.password : "") + "@";
+        if (rest_part.startsWith(user_info)) {
+            return prefix + rest_part.substr(user_info.length());
+        }
+        string host = url_info.host ?? "";
+        if (host.find(":") >= 0 && host !~ /^\[/) {
+            host = "[" + host + "]";
+        }
+        return (url_info.protocol.val() ? url_info.protocol + "://" : "")
+            + host
+            + (exists url_info.port ? ":" + url_info.port : "")
+            + (url_info.path ?? "");
     }
 
 %ifdef QoreDebug
