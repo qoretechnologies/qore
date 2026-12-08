@@ -188,7 +188,7 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
         server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
         server.setDefaultHandler("ws", new BatchHandler());
         port = server.addListener(<HttpListenerOptionInfo>{
-            "node": "localhost",
+            "node": "127.0.0.1",
             "service": 0,
             "cert": new SSLCertificate(TestCertificates::CertPem),
             "key": new SSLPrivateKey(TestCertificates::KeyPem),
@@ -412,7 +412,7 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
                     msgs.push(msg.toString());
                 }
             }, {
-            "url": sprintf("wss://localhost:%d", port),
+            "url": sprintf("wss://127.0.0.1:%d", port),
             "http_version": ver,
             "ssl_verify_cert": False,
             "timeout": HangGuard,
@@ -527,7 +527,7 @@ class EventRawClient {
 
     constructor(int port, string ver) {
         wsc = new EventRawWebSocketClient(events, \gotMessage(), {
-            "url": sprintf("wss://localhost:%d", port),
+            "url": sprintf("wss://127.0.0.1:%d", port),
             "http_version": ver,
             "ssl_verify_cert": False,
             "timeout": HangGuard,
@@ -603,7 +603,7 @@ class Client {
         Queue closed();
     }
 
-    constructor(int port, string ver, string control_mode = "none", string scheme = "wss", string host = "localhost") {
+    constructor(int port, string ver, string control_mode = "none", string scheme = "wss", string host = "127.0.0.1") {
         self.control_mode = control_mode;
         Logger logger("raw-callback-client", LoggerLevel::getLevelError());
         logger.addAppender(log);
