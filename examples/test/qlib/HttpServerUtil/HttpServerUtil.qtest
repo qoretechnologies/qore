@@ -10,6 +10,8 @@
 %requires QUnit
 %requires Mime
 %requires HttpServerUtil
+%requires FsUtil
+%requires ../../TestCertificates.qm
 
 %exec-class HttpServerUtilTest
 
@@ -65,6 +67,7 @@ class ListenerRefcountHandler inherits AbstractHttpSocketHandlerInterface {
 public class HttpServerUtilTest inherits QUnit::Test {
     constructor() : Test("HttpServerUtilTest", "1.0") {
         addTestCase("bind URL user information", \bindUrlUserInfo());
+        addTestCase("certificate locations with user information", \sslLocationUserInfoTest());
         addTestCase("funcs", \funcTests());
         addTestCase("http_mask_data", \maskDataTest());
         addTestCase("http_mask_value", \maskValueTest());
@@ -85,6 +88,49 @@ public class HttpServerUtilTest inherits QUnit::Test {
         assertEq("https://:sample@localhost:8011", http_get_url_from_bind("https://:sample@localhost:8011"));
         assertEq("https://reader%40test:a%3Ab@localhost:8011",
             http_get_url_from_bind("https://reader%40test:a%3Ab@localhost:8011"));
+    }
+
+    #! the errors of http_get_ssl_objects() give the certificate and key locations with any password masked
+    sslLocationUserInfoTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        TmpDir tmp("qore-hsu-ssl-");
+        string dir = tmp.path + DirSep + "usr:" + secret + "@hostx";
+        mkdir(dir);
+        string empty = dir + DirSep + "empty.pem";
+        string big = dir + DirSep + "big.pem";
+        string cert = tmp.path + DirSep + "cert.pem";
+        {
+            File f();
+            f.open2(empty, O_CREAT | O_TRUNC | O_WRONLY);
+            f.close();
+            f.open2(big, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(strmul("x", MaxSslFileLen + 1));
+            f.close();
+            f.open2(cert, O_CREAT | O_TRUNC | O_WRONLY);
+            f.write(TestCertificates::CertPem);
+            f.close();
+        }
+        string remote = "ftp://usr:" + secret + "@127.0.0.1:1/x.pem";
+        foreach list<auto> args in (
+                (empty, NOTHING, "certificate file .* is empty"),
+                (big, NOTHING, "certificate file .* exceeding the maximum length"),
+                (remote, NOTHING, "cannot setup X.509 certificate from location"),
+                (cert, empty, "private key file .* is empty"),
+                (cert, big, "private key file .* exceeding the maximum length"),
+                (cert, remote, "cannot setup private key from location"),
+            ) {
+            string label = sprintf("%s / %s", args[0], args[1] ?? "-");
+            try {
+                http_get_ssl_objects(args[0], args[1]);
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTPSERVER-SSL-SETUP-ERROR", ex.err, label);
+                assertRegex(args[2], ex.desc, label);
+                assertEq(-1, ex.desc.find(secret), label + ": the message gives no password: " + ex.desc);
+                assertEq(-1, sprintf("%y", ex.arg).find(secret), label + ": the argument gives no password");
+            }
+        }
     }
 
     funcTests() {
