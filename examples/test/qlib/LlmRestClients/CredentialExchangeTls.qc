@@ -255,6 +255,8 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
         addPartCase(1, "the instance and container credential endpoints do not follow redirects",
             \redirectCredentialEndpointTest());
         addPartCase(1, "the credential and token exchanges do not follow redirects", \redirectTokenExchangeTest());
+        addPartCase(2, "a cached token is served only to a request with the TLS settings it was fetched with",
+            \tokenCacheTlsTest());
         set_return_value(main());
     }
 
@@ -937,6 +939,45 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
             assertEq(before + 1, cred_redirect.getHits(), f.name + ": the redirecting endpoint is reached once");
             assertEq(plain_before, cred_plain.getHits(), f.name + ": the redirect target never gets the request");
             assertRegex("^" + f.err, err ? tls_error_text(err) : sprintf("no error: %y", rv), f.name);
+        }
+    }
+
+    #! Gets a token that is served from the cache: the endpoint is not reached
+    private checkCachedToken(hash<auto> f, CredentialEndpoint ep, *hash<auto> tls, string label) {
+        int before = ep.getHits();
+        string rv = f.run(ep.url, tls);
+        label = sprintf("%s: %s", f.name, label);
+        assertEq(f.expect, rv, label);
+        assertEq(before, ep.getHits(), label + ": the token is served from the cache");
+    }
+
+    tokenCacheTlsTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        TlsVerifyMode mode = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(mode);
+        string pin = pki.localhost_cert;
+        hash<auto> test_ca = {"ssl_ca_file": pki.ca_file, "ssl_verify_cert": True};
+        # a token is cached for the TLS settings of its request: one fetched without verification is never served to
+        # a request that verifies, and one verified with the trust of one CA is never served to a request that trusts
+        # other certificates; such a request reaches the endpoint, which fails its verification (qore#9028)
+        foreach hash<auto> f in (tokenExchanges()) {
+            GcpAuth::clearTokenCache();
+            AzureAuth::clearTokenCache();
+            set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+            checkCredentialEndpoint(f, cred_unknown, NOTHING, True, "Tolerant, a fetch without verification");
+            checkCachedToken(f, cred_unknown, NOTHING, "Tolerant, the same request");
+            checkCredentialEndpoint(f, cred_unknown, {"ssl_verify_cert": True}, False,
+                "Tolerant, ssl_verify_cert after a fetch without verification");
+            checkCredentialEndpoint(f, cred_unknown, {"ssl_pinned_cert": pin}, False,
+                "Tolerant, pin after a fetch without verification");
+            set_global_tls_verify_mode(TlsVerifyMode::Strict);
+            checkCredentialEndpoint(f, cred_unknown, NOTHING, False, "Strict after a fetch without verification");
+            checkCredentialEndpoint(f, cred_trusted, test_ca, True, "Strict, verified with the test CA");
+            checkCachedToken(f, cred_trusted, test_ca, "Strict, verified with the test CA again");
+            checkCredentialEndpoint(f, cred_trusted, {"ssl_verify_cert": True}, False,
+                "Strict, verified with the default CAs after a fetch verified with the test CA");
         }
     }
 }
