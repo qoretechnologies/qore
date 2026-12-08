@@ -871,8 +871,9 @@ class HttpIoSupport {
             "remote-user": True,
             "sudo": True,
             "x-middleware-subrequest": True,
-            "ssl-client-cert": True,
             "x-client-cert": True,
+            "x-ssl-cert": True,
+            "x-goog-iap-jwt-assertion": True,
             "x-arr-clientcert": True,
         };
 
@@ -880,11 +881,13 @@ class HttpIoSupport {
         /** Proxy routing and credentials (\c proxy-, \c x-forwarded, \c x-original-), the trusted control headers of
             Envoy (\c x-envoy-, which can choose the upstream host or rewrite the path), the client's address or user
             as set by a trusted proxy (\c x-remote-, \c x-auth-request-, \c x-webauth-, \c x-authenticated-), the
-            client certificate of a TLS terminator (\c x-ssl-client-) and the user to impersonate
-            (\c impersonate-); see checkBoundHeaders() (qore#8931)
+            client certificate of a TLS terminator (\c x-ssl-client-, \c ssl-client-), the user asserted by a cloud
+            identity proxy (\c x-amzn-oidc-, \c x-goog-authenticated-user-, \c x-ms-client-principal,
+            \c cf-access-) and the user to impersonate (\c impersonate-); see checkBoundHeaders() (qore#8931)
         */
         const BoundRefusedHeaderPrefixes = ("proxy-", "x-forwarded", "x-original-", "x-envoy-", "x-remote-",
-            "x-auth-request-", "x-webauth-", "x-authenticated-", "x-ssl-client-", "impersonate-");
+            "x-auth-request-", "x-webauth-", "x-authenticated-", "x-ssl-client-", "ssl-client-", "x-amzn-oidc-",
+            "x-goog-authenticated-user-", "x-ms-client-principal", "cf-access-", "impersonate-");
 
         #! The encoding assumed for text responses without a \c charset if no encoding is given
         /** ISO-8859-1, the default character set of text media types in HTTP/1.1 (RFC 2616), as assumed by
