@@ -111,6 +111,16 @@ string sub check_access(object chk, list<Class> classes) {
     }
 }
 
+# the tenant makes a request of a document; its path has a template
+string sub request(object doc, string path) {
+    try {
+        doc.processRequest(\"GET\", path, NOTHING, {});
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+
 object sub make_unowned_probe() {
     return Qore::CppApiTest::SharedObjectProbe::createUnowned(False);
 }
@@ -168,6 +178,7 @@ string sub change_ref_type(object doc) {
             "domain", \registeredTenantFreezeTest());
         addTestCase("a registered sandbox check that is not shared decides for every reader",
             \registeredSandboxCheckTest());
+        addTestCase("a deserialized document compiles its path patterns for every reader", \deserializedPathTest());
         set_return_value(main());
     }
 
@@ -411,6 +422,56 @@ string sub change_ref_type(object doc) {
             assertEq("APP-SANDBOX-ACCESS-DENIED", p.callFunction("check_access", chk, classes), mode + " again");
             assertThrows("APP-SANDBOX-ACCESS-DENIED", \chk.check(), ("connection", "x", classes, True), mode
                 + " host");
+        }
+    }
+
+    #! a document of each module, with a path of a parameter and a path of a partial template, made by the host
+    private list<object> pathDocs() {
+        list<auto> params = ({"name": "id", "in": "path", "required": True, "schema": {"type": "string"}},);
+        list<auto> swparams = ({"name": "id", "in": "path", "required": True, "type": "string"},);
+        hash<auto> resp = {"200": {"description": "ok"}};
+        return (
+            OpenApi3Loader::fromString(make_json({
+                "openapi": "3.0.0", "info": {"title": "x", "version": "1"},
+                "paths": {
+                    "/pets/{id}": {"get": {"parameters": params, "responses": resp}},
+                    "/files/f{id}.txt": {"get": {"parameters": params, "responses": resp}},
+                },
+            }), True),
+            SwaggerLoader::fromString(make_json({
+                "swagger": "2.0", "info": {"title": "x", "version": "1"},
+                "paths": {"/pets/{id}": {"get": {"parameters": swparams, "responses": resp}}},
+            }), True),
+        );
+    }
+
+    #! the compiled path patterns are not serialized, so the first request of a deserialized document compiles and
+    #! stores them; that request can be the tenant's, also for a document that the host registered (qore#8934)
+    deserializedPathTest() {
+        foreach bool reg in ((False, True)) {
+            foreach string mode in (("restricted", "governed", "isolated")) {
+                foreach object doc in (pathDocs()) {
+                    string what = sprintf("%s reg %y %s", doc.className(), reg, mode);
+                    doc = Serializable::deserialize(Serializable::serialize(doc));
+                    # the host deserialized it: shared, as the document that it made
+                    assertTrue(SandboxManager::isSharedObject(doc), what);
+                    if (reg) {
+                        SandboxManager::checkProcessWideRegistrationOf(registry(), doc);
+                    }
+                    Program p = tenant(mode);
+                    list<string> paths = ("/pets/12",);
+                    if (doc instanceof OpenApi3Schema) {
+                        push paths, "/files/f12.txt";
+                    }
+                    foreach string path in (paths) {
+                        assertEq("ok", p.callFunction("request", doc, path), what + " " + path);
+                        # the pattern is cached: a second request uses it
+                        assertEq("ok", p.callFunction("request", doc, path), what + " " + path + " again");
+                    }
+                    # and the host's request uses the stored pattern
+                    doc.processRequest("GET", "/pets/13", NOTHING, {});
+                }
+            }
         }
     }
 }

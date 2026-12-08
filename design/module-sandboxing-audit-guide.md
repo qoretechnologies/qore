@@ -1155,9 +1155,8 @@ Further rules of the generic path:
   its caches only save work, so the caller uses what it computed, and a read does not fail.  `freeze()` is not a cache:
   its flag guards the object against changes, so a type or field that does not have it yet and whose flag these
   checks refuse is refused with `SANDBOX-REGISTRATION-ERROR` (one that has it is left as it is).  The schema modules
-  refuse it
-  (`update_shared_cache()`): a typed read of a schema document that restricted code built and host code registered
-  fails closed with `SANDBOX-REGISTRATION-ERROR`
+  refuse such a write (`update_shared_cache()`): a typed read of a schema document that restricted code built and
+  host code registered fails closed with `SANDBOX-REGISTRATION-ERROR`
 - a path that follows a reference that a member of a registered object holds is refused to governed code, and leaves
   the registered write for host code
 - the variables that a registered closure captured (`ClosureVarValue`, qore#7937): a registration marks each captured

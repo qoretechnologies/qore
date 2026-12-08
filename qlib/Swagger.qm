@@ -3027,10 +3027,17 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
 
     #! Returns the compiled pattern of the path template of the operation (qore#6603)
     /** The pattern is compiled when the operation is created; it is not serialized, so a deserialized operation
-        compiles it on first use
+        compiles it on first use, which can be in the code of a request: the write is made with update_shared_cache(),
+        as the operation may be shared or registered (qore#8934)
     */
     private Regex getPathTemplateRegex() {
-        return path_template_re ?? (path_template_re = new Regex(PathComponent::getTemplatePattern(path)));
+        *Regex re = path_template_re;
+        if (re) {
+            return re;
+        }
+        re = new Regex(PathComponent::getTemplatePattern(path));
+        update_shared_cache(self, sub () { path_template_re = re; });
+        return re;
     }
 
     #! Constructor.
