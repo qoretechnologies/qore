@@ -116,7 +116,7 @@ class qdx {
   -M,--module-dx=ARG  prepare doxyfile module template; ARG=<src>:<trg>
   -N,--no-mainpage    change @mainpage to @page
   -p,--post           post process files
-  -x,--posttex=ARG    post-process TeX files (repeatable)
+  -x,--posttex=ARG    post-process the given files as TeX (ARG is ignored)
   -k,--keep-dollar    keep $ signs when post-processing
   -S,--strict-tables  treat documentation table issues as errors
   -t,--tag=ARG        tag argument for doxyfile
