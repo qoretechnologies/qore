@@ -2,7 +2,7 @@
 .\"
 .\" Copyright (C) 2026 Qore Technologies, s.r.o.
 .\"
-.TH QDX 1 "2026 May 14" "Qore 3.0" "Qore Programming Language"
+.TH QDX 1 "2026 Dec 08" "Qore 3.0" "Qore Programming Language"
 .SH NAME
 qdx \- preprocessor for Qore doxygen documentation builds
 .SH SYNOPSIS
@@ -27,7 +27,7 @@ Process doxygen source files.
 .BR \-B ", " \-\-dot\-batch\-size =\fIN\fP
 With \fB\-M\fP, replace the \fB{dot_batch_size}\fP template line with
 \fBDOT_BATCH_SIZE = \fP\fIN\fP (\fIN\fP must be an integer from 1 to 1000;
-the line is removed without this option).
+recognized by Doxygen 1.17+, and the line is removed without this option).
 .TP
 .BR \-D ", " \-\-define =\fIarg\fP
 Define a symbol for conditional parsing (repeatable).
@@ -48,6 +48,9 @@ Change \fB@mainpage\fR to \fB@page\fR.
 .TP
 .BR \-p ", " \-\-post
 Post-process rendered HTML files.
+.TP
+.BR \-x ", " \-\-posttex =\fIarg\fP
+Post-process rendered TeX files (repeatable).
 .TP
 .BR \-k ", " \-\-keep\-dollar
 Preserve \fB$\fP characters during post-processing.
