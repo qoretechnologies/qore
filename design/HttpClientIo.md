@@ -570,9 +570,11 @@ reserved, as the async caller holds no stream), or gets `HTTPCLIENT-CAPACITY-ERR
 refers to the new connection only, so a failure after the handoff never closes the pooled connection.  When the
 synchronous request's connection is second, its own second check closes it.  The pooled fast path of
 `acquireConnectionAsync()` evicts the dead connections that it finds, as the first scan of `getConnection()` does, so
-they do not count against the limit.  Both scans of the async path skip a connection leased for a persistent session
-(except the pinned connection of the session, which they use) and never evict it, as the synchronous scan and the idle
-cleanup do (#6194).
+they do not count against the limit.  Both scans of the async path use the pinned connection of a persistent session
+before any other connection, as `getConnection()` does (the pin is read once, before any lock is taken), and skip the
+other connections leased for a session and never evict them, as the synchronous scan and the idle cleanup do (#6194).
+The scan before creation does not evict the dead connections that it finds (they count against the limit until the
+next scan evicts them), as in `getConnection()`.
 
 Deadlines are on
 the monotonic clock (`clock_get_monotonic_us()`), and waits are rounded up to milliseconds; whether a

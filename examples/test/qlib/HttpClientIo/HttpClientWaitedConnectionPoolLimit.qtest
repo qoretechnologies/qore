@@ -301,7 +301,9 @@ class HttpClientWaitedConnectionPoolLimitTest inherits QUnit::Test {
         addTestCase("a request that starts while an async caller creates its connection waits for it",
             \testAsyncClaim());
         addTestCase("an async caller that starts while another creates its connection gets that connection",
-            \testAsyncAfterAsync());
+            \testAsyncAfterAsync(), 1);
+        addTestCase("an async caller that starts while another creates its connection gets it with no limit",
+            \testAsyncAfterAsync(), 0);
         addTestCase("a dead connection does not count against the limit of an async caller",
             \testAsyncDeadNotCounted());
         addTestCase("a draining connection does not count against the limit of an async caller",
@@ -310,6 +312,8 @@ class HttpClientWaitedConnectionPoolLimitTest inherits QUnit::Test {
             \testAsyncLeasedNotEvicted(), False);
         addTestCase("an async caller uses the pinned connection of a persistent session", \testAsyncLeasedNotEvicted(),
             True);
+        addTestCase("an async caller prefers the pinned connection of a persistent session",
+            \testAsyncPinnedPreferred());
         addTestCase("an async caller creates no connection when the pool is full", \testAsyncFullPoolNoCreate());
         set_return_value(main());
     }
@@ -917,14 +921,17 @@ class HttpClientWaitedConnectionPoolLimitTest inherits QUnit::Test {
         the races, which the first holds while it creates its connection (the test waits until it waits on the lock;
         no timing).  The pool is checked again under the lock before a connection is created, so the second caller
         gets the first one's connection and creates none.  Before the fix, it created a connection of its own and
-        closed it, as the pool was full.
+        closed it, as the pool was full.  With no limit, only the reuse scan of that check gives it the connection
+        (at a limit of 1, the full pool gives it too).
+
+        @param max the max_connections_per_host option (0: unlimited)
     */
-    testAsyncAfterAsync() {
+    testAsyncAfterAsync(int max) {
         checkDebugging();
         GatedHttp1Server server(GuardMs);
         on_exit server.stop();
         server.open();
-        WaitedConnectionManager mgr = newManager("h1", 1);
+        WaitedConnectionManager mgr = newManager("h1", max);
         on_exit mgr.closeAll();
         string url = server.getUrl();
         string key = mgr.getKey(url);
@@ -963,7 +970,7 @@ class HttpClientWaitedConnectionPoolLimitTest inherits QUnit::Test {
         assertEq(1, mgr.getMade().size(), "one connection was made");
         list<HttpClientConnection> in_pool = mgr.getPooled(key);
         assertEq(1, in_pool.size(), "the pool holds the connection");
-        checkEnd(mgr, url, key, 1, in_pool);
+        checkEnd(mgr, url, key, max, in_pool);
     }
 
     #! A dead connection does not count against the limit of an async caller: it is evicted
@@ -1064,6 +1071,49 @@ class HttpClientWaitedConnectionPoolLimitTest inherits QUnit::Test {
             assertTrue(rv.conn.waitForReady(GuardMs), "the async caller's connection becomes ready");
             assertEq(2, mgr.getPooled(key).size(), "the pool holds both connections");
         }
+        assertTrue(mgr.waitInFlightDone(GuardMs), "nothing is in flight");
+        assertEq(NOTHING, mgr.getClaim(key), "every claim is released");
+    }
+
+    #! An async caller prefers the pinned connection of a persistent session to the other pooled connections
+    /** The pool holds another connection before the pinned one (the lease created its own connection while the other
+        was busy): getConnection() uses the pinned connection before it scans the pool, and so does the async caller.
+        Before the fix, the async caller got the first usable connection of the pool.
+    */
+    testAsyncPinnedPreferred() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        WaitedConnectionManager mgr = newManager("h1", 0);
+        on_exit mgr.closeAll();
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        HttpClientConnection other = mgr.addPooledHttp1(url);
+        assertTrue(other.waitForReady(GuardMs), "the other connection is ready");
+        # the other connection is busy, so the lease creates a connection of its own
+        assertTrue(other.tryReserveStream(), "a stream of the other connection is reserved");
+        bool reserved = True;
+        on_exit if (reserved) {
+            other.releaseStreamReservation();
+        }
+        HttpClientConnection leased = mgr.leaseConnection(url);
+        on_exit mgr.releaseConnection(leased);
+        assertTrue(leased !== other, "the lease created its own connection");
+        assertTrue(leased.waitForReady(GuardMs), "the leased connection is ready");
+        other.releaseStreamReservation();
+        reserved = False;
+        mgr.pinConnection(leased);
+        on_exit mgr.unpinConnection();
+
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        assertEq(2, in_pool.size(), "the pool holds both connections");
+        assertTrue(in_pool[0] === other, "the other connection is first in the pool");
+
+        hash<auto> rv = acquireAsync(mgr, url);
+        assertEq(NOTHING, rv.err, "the async caller gets a connection");
+        assertTrue(rv.conn === leased, "the async caller gets the pinned connection");
+        assertEq(2, mgr.getMade().size(), "no connection was created");
         assertTrue(mgr.waitInFlightDone(GuardMs), "nothing is in flight");
         assertEq(NOTHING, mgr.getClaim(key), "every claim is released");
     }

@@ -119,8 +119,8 @@ the claim and every end of a race run with the cancellation deferred (qore#8891)
 
 The pooled fast path of `acquireConnectionAsync()` returns before `async_race_lock`; the dead connections that it
 finds are evicted, as in the first scan of `getConnection()`, except a connection leased for a persistent session,
-which is neither used (unless it is the session's pinned connection) nor evicted (#6194, qore#8964).  A single
-connection for a protocol that is set is checked against the pool and `max_connections_per_host` under
+which is neither used nor evicted (#6194, qore#8964); the session's pinned connection is used before any other.  A
+single connection for a protocol that is set is checked against the pool and `max_connections_per_host` under
 `async_race_lock` before it is created and when it is pooled (see [HttpClientIo.md](HttpClientIo.md)).
 
 ## Tests

@@ -5049,14 +5049,16 @@ printf("%d connection(s) migrated\n", migrated);
         hash<UrlInfo> url_info = parseRequestUrl(url);
         string key = getPoolKey(url_info);
 
+        # the pinned connection of a persistent session, read once before any lock is taken, so that pin_lock is never
+        # taken with another lock held; both scans of the pool use it (see findAsyncReusableLocked())
+        *HttpClientConnection pinned = getPinnedConnection();
+
         # Pool-reuse fast path (read lock, mirrors getConnection's first scan).
         # No stream is reserved here: the caller holds no StreamHandle and will
         # acquire its own stream later via the normal request path.
         {
             *HttpClientConnection reuse;
             list<HttpClientConnection> dead_conns = ();
-            # the pin is read before the pool's lock: pin_lock is never taken with another lock held
-            *HttpClientConnection pinned = getPinnedConnection();
             {
                 AutoReadLock al(pool_lock);
                 if (shutdown) {
@@ -5108,9 +5110,9 @@ printf("%d connection(s) migrated\n", migrated);
 
             if (protocol != "happy-eyeballs") {
                 # Cached / forced protocol — single non-blocking connection
-                return startSingleConnectionAsync(url_info, key, protocol, \conn_out);
+                return startSingleConnectionAsync(url_info, key, protocol, pinned, \conn_out);
             }
-            rv = startAsyncHE(url_info, key, \conn_out, \driven_race);
+            rv = startAsyncHE(url_info, key, pinned, \conn_out, \driven_race);
         }
         if (driven_race) {
             # the watch is armed without the lock, which its completion takes (it never raises an error: a race that
@@ -5268,6 +5270,8 @@ printf("%d connection(s) migrated\n", migrated);
         @param url_info the parsed URL
         @param key the pool key
         @param protocol the protocol of the connection
+        @param pinned the pinned connection of a persistent session, if any, read before the lock of the races (see
+        @ref findAsyncReusableLocked())
         @param conn_out set to the connection that the caller tracks: the new connection, or the pooled connection
         that the caller is given when the pool is full
 
@@ -5282,7 +5286,7 @@ printf("%d connection(s) migrated\n", migrated);
         @note Caller holds async_race_lock.
     */
     private *EventNotifier startSingleConnectionAsync(hash<auto> url_info, string key,
-            string protocol, reference<*HttpClientConnection> conn_out) {
+            string protocol, *HttpClientConnection pinned, reference<*HttpClientConnection> conn_out) {
         # the claim is released when the call ends, with the cancellation of the thread deferred (see
         # releaseCreation()); the release is set up before the claim is taken, so that no cancellation point lies
         # between them (as in getConnection())
@@ -5303,7 +5307,6 @@ printf("%d connection(s) migrated\n", migrated);
         # connection or its error, as in getConnection(), so that no connection is created then (qore#8964)
         {
             *HttpClientConnection found;
-            *HttpClientConnection pinned = getPinnedConnection();
             {
                 AutoWriteLock al(pool_lock);
                 if (shutdown) {
@@ -5375,14 +5378,16 @@ printf("%d connection(s) migrated\n", migrated);
 
     #! Internal: returns a pooled connection that an async caller can use, if any (qore#8964)
     /** The connection is open, neither draining nor dead (see @ref isConnectionAlive()), and the network sandbox of
-        the caller allows its use.  A connection leased for a persistent session belongs to its session (#6194): it is
-        used only if it is the pinned connection of the session (see @ref pinConnection()), as in getConnection(), and
-        it is never reported dead, so that the caller does not evict it.  No stream is reserved: the async caller holds
-        no StreamHandle.
+        the caller allows its use.  The pinned connection of a persistent session to the key (see @ref pinConnection())
+        is preferred to every other connection of the pool, as getConnection() uses it before it scans the pool.  Any
+        other connection leased for a persistent session belongs to its session (#6194): it is not used, and it is never
+        reported dead, so that the caller does not evict it.  No stream is reserved: the async caller holds no
+        StreamHandle.
 
         @param key the pool key
-        @param pinned the pinned connection of a persistent session, if any (see @ref getPinnedConnection(), read
-        before the pool's lock)
+        @param pinned the pinned connection of a persistent session, if any (see @ref getPinnedConnection(), read by
+        acquireConnectionAsyncIntern() before it takes any lock, so that pin_lock is never taken with another lock
+        held; a pin set or cleared since then applies from the next call)
         @param dead_conns the dead connections that the scan found before the connection returned, which the caller
         evicts once it has released the pool's lock (see @ref evictConnections())
 
@@ -5392,6 +5397,11 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private *HttpClientConnection findAsyncReusableLocked(string key, *HttpClientConnection pinned,
             reference<list<HttpClientConnection>> dead_conns) {
+        # the pinned connection first, as in getConnection()
+        if (pinned && pinned.getPoolKey() == key && !pinned.isClosed() && !pinned.isDraining()
+                && isConnectionAlive(pinned) && pinned.sandboxAllowsUse()) {
+            return pinned;
+        }
         if (!pool.hasKey(key)) {
             return;
         }
@@ -5399,11 +5409,9 @@ printf("%d connection(s) migrated\n", migrated);
             if (conn.isClosed() || conn.isDraining()) {
                 continue;
             }
+            # a connection leased for a session is the session's (the pinned one was checked above), and is never
+            # evicted here
             if (conn.isLeased()) {
-                # the session's connection is used for the session's traffic only, and is never evicted here
-                if (conn === pinned && isConnectionAlive(conn) && conn.sandboxAllowsUse()) {
-                    return conn;
-                }
                 continue;
             }
             if (!isConnectionAlive(conn)) {
@@ -5464,6 +5472,8 @@ printf("%d connection(s) migrated\n", migrated);
 
         @param url_info the parsed URL
         @param key the pool key
+        @param pinned the pinned connection of a persistent session, if any, for the single connection that replaces a
+        race whose HTTP/3 candidate cannot be created (see @ref startSingleConnectionAsync())
         @param conn_out set to the connection that the caller tracks (see @ref acquireConnectionAsync())
         @param driven_race set to the race if the manager drives it from now on
 
@@ -5471,7 +5481,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         @note Caller holds async_race_lock.
     */
-    private *EventNotifier startAsyncHE(hash<auto> url_info, string key,
+    private *EventNotifier startAsyncHE(hash<auto> url_info, string key, *HttpClientConnection pinned,
             reference<*HttpClientConnection> conn_out, reference<*AsyncRace> driven_race) {
         log(LoggerLevel::DEBUG, "happy eyeballs (async): starting H3 + H2 race for %s", key);
         hash<auto> h3_url_info = prepareH3Probe(url_info, key);
@@ -5492,7 +5502,7 @@ printf("%d connection(s) migrated\n", migrated);
                 AutoWriteLock al(pool_lock);
                 cacheProtocol(key, "h2");
             }
-            return startSingleConnectionAsync(url_info, key, "h2", \conn_out);
+            return startSingleConnectionAsync(url_info, key, "h2", pinned, \conn_out);
         }
 
         AsyncRace race();
