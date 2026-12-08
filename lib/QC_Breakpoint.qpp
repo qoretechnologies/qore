@@ -91,7 +91,8 @@ qclass Breakpoint [dom=DEBUGGER; arg=QoreBreakpoint* bkpt;];
 
 //! Creates the breakpoint object with notification functions without any functionality
 /**
- *
+ *  @throw INVALID-FUNCTION-ACCESS called in a call of a Program for code restricted from external information that
+ *  does not allow the debugger (see @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 Breakpoint::constructor() {
     // as DebugProgram::constructor(): no breakpoint is made in a lent call for a borrower that does not allow the
@@ -105,6 +106,9 @@ Breakpoint::constructor() {
 //! Creates copy of breakpoint object
 /** The copy is a new breakpoint with its own ID and the enabled state, the policy and the thread IDs of the original;
     it is not assigned to a Program or to statements.
+
+    @throw INVALID-FUNCTION-ACCESS called in a call of a Program for code restricted from external information that
+    does not allow the debugger (see @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 Breakpoint::copy() {
     // as the constructor: no breakpoint is made in a lent call for a borrower that does not allow the debugger

@@ -229,7 +229,8 @@ qclass DebugProgram [dom=DEBUGGER; arg=QoreDebugProgramWithQoreObject* dpgm;];
 
 //! Creates the debug program object with notification functions without any functionality
 /**
- *
+ *  @throw INVALID-FUNCTION-ACCESS called in a call of a Program for code restricted from external information that
+ *  does not allow the debugger (see @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 DebugProgram::constructor() {
     // no debugger is made in a lent call for a borrower that does not allow the debugger, also by module code, such

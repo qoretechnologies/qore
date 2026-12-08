@@ -1731,8 +1731,8 @@ struct QoreLentProgramRecord {
 //! hides the lent Program calls of the thread from the code that runs while it exists (qore#8782)
 /** For the callbacks of a debugger (qore_debug_program_private), which the code of a lent call can trigger on its
     thread (a step, a breakpoint, a function entry): the debugger's code is not a part of the call, but acts for the
-    debugger, which trusted code attached outside of any call (a borrower that does not allow the debugger can make
-    none in the call, see qore_lent_call_check_debugger_class()); without it, the operations of the debugger that a
+    code that holds the debugger (a borrower that does not allow the debugger can make none in the call, see
+    qore_lent_call_check_debugger_class()); without it, the operations of the debugger that a
     lent call refuses (qore_lent_call_check_program_control()) would fail in its callbacks, as would the DEBUGGER domain
     of the code of the Program of the call.  The records are restored when it is destroyed; the lent calls that the
     code makes meanwhile have their own records.  Nothing is allocated: it cannot fail

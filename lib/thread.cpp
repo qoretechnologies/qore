@@ -13477,14 +13477,19 @@ int qore_lent_call_check_import(const QoreProgram* source, const char* err, cons
 //! (qore_lent_call_check_program_control(), qore_lent_call_check_debugger_class(); qore#8782)
 /** The record of its nearest Program that is not a module's (see qore_lent_program_record()), or, for code that runs
     with no such Program on the stack, any record that the thread carries: work that module code started in a lent
-    call (a background thread), which carries the record of the call, has only module code on its stack
+    call (a background thread), which carries the record of the call, has only module code on its stack.  Not the
+    initialization of a library module, which is not a call by the Program that loads it (a module-init barrier; a
+    module loaded by a path outside the module path has none, as its initialization is the loading code's)
 */
 static bool qore_lent_call_record_applies(ThreadData* td) {
     if (qore_lent_program_record(td)) {
         return true;
     }
-    return !td->lent_program_info.empty()
-        && !qore_get_nearest_non_module_program(td, qore_get_caller_module_init_barrier(td));
+    if (td->lent_program_info.empty()) {
+        return false;
+    }
+    const ThreadData::ModuleInitBarrier* mib = qore_get_caller_module_init_barrier(td);
+    return !mib && !qore_get_nearest_non_module_program(td, mib);
 }
 
 int qore_lent_call_check_program_control(const char* method, ExceptionSink* xsink) {
