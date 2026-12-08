@@ -1190,7 +1190,8 @@ QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, i
         const char* leaf = strrchr(path, '/');
         leaf = leaf ? leaf + 1 : path;
         if (len && (path[len - 1] == '/' || !strcmp(leaf, ".") || !strcmp(leaf, ".."))) {
-            xsink->raiseErrnoException("DATASOURCE-PATH-ERROR", EISDIR, "cannot open '%s'", path);
+            xsink->raiseErrnoException("DATASOURCE-PATH-ERROR", EISDIR, "cannot open '%s'",
+                qore_msg_path(path).c_str());
             return nullptr;
         }
     }
@@ -1213,13 +1214,14 @@ QoreDbiPinnedPath* qore_dbi_pin_connect_path(Datasource* ds, const char* path, i
             return nullptr;
         }
         if (rc) {
-            xsink->raiseErrnoException("DATASOURCE-PATH-ERROR", errno, "cannot open '%s'", path);
+            xsink->raiseErrnoException("DATASOURCE-PATH-ERROR", errno, "cannot open '%s'",
+                qore_msg_path(path).c_str());
             return nullptr;
         }
         if (pin.alias) {
             // a descriptor alias names the file of a descriptor, which a connection does not keep
             xsink->raiseException("FILESYSTEM-ACCESS-DENIED", "Access to '%s' denied: a descriptor alias cannot be "
-                "the file of a connection", path);
+                "the file of a connection", qore_msg_path(path).c_str());
             return nullptr;
         }
 #ifdef __linux__

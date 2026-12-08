@@ -18468,44 +18468,63 @@ QoreHostDirBaseMessageScopeHelper::~QoreHostDirBaseMessageScopeHelper() {
 }
 
 static std::string sanitize_msg_utf8(std::string s) {
-    size_t len = s.size();
+    // Cap displayed path length so huge invalid inputs cannot blow up exception descriptions (N2);
+    // escape '\\' as '\\\\' so literal "\\xe9" cannot be confused with an escaped invalid byte (N1);
+    // validate against QCS_DEFAULT so non-UTF-8 default encodings are not needlessly escaped (N3).
+    static constexpr size_t max_out_bytes = 256;
+    const size_t len = s.size();
     const char* p = s.data();
+    std::string safe;
+    bool copying = false;
     size_t i = 0;
     while (i < len) {
         unsigned char c = static_cast<unsigned char>(p[i]);
+        size_t step = 0;
+        bool valid_char = false;
+        bool is_backslash = (c == '\\');
         if (c < 0x80) {
-            ++i;
+            step = 1;
+            valid_char = !is_backslash;
+        } else {
+            qore_offset_t clen = QCS_DEFAULT->getCharLen(p + i, len - i);
+            if (clen > 0 && static_cast<size_t>(clen) <= len - i) {
+                step = static_cast<size_t>(clen);
+                valid_char = true;
+            }
+        }
+        size_t cur_len = copying ? safe.size() : i;
+        size_t add_len = valid_char ? step : (is_backslash ? 2 : 4);
+        if (cur_len + add_len > max_out_bytes) {
+            if (!copying) {
+                safe.reserve(cur_len + 3);
+                safe.append(p, i);
+                copying = true;
+            }
+            safe.append("...", 3);
+            return safe;
+        }
+        if (valid_char) {
+            if (copying) {
+                safe.append(p + i, step);
+            }
+            i += step;
             continue;
         }
-        qore_offset_t clen = QCS_UTF8->getCharLen(p + i, len - i);
-        if (clen > 0 && static_cast<size_t>(clen) <= len - i) {
-            i += static_cast<size_t>(clen);
-            continue;
+        if (!copying) {
+            safe.reserve((len < max_out_bytes ? len : max_out_bytes) + 16);
+            safe.append(p, i);
+            copying = true;
         }
-        std::string safe;
-        safe.reserve(len + 16);
-        safe.append(p, i);
-        while (i < len) {
-            unsigned char b = static_cast<unsigned char>(p[i]);
-            if (b < 0x80) {
-                safe.push_back(p[i]);
-                ++i;
-                continue;
-            }
-            qore_offset_t n = QCS_UTF8->getCharLen(p + i, len - i);
-            if (n > 0 && static_cast<size_t>(n) <= len - i) {
-                safe.append(p + i, static_cast<size_t>(n));
-                i += static_cast<size_t>(n);
-                continue;
-            }
+        if (is_backslash) {
+            safe.append("\\\\", 2);
+        } else {
             char buf[5];
-            snprintf(buf, sizeof(buf), "\\x%02x", static_cast<unsigned int>(b));
+            snprintf(buf, sizeof(buf), "\\x%02x", static_cast<unsigned int>(c));
             safe.append(buf, 4);
-            ++i;
         }
-        return safe;
+        ++i;
     }
-    return s;
+    return copying ? safe : s;
 }
 
 std::string qore_caller_msg_path(const char* path, const QoreProgram* pgm) {

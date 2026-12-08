@@ -3796,7 +3796,7 @@ nothing Program::setTempDir(*string dir) [flags=NAMED_ARGS] {
     }
     if (!q_absolute_path(dir->c_str())) {
         return xsink->raiseException("PROGRAM-TEMP-DIR-ERROR", "the temporary directory of a Program must be an "
-            "absolute path; got: '%s'", dir->c_str());
+            "absolute path; got: '%s'", qore_msg_path(*dir).c_str());
     }
     // the directory is checked without trailing separators, which stat() refuses on Windows (except for a drive's root)
     std::string check(dir->c_str());
@@ -3808,7 +3808,7 @@ nothing Program::setTempDir(*string dir) [flags=NAMED_ARGS] {
     struct stat sbuf;
     if (stat(check.c_str(), &sbuf) || !S_ISDIR(sbuf.st_mode)) {
         return xsink->raiseException("PROGRAM-TEMP-DIR-ERROR", "the temporary directory of a Program must be an "
-            "existing directory; '%s' is not", dir->c_str());
+            "existing directory; '%s' is not", qore_msg_path(*dir).c_str());
     }
     qore_program_private::get(*p)->setTempDir(dir->c_str());
 }

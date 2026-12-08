@@ -790,7 +790,7 @@ int QoreFilesystemSecurityManager::addAllowedPath(const char* path, int mode, Ex
                 qore_msg_path(path).c_str());
         } else {
             xsink->raiseException("SANDBOX-CONFIG-ERROR", "Allowed path '%s' is outside sandbox root '%s'",
-                canon.c_str(), outside_root.c_str());
+                qore_msg_path(canon.c_str()).c_str(), qore_msg_path(outside_root.c_str()).c_str());
         }
     }
     return rc;

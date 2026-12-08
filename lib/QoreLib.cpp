@@ -4027,6 +4027,12 @@ int q_check_no_nul(const char* str, size_t len, const char* what, const char* wh
     if (!nul) {
         return 0;
     }
+    if (qore_msg_restricted() || qore_caller_no_external_info() || qore_code_origin_sandboxed(nullptr)) {
+        // Do not echo the full refused path or directory-length offset to restricted/sandboxed code
+        xsink->raiseExceptionArg(err, EINVAL, "%s contains a NUL character; %s cannot contain NUL characters",
+            what, what_plural);
+        return -1;
+    }
     size_t offset = nul - str;
     QoreStringNode* desc = new QoreStringNodeMaker("%s \"", what);
     q_append_escaped(*desc, str, len);

@@ -380,7 +380,7 @@ static int qore_ftp_write_temp_file_to_local_path(const char* tmp_path, dev_t tm
         int en = errno;
         ::close(ifd);
         if (!*xsink) {
-            xsink->raiseErrnoException("FTP-FILE-OPEN-ERROR", en, "%s", local_path);
+            xsink->raiseErrnoException("FTP-FILE-OPEN-ERROR", en, "%s", qore_msg_path(local_path).c_str());
         }
         return -1;
     }

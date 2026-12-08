@@ -590,13 +590,35 @@ class PathNulTest inherits QUnit::Test {
 
         assertThrows("FILESYSTEM-ACCESS-DENIED", \p.callFunction(), ("read", real),
             "the sandbox denies the file without the NUL character");
-        assertNul("FILE-OPEN2-ERROR", nulpath, sub () { p.callFunction("read", nulpath); },
-            "sandboxed ReadOnlyFile::readTextFile()");
+        {
+            bool threw = False;
+            try {
+                p.callFunction("read", nulpath);
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+                assertEq("FILE-OPEN2-ERROR", ex.err, "sandboxed ReadOnlyFile::readTextFile() error code");
+                assertEq(EINVAL, ex.arg, "sandboxed ReadOnlyFile::readTextFile() EINVAL arg");
+                assertEq("path contains a NUL character; paths cannot contain NUL characters", ex.desc,
+                    "sandboxed ReadOnlyFile::readTextFile() does not echo full host path");
+            }
+            assertTrue(threw, "sandboxed ReadOnlyFile::readTextFile() must throw FILE-OPEN2-ERROR");
+        }
         assertEq({"rv": False, "errno": EINVAL}, p.callFunction("query", nulpath), "sandboxed is_file()");
         assertEq({"rv": -1, "errno": EINVAL}, p.callFunction("del", nulpath), "sandboxed unlink()");
         assertTrue(is_file(real), "sandboxed unlink(): the file is not deleted");
         assertEq({"rv": -1, "errno": EINVAL}, p.callFunction("fopen", nulpath), "sandboxed File::open()");
-        assertNul("DIR-CHDIR-ERROR", dir + "\x00.txt", sub () { p.callFunction("chdir_obj", dir + "\x00.txt"); },
-            "sandboxed Dir::chdir()");
+        {
+            bool threw = False;
+            try {
+                p.callFunction("chdir_obj", dir + "\x00.txt");
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+                assertEq("DIR-CHDIR-ERROR", ex.err, "sandboxed Dir::chdir() error code");
+                assertEq(EINVAL, ex.arg, "sandboxed Dir::chdir() EINVAL arg");
+                assertEq("path contains a NUL character; paths cannot contain NUL characters", ex.desc,
+                    "sandboxed Dir::chdir() does not echo full host path");
+            }
+            assertTrue(threw, "sandboxed Dir::chdir() must throw DIR-CHDIR-ERROR");
+        }
     }
 }
