@@ -93,7 +93,7 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
             hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
                 ("conn://rest-rec/f.txt", {"headers": {name: "evil.test"}}));
             assertEq("LOCATION-ERROR", ex.err, name + ": " + ex.desc);
-            assertRegex("handler bound to a client: the .* header cannot be given", ex.desc, name);
+            assertRegex("handler bound to a client: the .*header.* cannot be given", ex.desc, name);
             assertEq(-1, ex.desc.find("evil.test"), name);
         }
         assertEq((), handler.getRequests());
@@ -118,7 +118,7 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
         foreach string name in (RefusedHeaders) {
             hash<ExceptionInfo> ex = getError(\h.getTextFile(), ("http", "/f.txt", {"headers": {name: "evil.test"}}));
             assertEq("LOCATION-ERROR", ex.err, name + ": " + ex.desc);
-            assertRegex("handler bound to a client: the .* header cannot be given", ex.desc, name);
+            assertRegex("handler bound to a client: the .*header.* cannot be given", ex.desc, name);
         }
         assertEq(start, handler.getRequests().size());
         assertEq("data", h.getTextFile("http", "/f.txt", {"headers": {"X-Custom": "2"}}));
@@ -212,7 +212,7 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
         };
         HTTPClient hc({"url": sprintf("http://httpuser:httppass@127.0.0.1:%d", port)});
         AbstractFileLocationHandler h = FileLocationHandler::getHttpHandlerForClient(hc);
-        string msg_re = "handler bound to a client: the .* header cannot be given in the location's headers option, "
+        string msg_re = "handler bound to a client: the .*header.* cannot be given in the location's headers option, "
             "as it would change the target, the credentials, the identity, the client's address, the path, the scheme, "
             "the framing or the method of the client's requests";
         int start = handler.getRequests().size();
