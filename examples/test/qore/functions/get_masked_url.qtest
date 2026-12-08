@@ -144,6 +144,10 @@ class GetMaskedUrlTest inherits QUnit::Test {
             # user information before the "://" and another user name and password after it, which the parser finds
             ("user:" + secret + "@h/x://u2:" + secret + "2@h2", "user:<masked>@h2"),
             ("User:" + secret + "@h://u2:pw2@h2/p", "User:<masked>@h2/p"),
+            # user information in brackets before the '@', with or without user information after the "://"
+            ("[u:" + secret + "]@h://u2:pw2@h2", "[u:<masked>@h2"),
+            ("[u:" + secret + "]@h://x", "[u:<masked>@h://x"),
+            ("[u:" + secret + "]@h/a://b", "[u:<masked>@h/a://b"),
         );
         int i = 0;
         foreach list<string> c in (cases) {
@@ -170,6 +174,9 @@ class GetMaskedUrlTest inherits QUnit::Test {
         assertEq("host/a://b", get_masked_url("host/a://b"));
         assertEq("host/a://b", get_safe_url("host/a://b"));
         assertEq("h:80/a:b://c", get_masked_url("h:80/a:b://c"));
+        # the ':' of an IPv6 address in brackets does not start a password
+        assertEq("[::1]:80/a://b", get_masked_url("[::1]:80/a://b"));
+        assertEq("[::1]:<masked>@h/a://b", get_masked_url("[::1]:pw:" + secret + "@h/a://b"));
     }
 
     resolveErrorTest() {

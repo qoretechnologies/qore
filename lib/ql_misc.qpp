@@ -2166,13 +2166,14 @@ string get_http_accept_charset(*string accept_charset) [flags=RET_VALUE_ONLY,NAM
     %Qore 2 took for the end of the user information, a host in brackets that is not an IPv6 address or that has a
     zone with a \c ':', or a \c '[' or \c ']' outside the brackets of a host cannot be parsed, as the host would hold
     part of a user name or a password that %Qore 2 read (see @ref parse_url()); a URL with an empty authority, whose
-    host and port are empty, has no password, but %Qore 2 could read one in the text after it: when %Qore 2 read a password in a URL that
-    the parser does not find there (see @ref get_masked_url()), the URL is returned as @ref get_masked_url() returns it,
-    as given with the passwords masked, and not rebuilt from its parts, so that the scheme keeps its case and a port 0
-    is kept, where %Qore 2 gave the URL rebuilt from the parts that it read (with the scheme in lower case and without a
-    port 0); a \c "#" in a password must be given as \c "%23"; a URL whose text before the first \c "://" is not a
-    scheme is returned as @ref get_masked_url() returns it too, also when the parser finds a password after that text,
-    as the parser takes that text, which can hold user information, for the scheme
+    host and port are empty, has no password, but %Qore 2 could read one in the text after it: when %Qore 2 read a
+    password in a URL that the parser does not find there (see @ref get_masked_url()), the URL is returned as
+    @ref get_masked_url() returns it, as given with the passwords masked, and not rebuilt from its parts, so that the
+    scheme keeps its case and a port 0 is kept, where %Qore 2 gave the URL rebuilt from the parts that it read (with
+    the scheme in lower case and without a port 0); a \c "#" in a password must be given as \c "%23"; a URL whose
+    text before the first \c "://" is not a scheme is returned as @ref get_masked_url() returns it too, also when the
+    parser finds a password after that text, as the parser takes that text, which can hold user information, for the
+    scheme
 
     @see get_masked_url() for a function that never throws, for messages and logs
 

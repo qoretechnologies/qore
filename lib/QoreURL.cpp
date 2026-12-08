@@ -624,13 +624,17 @@ bool q_url_misreads_scheme(const std::string& url) {
 
 // returns the offset of the first ':' after the scheme that can start a password, or std::string::npos: a ':' of an
 // IPv6 address in brackets at the start of the authority cannot (RFC 3986 user information has no '[' or ']'); the
-// brackets are skipped only if the ']' comes before any '/', '?', '#' or '@', so that it closes such a host, as a ']'
-// after them would hide the ':' of a password in user information that starts with a '[' and ends with a ']'
+// brackets are skipped only if they close such a host: the ']' comes before any '/', '?', '#' or '@' (a ']' after them
+// would hide the ':' of a password in user information that starts with a '[' and ends with a ']'), the text in them
+// is an IPv6 address, and the ']' is followed by the end of the host (a ':' and a port, '/', '?', '#', ',' or the
+// end); otherwise the text in the brackets can be user information with a password, followed by an '@'
 static size_t q_url_first_colon(const std::string& str, size_t start) {
     if (start < str.size() && str[start] == '[') {
         size_t right_bracket = str.find(']', start);
         size_t end = str.find_first_of("/?#@", start);
-        if (right_bracket != std::string::npos && (end == std::string::npos || right_bracket < end)) {
+        if (right_bracket != std::string::npos && (end == std::string::npos || right_bracket < end)
+                && (right_bracket + 1 == str.size() || strchr(":/?#,", str[right_bracket + 1]))
+                && q_url_is_ip_literal(str.c_str() + start + 1, right_bracket - start - 1)) {
             start = right_bracket + 1;
         }
     }
