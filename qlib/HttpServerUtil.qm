@@ -254,10 +254,12 @@ list<string> types = http_split_list(accept);
       request is filtered for its code (@ref HttpServer::AbstractStreamRequest::filterTrailers() "filterTrailers()");
       so are the fields that the platform declared with
       @ref HttpServer::AbstractAuthenticator::getPlatformCredentialHeaders() "getPlatformCredentialHeaders()": the
-      names that the dispatch of the request withheld are recorded with it, and the stream requests of the dispatch
-      withhold them from their trailer fields, whatever the code of the handler does to its \c auth member; a name
-      that a handler's trusted authenticator declared stays withheld for the handler, and a declaration that cannot be
-      read refuses the request (\c HTTP-AUTHENTICATOR-ERROR).  A call that filters without a handler (the metadata of
+      names that a handler's trusted authenticator declared are kept by the handler (they are
+      recorded when the authenticator is given to it with its constructor or
+      @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "setAuthenticator()", when it is registered with
+      the server, and for each request), and the stream requests that it creates withhold them from their trailer
+      fields whatever the code of the handler does to its \c auth member; a declaration that cannot be read refuses the
+      request (\c HTTP-AUTHENTICATOR-ERROR) until it can.  A call that filters without a handler (the metadata of
       a gRPC method of restricted code, or the default of the \c TemplateManager) takes the options as a parameter, or
       has no declaration to apply
     - the user information of the request URI and the query parameters that the platform consumed
@@ -3246,7 +3248,10 @@ public class AbstractAuthenticator {
         decided whether the authenticator is of restricted code, the request is refused
         (\c HTTP-AUTHENTICATOR-ERROR).  A name that the handler has withheld stays withheld for the handler, also
         after its authenticator is replaced or removed (the member \c auth is public, and code that is not trusted
-        can assign it).  The names are not secret: code that can call the method of the authenticator reads them.
+        can assign it): the handler records the declaration when the authenticator is given to it (its constructor,
+        AbstractHttpRequestHandler::setAuthenticator()), when it is registered with the server and for each request,
+        and an authenticator whose declaration could not be read is read again for each request, which is refused until
+        it can be read.  The names are not secret: code that can call the method of the authenticator reads them.
 
         @return the names of the request header fields that the platform's authentication reads or sets; by default
         none
@@ -3851,7 +3856,7 @@ class HttpRawRequestScope {
             keep_handlers += handler;
         }
         http_raw_requests += ({"cx": cx, "hdr": hdr, "s": s, "keep_for": keep_for, "keep_handlers": keep_handlers,
-            "token": token, "state": state, "withheld": NOTHING},);
+            "token": token, "state": state},);
         active = True;
     }
 
@@ -3924,48 +3929,33 @@ class HttpRawRequestScope {
     #! returns the trailer fields that the code serving a filtered request never gets, whatever the options of the
     #! handlers keep (qore#8946)
     /** Computed when a filtered stream request is created, as trailerKeepFor() is: the credential header fields that
-        the trusted authenticators declared (AbstractAuthenticator::getPlatformCredentialHeaders()) for the request in
-        the dispatch (recorded by addWithheld() when the dispatch withheld them from the header fields, never read
-        again from the handler's members, which restricted code can change), and the names that the dispatched
-        handler, each handler that filters the request for the code that serves it, and the stream request's own
-        handler hold; also for a host's dispatch without a handler.  Fails closed: an exception (a declaration that
-        cannot be read) is not caught, so the stream request is refused.
+        the trusted authenticators of the dispatched handler, of each handler that filters the request for the code
+        that serves it in the dispatch, and of the stream request's own handler declared
+        (AbstractAuthenticator::getPlatformCredentialHeaders()).  Each handler keeps the names that its trusted
+        authenticators declared (read when the authenticator is given to the handler, when the handler is registered
+        with the server, and for each request), so that the member \c auth, which restricted code can assign, does not
+        change them.  The handler of the stream request is used also in a host's dispatch without a handler.  Fails
+        closed: an exception (a declaration that cannot be read) is not caught, so the stream request is refused.
 
         @param raw the raw request, as current() gives it
         @param handler the handler of the stream request
 
         @throw HTTP-AUTHENTICATOR-ERROR a declaration of a trusted authenticator cannot be read
     */
-    static *hash<string, bool> trailerWithheldFor(hash<auto> raw, *AbstractHttpRequestHandler handler) {
-        hash<string, bool> rv;
-        if (raw.withheld) {
-            rv = raw.withheld;
+    static *hash<string, bool> trailerWithheldFor(hash<auto> raw, AbstractHttpRequestHandler handler) {
+        # the code of the dispatch capability reads the handlers: every dispatch has it (the server's and a host's)
+        if (!raw.keep_for) {
+            return;
         }
-        if (raw.keep_for) {
-            list<AbstractHttpRequestHandler> handlers = raw.keep_handlers ?? cast<list<AbstractHttpRequestHandler>>(());
-            if (handler) {
-                handlers += handler;
-            }
-            foreach AbstractHttpRequestHandler h in (handlers) {
-                if (*hash<string, bool> w = raw.keep_for(h, True)) {
-                    rv += w;
-                }
+        list<AbstractHttpRequestHandler> handlers = raw.keep_handlers ?? cast<list<AbstractHttpRequestHandler>>(());
+        handlers += handler;
+        hash<string, bool> rv;
+        foreach AbstractHttpRequestHandler h in (handlers) {
+            if (*hash<string, bool> w = raw.keep_for(h, True)) {
+                rv += w;
             }
         }
         return rv ? rv : NOTHING;
-    }
-
-    #! records the (lower-case) names of the header fields that the dispatch of the innermost request of the thread
-    #! withheld as credentials of the platform, for the trailer fields of the stream requests of the dispatch
-    static addWithheld(*list<string> names) {
-        HttpRawRequestScope::dropInvalid();
-        if (!names || !http_raw_requests) {
-            return;
-        }
-        int i = http_raw_requests.size() - 1;
-        foreach string name in (names) {
-            http_raw_requests[i].withheld{name} = True;
-        }
     }
 
     #! records a handler that filters the request for the code that serves it in the innermost dispatch of the
@@ -4502,9 +4492,6 @@ public class AbstractStreamRequest {
         #! the trailer fields that the code serving the request never gets: the credential header fields that the
         #! trusted authenticators of the handlers that filter the request declare (qore#8946)
         *hash<string, bool> trailer_withheld;
-        #! True if no handler of the request is known, so that no declaration of the platform can be: every trailer
-        #! field is withheld from the code that serves the request (fails closed)
-        bool trailer_withhold_all;
     }
 
     #! creates the object with the given attributes
@@ -4581,7 +4568,6 @@ public class AbstractStreamRequest {
             filter_trailers = True;
             trailer_keep = HttpRawRequestScope::trailerKeepFor(raw, handler);
             trailer_withheld = HttpRawRequestScope::trailerWithheldFor(raw, handler);
-            trailer_withhold_all = !handler && !raw.keep_handlers && !raw.withheld;
         }
         # what subclasses read: as the code that created the object gives it, which the request handler filtered for
         # restricted code
@@ -4842,9 +4828,6 @@ public class AbstractStreamRequest {
         # never given, whatever the options of the handler keep
         if (trailer_withheld) {
             names += trailer_withheld;
-        }
-        if (trailer_withhold_all) {
-            names += map {$1: True}, keys trailers;
         }
         return AbstractStreamRequest::removeHeaders(trailers, names, \withheld);
     }
@@ -6347,7 +6330,12 @@ public class AbstractHttpRequestHandler {
         #! credentials of the platform (qore#8946): only added to, as the member \c auth that restricted code can
         #! assign is not a state that the declaration may depend on
         hash<string, bool> platform_names;
-        #! protects platform_names
+        #! the keys of platform_names
+        *list<string> platform_list;
+        #! the authenticators whose declaration could not be read: each is read again, and the request is refused until
+        #! it can be, whatever the member \c auth holds then
+        list<AbstractAuthenticator> platform_owed();
+        #! protects the three members above
         Mutex platform_lck();
     }
 
@@ -6363,12 +6351,26 @@ public class AbstractHttpRequestHandler {
     constructor(*AbstractAuthenticator n_auth, softbool n_stream = False) {
         auth = n_auth;
         stream = n_stream;
-        # the declaration of the authenticator, before any code can change the member (a failure is raised again when
-        # a request is dispatched, which then fails closed)
-        try {
-            platformHeaderNames(n_auth);
-        } catch (hash<ExceptionInfo> ex) {
-        }
+        # the declaration of the authenticator, before any code can change the member (see recordPlatformDeclaration())
+        recordPlatformDeclaration(n_auth);
+    }
+
+    #! Sets the authenticator of the handler, and records the credential header fields that it declares
+    /** Trusted code that attaches an authenticator to a handler after it was created uses this method instead of
+        assigning the public member \c auth: the declaration of the authenticator
+        (AbstractAuthenticator::getPlatformCredentialHeaders()) is then read at once, so that restricted code that
+        assigns the member before the handler serves a request cannot make the handler forget it.  The declaration of
+        an authenticator that was assigned to the member is recorded when the handler is registered with the server
+        or serves its first request; restricted code that assigns the member in between is not prevented from
+        dropping it.  A declaration that cannot be read now makes the handler refuse requests until it can be.
+
+        @param n_auth the authenticator, or @ref nothing for none
+
+        @since HttpServerUtil 1.6
+    */
+    final setAuthenticator(*AbstractAuthenticator n_auth) {
+        auth = n_auth;
+        recordPlatformDeclaration(n_auth);
     }
 
     #! Makes the handler's code get the socket of its HTTP/1.x request instead of the connection's socket (qore#7305)
@@ -6404,6 +6406,8 @@ public class AbstractHttpRequestHandler {
         @since HttpServerUtil 1.6
     */
     final bool needsHandlerSocketView() {
+        # the handler is registered: its authenticator's declaration of credential header fields is recorded (qore#8946)
+        recordPlatformDeclaration(auth);
         try {
             return handler_socket_view || SandboxManager::isRestricted()
                 || SandboxManager::isFromRestrictedProgram(self) || hostsSandboxedCode();
@@ -7905,10 +7909,9 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             }
         }
         # the header fields that the authenticator of trusted code reads or sets, and that it declared before
-        # (qore#8946); the dispatch records them for the trailer fields of its stream requests
+        # (qore#8946)
         if (*list<string> names = platformHeaderNames(configured)) {
             opts.platform_headers = names;
-            HttpRawRequestScope::addWithheld(names);
         }
         return opts;
     }
@@ -7929,22 +7932,16 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         if (!authenticator) {
             return;
         }
-        bool restricted;
-        try {
-            restricted = SandboxManager::isFromRestrictedProgram(authenticator);
-        } catch (hash<ExceptionInfo> ex) {
-            throw "HTTP-AUTHENTICATOR-ERROR", sprintf("it cannot be decided whether the authenticator of the handler is "
-                "of restricted code (%s); the request is refused", ex.err);
-        }
-        if (restricted) {
-            return;
-        }
+        # one failure path for the decision whether the authenticator is of restricted code and for its declaration
         *list<string> declared;
         try {
+            if (SandboxManager::isFromRestrictedProgram(authenticator)) {
+                return;
+            }
             declared = authenticator.getPlatformCredentialHeaders();
         } catch (hash<ExceptionInfo> ex) {
-            throw "HTTP-AUTHENTICATOR-ERROR", sprintf("the authenticator of the handler failed to declare its credential "
-                "header fields (%s); the request is refused", ex.err);
+            throw "HTTP-AUTHENTICATOR-ERROR", sprintf("the credential header fields of the authenticator of the handler "
+                "cannot be determined (%s); the request is refused", ex.err);
         }
         hash<string, bool> seen;
         list<string> rv();
@@ -7959,21 +7956,111 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         return rv ? rv : NOTHING;
     }
 
-    #! returns the names that the handler withholds as credentials of the platform: the declaration of its
-    #! authenticator, and every name that a trusted authenticator of the handler declared before (qore#8946)
-    /** The names are only added to: restricted code that assigns or removes the member \c auth does not shrink them.
+    #! reads the declaration of an authenticator into the names of the handler
+    /** @param configured the authenticator, which is read once
+
+        @throw HTTP-AUTHENTICATOR-ERROR see getPlatformCredentialHeaderNames()
+    */
+    private:internal addPlatformDeclaration(auto configured) {
+        *list<string> declared = AbstractHttpRequestHandler::getPlatformCredentialHeaderNames(configured);
+        if (!declared) {
+            return;
+        }
+        AutoLock al(platform_lck);
+        bool changed;
+        foreach string name in (declared) {
+            if (!platform_names{name}) {
+                platform_names{name} = True;
+                changed = True;
+            }
+        }
+        if (changed) {
+            platform_list = keys platform_names;
+        }
+    }
+
+    #! returns @ref True if the authenticator is among those whose declaration is owed
+    private:internal bool isPlatformOwed(AbstractAuthenticator a) {
+        AutoLock al(platform_lck);
+        foreach AbstractAuthenticator o in (platform_owed) {
+            if (o === a) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! marks the declaration of an authenticator as owed (or as paid)
+    private:internal setPlatformOwed(AbstractAuthenticator a, bool owed) {
+        AutoLock al(platform_lck);
+        list<AbstractAuthenticator> rest = cast<list<AbstractAuthenticator>>(());
+        bool found;
+        foreach AbstractAuthenticator o in (platform_owed) {
+            if (o === a) {
+                found = True;
+            } else {
+                rest += o;
+            }
+        }
+        if (owed && !found) {
+            rest += a;
+        }
+        platform_owed = rest;
+    }
+
+    #! records the declaration of an authenticator given to the handler, without failing
+    /** Called when an authenticator is given to the handler (the constructor and setAuthenticator()) and when the
+        handler is registered with the server, before restricted code can change the member \c auth.  A declaration
+        that cannot be read is owed: the handler refuses requests until it can be read (see platformHeaderNames()).
+
+        @param configured the authenticator, which is read once
+    */
+    private:internal recordPlatformDeclaration(auto configured) {
+        *AbstractAuthenticator authenticator = configured;
+        if (!authenticator) {
+            return;
+        }
+        try {
+            addPlatformDeclaration(authenticator);
+            if (isPlatformOwed(authenticator)) {
+                setPlatformOwed(authenticator, False);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            setPlatformOwed(authenticator, True);
+        }
+    }
+
+    #! returns the names that the handler withholds as credentials of the platform: the declarations of its
+    #! authenticator and of the authenticators that it was given, which stay recorded (qore#8946)
+    /** The names are only added to: restricted code that assigns or removes the member \c auth does not shrink them,
+        and an authenticator whose declaration could not be read is read again until it can be, so that the request
+        fails closed also after the member was changed.
 
         @param configured the authenticator of the handler, which is read once
 
         @throw HTTP-AUTHENTICATOR-ERROR see getPlatformCredentialHeaderNames()
     */
     private:internal *list<string> platformHeaderNames(auto configured) {
-        *list<string> declared = AbstractHttpRequestHandler::getPlatformCredentialHeaderNames(configured);
-        AutoLock al(platform_lck);
-        foreach string name in (declared) {
-            platform_names{name} = True;
+        list<AbstractAuthenticator> owed;
+        {
+            AutoLock al(platform_lck);
+            owed = platform_owed;
         }
-        return platform_names ? keys platform_names : NOTHING;
+        foreach AbstractAuthenticator o in (owed) {
+            addPlatformDeclaration(o);
+            setPlatformOwed(o, False);
+        }
+        *AbstractAuthenticator authenticator = configured;
+        if (authenticator) {
+            try {
+                addPlatformDeclaration(authenticator);
+            } catch (hash<ExceptionInfo> ex) {
+                setPlatformOwed(authenticator, True);
+                rethrow;
+            }
+        }
+        AutoLock al(platform_lck);
+        return platform_list;
     }
 
     #! returns the credential trailer fields that the code serving a filtered request of this handler gets: those

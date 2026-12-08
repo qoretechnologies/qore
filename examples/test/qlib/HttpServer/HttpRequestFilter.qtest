@@ -84,6 +84,11 @@ class PlatformHeaderAuth inherits AbstractAuthenticator {
         self.raise = raise;
     }
 
+    #! makes the declaration fail or work from now on
+    setRaise(bool raise) {
+        self.raise = raise;
+    }
+
     *list<string> getPlatformCredentialHeaders() {
         if (raise) {
             throw "PLATFORM-ERROR", "the declaration of the platform fails";
@@ -813,6 +818,10 @@ l50Xb2GWQesIt9k5jF5IOw==
             \platformHeadersNamesTest());
         addTestCase("platform credential header fields: restricted code cannot remove the declaration (qore#8946)",
             \platformHeadersRestrictedWriteTest());
+        addTestCase("platform credential header fields: a declaration that could not be read is owed (qore#8946)",
+            \platformHeadersOwedTest());
+        addTestCase("platform credential header fields: an authenticator assigned after the constructor (qore#8946)",
+            \platformHeadersAssignmentTest());
         addTestCase("platform credential header fields: a host's dispatch (qore#8946)",
             \platformHeadersHostDispatchTest());
         addTestCase("the raw request is current only while the handler serves the request", \lateScopeTest());
@@ -1507,10 +1516,14 @@ l50Xb2GWQesIt9k5jF5IOw==
     }
 
     #! sends a chunked request with header fields and trailer fields of the platform's credentials: returns the body
-    private hash<auto> platformCall(AbstractHttpRequestHandler h, int code = 200, string extra = "") {
+    private hash<auto> platformCall(AbstractHttpRequestHandler h, int code = 200, string extra = "",
+            *code after_register) {
         HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
         on_exit server.stop();
         server.setHandler("stream", "^stream", NOTHING, h);
+        if (after_register) {
+            after_register();
+        }
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         Socket s();
         s.connect("127.0.0.1:" + port);
@@ -1688,6 +1701,62 @@ l50Xb2GWQesIt9k5jF5IOw==
             hash<auto> rv = platformCall(ds);
             assertEq({"x-api-key": "trailer-key", "x-checksum": "1"}, rv.trailers, "the same handler, request " + i);
         }
+    }
+
+    platformHeadersOwedTest() {
+        Program t = tenantProgram();
+        list<string> expected = ("x-api-key", "x-other");
+        # the declaration fails when the authenticator is given to the handler, and the code of the handler removes
+        # the authenticator before the first request: the requests are refused, as the declaration cannot be read
+        PlatformHeaderAuth failing(("x-session-token",), True);
+        AbstractHttpRequestHandler h = t.callFunction("probe_handler", failing);
+        h.auth = NOTHING;
+        platformCall(h, 501);
+        platformCall(h, 501);
+        # the same for a stream handler
+        AbstractHttpRequestHandler sh = t.callFunction("stream_handler_auth", failing);
+        sh.auth = NOTHING;
+        platformCall(sh, 501);
+        # until the declaration can be read: then it is withheld, whatever the member holds
+        failing.setRaise(False);
+        assertEq(expected, platformCall(h).hdr, "the declaration can be read again");
+        assertEq(expected, platformCall(h).hdr, "and stays");
+        assertEq({"x-api-key": "secret-key", "x-other": "kept"}, platformCall(sh).'platform-headers',
+            "a stream handler: the declaration can be read again");
+        # an authenticator that fails when a request is dispatched is owed as well
+        PlatformHeaderAuth later(("x-session-token",));
+        AbstractHttpRequestHandler d = t.callFunction("probe_handler", later);
+        later.setRaise(True);
+        platformCall(d, 501);
+        d.auth = NOTHING;
+        platformCall(d, 501);
+        later.setRaise(False);
+        assertEq(expected, platformCall(d).hdr, "a declaration that failed at a request");
+    }
+
+    platformHeadersAssignmentTest() {
+        Program t = tenantProgram();
+        list<string> expected = ("x-api-key", "x-other");
+        PlatformHeaderAuth auth(("x-session-token",));
+        # trusted code attaches the authenticator with setAuthenticator(): the declaration is recorded at once, so the
+        # code of the handler that removes the member before the first request does not get the field
+        AbstractHttpRequestHandler h = t.callFunction("probe_handler");
+        h.setAuthenticator(auth);
+        assertEq(auth, h.auth);
+        h.auth = NOTHING;
+        assertEq(expected, platformCall(h).hdr, "setAuthenticator()");
+        # the member assigned by trusted code is recorded when the handler is registered with the server
+        AbstractHttpRequestHandler r = t.callFunction("probe_handler");
+        r.auth = auth;
+        assertEq(expected, platformCall(r, 200, "", sub () { r.auth = NOTHING; }).hdr, "registration");
+        # setAuthenticator() with a declaration that fails: requests are refused until it can be read
+        PlatformHeaderAuth failing(("x-session-token",), True);
+        AbstractHttpRequestHandler f = t.callFunction("probe_handler");
+        f.setAuthenticator(failing);
+        f.setAuthenticator(NOTHING);
+        platformCall(f, 501);
+        failing.setRaise(False);
+        assertEq(expected, platformCall(f).hdr, "a declaration that was owed");
     }
 
     platformHeadersHostDispatchTest() {
