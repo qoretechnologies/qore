@@ -183,19 +183,23 @@ public class ProviderIndexWorkersTest inherits QUnit::Test {
         setEnv("QORE_DATA_PROVIDERS", registration_module);
         setEnv("QORE_PROVIDER_INDEX_FIXTURE_MODULE", provider_module);
 
-        code<nothing()> restore_worker_dir = ProviderIndexTestHelper::use_provider_index_dir(worker_dir, True);
-        on_exit restore_worker_dir();
+        *string outer_index_dir = ProviderIndexTestHelper::save_provider_index_dir();
         hash<auto> worker_info = buildIndex(worker_dir, getOptions(2));
+        assertEq(outer_index_dir, ProviderIndexTestHelper::save_provider_index_dir(),
+            "buildIndex() restores ProviderIndexUtil index dir");
         assertTrue(worker_info.summary.qualification.complete);
         assertEq(1, worker_info.summary.workers.size(), "one worker for the environment module");
         assertEq(0, worker_info.summary.workers[0].exit_code);
         assertTrue(inlist("IndexIdentityFixture", worker_info.summary.qualification.apps));
-        assertEq(("IndexIdentityFixture",), keys ProviderIndexUtil::readDataProviderIndex().appmap."IndexIdentityFixture");
+        assertEq(("IndexIdentityFixture",),
+            keys ProviderIndexUtil::readSerializedDataProviderIndex(worker_dir).index.appmap."IndexIdentityFixture");
 
         # no staging files are left in the index directory
         assertEq((), (map $1, readIndexFiles(worker_dir).keyIterator(), $1 =~ /^\./) ?? ());
 
         buildIndex(single_dir, getOptions(0));
+        assertEq(outer_index_dir, ProviderIndexTestHelper::save_provider_index_dir(),
+            "buildIndex(single_dir) restores ProviderIndexUtil index dir");
         assertEq(readIndexFiles(single_dir), readIndexFiles(worker_dir), "the index files are identical");
     }
 
