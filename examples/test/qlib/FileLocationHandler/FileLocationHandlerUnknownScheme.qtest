@@ -37,6 +37,7 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
         addTestCase("locations that cannot be file paths", \unusablePathTest());
         addTestCase("masking of file errors", \maskTest());
         addTestCase("locations in an encoding that is not ASCII-compatible", \asciiIncompatibleTest());
+        addTestCase("option strings that cannot be parsed", \optionStringTest());
         set_return_value(main());
     }
 
@@ -495,6 +496,60 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
         );
     }
 
+    #! the errors for a location whose option string cannot be parsed, or names unknown options, give no part of the
+    #! option string, which can hold credentials (qore#8827), and no password of the location
+    optionStringTest() {
+        TmpDir tmp("qore-flh-opts-");
+        foreach string opts in (
+                # a list, which is not a hash of options
+                "{a=" + secret + ",b}",
+                # a hash in another syntax, which cannot be parsed (its parse error gives its text)
+                "{\"password\": \"" + secret + "\"}",
+                # a hash with an unknown option, whose name is given, but not its value
+                "{password=" + secret + "}",
+                # text that is taken as the name of an option, but is not of its form
+                "{" + secret + "(}",
+                "{[\"" + secret + "\" x]}",
+            ) {
+            foreach string base in ("file://" + tmp.path + "/f.txt", tmp.path + "/f.txt",
+                    "file://" + tmp.path + "/d/" + user + ":" + secret + "@" + host + "/f.txt") {
+                string loc = base + opts;
+                string label = sprintf("option case %d %y", $#, base);
+                foreach hash<auto> i in (getCalls(loc).pairIterator()) {
+                    if (i.key == "getLocationCallerDomains" || i.key == "checkCallerLocation") {
+                        # these do not need the options; any error gives no part of them either
+                        try {
+                            i.value();
+                        } catch (hash<ExceptionInfo> ex) {
+                            checkNoSecret(label + ": " + i.key, ex);
+                            assertEq(-1, ex.desc.find(opts), label + ": " + i.key + ": no option string");
+                        }
+                        continue;
+                    }
+                    hash<ExceptionInfo> ex = getError(i.value, label + ": " + i.key);
+                    assertRegex("^(LOCATION|PARSE)-ERROR$", ex.err, label + ": " + i.key + ": " + ex.desc);
+                    checkNoSecret(label + ": " + i.key, ex);
+                    assertEq(-1, ex.desc.find(opts), label + ": " + i.key + ": no option string");
+                }
+            }
+        }
+        # the location is given without the option string, with any password masked
+        hash<ExceptionInfo> ex = getError(sub () {
+            FileLocationHandler::getTextFileFromLocation("file:///nodir/f.txt{a=" + secret + ",b}");
+        }, "parse error");
+        assertEq("the option string of file location \"file:///nodir/f.txt\" cannot be parsed", ex.desc);
+        ex = getError(sub () {
+            FileLocationHandler::getTextFileFromLocation("file:///nodir/f.txt{\"password\": \"" + secret + "\"}");
+        }, "parse error");
+        assertEq("PARSE-ERROR", ex.err);
+        assertEq("the option string of file location \"file:///nodir/f.txt\" cannot be parsed", ex.desc);
+        # an unknown option of the form of an option name is named
+        assertThrows("LOCATION-ERROR", "unsupported read option\\(s\\): \\[\"no_such-opt\"\\]",
+            \FileLocationHandler::getTextFileFromLocation(), "file:///nodir/f.txt{no_such-opt=1}");
+        assertThrows("LOCATION-ERROR", "unsupported read option\\(s\\): \\[\"<masked>\"\\]",
+            \FileLocationHandler::getTextFileFromLocation(), "file:///nodir/f.txt{" + secret + "(}");
+    }
+
     #! Returns the calls of every entry point of the module with the location
     private hash<string, code> getCalls(string url) {
         return {
@@ -539,6 +594,12 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
                 }
             }
         }
+    }
+
+    #! Checks that an exception gives no password (a masked location keeps its user name and host)
+    private checkNoSecret(string label, hash<ExceptionInfo> ex) {
+        assertEq(-1, ex.desc.find(secret), sprintf("%s: the message gives no password: %s", label, ex.desc));
+        assertEq(-1, sprintf("%y", ex.arg).find(secret), label + ": the argument gives no password");
     }
 
     #! Checks that an exception gives no user information and no host of the location

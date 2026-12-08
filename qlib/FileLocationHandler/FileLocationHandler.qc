@@ -1800,6 +1800,11 @@ getHandlerNames
         @ref Util::parse_to_qore_value() "parse_to_qore_value()", which gives \c 1 and \c 0 as integers;
         @ref NULL is a value of another type and raises, while an option that is left out takes its default value
 
+        The error for unsupported options names each of them that has the form of an option name (a letter or
+        \c "_" followed by letters, digits, \c "_" and \c "-") and gives \c "<masked>" for any other, as an option
+        string that is not a hash is taken as the name of an option and can hold credentials; no error gives an
+        option value or an option string that cannot be parsed
+
         @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option;
         a \c bool option given a string that is not a boolean value or a value that is neither a \c bool, an \c int
         nor a string
@@ -1817,8 +1822,11 @@ getHandlerNames
 
         # check for unknown options
         if (validate_unknown && opts && (*hash<auto> erropts = opts - (keys handler_opts))) {
+            # an option string that is not a hash is taken as the name of an option, which can be text that holds
+            # credentials: a name that is not of the form of an option name is not given (qore#8827)
+            list<string> names = map $1 =~ /^[A-Za-z_][A-Za-z0-9_-]*$/ ? $1 : "<masked>", keys erropts;
             throw "LOCATION-ERROR", sprintf("file location %y has unsupported %s option(s): %y; supported "
-                "options: %y", get_masked_url(location), read ? "read" : "write", keys erropts, keys handler_opts);
+                "options: %y", get_masked_url(location), read ? "read" : "write", names, keys handler_opts);
         }
 
         # check for required and default option values; fix types
@@ -2044,10 +2052,20 @@ getHandlerNames
         on_exit {
             splice location, -opt_str.length();
         }
-        auto v = parse_to_qore_value(opt_str);
+        # the option string is given in no error, as it can hold credentials; the location is given without it
+        # (qore#8827)
+        auto v;
+        try {
+            v = parse_to_qore_value(opt_str);
+        } catch (hash<ExceptionInfo> ex) {
+            # the parse error gives the text of the option string
+            throw ex.err, sprintf("the option string of file location %y cannot be parsed",
+                get_masked_url(location.substr(0, location.length() - opt_str.length())));
+        }
         if (v.typeCode() != NT_HASH) {
             if (!v.strp()) {
-                throw "LOCATION-ERROR", sprintf("option value in %y cannot be parsed", get_masked_url(location));
+                throw "LOCATION-ERROR", sprintf("the option string of file location %y cannot be parsed",
+                    get_masked_url(location.substr(0, location.length() - opt_str.length())));
             }
             v = {v: True};
         }
