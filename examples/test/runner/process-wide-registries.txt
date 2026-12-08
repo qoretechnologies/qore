@@ -286,7 +286,6 @@ entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::shut
 reader - qlib/DataProvider/DataProvider.qc DataProvider::tryGetFactoryInfoAsData
 reader - qlib/DataProvider/DataProvider.qc DataProvider::tryLoadProviderForConnectionFromEnv
 gate - qlib/DataProvider/DataProvider.qc DataProviderModuleLoader::loadKnownFactories
-gate - qlib/DataProvider/DataProvider.qc DataProviderModuleLoader::loadKnownFactoriesIfNoIndex
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::abortDiscovery discovery  # needs the session that beginDiscovery() gave its caller
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addCatalogChangeListener catalog-change-listeners
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::addDiscoveryExpectedInventory discovery  # needs the session that beginDiscovery() gave its caller
