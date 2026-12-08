@@ -698,6 +698,30 @@ class GeminiGenerationConfigTest inherits QUnit::Test {
         assertNothing(GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, ex_herr),
             "getToolSchemaTooComplexInfo with hashdecl body.error returns NOTHING");
 
+        # Non-hash ex.arg, body, and body.error shapes must return NOTHING, never PSEUDO-METHOD-DOES-NOT-EXIST
+        # or RUNTIME-TYPE-ERROR (pins typeCode() != NT_HASH guards at GeminiBodyShape.qm:2556 and :2564)
+        foreach auto bad_arg in (("plain string", ("a", "b"), NOTHING)) {
+            assertNothing(GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, <ExceptionInfo>{
+                "err": "E",
+                "desc": "non-hash arg",
+                "arg": bad_arg,
+            }), sprintf("getToolSchemaTooComplexInfo with non-hash ex.arg %y returns NOTHING", bad_arg));
+        }
+        foreach auto bad_body in (("plain text 400", ("a", "b"), NOTHING)) {
+            assertNothing(GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, <ExceptionInfo>{
+                "err": "REST-RESPONSE-ERROR",
+                "desc": "HTTP 400",
+                "arg": {"status_code": 400, "body": bad_body},
+            }), sprintf("getToolSchemaTooComplexInfo with non-hash body %y returns NOTHING", bad_body));
+        }
+        foreach auto bad_err in (("text error", ("a", "b"), NOTHING)) {
+            assertNothing(GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, <ExceptionInfo>{
+                "err": "REST-RESPONSE-ERROR",
+                "desc": "HTTP 400",
+                "arg": {"status_code": 400, "body": {"error": bad_err}},
+            }), sprintf("getToolSchemaTooComplexInfo with non-hash body.error %y returns NOTHING", bad_err));
+        }
+
         # Positive control: getToolSchemaTooComplexInfo() recognizes HTTP 400 too-many-states rejection
         hash<ExceptionInfo> ex_too_complex = <ExceptionInfo>{
             "err": "REST-RESPONSE-ERROR",
