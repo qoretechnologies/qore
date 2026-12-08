@@ -12,7 +12,8 @@
 #
 # The raw callback is called for a ping, a pong and a close frame on every protocol (qore#8795), after the frame is
 # delivered; its return value is ignored for them, so the automatic pong that the frame state sends for a ping is sent,
-# and the close is processed, whatever the callback returns or raises.
+# and the close is processed, whatever the callback returns or raises.  It is called once for a message that the peer
+# sends in several frames, with the frames joined and fin set (the frame states of all the protocols join them).
 
 %modern
 
@@ -57,7 +58,11 @@ class BatchConnection inherits WebSocketConnection {
     }
 
     gotMessage(string msg) {
-        if (msg == "close-reason") {
+        if (msg == "frag") {
+            # one text message in two frames: "ab" without fin, then the continuation "cd"
+            sendFrames(ws_encode_message("ab", WSOP_Text, False, False)
+                + ws_encode_message("cd", WSOP_Continuation, False, True));
+        } else if (msg == "close-reason") {
             # HTTP/2 and HTTP/3: a close frame with a status code and a reason
             startStreamClose(WSCC_NormalClosure, CloseReason);
         } else if (msg == "close-nostatus") {
@@ -165,11 +170,11 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
                 ver), \testCloseRawCallback(), ver);
         }
         foreach string ver in (("1.1", "2.0", "3.0")) {
+            addTestCase(sprintf("HTTP/%s: the raw callback is called once for a fragmented message, with its frames "
+                "joined", ver), \testFragmentedMessage(), ver);
             addTestCase(sprintf("HTTP/%s: the raw callback gets the close code and the reason of a close frame, and "
                 "1005 for one without a status code", ver), \testCloseDetails(), ver);
         }
-        addTestCase("HTTP/1.1: the raw callback is called once for a fragmented message, with its frames joined",
-            \testFragmentedMessage());
         addTestCase("HTTP/1.1: the automatic pong reaches the server whatever the raw callback does",
             \testAutomaticPong());
         set_return_value(main());
@@ -362,27 +367,22 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
         }
     }
 
-    #! The peer sends a text message in two frames ("ab" without fin, then the continuation "cd"): the raw callback is
-    #! called once, with the joined message and fin set (the C++ frame state joins the fragments; HTTP/2 and HTTP/3 use
-    #! the same frame state), where WebSocketClient 2.3 called it for each frame
-    testFragmentedMessage() {
-        binary frames = ws_encode_message("ab", WSOP_Text, False, False)
-            + ws_encode_message("cd", WSOP_Continuation, False, True);
-        RawPeer peer(frames);
-        on_exit peer.stop();
-        Client c(peer.port, "1.1", "none", "ws", "127.0.0.1");
+    #! The server sends a text message in two frames ("ab" without fin, then the continuation "cd"): the raw callback
+    #! is called once, with the joined message and fin set (the frame state joins the fragments on every protocol),
+    #! where WebSocketClient 2.3 called it for each frame
+    testFragmentedMessage(string ver) {
+        Client c = connect(ver);
         on_exit c.disconnect();
-        c.wsc.connect();
 
+        c.wsc.send("frag");
         c.waitFor(1);
         assertEq(("abcd",), c.getReceived(), "the message is delivered joined");
-        assertEq(("abcd",), c.getRaw(), "the raw callback was called once, with the joined message");
-        assertEq((True,), c.getRawFin(), "the raw callback got fin set");
-        # the peer reads two frames from the client
-        c.wsc.send("one");
-        c.wsc.send("two");
-        assertEq("one", peer.getResult().msg, "the peer got the client's first text");
-        assertEq("two", peer.getResult().msg, "the peer got the client's second text");
+        # a message after the fragmented one shows that no other raw callback call follows
+        c.wsc.send("batch next");
+        c.waitFor(2);
+        assertEq(("abcd", "next"), c.getReceived(), "the next message is delivered");
+        assertEq(("abcd", "next"), c.getRaw(), "the raw callback was called once for the joined message");
+        assertEq((True, True), c.getRawFin(), "the raw callback got fin set");
     }
 
     #! "throw" logs the exception of the raw callback for a control frame once, the other modes log no error
