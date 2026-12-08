@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires DataProvider
 
 %exec-class SandboxRefusalCauseTest
 
@@ -51,6 +52,20 @@ public auto sub register_object() {
     return run(sub () { SandboxManager::checkProcessWideRegistrationOf('register a test value', new Own()); });
 }
 public object sub make() { return new Own(); }
+# an object of a library class, of a subclass of one, and a call reference to library code, which record a provenance
+# with the restrictions of the code that created them and no sandbox
+class OwnType inherits DataProvider::HashDataType {}
+public auto sub publish_library(string what) {
+    return run(sub () {
+        auto v;
+        switch (what) {
+            case 'object': v = new DataProvider::HashDataType(); break;
+            case 'subclass': v = new OwnType(); break;
+            case 'call reference': v = \\DataProvider::DataProvider::getFactory(); break;
+        }
+        SandboxManager::freezePublishedObjects(v, ());
+    });
+}
 public code sub make_closure() { return sub () { return 1; }; }
 public object sub make_detached() { return SandboxManager::callDetached(sub () { return new Own(); }); }
 public code sub make_detached_closure() { return SandboxManager::callDetached(sub () { return sub () { return 1; }; }); }
@@ -97,6 +112,7 @@ class SandboxRefusalCauseTest inherits QUnit::Test {
         addTestCase("restricted code without a sandbox: publication", \restrictedPublicationTest());
         addTestCase("restricted code without a sandbox: several restrictions", \severalRestrictionsTest());
         addTestCase("restricted code without a sandbox: registration", \restrictedRegistrationTest());
+        addTestCase("restricted code without a sandbox: library classes and code", \restrictedLibraryTest());
         addTestCase("a value that restricted code created, published by host code", \hostPublicationTest());
         addTestCase("sandboxed code: provenance", \provenanceTest());
         addTestCase("sandboxed code: values created detached", \sandboxedCodeTest());
@@ -141,6 +157,24 @@ class SandboxRefusalCauseTest inherits QUnit::Test {
         # for its restrictions, only its publication is
         Program p = restricted(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
         assertEq("OK", p.callFunction("register_object"));
+    }
+
+    restrictedLibraryTest() {
+        # the provenance that these values record names no sandbox: they are refused for the restrictions that it
+        # records
+        Program p = restricted(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        string restricted = RestrictedCause + "PO_NO_TERMINAL_IO" + RestrictedRemedy;
+        hash<string, string> kinds = {
+            "object": "an object of class 'HashDataType' ",
+            "subclass": "an object of class 'OwnType' ",
+            "call reference": "a call reference ",
+        };
+        foreach hash<auto> i in (kinds.pairIterator()) {
+            string msg = p.callFunction("publish_library", i.key);
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot publish a value with " + i.value + restricted
+                + PublicationEnd, msg, i.key);
+            checkNoOtherCause(msg, i.key, "restrictions");
+        }
     }
 
     hostPublicationTest() {
