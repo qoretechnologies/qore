@@ -134,7 +134,12 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
     A local file path can hold text that looks like user information, as a URL with a typo that has no
     scheme-shaped prefix does.  If @ref Qore::get_masked_url() "get_masked_url()" would change the path, the errors
     of the \c "file://" handler (such as \c FILE-OPEN2-ERROR for a file that cannot be opened) give
-    \c "<masked>" in its place, in their message and their argument; the errors of other paths give the path as is.
+    \c "<masked>" in its place, in their message and their argument, and keep their code and error number; the
+    errors of other paths give the path as is.  The rule is fail-safe, so some ordinary paths are masked as well,
+    such as a relative path whose first directory has a name like a timestamp with colons
+    (\c "2026-12-08T10:00:00/log.txt").  Percent-encoded characters are not decoded for the check: a path in
+    which the \c ":" or the \c "@" of user information is percent-encoded (\c "%3A", \c "%40") is not taken
+    to hold user information.
 
     @section filelocationhandler_env FileLocationHandler Environment variable
 

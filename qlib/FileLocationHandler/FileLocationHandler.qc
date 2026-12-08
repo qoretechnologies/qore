@@ -730,6 +730,134 @@ public class AbstractFileLocationHandler {
         return get_masked_url(location) == location ? location : "<masked>";
     }
 
+    #! Calls the code with the path of a local file location and masks the location in the error that it raises
+    /** The error of a file that cannot be opened or read gives its path as is.  A path that the display rule of
+        @ref Qore::get_masked_url() "get_masked_url()" would change can hold a password, as can a URL with a typo
+        that has no scheme-shaped prefix, which is a local file path (see @ref filelocationhandler_schemes).  For
+        such a location or path (after environment variable substitution), the error is rethrown with the location
+        and the path replaced with \c "<masked>" wherever they occur in its description and in the strings of its
+        argument (in lists and hashes too, keys included); the longer of the two is replaced first, so that one
+        that holds the other is masked whole.  A string in which they cannot be replaced, such as a description
+        whose bytes are not valid in its encoding, or in which they can still be found after the replacement, is
+        replaced with \c "<masked>" as a whole; an argument that is not a string, a list or a hash (such as the
+        error number of a file error) is kept (qore#9022).
+
+        Every error is rethrown by one \c rethrow statement, masked or not: it keeps its code, its type (a system
+        exception stays a system exception), its call stack and its chained exceptions, and its position and the
+        rethrow entry added to its call stack are those of that statement, for the errors of every path alike.  If
+        a chained exception gives the location or the path, the chain cannot be masked in place: the error is then
+        raised as a new user exception at this position with its code and the masked description and argument,
+        and without the chained exceptions.  The errors of other paths are rethrown with their values unchanged.
+
+        @param location the location string without the scheme and options
+        @param c the code to call with the path of the location, after environment variable substitution
+
+        @return the value returned by \a c
+
+        @since FileLocationHandler 3.0
+    */
+    private static auto callMasked(string location, code c) {
+        string path = location;
+        try {
+            path = substitute_env_vars(location);
+            return c(path);
+        } catch (hash<ExceptionInfo> ex) {
+            list<string> hidden = AbstractFileLocationHandler::getHiddenTexts(location, path);
+            auto desc = ex.desc;
+            auto arg = ex.arg;
+            if (hidden) {
+                desc = AbstractFileLocationHandler::maskValue(desc, hidden);
+                arg = AbstractFileLocationHandler::maskValue(arg, hidden);
+                if (AbstractFileLocationHandler::chainGives(ex.next, hidden)) {
+                    throw ex.err, desc, arg;
+                }
+            }
+            # one rethrow statement for masked and unmasked errors, so that they are given the same position
+            rethrow ex.err, desc, arg;
+        }
+    }
+
+    #! Returns the texts that callMasked() masks: those of the location and the path that may hold a password
+    /** A text that get_masked_url() cannot check is masked too
+    */
+    private:internal static list<string> getHiddenTexts(string location, string path) {
+        list<string> hidden = ();
+        foreach string text in (location == path ? (location,) : (location, path)) {
+            bool hide;
+            try {
+                hide = get_masked_url(text) != text;
+            } catch (hash<ExceptionInfo> ex) {
+                hide = True;
+            }
+            if (hide) {
+                push hidden, text;
+            }
+        }
+        # the longer first, so that one that holds the other is masked whole
+        if (hidden.size() > 1 && hidden[1].size() > hidden[0].size()) {
+            hidden = (hidden[1], hidden[0]);
+        }
+        return hidden;
+    }
+
+    #! Returns a value with each of the texts replaced with \c "<masked>" in its strings; see callMasked()
+    /** @param value the value to mask
+        @param hidden the texts to mask, the longer first
+
+        @return the value with the texts masked in its strings, the keys of its hashes included; a string in which
+        they cannot be masked is \c "<masked>"; a value of another type is returned as is
+    */
+    private static auto maskValue(auto value, list<string> hidden) {
+        switch (value.typeCode()) {
+            case NT_STRING:
+                return AbstractFileLocationHandler::maskString(value, hidden);
+            case NT_LIST:
+                return map AbstractFileLocationHandler::maskValue($1, hidden), value;
+            case NT_HASH: {
+                hash<auto> rv = {};
+                foreach hash<auto> i in (value.pairIterator()) {
+                    rv{AbstractFileLocationHandler::maskString(i.key, hidden)} =
+                        AbstractFileLocationHandler::maskValue(i.value, hidden);
+                }
+                return rv;
+            }
+        }
+        return value;
+    }
+
+    #! Returns a string with each of the texts replaced with \c "<masked>", or \c "<masked>" if that fails
+    /** The replacement fails for a string whose bytes are not valid in its encoding, and a text in another encoding
+        can remain in the bytes of the result; neither is given
+    */
+    private:internal static string maskString(string str, list<string> hidden) {
+        try {
+            foreach string text in (hidden) {
+                str = replace(str, text, "<masked>");
+            }
+            # the bytes of a text must not remain, in its own encoding or in that of the string
+            foreach string text in (hidden) {
+                if (bindex(str, text) >= 0 || bindex(str, convert_encoding(text, str.encoding())) >= 0) {
+                    return "<masked>";
+                }
+            }
+            return str;
+        } catch (hash<ExceptionInfo> ex) {
+            return "<masked>";
+        }
+    }
+
+    #! Returns @ref True if a chained exception gives one of the texts in its description or its argument
+    private:internal static bool chainGives(auto next, list<string> hidden) {
+        while (next.typeCode() == NT_HASH) {
+            if (AbstractFileLocationHandler::maskValue(next.desc, hidden) != next.desc
+                    || AbstractFileLocationHandler::maskValue(next.arg, hidden) != next.arg) {
+                return True;
+            }
+            next = next.next;
+        }
+        return False;
+    }
+
     #! Returns an absolute \c file:// URI for a local path
     /** Relative paths are resolved against the current working directory, and \c "." and \c ".." segments are
         removed; symbolic links are not resolved, so relative references resolved against the URI behave as

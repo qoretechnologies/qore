@@ -9,6 +9,7 @@
 %requires FsUtil
 %requires QUnit
 %requires FileLocationHandler
+%requires ../../TestInterpreter.qm
 
 %exec-class FileLocationHandlerUnknownSchemeTest
 
@@ -31,6 +32,9 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
         addTestCase("conn:// locations", \connLocationTest());
         addTestCase("local file paths", \localFileTest());
         addTestCase("local file paths with user information", \localFileUserInfoTest());
+        addTestCase("local file paths in another encoding", \localFileEncodingTest());
+        addTestCase("local file paths from environment variables", \localFileEnvTest());
+        addTestCase("masking of file errors", \maskTest());
         set_return_value(main());
     }
 
@@ -163,6 +167,15 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
             assertEq(ENOENT, ex.arg, path);
         }
 
+        # the check is fail-safe: an ordinary relative path whose first directory is named like a timestamp is masked
+        # as well
+        hash<ExceptionInfo> ts_ex = getError(sub () {
+            FileLocationHandler::getTextFileFromLocation("2026-12-08T10:00:00/log.txt");
+        }, "timestamp path");
+        assertEq("FILE-OPEN2-ERROR", ts_ex.err);
+        assertEq(sprintf("cannot open '<masked>': %s", strerror(ENOENT)), ts_ex.desc);
+        assertEq(ENOENT, ts_ex.arg);
+
         string text = get_random_string(20);
         foreach string path in (
                 # a space before the "://"
@@ -201,6 +214,155 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
             assertTrue(is_file(absolute_path(path) ? path : tmp.path + "/" + path), label + ": written as a file");
             assertEq(text, FileLocationHandler::getTextFileFromLocation(path), label);
         }
+    }
+
+    #! a local file path in another encoding than the default, with or without user information, keeps the code and
+    #! the error number of its error, and the error gives no password, also when its description is not valid text
+    localFileEncodingTest() {
+        TmpDir tmp("qore-flh-encoding-");
+        string cwd = getcwd();
+        on_exit chdir(cwd);
+        chdir(tmp.path);
+
+        foreach string path in (
+                convert_encoding(user + ":" + secret + "ü@" + host + "://nofile", "ISO-8859-1"),
+                convert_encoding(user + "ü:" + secret + "@" + host + "/nofile", "ISO-8859-1"),
+                convert_encoding("plainü/nofile", "ISO-8859-1"),
+            ) {
+            string label = sprintf("encoding case %d", $#);
+            hash<string, code> plain_calls = getCalls("no-such-dir/nofile");
+            foreach hash<auto> i in (getCalls(path).pairIterator()) {
+                if (i.key == "getLocationCallerDomains" || i.key == "checkCallerLocation") {
+                    continue;
+                }
+                hash<ExceptionInfo> ex = getError(i.value, label + ": " + i.key);
+                assertEq(i.key == "getIoPollerForLocation" ? "FILE-OPEN-ERROR" : "FILE-OPEN2-ERROR", ex.err,
+                    label + ": " + i.key);
+                assertEq(ENOENT, ex.arg, label + ": " + i.key);
+                # the error has the type of the same error for an ordinary path
+                hash<ExceptionInfo> plain = getError(plain_calls{i.key}, label + ": plain " + i.key);
+                assertEq(plain.type, ex.type, label + ": " + i.key);
+                # the bytes of the password and of the user name are not in the description
+                foreach string token in (secret, user) {
+                    assertEq(-1, bindex(ex.desc, token), sprintf("%s: %s: the description gives no %y", label,
+                        i.key, token));
+                }
+            }
+        }
+    }
+
+    #! a path that holds a password only after environment variable substitution is masked; the variables are given
+    #! to a child process, as the module reads the environment of the process when it started
+    localFileEnvTest() {
+        TmpDir tmp("qore-flh-env-");
+        string var = "FLH_TEST_CREDS_" + get_random_string(8);
+        string plain_var = "FLH_TEST_PLAIN_" + get_random_string(8);
+        setenv(var, user + ":" + secret + "@" + host + ":");
+        setenv(plain_var, "plain-dir");
+        on_exit {
+            unsetenv(var);
+            unsetenv(plain_var);
+        }
+
+        foreach string loc in ("$" + var + "/f", "${" + var + "}/f", tmp.path + "/${" + var + "}/f") {
+            hash<string, string> rv = runChild(loc);
+            assertEq("\"FILE-OPEN2-ERROR\"", rv.err, loc);
+            assertEq(sprintf("%y", sprintf("cannot open '<masked>': %s", strerror(ENOENT))), rv.desc, loc);
+            assertEq(string(ENOENT), rv.arg, loc);
+            string output = sprintf("%y", rv);
+            foreach string token in (secret, user, host) {
+                assertEq(-1, output.find(token), sprintf("%s: the error gives no %y", loc, token));
+            }
+        }
+
+        # a variable without user information is given as is
+        hash<string, string> rv = runChild("$" + plain_var + "/f");
+        assertEq(sprintf("%y", sprintf("cannot open 'plain-dir/f': %s", strerror(ENOENT))), rv.desc);
+    }
+
+    #! the masking of an error keeps its code, type, position, error number and chained exceptions, and masks the
+    #! texts in lists and hashes, the longer first
+    maskTest() {
+        string loc = user + ":" + secret + "@" + host + "://x";
+
+        # a system exception keeps its type and position, as the same error of an ordinary path does
+        code read = sub (string path) { ReadOnlyFile::readTextFile(path); };
+        hash<ExceptionInfo> masked = getError(sub () { MaskProbe::call(loc, read); }, "masked");
+        hash<ExceptionInfo> plain = getError(sub () { MaskProbe::call("no-such-dir/f", read); }, "plain");
+        assertEq("FILE-OPEN2-ERROR", masked.err);
+        assertEq(sprintf("cannot open '<masked>': %s", strerror(ENOENT)), masked.desc);
+        assertEq(ENOENT, masked.arg);
+        assertEq("System", masked.type);
+        assertEq(plain.type, masked.type);
+        assertEq(plain.file, masked.file);
+        assertEq(plain.line, masked.line);
+        assertEq(plain.callstack.size(), masked.callstack.size());
+
+        # the strings of lists and hashes are masked, hash keys included; other values are kept
+        masked = getError(sub () {
+            MaskProbe::call(loc, sub (string path) {
+                throw "TEST-ERROR", "a " + path + " b", ("x " + path, {path: path + "/y", "n": 1}, 2);
+            });
+        }, "list arg");
+        assertEq("TEST-ERROR", masked.err);
+        assertEq("a <masked> b", masked.desc);
+        assertEq(("x <masked>", {"<masked>": "<masked>/y", "n": 1}, 2), masked.arg);
+        assertEq("User", masked.type);
+
+        # the longer text is masked first, so that one that holds the other is masked whole
+        assertEq("<masked> and <masked>", MaskProbe::mask(loc + "/sub and " + loc, (loc + "/sub", loc)));
+        # a string in which the texts cannot be masked is masked whole
+        string invalid = force_encoding(binary_to_string(binary(convert_encoding("ü" + loc, "ISO-8859-1"))),
+            "UTF-8");
+        assertEq("<masked>", MaskProbe::mask(invalid, (loc,)));
+
+        # a chained exception without the texts is kept
+        masked = getError(sub () {
+            MaskProbe::call(loc, sub (string path) {
+                ThrowingDestructor d("fixed text");
+                throw "TEST-ERROR", "a " + path;
+            });
+        }, "chain kept");
+        assertEq("a <masked>", masked.desc);
+        assertEq("DESTRUCTOR-ERROR", masked.next.err);
+        assertEq("fixed text", masked.next.desc);
+
+        # a chained exception that gives a text cannot be masked in place: the error is raised without it
+        masked = getError(sub () {
+            MaskProbe::call(loc, sub (string path) {
+                ThrowingDestructor d("dtor " + path);
+                throw "TEST-ERROR", "a " + path;
+            });
+        }, "chain dropped");
+        assertEq("TEST-ERROR", masked.err);
+        assertEq("a <masked>", masked.desc);
+        assertEq(NOTHING, masked.next);
+        checkNoLocation("chain dropped", masked);
+    }
+
+    #! Runs the child script with the location and returns its "name=value" lines
+    private hash<string, string> runChild(string loc) {
+        list<string> args = (TestInterpreter::qore_interpreter(),)
+            + TestInterpreter::interpreter_options(get_script_path())
+            + (get_script_dir() + DirSep + "FileLocationHandlerUserInfoEnvChild.q", loc);
+        string cmd = (foldl $1 + " " + $2, (map shellQuote($1), args)) + " 2>&1";
+        int rc;
+        string output = backquote(cmd, \rc);
+        assertEq(0, rc, output);
+        hash<string, string> rv = {};
+        foreach string line in (output.split("\n")) {
+            if (*list<*string> m = (line =~ x/^(err|desc|arg)=(.*)$/)) {
+                rv{m[0]} = m[1];
+            } else if (line.val()) {
+                fail(sprintf("unexpected output from the child: %y", line));
+            }
+        }
+        return rv;
+    }
+
+    #! Returns a string quoted for the shell
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
     }
 
     #! Returns locations with the given scheme: with a password, with a user name only, and with options
@@ -250,5 +412,33 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
             assertEq(-1, ex.desc.find(token), sprintf("%s: the message gives no %y: %s", label, token, ex.desc));
             assertEq(-1, arg.find(token), sprintf("%s: the argument gives no %y", label, token));
         }
+    }
+}
+
+#! Gives the test the masking of the file location handlers
+class MaskProbe inherits AbstractFileLocationHandler {
+    #! Calls the code as the file location handler does
+    static auto call(string location, code c) {
+        return AbstractFileLocationHandler::callMasked(location, c);
+    }
+
+    #! Masks the texts in the value
+    static auto mask(auto value, list<string> hidden) {
+        return AbstractFileLocationHandler::maskValue(value, hidden);
+    }
+}
+
+#! Raises an exception in its destructor, which is chained to an exception that unwinds its scope
+class ThrowingDestructor {
+    private {
+        string text;
+    }
+
+    constructor(string text) {
+        self.text = text;
+    }
+
+    destructor() {
+        throw "DESTRUCTOR-ERROR", text;
     }
 }

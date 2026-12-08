@@ -93,7 +93,7 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
         @note Supports environment variable substitution in \a location
     */
     private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
-        return FileLocationHandlerFile::callMasked(location, string sub (string path) {
+        return AbstractFileLocationHandler::callMasked(location, string sub (string path) {
             return ReadOnlyFile::readTextFile(path, opts.encoding, opts.max_file_len, opts.encoding_errors);
         });
     }
@@ -110,7 +110,7 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
         @note Supports environment variable substitution in \a location
     */
     private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
-        return FileLocationHandlerFile::callMasked(location, binary sub (string path) {
+        return AbstractFileLocationHandler::callMasked(location, binary sub (string path) {
             return ReadOnlyFile::readBinaryFile(path, opts.max_file_len);
         });
     }
@@ -124,7 +124,7 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
     */
     private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
             *hash<auto> opts) {
-        return FileLocationHandlerFile::callMasked(location, Qore::AbstractPollOperation sub (string path) {
+        return AbstractFileLocationHandler::callMasked(location, Qore::AbstractPollOperation sub (string path) {
             File f();
             return f.startPollRead(path);
         });
@@ -147,7 +147,7 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
         @since FileLocationHandler 3.0
     */
     private hash<FileResourceResult> getResourceImpl(string scheme, string location, *hash<auto> opts) {
-        return FileLocationHandlerFile::callMasked(location, hash<FileResourceResult> sub (string path) {
+        return AbstractFileLocationHandler::callMasked(location, hash<FileResourceResult> sub (string path) {
             return <FileResourceResult>{
                 "data": ReadOnlyFile::readBinaryFile(path, opts.max_file_len),
                 "info": FileLocationHandlerFile::getFileResourceInfo(scheme, location, path),
@@ -168,7 +168,7 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
     */
     private Qore::AbstractPollOperation<hash<FileResourceResult>> getResourcePollerImpl(string scheme,
             string location, *hash<auto> opts) {
-        return FileLocationHandlerFile::callMasked(location,
+        return AbstractFileLocationHandler::callMasked(location,
                 Qore::AbstractPollOperation<hash<FileResourceResult>> sub (string path) {
             hash<FileResourceInfo> info = FileLocationHandlerFile::getFileResourceInfo(scheme, location, path);
             File f();
@@ -176,7 +176,8 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
             try {
                 op = f.startPollRead(path, False, opts.max_file_len ?? -1);
             } catch (hash<ExceptionInfo> ex) {
-                # a file that cannot be opened is reported exactly as a blocking read reports it
+                # a file that cannot be opened is reported exactly as a blocking read reports it; the path in the
+                # message is masked by callMasked() if it may hold a password
                 if (ex.err == "FILE-OPEN-ERROR" && ex.arg.intp()) {
                     throw "FILE-OPEN2-ERROR", sprintf("cannot open '%s': %s", path, strerror(ex.arg)), ex.arg;
                 }
@@ -189,59 +190,6 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
                 };
             });
         });
-    }
-
-    #! Calls the code with the path of the location and masks the location in the error that it raises
-    /** The error of a file that cannot be opened or read gives its path as is.  A path that the display rule of
-        @ref Qore::get_masked_url() "get_masked_url()" would change can hold a password, as can a URL with a typo
-        that has no scheme-shaped prefix, which is a local file path (see @ref filelocationhandler_schemes), so the
-        location and the path are replaced with \c "<masked>" wherever they occur in the message or in a string of
-        the argument of the error (qore#9022).  The errors of other paths are not changed.
-
-        @param location the location string without the scheme and options
-        @param c the code to call with the path of the location, after environment variable substitution
-
-        @return the value returned by \a c
-    */
-    private static auto callMasked(string location, code c) {
-        string path = location;
-        try {
-            path = substitute_env_vars(location);
-            return c(path);
-        } catch (hash<ExceptionInfo> ex) {
-            # the texts to mask, the longer first, so that one that holds the other is masked whole
-            list<string> hidden = select (location, path), get_masked_url($1) != $1;
-            if (!hidden) {
-                rethrow;
-            }
-            hidden = sort_descending(hidden, int sub (string l, string r) { return l.size() <=> r.size(); });
-            throw ex.err, FileLocationHandlerFile::maskValue(ex.desc, hidden),
-                FileLocationHandlerFile::maskValue(ex.arg, hidden);
-        }
-    }
-
-    #! Returns the value with each of the texts replaced with \c "<masked>" in its strings
-    private static auto maskValue(auto value, list<string> hidden) {
-        switch (value.typeCode()) {
-            case NT_STRING: {
-                string str = value;
-                foreach string text in (hidden) {
-                    str = replace(str, text, "<masked>");
-                }
-                return str;
-            }
-            case NT_LIST:
-                return map FileLocationHandlerFile::maskValue($1, hidden), value;
-            case NT_HASH: {
-                hash<auto> rv = {};
-                foreach hash<auto> i in (value.pairIterator()) {
-                    rv{FileLocationHandlerFile::maskValue(i.key, hidden)} =
-                        FileLocationHandlerFile::maskValue(i.value, hidden);
-                }
-                return rv;
-            }
-        }
-        return value;
     }
 
     #! Returns the resource information for a local file
@@ -276,7 +224,7 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
         @note Supports environment variable substitution in \a location
     */
     private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
-        return FileLocationHandlerFile::callMasked(location, Qore::InputStream sub (string path) {
+        return AbstractFileLocationHandler::callMasked(location, Qore::InputStream sub (string path) {
             return new FileInputStream(path, opts.stream_read_io_timeout, opts.stream_nonblock_open);
         });
     }
@@ -294,7 +242,7 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
             throw "FILE-WRITE-ERROR", sprintf("the file's size (%d bytes) exceeds max_file_len = %d", contents.size(),
                 opts.max_file_len);
         }
-        FileLocationHandlerFile::callMasked(location, sub (string path) {
+        AbstractFileLocationHandler::callMasked(location, sub (string path) {
             File f();
             int open_flags = O_CREAT | O_WRONLY | (opts.append ? O_APPEND : O_TRUNC);
             int file_permissions = opts.file_permissions;
@@ -316,7 +264,7 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
         - Supports environment variable substitution in \a location
     */
     private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
-        return FileLocationHandlerFile::callMasked(location, OutputStreamWrapper sub (string path) {
+        return AbstractFileLocationHandler::callMasked(location, OutputStreamWrapper sub (string path) {
             return new OutputStreamWrapper(new FileOutputStream(path, opts.append, opts.file_permissions,
                 opts.encoding), new WaitGroup());
         });
