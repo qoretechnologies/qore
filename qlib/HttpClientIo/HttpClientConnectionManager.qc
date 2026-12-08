@@ -2797,7 +2797,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         }
 
         # a test hook point: the manager's operations are cancelled, and closeAll() waits for its in-flight calls next;
-        # an exception of the hook is raised to the caller of closeAll(), as one of the drain is
+        # an exception of the hook is raised to the caller of closeAll(), as one of the drain is (a cancellation of the
+        # thread in the hook stays pending, and the drain raises it)
         callAsyncRaceStepHook("", "closing");
 
         # Drain in-flight user-thread callers before this object's Mutex members
@@ -5206,7 +5207,8 @@ printf("%d connection(s) migrated\n", migrated);
         # deadlock: the holders of async_race_lock are the first step of a race and the calls that join one
         # (acquireConnectionAsyncIntern()), the steps that the manager takes (heStepAsyncRace(), on callback workers,
         # which submit the watches of the races without the lock), the race timers' callbacks, isUnresolvedRaceLeg()
-        # and closeAllIntern().  Holding it, they take only pool_lock and create_mutex, whose holders never take async_race_lock nor wait on the network (a waiter on create_cond
+        # and closeAllIntern().  Holding it, they take only pool_lock and create_mutex, whose holders never take
+        # async_race_lock nor wait on the network (a waiter on create_cond
         # releases create_mutex), create and submit connections (the host is resolved by the connection's poll
         # operation, not here), close connections (which waits only for the calls in progress on the connection, short
         # and non-blocking, and for the connection's I/O thread to cancel and close its operation; the manager's code

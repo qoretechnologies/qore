@@ -813,9 +813,9 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
             close_done.waitForZero(GuardMs);
         }
 
-        # the second race goes on in the background; the step that its stagger timer takes (no candidate of the race
-        # completes: the server is gated) has armed its next watch, which is counted, and is held: a step of the race
-        # cannot fall between closeAll()'s abandonment of the race and its drain
+        # the second race goes on in the background (no candidate of the race completes: the server is gated); its
+        # first step on a callback worker, whatever woke it, has armed its next watch, which is counted, and is held:
+        # a step of the race cannot fall between closeAll()'s abandonment of the race and its drain
         *HttpClientConnection conn2;
         mgr.acquireConnectionAsync(url2, \conn2);
         assertTrue(mgr.hasAsyncRace(key2), "the second race goes on");
