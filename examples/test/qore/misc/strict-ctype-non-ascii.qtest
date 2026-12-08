@@ -96,9 +96,14 @@ class StrictCtypeNonAsciiTest inherits QUnit::Test {
         assertTrue(srv_op.goalReached(), "server received HTTP/2 CONNECT request");
 
         # Lowercases header names via qore_tolower() in submitConnectResponse() without UB;
-        # nghttp2 drops non-ASCII header names on the wire per RFC 9113, while "X-Mixed-Case"
-        # is lowercased to "x-mixed-case" and delivered to the client.
-        server.submitHttp2ConnectResponse(sid, 200, {"X-Non-Ascii-é": "1", "X-Mixed-Case": "ok"});
+        # "X-Non-Ascii-é" is sent on the wire and dropped by the client's invalid-header callback,
+        # "Connection" is lowercased to "connection" and filtered as a forbidden HTTP/2 header,
+        # and "X-Mixed-Case" is lowercased to "x-mixed-case" and delivered to the client.
+        server.submitHttp2ConnectResponse(sid, 200, {
+            "X-Non-Ascii-é": "1",
+            "Connection": "close",
+            "X-Mixed-Case": "ok",
+        });
 
         # Flush the server's CONNECT response and pump until the client receives it
         AbstractPollOperation flush_op = server.startPollHttp2Flush();
@@ -124,5 +129,9 @@ class StrictCtypeNonAsciiTest inherits QUnit::Test {
         assertTrue(exists resp, "client received HTTP/2 CONNECT response");
         assertEq(200, resp.status_code, "HTTP/2 CONNECT response status");
         assertEq("ok", resp.headers."x-mixed-case", "client received lowercased response header");
+        assertFalse(exists resp.headers.connection,
+            "mixed-case Connection header was lowercased and filtered as forbidden in HTTP/2");
+        assertFalse(exists resp.headers.Connection,
+            "mixed-case Connection header was not forwarded verbatim");
     }
 }
