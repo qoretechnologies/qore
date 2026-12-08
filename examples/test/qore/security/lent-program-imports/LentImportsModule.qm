@@ -112,6 +112,7 @@ public namespace LentImportsModule {
                 log."get_local_vars()" = op(sub () { hash<auto> h = get_local_vars(0); remove h; });
                 log."a Breakpoint" = op(sub () { Breakpoint b(); });
                 log."getAllPrograms()" = op(sub () { list<object> l = ProgramControl::getAllPrograms(); remove l; });
+                log."getDataBreakpoints()" = op(sub () { auto l = getDataBreakpoints(program); remove l; });
             }
             run_state = DebugStep;
         }

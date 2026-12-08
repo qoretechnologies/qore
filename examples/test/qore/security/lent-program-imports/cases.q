@@ -601,10 +601,12 @@ hash<auto> sub run_debugger(Program hp, Program hd, Program hd2, object bp) {
             (\"removeDataBreakpoint\", 1), (\"setDataBreakpointEnabled\", 1, True), (\"getDataBreakpoints\",),
             (\"attachThread\", 999999), (\"jumpThread\", 999999, 1), (\"getJumpTargets\", 999999, \"f\", 1),
             (\"breakProgramThread\", 999999), (\"removeProgram\",), (\"breakProgram\",),
-            (\"setProgramTerminating\",)) {
+            (\"setProgramTerminating\",), (\"waitForTerminationAndClear\",)) {
         rv{sprintf(\"DebugProgram::%s() of another debug host in the debug host's call\", m[0])} = td(
             string sub () {
-                auto v = hd.callFunction(\"call_object_method_args\", dbg, m[0], (dpc,) + m[1..]);
+                # waitForTerminationAndClear() takes no Program: it removes all of the debugger's
+                auto v = hd.callFunction(\"call_object_method_args\", dbg, m[0],
+                    m[0] == \"waitForTerminationAndClear\" ? () : (dpc,) + m[1..]);
                 return sprintf(\"%s\", v.typeCode() == NT_NOTHING ? \"done\" : \"returned\");
             });
     }
