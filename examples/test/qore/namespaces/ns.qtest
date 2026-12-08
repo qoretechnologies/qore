@@ -58,7 +58,8 @@ class Test inherits QUnit::Test {
         p.loadApplyToUserModule(get_script_dir() + "/ParentRedeclare.qm", True);
         assertEq("ParentRedeclare", get_module_hash().ParentRedeclare.name);
 
-        # the module's code uses the declarations that its Program kept: this Program's class and constant
+        # the module's code uses the declarations that its Program kept: this Program's class and constant (8001; the
+        # module declares 8002)
         Program check(PO_NEW_STYLE | PO_NO_USER_API);
         check.loadModule(get_script_dir() + "/ParentRedeclare.qm");
         check.parse("int sub port() { return ParentRedeclareNs::sharedPort(); }\n"

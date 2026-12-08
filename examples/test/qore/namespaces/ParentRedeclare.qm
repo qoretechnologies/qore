@@ -12,8 +12,9 @@ module ParentRedeclare {
     license = "MIT";
 }
 
+# the parent Program declares SharedPort as 8001: the module's code reads the parent's value, which its Program keeps
 public namespace ParentRedeclareNs {
-    public const SharedPort = 8001;
+    public const SharedPort = 8002;
     public const SharedName = "parent-api";
 
     public class SharedClass {
