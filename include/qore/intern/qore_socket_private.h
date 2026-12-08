@@ -2138,11 +2138,21 @@ struct qore_socket_private : public QoreReferenceCounter {
     QoreThreadLock recv_text_enc_m;
     const QoreEncoding* recv_text_enc = nullptr;
     bool recv_text_started = false;
+    uint64_t recv_text_enc_gen = 0;
 
     DLLLOCAL void resetRecvTextEncoding() {
         AutoLocker al(recv_text_enc_m);
         recv_text_enc = nullptr;
         recv_text_started = false;
+        ++recv_text_enc_gen;
+    }
+
+    DLLLOCAL void setEncoding(const QoreEncoding* id) {
+        AutoLocker al(recv_text_enc_m);
+        enc.store(id, std::memory_order_release);
+        recv_text_enc = nullptr;
+        recv_text_started = false;
+        ++recv_text_enc_gen;
     }
 
     DLLLOCAL const QoreEncoding* resolveRecvStringEncoding(const QoreEncoding* target_enc, const char* data,
@@ -6182,9 +6192,8 @@ public:
                     // way (qore_get_http_content_type_info(), qore#6318)
                     QoreHttpContentTypeInfo cti = qore_get_http_content_type_info(t,
                         QEM.findCreate(assume_http_encoding_resolved.c_str()));
-                    enc = cti.enc;
-                    resetRecvTextEncoding();
-                    senc = enc.load()->getCode();
+                    setEncoding(cti.enc);
+                    senc = cti.enc->getCode();
                     if (info) {
                         info->setKeyValue("charset", new QoreStringNode(cti.charset.c_str(), cti.charset.size(),
                             QCS_DEFAULT), nullptr);
@@ -6245,7 +6254,7 @@ public:
 
         if ((flags & CHF_PROCESS)) {
             if (!senc) {
-                enc = QEM.findCreate(assume_http_encoding_resolved.c_str());
+                setEncoding(QEM.findCreate(assume_http_encoding_resolved.c_str()));
             }
             if (info && have_accept_charset) {
                 acceptcharset = do_accept_charset(accept_charset_list.c_str(), *info);

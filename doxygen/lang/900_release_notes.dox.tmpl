@@ -95,6 +95,12 @@
     call in parentheses, as in <tt>(deprecated("text")) * n</tt>, to distinguish it from the
     @ref deprecated-functions "declaration modifier" (issue #96).
 
+    @par Socket Resolves Generic UTF-16 and UTF-32 Byte Order Per Connection
+    On a @ref Qore::Socket "Socket" with generic \c "UTF-16" or \c "UTF-32" encoding, a leading byte order mark is
+    resolved only on the first non-empty string read of the connection; subsequent reads (and a first read without a
+    complete BOM) are tagged with the explicit \c "UTF-16BE"/\c "UTF-16LE" or \c "UTF-32BE"/\c "UTF-32LE" encoding
+    instead of the generic name (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8761">issue 8761</a>).
+
     @par Deprecated Closures Are No Longer Implicitly Synchronized
     Closures declared with @ref deprecated-functions "deprecated" alone (without @ref synchronized "synchronized")
     are no longer implicitly serialized on a per-closure lock; add \c synchronized explicitly if mutual exclusion

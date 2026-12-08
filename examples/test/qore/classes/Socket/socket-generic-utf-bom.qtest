@@ -30,6 +30,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../../TestCertificates.qm
 
 %exec-class SocketGenericUtfBomTest
 
@@ -120,6 +121,13 @@ class SocketGenericUtfBomTest inherits QUnit::Test {
         addTestCase("Socket::readHTTPChunkedBodyWithCallback(): chunked string chunks keep resolved byte order",
             \chunkedCallbackTest());
         addTestCase("Socket::setEncoding() and reconnect reset text-start state", \resetStateTest());
+        addTestCase("Socket::recv(): first read shorter than BOM resolves to big-endian", \shortFirstReadTest());
+        addTestCase("Socket::accept(): accepting side tracks per-connection BOM state independently",
+            \acceptSideTest());
+        addTestCase("Socket::upgradeClientToSSL()/upgradeServerToSSL(): TLS upgrade preserves BOM state",
+            \tlsUpgradeTest());
+        addTestCase("Socket::readHTTPHeader()/HTTPClient: HTTP header reads reset BOM state without header pollution",
+            \httpHeaderResetTest());
         set_return_value(main());
     }
 
@@ -445,6 +453,410 @@ class SocketGenericUtfBomTest inherits QUnit::Test {
             assertEq("62", toUtf8Hex(s2), "conn 2 LE BOM resolved and stripped");
             assertEq("UTF-16LE", s3.encoding(), "conn 2 chunk 2 tagged UTF-16LE");
             assertEq("efbbbf63", toUtf8Hex(s3), "conn 2 chunk 2 preserves U+FEFF");
+        }
+    }
+
+    shortFirstReadTest() {
+        # Socket::recv() returns raw bytes without buffering across calls; a first non-empty read shorter
+        # than the BOM cannot recognize a split BOM and fixes the connection to big-endian.
+
+        # 1. UTF-32 LE BOM (<fffe0000>) split by recv(2) -> resolves to UTF-32BE; later BE U+FEFF preserved
+        {
+            binary split_bom = <fffe0000>;
+            binary next_be = <0000feff> + encBytes("b", "UTF-32BE");
+            hash<auto> h = srv.serveAll(split_bom + next_be);
+            Socket cli = connectClient("UTF-32");
+            on_exit {
+                cli.close();
+                h.release.dec();
+                assertEq(NOTHING, h.done.get(HangGuard));
+            }
+            string s1 = cli.recv(2, HangGuard);
+            string s2 = cli.recv(2, HangGuard);
+            string s3 = cli.recv(next_be.size(), HangGuard);
+            assertEq("UTF-32BE", s1.encoding(), "UTF-32 recv(2) short first read resolves to UTF-32BE");
+            assertEq("UTF-32BE", s2.encoding(), "UTF-32 second half of split BOM tagged UTF-32BE");
+            assertEq("UTF-32BE", s3.encoding(), "UTF-32 subsequent chunk tagged UTF-32BE");
+            assertEq("efbbbf62", toUtf8Hex(s3), "UTF-32 subsequent BE U+FEFF is not treated as deferred BOM");
+        }
+
+        # 2. UTF-16 LE BOM (<fffe>) split by recv(1) -> resolves to UTF-16BE; later BE U+FEFF preserved
+        {
+            binary split_bom = <fffe>;
+            binary next_be = <feff> + encBytes("b", "UTF-16BE");
+            hash<auto> h = srv.serveAll(split_bom + next_be);
+            Socket cli = connectClient("UTF-16");
+            on_exit {
+                cli.close();
+                h.release.dec();
+                assertEq(NOTHING, h.done.get(HangGuard));
+            }
+            string s1 = cli.recv(1, HangGuard);
+            string s2 = cli.recv(1, HangGuard);
+            string s3 = cli.recv(next_be.size(), HangGuard);
+            assertEq("UTF-16BE", s1.encoding(), "UTF-16 recv(1) short first read resolves to UTF-16BE");
+            assertEq("UTF-16BE", s2.encoding(), "UTF-16 second byte of split BOM tagged UTF-16BE");
+            assertEq("UTF-16BE", s3.encoding(), "UTF-16 subsequent chunk tagged UTF-16BE");
+            assertEq("efbbbf62", toUtf8Hex(s3), "UTF-16 subsequent BE U+FEFF is not treated as deferred BOM");
+        }
+    }
+
+    acceptSideTest() {
+        # Listening socket with generic UTF-16: each accepted child gets fresh per-connection BOM state
+        Socket listener();
+        listener.setEncoding("UTF-16");
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        on_exit listener.close();
+        int port = listener.getSocketInfo().port;
+
+        # Connection 1: client sends LE BOM + 'a', then LE U+FEFF + 'b', then LE U+FFFE + 'c'
+        {
+            binary c1 = <fffe> + encBytes("a", "UTF-16LE");
+            binary c2 = <fffe> + encBytes("b", "UTF-16LE");
+            binary c3 = <feff> + encBytes("c", "UTF-16LE");
+            Counter release(1);
+            Queue done();
+            background sub () {
+                *hash<ExceptionInfo> err;
+                try {
+                    Socket cli();
+                    cli.connect(sprintf("127.0.0.1:%d", port), HangGuard);
+                    on_exit cli.close();
+                    cli.send(c1 + c2 + c3, HangGuard);
+                    if (release.waitForZero(HangGuard)) {
+                        throw "TEST-ERROR", "client release timed out";
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                }
+                done.push(err);
+            }();
+
+            *Socket accepted;
+            on_exit {
+                if (accepted) {
+                    accepted.close();
+                }
+                release.dec();
+                assertEq(NOTHING, done.get(HangGuard));
+            }
+            accepted = listener.accept(HangGuard);
+            assertEq(True, exists accepted, "accepted conn 1");
+            assertEq("UTF-16", accepted.getEncoding(), "accepted child 1 inherits generic UTF-16");
+            string s1 = accepted.recv(c1.size(), HangGuard);
+            string s2 = accepted.recv(c2.size(), HangGuard);
+            string s3 = accepted.recv(c3.size(), HangGuard);
+            assertEq("UTF-16", s1.encoding(), "accepted conn 1 chunk 1 keeps generic tag for BOM strip");
+            assertEq("61", toUtf8Hex(s1), "accepted conn 1 chunk 1 strips LE BOM");
+            assertEq("UTF-16LE", s2.encoding(), "accepted conn 1 chunk 2 tagged UTF-16LE");
+            assertEq("efbbbf62", toUtf8Hex(s2), "accepted conn 1 chunk 2 keeps U+FEFF");
+            assertEq("UTF-16LE", s3.encoding(), "accepted conn 1 chunk 3 tagged UTF-16LE");
+            assertEq("efbfbe63", toUtf8Hex(s3), "accepted conn 1 chunk 3 keeps U+FFFE");
+        }
+
+        # Connection 2 on the same listener: client sends BE BOM + 'd', then BE U+FEFF + 'e'
+        # Accepted child 2 must start with fresh BOM state (not conn 1's resolved LE state)
+        {
+            binary c1 = <feff> + encBytes("d", "UTF-16BE");
+            binary c2 = <feff> + encBytes("e", "UTF-16BE");
+            Counter release(1);
+            Queue done();
+            background sub () {
+                *hash<ExceptionInfo> err;
+                try {
+                    Socket cli();
+                    cli.connect(sprintf("127.0.0.1:%d", port), HangGuard);
+                    on_exit cli.close();
+                    cli.send(c1 + c2, HangGuard);
+                    if (release.waitForZero(HangGuard)) {
+                        throw "TEST-ERROR", "client release timed out";
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                }
+                done.push(err);
+            }();
+
+            *Socket accepted;
+            on_exit {
+                if (accepted) {
+                    accepted.close();
+                }
+                release.dec();
+                assertEq(NOTHING, done.get(HangGuard));
+            }
+            accepted = listener.accept(HangGuard);
+            assertEq(True, exists accepted, "accepted conn 2");
+            string s1 = accepted.recv(c1.size(), HangGuard);
+            string s2 = accepted.recv(c2.size(), HangGuard);
+            assertEq("UTF-16", s1.encoding(), "accepted conn 2 chunk 1 keeps generic tag for BOM strip");
+            assertEq("64", toUtf8Hex(s1), "accepted conn 2 chunk 1 strips BE BOM");
+            assertEq("UTF-16BE", s2.encoding(), "accepted conn 2 chunk 2 tagged UTF-16BE");
+            assertEq("efbbbf65", toUtf8Hex(s2), "accepted conn 2 chunk 2 keeps U+FEFF");
+        }
+    }
+
+    tlsUpgradeTest() {
+        Socket listener();
+        listener.setEncoding("UTF-16");
+        listener.setCertificate(TestCertificates::CertPem);
+        listener.setPrivateKey(TestCertificates::KeyPem);
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        on_exit listener.close();
+        int port = listener.getSocketInfo().port;
+
+        # Case 1: TLS upgrade AFTER first text read on both sides — upgrade must NOT reset resolved BOM state
+        {
+            binary s_plain = <fffe> + encBytes("a", "UTF-16LE");
+            binary s_tls1 = <fffe> + encBytes("b", "UTF-16LE");
+            binary s_tls2 = <feff> + encBytes("c", "UTF-16LE");
+            binary c_plain = <fffe> + encBytes("x", "UTF-16LE");
+            binary c_tls1 = <fffe> + encBytes("y", "UTF-16LE");
+            binary c_tls2 = <feff> + encBytes("z", "UTF-16LE");
+
+            Counter plain_done(2);
+            Counter release(1);
+            Queue srv_res();
+            background sub () {
+                hash<auto> res = {};
+                try {
+                    *Socket s = listener.accept(HangGuard);
+                    if (!s) {
+                        throw "TEST-ERROR", "TLS upgrade Case 1 accept timed out";
+                    }
+                    on_exit s.close();
+
+                    # Plaintext phase: send to client and read from client
+                    s.send(s_plain, HangGuard);
+                    string r1 = s.recv(c_plain.size(), HangGuard);
+                    res.r1_hex = toUtf8Hex(r1);
+                    res.r1_enc = r1.encoding();
+
+                    plain_done.dec();
+                    if (plain_done.waitForZero(HangGuard)) {
+                        throw "TEST-ERROR", "plain_done barrier timed out on server";
+                    }
+
+                    # Upgrade to TLS
+                    s.upgradeServerToSSL(HangGuard);
+
+                    # Post-upgrade phase: resolved LE state must still hold
+                    s.send(s_tls1 + s_tls2, HangGuard);
+                    string r2 = s.recv(c_tls1.size(), HangGuard);
+                    string r3 = s.recv(c_tls2.size(), HangGuard);
+                    res.r2_enc = r2.encoding();
+                    res.r2_hex = toUtf8Hex(r2);
+                    res.r3_enc = r3.encoding();
+                    res.r3_hex = toUtf8Hex(r3);
+
+                    if (release.waitForZero(HangGuard)) {
+                        throw "TEST-ERROR", "TLS upgrade Case 1 release timed out";
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    res.err = ex;
+                }
+                srv_res.push(res);
+            }();
+
+            Socket cli();
+            cli.setEncoding("UTF-16");
+            cli.acceptAllCertificates(True);
+            bool plain_released = False;
+            bool joined = False;
+            on_exit {
+                cli.close();
+                if (!plain_released) {
+                    plain_done.dec();
+                }
+                if (!joined) {
+                    release.dec();
+                    srv_res.get(HangGuard);
+                }
+            }
+            cli.connect(sprintf("127.0.0.1:%d", port), HangGuard);
+
+            # Plaintext phase on client
+            cli.send(c_plain, HangGuard);
+            string c1 = cli.recv(s_plain.size(), HangGuard);
+            assertEq("UTF-16", c1.encoding(), "TLS upgrade Case 1 client plaintext chunk 1 keeps generic tag");
+            assertEq("61", toUtf8Hex(c1), "TLS upgrade Case 1 client plaintext chunk 1 strips LE BOM");
+
+            plain_done.dec();
+            plain_released = True;
+            assertEq(0, plain_done.waitForZero(HangGuard), "plain_done barrier on client");
+
+            # Upgrade to TLS
+            cli.upgradeClientToSSL(HangGuard);
+
+            # Post-upgrade phase on client: state must NOT be reset by upgradeClientToSSL()
+            cli.send(c_tls1 + c_tls2, HangGuard);
+            string c2 = cli.recv(s_tls1.size(), HangGuard);
+            string c3 = cli.recv(s_tls2.size(), HangGuard);
+            assertEq("UTF-16LE", c2.encoding(), "TLS upgrade Case 1 client post-upgrade chunk 2 stays UTF-16LE");
+            assertEq("efbbbf62", toUtf8Hex(c2), "TLS upgrade Case 1 client post-upgrade keeps U+FEFF");
+            assertEq("UTF-16LE", c3.encoding(), "TLS upgrade Case 1 client post-upgrade chunk 3 stays UTF-16LE");
+            assertEq("efbfbe63", toUtf8Hex(c3), "TLS upgrade Case 1 client post-upgrade keeps U+FFFE");
+
+            release.dec();
+            joined = True;
+            hash<auto> sres = srv_res.get(HangGuard);
+            assertEq(NOTHING, sres.err, "TLS upgrade Case 1 server error");
+            assertEq("UTF-16", sres.r1_enc, "TLS upgrade Case 1 server plaintext chunk 1 keeps generic tag");
+            assertEq("78", sres.r1_hex, "TLS upgrade Case 1 server plaintext chunk 1 strips LE BOM");
+            assertEq("UTF-16LE", sres.r2_enc, "TLS upgrade Case 1 server post-upgrade chunk 2 stays UTF-16LE");
+            assertEq("efbbbf79", sres.r2_hex, "TLS upgrade Case 1 server post-upgrade keeps U+FEFF");
+            assertEq("UTF-16LE", sres.r3_enc, "TLS upgrade Case 1 server post-upgrade chunk 3 stays UTF-16LE");
+            assertEq("efbfbe7a", sres.r3_hex, "TLS upgrade Case 1 server post-upgrade keeps U+FFFE");
+        }
+
+        # Case 2: TLS upgrade BEFORE any text read — BOM detection works over TLS in both directions
+        {
+            binary s1_b = <fffe> + encBytes("a", "UTF-16LE");
+            binary s2_b = <fffe> + encBytes("b", "UTF-16LE");
+            binary c1_b = <feff> + encBytes("p", "UTF-16BE");
+            binary c2_b = <feff> + encBytes("q", "UTF-16BE");
+
+            Counter release(1);
+            Queue srv_res();
+            background sub () {
+                hash<auto> res = {};
+                try {
+                    *Socket s = listener.accept(HangGuard);
+                    if (!s) {
+                        throw "TEST-ERROR", "TLS upgrade Case 2 accept timed out";
+                    }
+                    on_exit s.close();
+
+                    s.upgradeServerToSSL(HangGuard);
+                    s.send(s1_b + s2_b, HangGuard);
+                    string r1 = s.recv(c1_b.size(), HangGuard);
+                    string r2 = s.recv(c2_b.size(), HangGuard);
+                    res.r1_enc = r1.encoding();
+                    res.r1_hex = toUtf8Hex(r1);
+                    res.r2_enc = r2.encoding();
+                    res.r2_hex = toUtf8Hex(r2);
+
+                    if (release.waitForZero(HangGuard)) {
+                        throw "TEST-ERROR", "TLS upgrade Case 2 release timed out";
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    res.err = ex;
+                }
+                srv_res.push(res);
+            }();
+
+            Socket cli();
+            cli.setEncoding("UTF-16");
+            cli.acceptAllCertificates(True);
+            bool joined = False;
+            on_exit {
+                cli.close();
+                if (!joined) {
+                    release.dec();
+                    srv_res.get(HangGuard);
+                }
+            }
+            cli.connect(sprintf("127.0.0.1:%d", port), HangGuard);
+
+            cli.upgradeClientToSSL(HangGuard);
+            cli.send(c1_b + c2_b, HangGuard);
+            string c1 = cli.recv(s1_b.size(), HangGuard);
+            string c2 = cli.recv(s2_b.size(), HangGuard);
+            assertEq("UTF-16", c1.encoding(), "TLS upgrade Case 2 client chunk 1 keeps generic tag");
+            assertEq("61", toUtf8Hex(c1), "TLS upgrade Case 2 client chunk 1 strips LE BOM over TLS");
+            assertEq("UTF-16LE", c2.encoding(), "TLS upgrade Case 2 client chunk 2 tagged UTF-16LE");
+            assertEq("efbbbf62", toUtf8Hex(c2), "TLS upgrade Case 2 client chunk 2 keeps U+FEFF over TLS");
+
+            release.dec();
+            joined = True;
+            hash<auto> sres = srv_res.get(HangGuard);
+            assertEq(NOTHING, sres.err, "TLS upgrade Case 2 server error");
+            assertEq("UTF-16", sres.r1_enc, "TLS upgrade Case 2 server chunk 1 keeps generic tag");
+            assertEq("70", sres.r1_hex, "TLS upgrade Case 2 server chunk 1 strips BE BOM over TLS");
+            assertEq("UTF-16BE", sres.r2_enc, "TLS upgrade Case 2 server chunk 2 tagged UTF-16BE");
+            assertEq("efbbbf71", sres.r2_hex, "TLS upgrade Case 2 server chunk 2 keeps U+FEFF over TLS");
+        }
+    }
+
+    httpHeaderResetTest() {
+        # 1. Socket::readHTTPHeader() with Content-Type: text/plain; charset=UTF-16 on two keep-alive responses
+        {
+            binary b1_1 = <fffe> + encBytes("a", "UTF-16LE");
+            binary b1_2 = <fffe> + encBytes("b", "UTF-16LE");
+            binary b2_1 = <feff> + encBytes("c", "UTF-16BE");
+            binary b2_2 = <feff> + encBytes("d", "UTF-16BE");
+            binary resp1 = binary(sprintf(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=UTF-16\r\nContent-Length: %d\r\n\r\n",
+                b1_1.size() + b1_2.size())) + b1_1 + b1_2;
+            binary resp2 = binary(sprintf(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=UTF-16\r\nContent-Length: %d\r\n\r\n",
+                b2_1.size() + b2_2.size())) + b2_1 + b2_2;
+            hash<auto> h = srv.serveAll(resp1 + resp2);
+            Socket cli = connectClient("UTF-16");
+            on_exit {
+                cli.close();
+                h.release.dec();
+                assertEq(NOTHING, h.done.get(HangGuard));
+            }
+            hash<auto> hdr1 = cli.readHTTPHeader(HangGuard);
+            assertEq(200, hdr1.status_code);
+            string s1 = cli.recv(b1_1.size(), HangGuard);
+            string s2 = cli.recv(b1_2.size(), HangGuard);
+            assertEq("61", toUtf8Hex(s1), "HTTP Content-Type UTF-16 msg 1 chunk 1 strips LE BOM");
+            assertEq("UTF-16LE", s2.encoding(), "HTTP Content-Type UTF-16 msg 1 chunk 2 tagged UTF-16LE");
+            assertEq("efbbbf62", toUtf8Hex(s2), "HTTP Content-Type UTF-16 msg 1 chunk 2 keeps U+FEFF");
+
+            hash<auto> hdr2 = cli.readHTTPHeader(HangGuard);
+            assertEq(200, hdr2.status_code);
+            string s3 = cli.recv(b2_1.size(), HangGuard);
+            string s4 = cli.recv(b2_2.size(), HangGuard);
+            assertEq("63", toUtf8Hex(s3), "HTTP Content-Type UTF-16 msg 2 chunk 1 strips BE BOM after reset");
+            assertEq("UTF-16BE", s4.encoding(), "HTTP Content-Type UTF-16 msg 2 chunk 2 tagged UTF-16BE");
+            assertEq("efbbbf64", toUtf8Hex(s4), "HTTP Content-Type UTF-16 msg 2 chunk 2 keeps U+FEFF");
+        }
+
+        # 2. HTTPClient with assumed encoding "UTF-16" and NO Content-Type header across two keep-alive responses:
+        #    ASCII header reads must NOT pollute BOM state, and the no-Content-Type branch must reset state
+        {
+            binary b1_1 = <fffe> + encBytes("a", "UTF-16LE");
+            binary b1_2 = <fffe> + encBytes("b", "UTF-16LE");
+            binary b2_1 = <feff> + encBytes("c", "UTF-16BE");
+            binary b2_2 = <feff> + encBytes("d", "UTF-16BE");
+            binary resp1 = binary(sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n",
+                b1_1.size() + b1_2.size())) + b1_1 + b1_2;
+            binary resp2 = binary(sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n",
+                b2_1.size() + b2_2.size())) + b2_1 + b2_2;
+            hash<auto> h = srv.serveAll(resp1 + resp2);
+            HTTPClient hc({
+                "url": sprintf("http://127.0.0.1:%d", srv.port),
+                "connect_timeout": HangGuard,
+                "timeout": HangGuard,
+            });
+            hc.setEncoding("UTF-16");
+            hc.setAssumedEncoding("UTF-16");
+            hc.connect(sprintf("127.0.0.1:%d", srv.port), HangGuard);
+            on_exit {
+                hc.close();
+                h.release.dec();
+                assertEq(NOTHING, h.done.get(HangGuard));
+            }
+            hash<auto> hdr1 = hc.readHTTPHeader(HangGuard);
+            assertEq(200, hdr1.status_code);
+            string s1 = hc.recv(b1_1.size(), HangGuard);
+            string s2 = hc.recv(b1_2.size(), HangGuard);
+            assertEq("61", toUtf8Hex(s1), "HTTP no-Content-Type msg 1 chunk 1 strips LE BOM");
+            assertEq("UTF-16LE", s2.encoding(), "HTTP no-Content-Type msg 1 chunk 2 tagged UTF-16LE");
+            assertEq("efbbbf62", toUtf8Hex(s2), "HTTP no-Content-Type msg 1 chunk 2 keeps U+FEFF");
+
+            hash<auto> hdr2 = hc.readHTTPHeader(HangGuard);
+            assertEq(200, hdr2.status_code);
+            string s3 = hc.recv(b2_1.size(), HangGuard);
+            string s4 = hc.recv(b2_2.size(), HangGuard);
+            assertEq("63", toUtf8Hex(s3), "HTTP no-Content-Type msg 2 chunk 1 strips BE BOM after reset");
+            assertEq("UTF-16BE", s4.encoding(), "HTTP no-Content-Type msg 2 chunk 2 tagged UTF-16BE");
+            assertEq("efbbbf64", toUtf8Hex(s4), "HTTP no-Content-Type msg 2 chunk 2 keeps U+FEFF");
         }
     }
 }
