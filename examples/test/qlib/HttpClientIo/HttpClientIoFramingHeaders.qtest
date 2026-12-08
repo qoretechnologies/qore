@@ -78,6 +78,8 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             ({"Content-Length": "3", "content-length": "3"}, "abc"),
             ({"Connection": "close, upgrade"}, NOTHING),
             ({"Connection": "te"}, NOTHING),
+            # upgrade is an option of Connection only
+            ({"Proxy-Connection": "upgrade", "Upgrade": "foo"}, NOTHING),
             ({"Upgrade": "", "Connection": "upgrade"}, NOTHING),
             ({"Connection": "upgrade"}, NOTHING),
             ({"Connection": Marker, "Upgrade": "foo"}, NOTHING),
@@ -195,15 +197,22 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
     testNotToken() {
         HttpClientConnectionManager mgr = getManager("h1");
         on_exit mgr.closeAll();
-        # a field given as "name: value" would give its value in the error
+        # no character of the name is given: a field given as "name: value" would give its value, and a name with a
+        # final newline (or a secret swapped into the name) would give the secret
         int before = handler.count.getCount();
-        try {
-            mgr.request(urls.h1, "GET", "/", {"Authorization: Bearer " + Marker: "1"});
-            fail("not refused");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq("HTTPCLIENT-REQUEST-HEADER-ERROR", ex.err);
-            assertEq("a request header field name is not an HTTP token (it starts with \"Authorization\")", ex.desc);
-            assertEq(-1, get_exception_string(ex).find(Marker), "the value is given");
+        foreach list<auto> c in (("Authorization: Bearer " + Marker, 13), ("0123456789abcdef0123456789abcdef" + Marker
+                + "\n", 44), (Marker + "\n", 12), ("X " + Marker, 1)) {
+            string name = c[0];
+            try {
+                mgr.request(urls.h1, "GET", "/", {name: "1"});
+                fail(sprintf("%y: not refused", name));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTPCLIENT-REQUEST-HEADER-ERROR", ex.err);
+                assertEq(sprintf("a request header field name is not an HTTP token (length %d, first character that "
+                    "is not allowed at offset %d)", name.length(), c[1]), ex.desc);
+                assertEq(-1, get_exception_string(ex).find("zqvMARKER"), "the name is given");
+                assertEq(-1, get_exception_string(ex).find("0123456789abcdef"), "the name is given");
+            }
         }
         assertEq(before, handler.count.getCount(), "nothing reaches the server");
     }
