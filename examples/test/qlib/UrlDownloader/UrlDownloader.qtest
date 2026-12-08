@@ -18,6 +18,7 @@
 %requires HttpServer
 %requires HttpClientIo
 %requires UrlDownloader
+%requires reflection
 %requires ../../LoaderWarnings.qm
 
 %exec-class UrlDownloaderTest
@@ -38,6 +39,9 @@ class DownloadTestHandler inherits AbstractHttpRequestHandler {
 
         #! released by the test to let /hold respond
         Queue hold_release();
+
+        #! receives the decoded credentials of each request to /deny ("none" without them)
+        Queue deny_auth();
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -82,6 +86,14 @@ class DownloadTestHandler inherits AbstractHttpRequestHandler {
                 return makeResponse(302, "", {"Location": "/file"});
             case "/redirect-loop":
                 return makeResponse(307, "", {"Location": "/redirect-loop"});
+            case "/deny":
+                # every request is refused with a challenge, and the credentials that it sent are recorded
+                deny_auth.push(hdr.authorization =~ /^Basic /
+                    ? parse_base64_string_to_string(hdr.authorization.substr(6)) : "none");
+                return makeResponse(401, "unauthorized", {
+                    "Content-Type": MimeTypeText,
+                    "WWW-Authenticate": "Basic realm=\"test\"",
+                });
             case "/auth":
                 if (hdr.authorization == "Basic " + make_base64_string("u:p")) {
                     return makeResponse(200, "secret", {"Content-Type": MimeTypeText});
@@ -216,6 +228,7 @@ public class UrlDownloaderTest inherits QUnit::Test {
         addTestCase("named connections", \connectionTest());
         addTestCase("other locations", \locationTest());
         addTestCase("errors", \errorTest());
+        addTestCase("URLs without user information", \userInfoTest());
         set_return_value(main());
     }
 
@@ -442,6 +455,80 @@ public class UrlDownloaderTest inherits QUnit::Test {
         dl = getDownloader("1.1", {"output": out});
         dl.download(regex_subst(url, "://", "://u:p@") + "/auth");
         assertEq("secret", ReadOnlyFile::readTextFile(out));
+
+        # the user information is removed from the URL of the request as parse_url() reads it, also with a raw '@' in
+        # the user name or the password, so that no part of it is left in the URL, from which the HTTP client would
+        # take credentials to answer a challenge (qore#8827)
+        string pw = "SECRET" + get_random_string(10);
+        foreach list<string> creds in (("u@example.com", pw), ("u", "pa@" + pw), ("u@x", "a@b@" + pw), ("", pw),
+                ("u", ""), ("u:v", pw)) {
+            string user_info = creds[0] + ":" + creds[1];
+            string url_creds = regex_subst(url + "/deny", "://", "://" + user_info + "@");
+            # the user name ends at the first ':'
+            string user = (user_info =~ x/^([^:]*)/)[0] ?? "";
+            string pass = user_info.substr(user.size() + 1);
+            hash<UrlInfo> info = parse_url(url_creds);
+            assertEq((user, pass), (info.username ?? "", info.password ?? ""), user_info + ": parse_url()");
+            dl = getDownloader("1.1", {"output": out});
+            try {
+                dl.download(url_creds);
+                assertTrue(False, user_info + ": a refused download succeeded");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DOWNLOAD-AUTH-ERROR", ex.err, user_info);
+                assertEq(-1, ex.desc.find(pw), user_info + ": the error");
+            }
+            # only the credentials of the URL were sent, once: no other credentials were left in the URL of the
+            # request to answer the challenge with
+            list<string> sent;
+            while (handler.deny_auth.size()) {
+                push sent, handler.deny_auth.get();
+            }
+            assertEq((user + ":" + pass,), sent, user_info + ": the credentials sent");
+        }
+
+        # through a proxy, the request line has the URL of the request, which has no part of the user information
+        TestConnectProxy proxy();
+        on_exit proxy.shutdown();
+        foreach list<string> creds in (("u@example.com", pw), ("u", "pa@" + pw), ("u@x", "a@b@" + pw), ("", pw)) {
+            string user_info = creds[0] + ":" + creds[1];
+            int count = proxy.getRequests().size();
+            dl = getDownloader("1.1", {"output": out, "proxy": sprintf("http://127.0.0.1:%d", proxy.getPort())});
+            dl.download(regex_subst(url + "/echo", "://", "://" + user_info + "@"));
+            list<hash<auto>> reqs = proxy.getRequests()[count..];
+            assertEq(1, reqs.size(), user_info);
+            assertEq(sprintf("GET %s/echo HTTP/1.1", url), reqs[0].line, user_info + ": the request line");
+        }
+    }
+
+    #! the URL of a request is the URL with its user information removed as parse_url() reads it, also with a raw '@'
+    #! in the user name or the password, which the user name and the password that the request sends are decoded
+    #! from (qore#8827)
+    userInfoTest() {
+        StaticMethod m = Class::forName("UrlDownloader").getStaticMethod("getUrlWithoutUserInfo");
+        string pw = "SECRET" + get_random_string(10);
+        hash<string, string> cases = {
+            "https://user@example.com:" + pw + "@host/x": "https://host/x",
+            "https://u:pa@" + pw + "@host/x": "https://host/x",
+            "http://u@x:a@b@" + pw + "@host:8080/x?q=1": "http://host:8080/x?q=1",
+            "ftp://:" + pw + "@host/f": "ftp://host/f",
+            "ftps://u:@host/f": "ftps://host/f",
+            "ftp://u@host/f": "ftp://host/f",
+            "http://u:v:" + pw + "@[::1]:80/x": "http://[::1]:80/x",
+            "HTTPS://u%40x:p%3A" + pw + "@host/x": "HTTPS://host/x",
+            # an '@' in the path, the query or the fragment after the user information is kept
+            "https://u:" + pw + "@host/a@b?c=d@e#f@g": "https://host/a@b?c=d@e#f@g",
+            # no user information: returned unchanged
+            "https://host/x": "https://host/x",
+            "https://host/a@b": "https://host/a@b",
+            "http://host:8080/a@b": "http://host:8080/a@b",
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            hash<UrlInfo> info = parse_url(i.key);
+            string rv = m.call(i.key, info);
+            assertEq(i.value, rv, i.key);
+            assertEq(-1, rv.find(pw), i.key);
+            assertEq(i.value, m.call(i.key, info), i.key);
+        }
     }
 
     requestTest() {
