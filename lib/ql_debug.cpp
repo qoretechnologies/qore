@@ -33208,7 +33208,13 @@ static QoreValue f_dbg_cloexec_window_check(const QoreListNode* params, RuntimeC
                 std::thread starter;
                 try {
                     starter = std::thread([&s, &method, &dir, &list_err] () {
-                        int err = dbg_cloexec_window_list_fds(method, dir + "/during");
+                        int err;
+                        try {
+                            err = dbg_cloexec_window_list_fds(method, dir + "/during");
+                        } catch (const std::exception&) {
+                            // no exception leaves the thread: the program was not started, and the check fails
+                            err = ENOMEM;
+                        }
                         std::lock_guard<std::mutex> l(dbg_cloexec_window_m);
                         list_err = err;
                         s.started = true;
@@ -41856,8 +41862,11 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_DESTROY, true);
     AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_POLL_AFTER, true);
     AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_IN_STEP, true);
-    AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_DESTROY, false, false, true);
-    AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_POLL_AFTER, false, false, true);
+    // the inert socket through the dup2() fallback (qore#8844)
+    AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_DESTROY, false, false,
+        true);
+    AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_POLL_AFTER, false, false,
+        true);
     AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_DESTROY, false, true);
     AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_POLL_AFTER, false, true);
     AsyncIoDescriptorHoldTest::runConnectCloseRegistered(c, false);

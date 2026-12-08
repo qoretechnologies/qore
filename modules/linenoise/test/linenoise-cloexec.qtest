@@ -19,6 +19,10 @@
     program that lists its descriptors: the program must not inherit the history file.  The data that goes through
     the FIFO is larger than any pipe buffer, so that the test knows that the line editor has the FIFO open (it read or
     wrote the data) and that it is still in the call (it waits for more data, or for room to write).
+
+    A load or save that fails before it opens the FIFO is answered by opening the other end in its thread, so that
+    the test fails on its assertions; only if that open fails too (no free descriptor) does the test wait until the
+    test runner's time limit ends it.
 */
 class LinenoiseCloexecTest inherits QUnit::Test {
     public {
