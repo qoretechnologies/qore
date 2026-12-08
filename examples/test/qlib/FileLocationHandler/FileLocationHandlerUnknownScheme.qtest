@@ -30,6 +30,7 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
         addTestCase("scheme lookups", \schemeLookupTest());
         addTestCase("conn:// locations", \connLocationTest());
         addTestCase("local file paths", \localFileTest());
+        addTestCase("local file paths with user information", \localFileUserInfoTest());
         set_return_value(main());
     }
 
@@ -142,6 +143,63 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
             assertTrue(is_file(tmp.path + "/" + path), path + ": written below the current directory");
             assertEq(text, FileLocationHandler::getTextFileFromLocation(path), path);
             assertEq(binary(text), FileLocationHandler::getResourceFromLocation(path).data, path);
+        }
+    }
+
+    #! local file paths that hold user information without a scheme-shaped prefix are files, and their errors give no
+    #! password; the errors of other paths give them as before
+    localFileUserInfoTest() {
+        TmpDir tmp("qore-flh-userinfo-");
+        string cwd = getcwd();
+        on_exit chdir(cwd);
+        chdir(tmp.path);
+
+        # the errors of ordinary paths are not changed
+        string abs = tmp.path + "/no-such-file.txt";
+        foreach string path in (abs, "no-such-dir/no-such-file.txt") {
+            hash<ExceptionInfo> ex = getError(sub () { FileLocationHandler::getTextFileFromLocation(path); }, path);
+            assertEq("FILE-OPEN2-ERROR", ex.err, path);
+            assertEq(sprintf("cannot open '%s': %s", path, strerror(ENOENT)), ex.desc, path);
+            assertEq(ENOENT, ex.arg, path);
+        }
+
+        string text = get_random_string(20);
+        foreach string path in (
+                # a space before the "://"
+                "sftp ://" + user + ":" + secret + "@" + host + "/f",
+                # user information before the "://"
+                user + ":" + secret + "@" + host + "://x",
+                # a single slash after the scheme
+                "sftp:/" + user + ":" + secret + "@" + host + "/f",
+                # an absolute path
+                tmp.path + "/d/" + user + ":" + secret + "@" + host + "/f",
+            ) {
+            string label = sprintf("user info case %d", $#);
+            # every entry point that opens the file refuses it only because it does not exist
+            foreach hash<auto> i in (getCalls(path).pairIterator()) {
+                if (i.key == "getLocationCallerDomains" || i.key == "checkCallerLocation") {
+                    i.value();
+                    continue;
+                }
+                hash<ExceptionInfo> ex = getError(i.value, label + ": " + i.key);
+                assertEq(i.key == "getIoPollerForLocation" ? "FILE-OPEN-ERROR" : "FILE-OPEN2-ERROR", ex.err,
+                    label + ": " + i.key + ": " + ex.desc);
+                assertRegex("'<masked>'", ex.desc, label + ": " + i.key);
+                assertEq(ENOENT, ex.arg, label + ": " + i.key);
+                checkNoLocation(label + ": " + i.key, ex);
+                # also with a "file://" prefix
+                if (i.key == "getTextFileFromLocation") {
+                    ex = getError(sub () { FileLocationHandler::getTextFileFromLocation("file://" + path); },
+                        label + ": file://");
+                    assertEq("FILE-OPEN2-ERROR", ex.err, label + ": file://");
+                    checkNoLocation(label + ": file://", ex);
+                }
+            }
+            # the location is a local file path
+            mkdir(dirname(path), 0755, True);
+            FileLocationHandler::writeFileToLocation(path, text);
+            assertTrue(is_file(absolute_path(path) ? path : tmp.path + "/" + path), label + ": written as a file");
+            assertEq(text, FileLocationHandler::getTextFileFromLocation(path), label);
         }
     }
 

@@ -861,8 +861,9 @@ string path = AbstractFileLocationHandler::getPathFromFileUri("file:///var/data/
             ++up;
         }
         if (up + VirtualCwdSlack > VirtualCwdMaxLevel) {
-            throw "LOCATION-ERROR", sprintf("relative path %y names more than %d parent directories", rel,
-                VirtualCwdMaxLevel - VirtualCwdSlack);
+            # the path can hold a password: it is not given then (qore#9022)
+            throw "LOCATION-ERROR", sprintf("relative path %y names more than %d parent directories",
+                AbstractFileLocationHandler::checkNoHiddenPassword(rel), VirtualCwdMaxLevel - VirtualCwdSlack);
         }
         list<string> path = ();
         for (int level = up + VirtualCwdSlack; level >= 0; --level) {

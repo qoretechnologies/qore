@@ -131,6 +131,11 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
     \c "c://dir/file", is a scheme-shaped prefix and is refused as the unknown scheme \c "c" (as in earlier
     releases); write such a path with a single slash or with a \c "file://" prefix.
 
+    A local file path can hold text that looks like user information, as a URL with a typo that has no
+    scheme-shaped prefix does.  If @ref Qore::get_masked_url() "get_masked_url()" would change the path, the errors
+    of the \c "file://" handler (such as \c FILE-OPEN2-ERROR for a file that cannot be opened) give
+    \c "<masked>" in its place, in their message and their argument; the errors of other paths give the path as is.
+
     @section filelocationhandler_env FileLocationHandler Environment variable
 
     The \c QORE_FILE_LOCATION_HANDLERS environment variable will be read to initialize modules that provide support
@@ -510,8 +515,9 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
     - fixed reading text from \c rest:// and \c rests:// locations with options whose values all have the same type,
       such as a literal <tt>{"encoding": "utf-8"}</tt>; adding the \c Accept header raised \c RUNTIME-TYPE-ERROR
     - a location with a scheme that has no handler, also one with a \c "+", \c "-" or \c "." in it, is refused
-      and not opened as a local file, and the error for an unknown scheme gives no user information of the
-      location (see @ref filelocationhandler_schemes;
+      and not opened as a local file, the error for an unknown scheme gives no user information of the location,
+      and the errors of a local file path that may hold a password do not give the path (see
+      @ref filelocationhandler_schemes;
       <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
 
     @section filelocationhandler_v2_3 FileLocationHandler v2.3
