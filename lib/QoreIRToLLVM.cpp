@@ -5560,14 +5560,15 @@ bool QoreIRToLLVM::referenceKeepsInlineExit(size_t count, size_t edges) const {
     return !budget || !count || edges <= budget / count;
 }
 
-bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t exits) {
+bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t exits, size_t phi_exits) {
+    assert(phi_exits >= exits);
     iterator_cleanup_table.clear();
     iterator_cleanup_unpositioned_table.clear();
     const size_t count = iterator_cleanup_allocas.size();
     const size_t budget = getExitPhiBudget();
     // the inline form: one PHI operand for each iterator and exit edge, which the JIT's size budget counts
-    auto inline_form = [this, count, exits]() -> bool {
-        addExitPhiInputs(count, exits);
+    auto inline_form = [this, count, phi_exits]() -> bool {
+        addExitPhiInputs(count, phi_exits);
         return false;
     };
     if (!llvm_func || !count || !exits) {
@@ -5611,8 +5612,8 @@ bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t
         ++size_reductions.table_exits;
     }
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        qore_stderr_printf("%s: array-iterator-cleanup iterators=%zu exits=%zu\n", llvmStatsPrefix(),
-            count, exits);
+        qore_stderr_printf("%s: array-iterator-cleanup iterators=%zu exits=%zu function=%s\n", llvmStatsPrefix(),
+            count, exits, llvm_func->getName().str().c_str());
     }
     return true;
 }
@@ -5893,7 +5894,8 @@ std::vector<QoreIRToLLVM::ExitReleaseEntry> QoreIRToLLVM::getExitReleaseSequence
 }
 
 bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
-        size_t exit_edges) {
+        size_t exit_edges, size_t phi_edges) {
+    assert(phi_edges >= exit_edges);
     boxed_exit_cleanup_table.clear();
     // the body locals on the runtime stack are released at their places in the table, which every exit uses: at an
     // exit that is no exception their values were released already, and they are released again as no value
@@ -5901,8 +5903,8 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
     const size_t count = slots.size();
     const size_t budget = getExitPhiBudget();
     // the inline form: one PHI operand for each local and exit edge, which the JIT's size budget counts
-    auto inline_form = [this, count, exit_edges]() -> bool {
-        addExitPhiInputs(count, exit_edges);
+    auto inline_form = [this, count, phi_edges]() -> bool {
+        addExitPhiInputs(count, phi_edges);
         return false;
     };
     if (!llvm_func || !count || !exit_edges) {
@@ -6683,28 +6685,34 @@ void QoreIRToLLVM::removeClearedSlotStores(llvm::BasicBlock& entry, llvm::Instru
 // documented in QoreIRToLLVM.h
 size_t QoreIRToLLVM::exitEdges(const llvm::Function* llvm_func) const {
     RefOnlyExceptionReach reach;
-    const bool ref_only = getRefOnlyExceptionReach(llvm_func, reach);
+    const RefOnlyExceptionReach* ref_only = getRefOnlyExceptionReach(llvm_func, reach) ? &reach : nullptr;
     size_t edges = 0;
     for (llvm::BasicBlock* head : {error_return_block, exception_exit_tail, return_tail, function_common_cleanup}) {
-        if (!head) {
+        edges += headEdges(head, ref_only);
+    }
+    return edges;
+}
+
+// documented in QoreIRToLLVM.h
+size_t QoreIRToLLVM::headEdges(const llvm::BasicBlock* head, const RefOnlyExceptionReach* reach) {
+    if (!head) {
+        return 0;
+    }
+    if (!reach) {
+        return static_cast<size_t>(std::distance(llvm::pred_begin(head), llvm::pred_end(head)));
+    }
+    // in the size reference mode, the edges of the lowered code only: not the exception edge of a check that only
+    // that mode makes, nor an edge from a block that only such edges reach (qore#8143)
+    size_t edges = 0;
+    for (const llvm::BasicBlock* pred : llvm::predecessors(head)) {
+        if (isRefOnlyBlock(*reach, pred)) {
             continue;
         }
-        if (!ref_only) {
-            edges += static_cast<size_t>(std::distance(llvm::pred_begin(head), llvm::pred_end(head)));
+        auto i = reach->edge.find(pred);
+        if (i != reach->edge.end() && i->second == head) {
             continue;
         }
-        // in the size reference mode, the edges of the lowered code only: not the exception edge of a check that
-        // only that mode makes, nor an edge from a block that only such edges reach (qore#8143)
-        for (const llvm::BasicBlock* pred : llvm::predecessors(head)) {
-            if (reach.all.count(pred) && !reach.main.count(pred)) {
-                continue;
-            }
-            auto i = reach.edge.find(pred);
-            if (i != reach.edge.end() && i->second == head) {
-                continue;
-            }
-            ++edges;
-        }
+        ++edges;
     }
     return edges;
 }
@@ -26038,8 +26046,16 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // into one common return -- so the number of PHIs each iterator needs there is
     // driven by the edges reaching those sites, not by the handful of ret
     // instructions the lowered IR contains.
+    //
+    // In the size reference mode, the form is chosen on the exits and edges of the lowered code, as the exit frame
+    // slots are (exitEdges()): the exception edges of the checks that only that mode makes, and the blocks that only
+    // they reach, are not counted for the choice, only for the PHI operands of the inline form (qore#8143)
+    RefOnlyExceptionReach ref_only_reach;
+    const RefOnlyExceptionReach* ref_only = getRefOnlyExceptionReach(llvm_func, ref_only_reach) ? &ref_only_reach
+        : nullptr;
     {
         size_t exit_edges = 0;
+        size_t lowered_exit_edges = 0;
         size_t scanned = 0;
         for (llvm::BasicBlock& bb : *llvm_func) {
             if (++scanned % 100 == 0
@@ -26050,14 +26066,14 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             if (term && (llvm::isa<llvm::ReturnInst>(term)
                     || llvm::isa<llvm::ResumeInst>(term))) {
                 ++exit_edges;
+                if (!ref_only || !isRefOnlyBlock(*ref_only, &bb)) {
+                    ++lowered_exit_edges;
+                }
             }
         }
-        if (error_return_block) {
-            exit_edges += static_cast<size_t>(std::distance(
-                llvm::pred_begin(error_return_block),
-                llvm::pred_end(error_return_block)));
-        }
-        prepareIteratorCleanupArray(llvm_func, exit_edges);
+        exit_edges += headEdges(error_return_block, nullptr);
+        lowered_exit_edges += headEdges(error_return_block, ref_only);
+        prepareIteratorCleanupArray(llvm_func, lowered_exit_edges, exit_edges);
     }
 
     // the edges of the exception checks that release the statement's temporaries in their order on the way to the
@@ -26074,20 +26090,20 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
         // every one of those edges, and PHI elimination then expands each into a
         // COPY.  That product is what makes LLVM's register coalescer and
         // allocator superlinear on large function bodies.
+        //
+        // In the size reference mode, the form is chosen on the edges of the lowered code, as for the iterators above
+        // (qore#8143); the reach is taken again, as the reach taken there has none of the edge blocks that
+        // finalizeOrderedErrorReturnEdges() added since
+        RefOnlyExceptionReach exit_reach;
+        const RefOnlyExceptionReach* exit_ref_only = getRefOnlyExceptionReach(llvm_func, exit_reach) ? &exit_reach
+            : nullptr;
         size_t error_edges = 0;
-        if (error_return_block) {
-            error_edges += static_cast<size_t>(std::distance(llvm::pred_begin(error_return_block),
-                llvm::pred_end(error_return_block)));
+        size_t lowered_error_edges = 0;
+        for (const llvm::BasicBlock* head : {error_return_block, exception_exit_tail, return_tail}) {
+            error_edges += headEdges(head, nullptr);
+            lowered_error_edges += headEdges(head, exit_ref_only);
         }
-        if (exception_exit_tail) {
-            error_edges += static_cast<size_t>(std::distance(llvm::pred_begin(exception_exit_tail),
-                llvm::pred_end(exception_exit_tail)));
-        }
-        if (return_tail) {
-            error_edges += static_cast<size_t>(std::distance(llvm::pred_begin(return_tail),
-                llvm::pred_end(return_tail)));
-        }
-        prepareBoxedExitCleanupArray(llvm_func, error_edges);
+        prepareBoxedExitCleanupArray(llvm_func, lowered_error_edges, error_edges);
     }
     // the exits on an exception that no handler of the function takes, and the returns
     emitExceptionExitTail(module);
@@ -26422,14 +26438,16 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // for IR-compact-but-LLVM-huge functions.
     if (!llvm_func->hasFnAttribute(llvm::Attribute::OptimizeNone)) {
         const size_t big_fn_threshold = getBigFunctionThreshold();
-        if (big_fn_threshold > 0 && getBigFunctionBlockCount(llvm_func) >= big_fn_threshold) {
+        // the blocks compared, which in the size reference mode are those of the lowered code (qore#8143)
+        const size_t big_fn_blocks = big_fn_threshold > 0 ? getBigFunctionBlockCount(llvm_func) : 0;
+        if (big_fn_threshold > 0 && big_fn_blocks >= big_fn_threshold) {
             llvm_func->addFnAttr(llvm::Attribute::OptimizeNone);
             llvm_func->addFnAttr(llvm::Attribute::NoInline);
             if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
                 qore_stderr_printf(
                     "AOT: OptimizeNone for '%s' (LLVM %zu blocks >= threshold %zu, IR was %zu blocks)\n",
                     fn_name.c_str(),
-                    (size_t)llvm_func->size(),
+                    big_fn_blocks,
                     big_fn_threshold,
                     func.blocks.size());
             }
