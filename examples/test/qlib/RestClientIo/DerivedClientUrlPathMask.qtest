@@ -502,6 +502,15 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
             RestClientIo copy = cast<RestClientIo>(client.copyWithUrl(getUrl()));
             assertTrue(copy.hasUrlPathMask(), src_class + ": a copy has the mask");
         }
+
+        # a client class that keeps the options itself does not keep the option either
+        EmpathicBuildingRestClient eb = setMask(new EmpathicBuildingRestClient({"url": getUrl(), "token": "tok"},
+            True), "text");
+        RestClientIo eb_io = EmpathicBuildingDataProviderBase::getAsyncClient(eb);
+        assertEq("EmpathicBuildingRestClientIo", eb_io.className(), "premise: the client class");
+        assertTrue(eb_io.hasUrlPathMask(), "EmpathicBuildingRestClientIo: the client has the mask");
+        assertFalse(eb_io.getConstructorOptions().hasKey("url_path_mask_source"),
+            "EmpathicBuildingRestClientIo: the option is not kept");
     }
 
     #! no public method gives the mask: the clients have no method that copies it to another object, and a client

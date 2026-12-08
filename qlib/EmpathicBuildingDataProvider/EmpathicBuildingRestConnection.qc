@@ -253,7 +253,8 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         # the caller's options with the credentials, also any given in the URL, so that copyWithUrl() creates a
         # client with the same credentials
         saved_opts = {};
-        saved_opts += opts;
+        # the client that the client is derived from is not kept (see RestClientIo::inheritUrlPathMaskFrom())
+        saved_opts += opts - "url_path_mask_source";
         foreach hash<auto> i in (creds.pairIterator()) {
             if (i.value.val()) {
                 saved_opts{i.key} = i.value;
