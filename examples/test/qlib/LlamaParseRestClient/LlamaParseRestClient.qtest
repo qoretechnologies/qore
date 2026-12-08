@@ -80,6 +80,109 @@ class FakeLlamaParseClient inherits LlamaParseRestClient::LlamaParseRestClientIo
     }
 }
 
+#! Local 127.0.0.1 multi-connection HTTP/CONNECT recorder for no-network proxy tests
+class LlamaProxyRecorder {
+    public {
+        int port;
+        list<hash<auto>> reqs = ();
+        *string error;
+    }
+
+    private {
+        Socket sock();
+        Counter done(1);
+        Mutex lock();
+        bool stopping = False;
+        string status_line;
+        string response_body;
+    }
+
+    constructor(string status_line = "401 Unauthorized", string response_body = "{\"detail\": \"invalid key\"}") {
+        self.status_line = status_line;
+        self.response_body = response_body;
+        sock.bind("127.0.0.1:0", True);
+        sock.listen();
+        port = sock.getSocketInfo().port;
+        background serve();
+    }
+
+    string getUrl() {
+        return "http://127.0.0.1:" + port;
+    }
+
+    list<hash<auto>> stop() {
+        {
+            AutoLock al(lock);
+            if (stopping) {
+                return reqs;
+            }
+            stopping = True;
+        }
+        try {
+            Socket wake();
+            wake.connect("127.0.0.1:" + port, 5s);
+            wake.close();
+        } catch () {
+        }
+        done.waitForZero();
+        return reqs;
+    }
+
+    private nothing serve() {
+        on_exit done.dec();
+        while (True) {
+            *Socket c = sock.accept(30s);
+            {
+                AutoLock al(lock);
+                if (stopping || !c) {
+                    return;
+                }
+            }
+            try {
+                hash<auto> h = c.readHTTPHeader(30s);
+                int len = h."content-length".toInt();
+                if (len) {
+                    c.recvBinary(len, 30s);
+                }
+                {
+                    AutoLock al(lock);
+                    reqs += h;
+                }
+                if (h.method == "CONNECT") {
+                    c.send("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                } else {
+                    c.send(sprintf("HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n"
+                        "Connection: close\r\n\r\n%s", status_line, response_body.size(), response_body));
+                }
+                c.close();
+            } catch (hash<ExceptionInfo> ex) {
+                AutoLock al(lock);
+                error = sprintf("%s: %s", ex.err, ex.desc);
+            }
+        }
+    }
+}
+
+class TestLlamaParseConnection inherits LlamaParseRestClient::LlamaParseRestConnection {
+    public {
+        *softlist<string> candidates;
+    }
+
+    constructor(string url, hash<auto> options, *softlist<string> candidates)
+            : LlamaParseRestClient::LlamaParseRestConnection("test", "LlamaParse test connection",
+                url, {"monitor": False}, options) {
+        self.candidates = candidates;
+    }
+
+    private *softlist<string> getKnownApiUrls() {
+        return candidates;
+    }
+
+    static string normalizeUrlForTest(string u) {
+        return LlamaParseRestConnection::normalizeEndpointUrl(u);
+    }
+}
+
 public class LlamaParseRestClientTest inherits QUnit::Test {
     constructor() : Test("LlamaParseRestClient Test", "1.0") {
         addTestCase("connection scheme registered",       \connectionSchemeTest());
@@ -93,6 +196,12 @@ public class LlamaParseRestClientTest inherits QUnit::Test {
         addTestCase("chunker splits markdown at section boundaries",
             \chunkerInlineTest());
         addTestCase("chunker rejects URL without api_key", \chunkerNoApiKeyTest());
+        addTestCase("ping never probes other regions for custom/self-hosted deployments",
+            \pingSelfHostedDoesNotProbeOtherRegionsTest());
+        addTestCase("ping adopts working region when configured region is known",
+            \pingAdoptsWorkingRegionTest());
+        addTestCase("normalizeEndpointUrl handles schemes, legacy paths, ports, userinfo, and IPv6",
+            \normalizeEndpointUrlTest());
         set_return_value(main());
     }
 
@@ -211,5 +320,106 @@ public class LlamaParseRestClientTest inherits QUnit::Test {
             # URL but no api_key — throws
             c.chunk("https://example.com/doc.pdf");
         });
+    }
+
+    #! Custom/self-hosted or look-alike URLs must never probe hosted LlamaParse regions (qore#9001)
+    private pingSelfHostedDoesNotProbeOtherRegionsTest() {
+        foreach hash<auto> tc in ((
+            {"url": "http://selfhosted.test", "status": "401 Unauthorized", "code": "401"},
+            {"url": "http://selfhosted.test:8000", "status": "403 Forbidden", "code": "403"},
+            {"url": "http://api.cloud.llamaindex.ai.evil.test", "status": "401 Unauthorized", "code": "401"},
+            {"url": "http://api.cloud.eu.llamaindex.ai.evil.test", "status": "401 Unauthorized", "code": "401"},
+            {"url": "http://api.cloud.llamaindex.ai@evil.test", "status": "401 Unauthorized", "code": "401"},
+            {"url": "http://api.cloud.llamaindex.ai:8443", "status": "401 Unauthorized", "code": "401"},
+            {"url": "http://api.cloud.llamaindex.ai", "status": "401 Unauthorized", "code": "401"},
+            {"url": "http://API.CLOUD.LLAMAINDEX.AI.evil.test/", "status": "401 Unauthorized", "code": "401"},
+        )) {
+            LlamaProxyRecorder proxy(tc.status);
+            on_exit proxy.stop();
+            LlamaParseRestClient::LlamaParseRestConnection conn("self-hosted-llama",
+                "Self-hosted LlamaParse connection", tc.url, {"monitor": False},
+                {"apikey": "llama-secret-key", "http_version": "1.1", "proxy": proxy.getUrl()});
+            hash<auto> ping = conn.ping();
+            list<hash<auto>> reqs = proxy.stop();
+
+            assertEq(NOTHING, proxy.error, tc.url);
+            assertFalse(ping.ok, tc.url);
+            assertTrue(regex(ping.info, tc.code), tc.url + ": " + ping.info);
+            assertEq(1, reqs.size(),
+                tc.url + ": " + (map $1.method + " " + $1.path, reqs).join(", "));
+            assertEq("GET", reqs[0].method, tc.url);
+            if (tc.url !~ /@/) {
+                assertEq("Bearer llama-secret-key", reqs[0].authorization, tc.url);
+            }
+            assertEq(0, (select reqs, $1.method == "CONNECT").size(), tc.url);
+        }
+
+        # Configured host as a look-alike of a known HTTP region (kills prefix/host loosening)
+        foreach string target_url in ((
+            "http://api.cloud.llamaindex.ai.evil.test",
+            "http://api.cloud.llamaindex.ai:8080",
+            "http://api.cloud.llamaindex.ai@evil.test",
+            "http://api.cloud.llamaindex.ai/subpath",
+        )) {
+            LlamaProxyRecorder proxy("401 Unauthorized");
+            on_exit proxy.stop();
+            TestLlamaParseConnection conn(target_url,
+                {"apikey": "llama-secret-key", "http_version": "1.1", "proxy": proxy.getUrl()},
+                ("http://api.cloud.llamaindex.ai", "http://api.cloud.eu.llamaindex.ai"));
+            hash<auto> ping = conn.ping();
+            list<hash<auto>> reqs = proxy.stop();
+
+            assertEq(NOTHING, proxy.error, target_url);
+            assertFalse(ping.ok, target_url);
+            assertEq(1, reqs.size(),
+                target_url + ": " + (map $1.method + " " + $1.path, reqs).join(", "));
+            assertEq("GET", reqs[0].method, target_url);
+            if (target_url !~ /@/) {
+                assertEq("Bearer llama-secret-key", reqs[0].authorization, target_url);
+            }
+        }
+    }
+
+    #! Positive control: a known region rejecting the key adopts the working known region
+    private pingAdoptsWorkingRegionTest() {
+        LlamaProxyRecorder configured("401 Unauthorized");
+        LlamaProxyRecorder working("200 OK", "[]");
+        on_exit {
+            configured.stop();
+            working.stop();
+        }
+        TestLlamaParseConnection conn(configured.getUrl(),
+            {"apikey": "llama-region-key", "http_version": "1.1"},
+            (configured.getUrl() + "/", working.getUrl()));
+        hash<auto> ping = conn.ping(True);
+        list<hash<auto>> creqs = configured.stop();
+        list<hash<auto>> wreqs = working.stop();
+
+        assertEq(NOTHING, configured.error);
+        assertEq(NOTHING, working.error);
+        assertTrue(ping.ok, sprintf("ping failed: %s", ping.info ?? "no info"));
+        assertEq(1, creqs.size());
+        assertEq(1, wreqs.size());
+        assertEq("Bearer llama-region-key", wreqs[0].authorization);
+        assertEq(working.getUrl(), conn.getAsync().getSafeUrl());
+    }
+
+    #! Table test of normalizeEndpointUrl() covering schemes, legacy paths, ports, userinfo, and IPv6
+    private normalizeEndpointUrlTest() {
+        list<hash<auto>> cases = (
+            {"in": "llamaparse://api.cloud.llamaindex.ai", "out": "https://api.cloud.llamaindex.ai"},
+            {"in": "LLAMAPARSE://API.Cloud.LlamaIndex.AI:443/api/parsing/",
+                "out": "https://api.cloud.llamaindex.ai"},
+            {"in": "http://127.0.0.1:80/", "out": "http://127.0.0.1"},
+            {"in": "https://api.cloud.llamaindex.ai:8443/v1/",
+                "out": "https://api.cloud.llamaindex.ai:8443/v1"},
+            {"in": "http://user:pass@127.0.0.1:80/", "out": "http://user:pass@127.0.0.1"},
+            {"in": "http://[::1]:80/", "out": "http://[::1]"},
+            {"in": "https://[::1]:443/v1/", "out": "https://[::1]/v1"},
+            {"in": "http://[2001:DB8::1]:8080/", "out": "http://[2001:db8::1]:8080"},
+        );
+        foreach hash<auto> tc in (cases) {
+            assertEq(tc.out, TestLlamaParseConnection::normalizeUrlForTest(tc.in), tc.in);
+        }
     }
 }

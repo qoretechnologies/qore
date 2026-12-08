@@ -37,14 +37,19 @@ class CaptureServer {
 
         #! Any error encountered while serving
         *string error;
+
+        #! Number of client connections accepted
+        int requests = 0;
     }
 
     private {
         Socket sock();
         Counter done(1);
+        Mutex stop_lock();
         string response_body;
         string status_line;
         string bind_host;
+        bool stopping = False;
     }
 
     #! Binds an ephemeral port and starts serving a single request in the background
@@ -68,6 +73,24 @@ class CaptureServer {
         done.waitForZero();
     }
 
+    #! Stops the listener deterministically if no client connected
+    nothing stop() {
+        {
+            AutoLock al(stop_lock);
+            if (stopping) {
+                return;
+            }
+            stopping = True;
+        }
+        try {
+            Socket wake();
+            wake.connect(bind_host + ":" + port, 5s);
+            wake.close();
+        } catch () {
+        }
+        done.waitForZero();
+    }
+
     #! Returns the request body as a string
     string getBodyString() {
         return req_body ? req_body.toString() : "";
@@ -79,10 +102,18 @@ class CaptureServer {
             # NOTE bounded, so that a test whose client call throws before connecting cannot
             # leave this thread blocked forever and hang the whole test run
             *Socket conn = sock.accept(30s);
-            if (!conn) {
-                error = "timed out waiting for a connection";
+            bool is_stopping;
+            {
+                AutoLock al(stop_lock);
+                is_stopping = stopping;
+            }
+            if (!conn || is_stopping) {
+                if (!is_stopping) {
+                    error = "timed out waiting for a connection";
+                }
                 return;
             }
+            ++requests;
             req_hdr = conn.readHTTPHeader(30s);
             int len = req_hdr."content-length".toInt();
             if (len) {
@@ -176,6 +207,92 @@ class TestUnstructuredConnection inherits UnstructuredRestClient::UnstructuredRe
         ++probe_calls;
         return candidates;
     }
+
+    static string normalizeUrlForTest(string url) {
+        return UnstructuredRestConnection::normalizeEndpointUrl(url);
+    }
+}
+
+#! Local 127.0.0.1 multi-connection HTTP/CONNECT recorder for no-network proxy tests
+class ProxyRecorder {
+    public {
+        int port;
+        list<hash<auto>> reqs = ();
+        *string error;
+    }
+
+    private {
+        Socket sock();
+        Counter done(1);
+        Mutex lock();
+        bool stopping = False;
+        string status_line;
+    }
+
+    constructor(string status_line = "401 Unauthorized") {
+        self.status_line = status_line;
+        sock.bind("127.0.0.1:0", True);
+        sock.listen();
+        port = sock.getSocketInfo().port;
+        background serve();
+    }
+
+    string getUrl() {
+        return "http://127.0.0.1:" + port;
+    }
+
+    list<hash<auto>> stop() {
+        {
+            AutoLock al(lock);
+            if (stopping) {
+                return reqs;
+            }
+            stopping = True;
+        }
+        try {
+            Socket wake();
+            wake.connect("127.0.0.1:" + port, 5s);
+            wake.close();
+        } catch () {
+        }
+        done.waitForZero();
+        return reqs;
+    }
+
+    private nothing serve() {
+        on_exit done.dec();
+        while (True) {
+            *Socket c = sock.accept(30s);
+            {
+                AutoLock al(lock);
+                if (stopping || !c) {
+                    return;
+                }
+            }
+            try {
+                hash<auto> h = c.readHTTPHeader(30s);
+                int len = h."content-length".toInt();
+                if (len) {
+                    c.recvBinary(len, 30s);
+                }
+                {
+                    AutoLock al(lock);
+                    reqs += h;
+                }
+                if (h.method == "CONNECT") {
+                    c.send("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                } else {
+                    string body = "{\"detail\": \"API key is invalid\"}";
+                    c.send(sprintf("HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n"
+                        "Connection: close\r\n\r\n%s", status_line, body.size(), body));
+                }
+                c.close();
+            } catch (hash<ExceptionInfo> ex) {
+                AutoLock al(lock);
+                error = sprintf("%s: %s", ex.err, ex.desc);
+            }
+        }
+    }
 }
 
 public class UnstructuredRestClientTest inherits QUnit::Test {
@@ -218,6 +335,12 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
         addTestCase("ping honors an explicit ping_method/ping_path", \pingOverrideTest());
         addTestCase("ping moves the connection to the deployment that accepts the key",
             \pingAdoptsWorkingDeploymentTest());
+        addTestCase("ping never probes other origins for self-hosted deployments",
+            \pingSelfHostedDoesNotProbeOtherOriginsTest());
+        addTestCase("normalizeEndpointUrl handles schemes, ports, userinfo, paths, and IPv6",
+            \normalizeEndpointUrlTest());
+        addTestCase("UnstructuredPlatformRestClientIo::copyWithUrl preserves target URL",
+            \platformClientCopyWithUrlTest());
         addTestCase("ping does not search after a non-authentication failure",
             \pingNoSearchOnServerErrorTest());
         addTestCase("known deployments are listed with the default first",
@@ -399,16 +522,33 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
         assertEq("https://platform.unstructuredapp.io",
             UnstructuredRestClient::UnstructuredPlatformRestClientIo::getPlatformUrl(
                 "https://api.unstructuredapp.io/"));
-        # Self-hosted URLs have no built-in platform pairing and fall back to DefaultPlatformUrl unless
-        # platform_url is explicitly configured
+        # Self-hosted and look-alike URLs have no built-in platform pairing and must return NOTHING
+        # instead of falling back to DefaultPlatformUrl
+        assertNothing(UnstructuredRestClient::UnstructuredPlatformRestClientIo::getPlatformUrl(
+            "unstructuredhttp://unstructured.local:8000"));
+        assertNothing(UnstructuredRestClient::UnstructuredPlatformRestClientIo::getPlatformUrl(
+            "http://unstructured.local:8000"));
+        assertNothing(UnstructuredRestClient::UnstructuredPlatformRestClientIo::getPlatformUrl(
+            "https://api.transform.unstructured.io.evil.test"));
         assertEq(UnstructuredRestClient::UnstructuredPlatformRestClientIo::DefaultPlatformUrl,
             UnstructuredRestClient::UnstructuredPlatformRestClientIo::getPlatformUrl(
-                "unstructuredhttp://unstructured.local:8000"));
-        assertEq(UnstructuredRestClient::UnstructuredPlatformRestClientIo::DefaultPlatformUrl,
-            UnstructuredRestClient::UnstructuredPlatformRestClientIo::getPlatformUrl(
-                "http://unstructured.local:8000"));
+                "https://API.Transform.Unstructured.io:443/"));
         assertEq(UnstructuredRestClient::UnstructuredPlatformRestClientIo::DefaultPlatformUrl,
             UnstructuredRestClient::UnstructuredPlatformRestClientIo::getPlatformUrl(NOTHING));
+
+        assertThrows("UNSTRUCTURED-PLATFORM-URL-ERROR",
+            \UnstructuredRestClient::UnstructuredPlatformRestClientIo::getPlatformOptions(),
+            ({"url": "http://127.0.0.1:8000", "apikey": "k"},));
+        assertThrows("UNSTRUCTURED-PLATFORM-URL-ERROR",
+            \UnstructuredRestClient::UnstructuredPlatformRestClientIo::getPlatformOptions(),
+            ({"url": "http://127.0.0.1:8000", "platform_url": NOTHING, "apikey": "k"},));
+        assertThrows("RESTCLIENTIO-ERROR", sub () {
+            new UnstructuredRestClient::UnstructuredPlatformRestClientIo({
+                "url": "http://127.0.0.1:8000",
+                "platform_url": "",
+                "apikey": "k",
+            });
+        });
 
         # Explicit platform_url honors plain HTTP and normalizes unstructuredhttp:// / unstructured://
         assertEq("http://platform.local:8001",
@@ -448,11 +588,24 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
             assertEq("plat-key", plat_server.req_hdr."unstructured-api-key");
         }
 
-        # Connection::getPlatformClient() without platform_url on a self-hosted plain-HTTP URL falls back to DefaultPlatformUrl
+        # Connection::getPlatformClient() without platform_url on a self-hosted URL must refuse
+        # instead of defaulting to the hosted Platform API and sending the self-hosted key there;
+        # getDataProvider() still works for partition/extract and refuses only on platform child
         {
-            TestUnstructuredConnection conn("unstructuredhttp://127.0.0.1:8000", {"apikey": "plat-key"});
-            assertEq(UnstructuredRestClient::UnstructuredPlatformRestClientIo::DefaultPlatformUrl,
-                conn.getPlatformClient().getUrl());
+            ProxyRecorder proxy();
+            on_exit proxy.stop();
+            UnstructuredRestClient::UnstructuredRestConnection conn("self-hosted-plat-test",
+                "Self-hosted Unstructured connection", "http://selfhosted.test:8000", {"monitor": False},
+                {"apikey": "self-hosted-plat-key", "http_version": "1.1", "proxy": proxy.getUrl()});
+            assertThrows("UNSTRUCTURED-PLATFORM-URL-ERROR", sub () { conn.getPlatformClient(); });
+            DataProvider::AbstractDataProvider dp = conn.getDataProvider();
+            assertEq("extract", dp.getChildProviderEx("extract").getName());
+            assertThrows("UNSTRUCTURED-PLATFORM-URL-ERROR", sub () {
+                dp.getChildProviderEx("platform");
+            });
+            list<hash<auto>> reqs = proxy.stop();
+            assertEq(NOTHING, proxy.error);
+            assertEq(0, reqs.size(), "must not contact hosted Platform API");
         }
 
         # Transform URL derivation, explicit transform_url, and copyWithUrl() stay consistent with URL scheme
@@ -596,13 +749,16 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
         assertEq("/healthcheck", server.req_hdr.path);
     }
 
-    #! A key rejected by the configured deployment must move the connection to the one that takes it
+    #! A key rejected by a known deployment must move the connection to the one that takes it
     private pingAdoptsWorkingDeploymentTest() {
-        CaptureServer configured("{\"detail\": \"API key is invalid\"}", "401 Unauthorized");
-        CaptureServer working();
+        CaptureServer configured("{\"detail\": \"API key is invalid\"}", "401 Unauthorized", "127.0.0.1");
+        CaptureServer working("[]", "200 OK", "127.0.0.1");
 
+        # configured is one of the known deployments (with a different scheme/trailing slash to
+        # exercise URL normalization), so adoptWorkingApiUrl() retries the other known deployment
+        string configured_known = replace(configured.getUrl(), "http://", "unstructuredhttp://") + "/";
         TestUnstructuredConnection conn = getTestConnection(configured, NOTHING,
-            (working.getUrl(),));
+            (configured_known, working.getUrl()));
         hash<auto> ping = conn.ping(True);
         configured.wait();
         working.wait();
@@ -619,6 +775,162 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
         # ... and the connection now targets it, so calls made before the platform reloads the
         # connection do not go back to the deployment that rejected the key
         assertEq(working.getUrl(), conn.getAsync().getSafeUrl());
+    }
+
+    #! A self-hosted/custom deployment must never send its API key to another origin on 401/403
+    private pingSelfHostedDoesNotProbeOtherOriginsTest() {
+        # Both 401 and 403 rejections on a self-hosted endpoint must fail without probing other URLs
+        foreach hash<auto> tc in ((
+            {"status": "401 Unauthorized", "code": "401", "scheme_prefix": NOTHING},
+            {"status": "403 Forbidden", "code": "403", "scheme_prefix": NOTHING},
+            {"status": "401 Unauthorized", "code": "401", "scheme_prefix": "unstructuredhttp://"},
+        )) {
+            CaptureServer self_hosted("{\"detail\": \"API key is invalid\"}", tc.status, "127.0.0.1");
+            CaptureServer other("[]", "200 OK", "127.0.0.1");
+            on_exit other.stop();
+
+            string target_url = tc.scheme_prefix
+                ? replace(self_hosted.getUrl(), "http://", tc.scheme_prefix)
+                : self_hosted.getUrl();
+            TestUnstructuredConnection conn(target_url,
+                {"apikey": "self-hosted-secret-key", "http_version": "1.1"},
+                (other.getUrl(),));
+            hash<auto> ping = conn.ping();
+            self_hosted.wait();
+            other.stop();
+
+            assertEq(NOTHING, self_hosted.error);
+            assertFalse(ping.ok, sprintf("self-hosted %s must fail ping", tc.code));
+            assertTrue(regex(ping.info, tc.code), sprintf("ping info: %y", ping.info));
+            assertEq(1, self_hosted.requests);
+            assertEq("self-hosted-secret-key", self_hosted.req_hdr."unstructured-api-key");
+            # The other server must never be contacted and the connection URL must not change
+            assertEq(0, other.requests, "credentials must not be sent to another origin");
+            assertEq(NOTHING, other.req_hdr);
+            assertEq(self_hosted.getUrl(), conn.getAsync().getSafeUrl());
+        }
+
+        # Real UnstructuredRestConnection (default KnownApiUrls) routed through a local 127.0.0.1
+        # proxy recorder (no real network): self-hosted and look-alike URLs must send only the
+        # single configured POST and zero CONNECT requests to hosted Unstructured endpoints
+        foreach string target_url in ((
+            "http://selfhosted.test",
+            "unstructuredhttp://selfhosted.test:8000",
+            "http://api.unstructuredapp.io.evil.test",
+            "http://api.transform.unstructured.io.evil.test",
+            "http://evil-api.unstructuredapp.io.test",
+            "http://api.unstructuredapp.io@evil.test",
+            "http://api.unstructuredapp.io:80@evil.test",
+            "http://api.unstructuredapp.io:8443",
+            "unstructuredhttp://api.unstructuredapp.io",
+            "http://API.UNSTRUCTUREDAPP.IO.evil.test/",
+        )) {
+            ProxyRecorder proxy();
+            on_exit proxy.stop();
+            UnstructuredRestClient::UnstructuredRestConnection conn("self-hosted-proxy-test",
+                "Self-hosted Unstructured connection", target_url, {"monitor": False},
+                {"apikey": "self-hosted-secret-key", "http_version": "1.1", "proxy": proxy.getUrl()});
+            hash<auto> ping = conn.ping();
+            list<hash<auto>> reqs = proxy.stop();
+
+            assertEq(NOTHING, proxy.error, target_url);
+            assertFalse(ping.ok, target_url);
+            assertTrue(ping.info =~ /401/, target_url + ": " + ping.info);
+            assertEq(1, reqs.size(),
+                target_url + ": " + (map $1.method + " " + $1.path, reqs).join(", "));
+            assertEq("POST", reqs[0].method, target_url);
+            assertEq("self-hosted-secret-key", reqs[0]."unstructured-api-key", target_url);
+            assertEq(0, (select reqs, $1.method == "CONNECT").size(), target_url);
+        }
+
+        # Configured host as a look-alike of a known HTTP deployment (kills prefix/host loosening)
+        foreach string target_url in ((
+            "http://api.unstructuredapp.io.evil.test",
+            "http://api.unstructuredapp.io:8080",
+            "http://api.unstructuredapp.io@evil.test",
+            "http://api.unstructuredapp.io/subpath",
+        )) {
+            ProxyRecorder proxy();
+            on_exit proxy.stop();
+            TestUnstructuredConnection conn(target_url,
+                {"apikey": "self-hosted-secret-key", "http_version": "1.1", "proxy": proxy.getUrl()},
+                ("http://api.unstructuredapp.io", "http://api.transform.unstructured.io"));
+            hash<auto> ping = conn.ping();
+            list<hash<auto>> reqs = proxy.stop();
+
+            assertEq(NOTHING, proxy.error, target_url);
+            assertFalse(ping.ok, target_url);
+            assertEq(1, reqs.size(),
+                target_url + ": " + (map $1.method + " " + $1.path, reqs).join(", "));
+            assertEq("POST", reqs[0].method, target_url);
+            assertEq("self-hosted-secret-key", reqs[0]."unstructured-api-key", target_url);
+        }
+    }
+
+    #! Table test of normalizeEndpointUrl() covering schemes, ports, userinfo, paths, and IPv6
+    private normalizeEndpointUrlTest() {
+        list<hash<auto>> cases = (
+            {"in": "unstructured://api.transform.unstructured.io", "out": "https://api.transform.unstructured.io"},
+            {"in": "UNSTRUCTURED://API.Transform.Unstructured.IO:443/", "out": "https://api.transform.unstructured.io"},
+            {"in": "unstructuredhttp://127.0.0.1:80/", "out": "http://127.0.0.1"},
+            {"in": "http://127.0.0.1:8080/", "out": "http://127.0.0.1:8080"},
+            {"in": "https://api.transform.unstructured.io:8443/v1/",
+                "out": "https://api.transform.unstructured.io:8443/v1"},
+            {"in": "http://user:pass@127.0.0.1:80/", "out": "http://user:pass@127.0.0.1"},
+            {"in": "http://api.unstructuredapp.io?a=1", "out": "http://api.unstructuredapp.io?a=1"},
+            {"in": "http://[::1]:80/", "out": "http://[::1]"},
+            {"in": "https://[::1]:443/v1/", "out": "https://[::1]/v1"},
+            {"in": "http://[2001:DB8::1]:8080/", "out": "http://[2001:db8::1]:8080"},
+        );
+        foreach hash<auto> tc in (cases) {
+            assertEq(tc.out, TestUnstructuredConnection::normalizeUrlForTest(tc.in), tc.in);
+        }
+    }
+
+    #! UnstructuredPlatformRestClientIo::copyWithUrl() must preserve the requested URL
+    private platformClientCopyWithUrlTest() {
+        CaptureServer server("{\"sources\": []}", "200 OK", "127.0.0.1");
+        UnstructuredRestClient::UnstructuredPlatformRestClientIo pclient({
+            "platform_url": server.getUrl(),
+            "apikey": "self-hosted-platform-key",
+            "http_version": "1.1",
+        });
+        assertEq(server.getUrl(), pclient.getSafeUrl());
+
+        # Copying a self-hosted platform client must keep the requested URL instead of falling back
+        # to DefaultPlatformUrl with the self-hosted API key
+        UnstructuredRestClient::UnstructuredPlatformRestClientIo copy =
+            cast<UnstructuredRestClient::UnstructuredPlatformRestClientIo>(
+                pclient.copyWithUrl(server.getUrl()));
+        assertEq(server.getUrl(), copy.getSafeUrl());
+        assertNeq(UnstructuredRestClient::UnstructuredPlatformRestClientIo::DefaultPlatformUrl,
+            copy.getSafeUrl());
+
+        hash<RestClient::RestResponseInfo> resp = copy.restGet("/api/v1/sources");
+        server.wait();
+        assertEq(NOTHING, server.error);
+        assertEq(200, resp.status_code);
+        assertEq("GET", server.req_hdr.method);
+        assertEq("/api/v1/sources", server.req_hdr.path);
+        assertEq("self-hosted-platform-key", server.req_hdr."unstructured-api-key");
+
+        # Copying a copy also preserves the new URL and normalizes Unstructured connection schemes
+        string sub_url = replace(server.getUrl(), "http://", "unstructuredhttp://") + "/custom";
+        UnstructuredRestClient::UnstructuredPlatformRestClientIo copy2 =
+            cast<UnstructuredRestClient::UnstructuredPlatformRestClientIo>(copy.copyWithUrl(sub_url));
+        assertEq(server.getUrl() + "/custom", copy2.getSafeUrl());
+
+        # Copying a hosted platform client to another URL (including unstructured://) preserves it
+        UnstructuredRestClient::UnstructuredPlatformRestClientIo hosted({"apikey": "hosted-key"});
+        assertEq(UnstructuredRestClient::UnstructuredPlatformRestClientIo::DefaultPlatformUrl,
+            hosted.getSafeUrl());
+        UnstructuredRestClient::UnstructuredPlatformRestClientIo hosted_copy =
+            cast<UnstructuredRestClient::UnstructuredPlatformRestClientIo>(
+                hosted.copyWithUrl("unstructured://platform.unstructuredapp.io"));
+        assertEq("https://platform.unstructuredapp.io", hosted_copy.getSafeUrl());
+
+        # Empty URL must fail rather than silently falling back to DefaultPlatformUrl with the key
+        assertThrows("RESTCLIENTIO-ERROR", sub () { pclient.copyWithUrl(""); });
     }
 
     #! A server error is a failure of this ping, not evidence that the deployment is wrong
