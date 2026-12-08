@@ -12,6 +12,7 @@
 %requires FsUtil
 %requires DataProvider
 %requires ProviderIndex
+%requires ../../ProviderIndexTestHelper.qm
 
 %try-module msgpack
 %define NoMsgPack
@@ -117,16 +118,14 @@ public class AppExternalIoTest inherits QUnit::Test {
 
     #! Isolates the test from an ambient provider index: by-name decisions read the index for apps not loaded
     globalSetUp() {
-        ambient_index_dir = getenv(ProviderIndexEnvVar);
+        ambient_index_dir = ProviderIndexTestHelper::save_provider_index_dir();
         empty_index_dir = make_tmp_dir();
         ProviderIndexUtil::setEnvironmentVariable(empty_index_dir);
         resetIndexState();
     }
 
     globalTearDown() {
-        if (ambient_index_dir) {
-            ProviderIndexUtil::setEnvironmentVariable(ambient_index_dir);
-        }
+        ProviderIndexTestHelper::restore_provider_index_dir(ambient_index_dir, True);
         remove_tree(empty_index_dir);
     }
 
@@ -717,8 +716,8 @@ public class AppExternalIoTest inherits QUnit::Test {
             assertFalse(registered{app} ?? False, app + ": only in the index");
         }
 
-        ProviderIndexUtil::setEnvironmentVariable(dir);
-        resetIndexState();
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         assertNothing(ProviderIndexUtil::getIndexReadError());
         foreach hash<auto> i in (FixtureApps.pairIterator()) {
             *hash<auto> app = ProviderIndexUtil::tryGetAppInfo(i.key);
@@ -777,11 +776,8 @@ public class AppExternalIoTest inherits QUnit::Test {
             copy_file(develop_index + DirSep + file, dir + DirSep + file);
         }
         # ProviderIndexUtil reads the index directory from its own environment
-        *string prev_index_dir = getenv(ProviderIndexEnvVar);
-        ProviderIndexUtil::setEnvironmentVariable(dir);
-        on_exit if (prev_index_dir) {
-            ProviderIndexUtil::setEnvironmentVariable(prev_index_dir);
-        }
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir);
+        on_exit restore_index_dir();
         # the index of an earlier test case may be in use: read this one instead of it
         hash<ProviderIndexReloadInfo> reload = ProviderIndexUtil::reloadIndex();
         assertTrue(reload.reloaded, sprintf("reloaded: %y", reload.error));
