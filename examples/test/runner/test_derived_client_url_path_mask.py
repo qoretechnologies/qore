@@ -7,14 +7,17 @@ getConstructorOptions(), from its URL, getUrl(), or with its connection manager,
 client does only if it is created with the url_path_mask_source constructor option of RestClientIo, or is given the
 mask with RestClientIo::inheritUrlPathMaskFrom().  The mask itself is given to no code outside of the client classes.
 
-The check finds the methods of the classes in qlib (.qm and .qc files) that call getConstructorOptions() or
-getConnectionManager() or getUrl() on another object and create objects from them (new, create_object(), a declaration
-with arguments or a create...Client() factory), directly or through a variable, and fails for each method with a
-creation that neither uses url_path_mask_source nor creates an object that inheritUrlPathMaskFrom() is called on nor
-creates only objects of classes whose constructors set the option (with the source argument given, for a class that
-sets it only when a source is given), and that ALLOWED does not list with its reason.  It also fails if a client class
-has a method that gives the mask out, and if the constructor body of a subclass of RestClientIo makes a call that may
-send a request other than constructorLogin(), which masks the exceptions of the login with the mask of the client.
+The check finds the objects that the methods of the classes in qlib (.qm and .qc files) create (new, create_object(), a
+declaration with arguments or a create...Client() factory) from the options, URL or connection manager of another
+object (getConstructorOptions(), getUrl(), getConnectionManager()), directly, through a variable or through a method
+that returns them.  It fails for each method with such a creation that ALLOWED does not list with its reason, unless
+an argument of the creation has the option at that point of the method (a variable that the option is set in and not
+removed from, a hash literal that sets it, or a method that returns options with it), the class of the object sets the
+option in its constructor (with the source argument given, for a class that sets it only when a source is given), or
+the object is created in a variable that inheritUrlPathMaskFrom() is called on.  It also fails if a client class has a
+method that gives the mask out, and if the constructor body of a subclass of RestClientIo makes a call that
+CONSTRUCTOR_CALLS does not list by the class that defines the method that it runs: a request is made there only with
+constructorLogin(), which masks the exceptions of the login with the mask of the client.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -28,7 +31,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_lent_connection_source as lent  # noqa: E402
-from test_lent_connection_source import CREATE_RE, strip_code  # noqa: E402
+from test_lent_connection_source import strip_code  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 QLIB = ROOT / "qlib"
@@ -42,10 +45,6 @@ OPTION_TOKEN = "URL_PATH_MASK_SOURCE_OPTION"
 MECHANISM_RE = re.compile(r"\b" + OPTION_TOKEN + r"\b|\binheritUrlPathMaskFrom\s*\(")
 # a copy of a client, which has its mask (RestClientIo::copyWithUrl(), RestClient::copyWithUrl())
 COPY_RE = re.compile(r"\bcopyWithUrl\s*\(")
-# a call of a factory that creates a client (RestIoSupport::createClient())
-FACTORY_RE = re.compile(r"\bcreate\w*Client\s*\(")
-# the class that an object creation statement creates
-CREATED_RE = re.compile(r"\bnew\s+([A-Za-z_][\w:]*)|^\s*([A-Z][\w:]*)(?:<[^>;]*>)?\s+[a-z_]\w*\s*\(", re.M)
 
 # methods that call getConstructorOptions(), getConnectionManager() or getUrl() on another object and create objects
 # that are not clients derived from it: (file relative to qlib, class, method) -> reason
@@ -70,23 +69,36 @@ ALLOWED = {
 # constructor body of a subclass is made with constructorLogin(), which masks its exceptions with the URL path mask
 # that the client has from its construction (url_path_mask_source); the other calls are listed with what they do
 CONSTRUCTOR_CALLS = {
-    "constructorLogin": "the login of the constructor, whose exceptions are masked",
-    "initClient": "the construction of RestClientIo, whose exceptions are masked",
-    "setAssumedEncoding": "sets an option", "setConnectionPath": "sets an option", "setHeaders": "sets an option",
-    "addDefaultHeaders": "sets an option", "setLinkedInVersion": "sets an option", "setToken": "sets an option",
-    "setProtocol": "sets an option", "setURL": "sets an option", "setSendEncoding": "sets an option",
-    "setApi": "sets an option",
-    "getUrl": "returns the URL", "getOptions": "returns options", "getValidator": "returns the schema validator",
-    "getString": "returns a string", "getProjectPath": "parses a URL", "getApiSettings": "computes options",
-    "getCredentials": "reads options", "resolveVersion": "reads options", "isContentUrl": "parses a URL",
-    "initModel": "reads options", "parse_url": "parses a URL", "AsyncJobPoller": "creates a poller, which makes no "
-    "request in its constructor (its callbacks run later, through the request methods of the client)",
-    "AutoWriteLock": "takes a lock",
+    "RestClientIo::constructorLogin": "the login of the constructor, whose exceptions are masked",
+    # methods of RestClientIo that set or return options
+    "RestClientIo::setConnectionPath": "sets an option",
+    "RestClientIo::addDefaultHeaders": "sets an option",
+    "RestClientIo::getUrl": "returns the URL",
+    "RestClientIo::getValidator": "returns the schema validator",
+    # methods of the client classes that compute options or set them
+    "AzureOpenAiRestClientBase::getProjectPath": "parses a URL",
+    "BgeM3RestClientBase::initModel": "reads options",
+    "SGLangRestClientBase::initModel": "reads options",
+    "CdsRestClientBase::getApiSettings": "computes options",
+    "DropboxRestClientBase::isContentUrl": "parses a URL",
+    "EmpathicBuildingRestClientIo::getCredentials": "reads options",
+    "SendCloudRestClientIo::getCredentials": "reads options",
+    "FireworksRestClientBase::getOptions": "computes options",
+    "WooCommerceRestClientIo::getOptions": "computes options",
+    "LinkedInRestClientBase::resolveVersion": "reads options",
+    "LinkedInRestClientBase::setLinkedInVersion": "sets an option",
+    "SalesforceRestClientIo::setHeaders": "sets the default headers",
+    "OptionHelper::getString": "reads an option",
+    # functions and objects
+    "parse_url": "parses a URL",
+    "new AsyncJobPoller": "creates a poller, which makes no request in its constructor (its callbacks run later, "
+    "through the request methods of the client)",
+    "new AutoWriteLock": "takes a lock",
 }
 # a call of a method of another object that makes a request
 OTHER_REQUEST_RE = re.compile(r"\.\s*(\w*[Rr]equest\w*|rest[A-Z]\w*|connect|checkLogin|login\w*|send\w*)\s*\(")
-# a call of a function or of a method of the object itself
-CALL_RE = re.compile(r"(?<![\w.])(?:self\s*\.\s*)?(?:new\s+)?(?:[A-Za-z_]\w*::)*([A-Za-z_]\w*)\s*\(")
+# a call of a function, of a static method or of a method of the object itself, or an object creation
+CALL_RE = re.compile(r"(?<![\w.])(self\s*\.\s*)?(new\s+)?((?:[A-Za-z_]\w*::)*)([A-Za-z_]\w*)\s*\(")
 NOT_CALLS = {"if", "while", "for", "foreach", "switch", "return", "in", "string", "int", "bool", "sub", "inlist",
              "sprintf", "replace", "exists", "elements", "keys", "remove", "delete", "cast"}
 
@@ -113,12 +125,22 @@ def strip_closures(body):
         i = j + 1
 
 
+def class_tree(files):
+    """Returns the parents of each class and the methods that each class defines"""
+    parents = {}
+    defined = {}
+    for path in files:
+        result = scan(path)
+        for name, ps in result[0].items():
+            parents.setdefault(name, set()).update(ps)
+        for cls, method, _line, _body in result[2]:
+            defined.setdefault(cls, set()).add(method)
+    return parents, defined
+
+
 def rest_client_io_classes(files):
     """Returns the names of the classes derived from RestClientIo"""
-    parents = {}
-    for path in files:
-        for name, ps in scan(path)[0].items():
-            parents.setdefault(name, set()).update(ps)
+    parents = class_tree(files)[0]
 
     def derives(name, seen=()):
         if name == "RestClientIo":
@@ -130,10 +152,42 @@ def rest_client_io_classes(files):
     return {n for n in parents if n != "RestClientIo" and derives(n)}
 
 
-def find_constructor_requests(files, root=QLIB):
+def defining_class(cls, method, parents, defined, seen=()):
+    """Returns the class that defines the method that a call of a method of the class given runs, if any"""
+    if method in defined.get(cls, ()):
+        return cls
+    for p in sorted(parents.get(cls, ())):
+        if p not in seen:
+            rv = defining_class(p, method, parents, defined, seen + (cls,))
+            if rv:
+                return rv
+    return None
+
+
+def resolve_call(m, cls, parents, defined):
+    """Returns the key of a call that CALL_RE matched in a method of the class given: "new Class" for an object
+    creation, "Class::method" for a method that a class of the qlib sources defines, and the name otherwise (a function)
+    """
+    qual = m.group(3).rstrip(":").split("::")[-1] if m.group(3) else None
+    name = m.group(4)
+    if m.group(2):
+        return "new " + name
+    if not qual and not m.group(1) and name[0].isupper() and name not in defined.get(cls, ()):
+        # a declaration with arguments, which the scan turns into a creation
+        return "new " + name
+    owner = defining_class(qual or cls, name, parents, defined)
+    if owner:
+        return owner + "::" + name
+    return (qual + "::" + name) if qual else name
+
+
+def find_constructor_requests(files, root=QLIB, allowed=None):
     """Returns the calls in the constructor bodies of the subclasses of RestClientIo that may make a request without
-    constructorLogin()"""
+    constructorLogin(): every call must be listed in CONSTRUCTOR_CALLS by the class that defines the method that it
+    runs, so that a method of a subclass with the name of a listed method is not taken for it"""
+    allowed = CONSTRUCTOR_CALLS if allowed is None else allowed
     classes = rest_client_io_classes(files)
+    parents, defined = class_tree(files)
     found = []
     for path in files:
         rel = path.relative_to(root).as_posix()
@@ -142,8 +196,9 @@ def find_constructor_requests(files, root=QLIB):
                 continue
             # a declaration with constructor arguments creates an object of its type
             body = re.sub(r"\b([A-Z][\w:]*)(?:<[^>;]*>)?\s+[a-z_]\w*\s*\(", r"new \1(", strip_closures(body))
-            calls = sorted({m.group(1) for m in CALL_RE.finditer(body)} - NOT_CALLS - set(CONSTRUCTOR_CALLS))
-            calls += sorted({m.group(1) for m in OTHER_REQUEST_RE.finditer(body)})
+            calls = sorted({resolve_call(m, cls, parents, defined) for m in CALL_RE.finditer(body)
+                            if m.group(4) not in NOT_CALLS} - set(allowed))
+            calls += sorted({"." + m.group(1) for m in OTHER_REQUEST_RE.finditer(body)})
             for call in calls:
                 found.append(f"qlib/{rel}:{line}: {cls}::constructor(): {call}()")
     return found
@@ -224,21 +279,6 @@ def inheriting_classes(files):
     return rv
 
 
-def creation_satisfied(stmt, inheriting):
-    """Returns True if every object that the statement creates is of a class whose constructor sets the option, with
-    the parameter that gives the source supplied"""
-    found = False
-    for m in CREATED_RE.finditer(stmt):
-        name = (m.group(1) or m.group(2)).split("::")[-1]
-        if name not in inheriting:
-            return False
-        paren = stmt.find("(", m.start() + len(m.group(0)) - 1)
-        if paren < 0 or len(call_args(stmt, paren)) <= inheriting[name]:
-            return False
-        found = True
-    return found
-
-
 KEYWORDS = {"if", "while", "for", "foreach", "switch", "return", "case", "else", "on_error", "on_exit", "try",
             "catch", "throw", "rethrow", "new", "cast", "do"}
 
@@ -255,59 +295,230 @@ def assigned_var(stmt, with_decl_args):
     return None
 
 
-def find_unmasked(files, root=QLIB, allowed=ALLOWED):
-    """Returns the derivation sites without the mechanism, and the entries of the allowed list that are not found
+def split_operands(expr):
+    """Returns the top-level operands of an expression with the operator before each one ("+" for the first):
+    [(op, operand), ...], split at the top-level + and - operators"""
+    rv = []
+    depth = 0
+    cur = ""
+    op = "+"
+    for i, c in enumerate(expr):
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c in "+-" and depth == 0 and expr[i + 1:i + 2] not in ("=", c) and expr[i - 1:i] not in ("+", "-") \
+                and cur.strip():
+            rv.append((op, cur.strip()))
+            cur = ""
+            op = c
+            continue
+        cur += c
+    if cur.strip():
+        rv.append((op, cur.strip()))
+    return rv
 
-    Every statement of a method that creates an object (or calls a create...Client() factory) from the options, the
-    URL or the manager of another object, directly or through a variable assigned from them, must be masked: the
-    statement gives the option, uses a variable that the option is set in, creates only classes that set it (with
-    the source supplied), or creates the object in a variable that inheritUrlPathMaskFrom() is called on.
-    """
-    inheriting = inheriting_classes(files)
-    found = []
-    seen = set()
+
+def sets_option(operand):
+    """Returns True if an operand is a hash literal (or a parenthesized expression, such as a conditional one) that
+    sets the option at its top level"""
+    if operand.startswith("{"):
+        depth = 0
+        for m in re.finditer(r"[{}()\[\]]|" + OPTION_TOKEN + r"\s*:", operand):
+            t = m.group(0)
+            if t in "{([":
+                depth += 1
+            elif t in "})]":
+                depth -= 1
+            elif depth == 1:
+                return True
+        return False
+    return operand.startswith("(") and re.search(OPTION_TOKEN + r"\s*:", operand) is not None
+
+
+def expr_masked(expr, masked_vars, masked_calls):
+    """Returns True if the value of an expression has the option: one of its top-level operands added with + is a
+    variable that has the option, a hash literal that sets it or a call of a method that returns options with it, and
+    no later operand removes the option with -"""
+    rv = False
+    for op, operand in split_operands(expr):
+        if op == "-":
+            if OPTION_TOKEN in operand:
+                rv = False
+            continue
+        if operand in masked_vars or sets_option(operand):
+            rv = True
+            continue
+        m = re.fullmatch(r"(?:self\s*\.\s*)?((?:\w+::)*)(\w+)\s*\(.*\)", operand, re.S)
+        if m and masked_calls(m.group(1), m.group(2)):
+            rv = True
+    return rv
+
+
+# an object creation in a statement: new, a declaration with arguments, create_object() or a create...Client()
+# factory; the opening parenthesis of its arguments ends the match
+CREATION_RE = re.compile(r"\bnew\s+([A-Za-z_][\w:]*)(?:<[^>;]*>)?\s*\(|^\s*([A-Z][\w:]*)(?:<[^>;]*>)?\s+[a-z_]\w*\s*\("
+                         r"|\b(create_object|create\w*Client)\s*\(", re.M)
+# the change of a variable that removes the option from it
+REMOVE_RE = re.compile(r"\b(?:remove|delete)\s+(\w+)\s*\.\s*" + OPTION_TOKEN + r"\b|\b(\w+)\s*-=[^;]*" + OPTION_TOKEN)
+# a call of a method of the object itself or of a static method: (self., Class::, name)
+OWN_CALL_RE = re.compile(r"(?<![\w.])(self\s*\.\s*)?((?:[A-Za-z_]\w*::)*)([A-Za-z_]\w*)\s*\(")
+
+
+class Scope:
+    """The variables of a method that hold values derived from another client, and those that hold options with the
+    mechanism, statement by statement"""
+
+    def __init__(self, cls, helpers, parents, defined):
+        self.cls = cls
+        self.helpers = helpers
+        self.parents = parents
+        self.defined = defined
+        self.tainted = set()
+        self.masked = set()
+        self.helper_names = {name for _cls, name in helpers}
+
+    def helper(self, qual, name):
+        """Returns the kind of the method that a call runs ("derived" or "masked"), if it returns derived options"""
+        owner = defining_class(qual.rstrip(":").split("::")[-1] if qual else self.cls, name, self.parents,
+                               self.defined)
+        return self.helpers.get((owner, name)) if owner else None
+
+    def derived(self, text):
+        """Returns True if a text uses the options, URL or manager of another object, or a value derived from them"""
+        if (DERIVE_RE.search(text) or URL_RE.search(text)) and not COPY_RE.search(text):
+            return True
+        if any(re.search(r"\b" + v + r"\b", text) for v in self.tainted):
+            return True
+        return any(m.group(3) in self.helper_names and self.helper(m.group(2), m.group(3))
+                   for m in OWN_CALL_RE.finditer(text))
+
+    def has_option(self, expr):
+        return expr_masked(expr, self.masked, lambda q, n: self.helper(q, n) == "masked")
+
+    def update(self, st):
+        """Applies the assignments of a statement to the variables"""
+        for m in REMOVE_RE.finditer(st):
+            self.masked.discard(m.group(1) or m.group(2))
+        for m in re.finditer(r"(\w+)\s*\.\s*" + OPTION_TOKEN + r"\s*=(?!=)", st):
+            self.masked.add(m.group(1))
+        v = assigned_var(st, False)
+        if not v:
+            return
+        m = re.search(r"\b" + v + r"\s*(\+?)=(?!=)(.*)$", st, re.S)
+        if not m:
+            return
+        rhs = m.group(2)
+        # a copy made with copyWithUrl() has the mask of the client
+        if self.derived(rhs) and not COPY_RE.search(rhs):
+            self.tainted.add(v)
+        elif not m.group(1):
+            self.tainted.discard(v)
+        if m.group(1):
+            if self.has_option(rhs):
+                self.masked.add(v)
+        elif self.has_option(rhs):
+            self.masked.add(v)
+        else:
+            self.masked.discard(v)
+        if REMOVE_RE.search(st) or re.search(r"-\s*" + OPTION_TOKEN, rhs):
+            self.masked.discard(v)
+
+
+def creations(st):
+    """Returns the creations of a statement: [(class name or None, arguments), ...]"""
+    rv = []
+    for m in CREATION_RE.finditer(st):
+        name = m.group(1) or m.group(2)
+        rv.append((name.split("::")[-1] if name else None, call_args(st, m.end() - 1)))
+    return rv
+
+
+def method_statements(files):
+    """Yields (file, class, method, line, statements) for each method"""
     for path in files:
-        rel = path.relative_to(root).as_posix()
         result = scan(path)
         lines = result[3]
         for cls, method, line, body in result[2]:
-            text = method_text(lines, line, body, method or "")[1]
-            stmts = text.split(";")
-            # the variables assigned from the options, the URL or the manager of another object
-            tainted = set()
+            yield path, cls, method, line, method_text(lines, line, body, method or "")[1].split(";")
+
+
+def deriving_helpers(files, parents, defined):
+    """Returns the methods that return options, a URL or a manager derived from another object, by (class, method):
+    "masked" if what they return has the option, otherwise "derived"; a method that creates the object that it
+    returns is a creation site itself"""
+    helpers = {}
+    # the methods that can derive: those that use another object's options, URL or manager, then those that call a
+    # method found so far
+    methods = [m for m in method_statements(files) if m[2] not in (None, "constructor") and "return" in ";".join(m[4])]
+    pattern = re.compile(DERIVE_RE.pattern + "|" + URL_RE.pattern)
+    while True:
+        changed = False
+        for _path, cls, method, _line, stmts in methods:
+            if (cls, method) in helpers or not pattern.search(";".join(stmts)):
+                continue
+            scope = Scope(cls, helpers, parents, defined)
             for st in stmts:
-                # a copy made with copyWithUrl() has the mask of the client
-                if (DERIVE_RE.search(st) or URL_RE.search(st)) and not COPY_RE.search(st):
-                    v = assigned_var(st, False)
-                    if v:
-                        tainted.add(v)
-            masked_vars = set(re.findall(r"(\w+)\s*\." + OPTION_TOKEN + r"\s*=", text))
-            masked_vars |= {assigned_var(st, False) for st in stmts if OPTION_TOKEN in st} - {None}
-            inherited_vars = set(re.findall(r"(\w+)\s*\.\s*inheritUrlPathMaskFrom\s*\(", text))
-            unmasked = []
-            for st in stmts:
-                if not (CREATE_RE.search(st) or FACTORY_RE.search(st)):
+                m = re.search(r"\breturn\b(.*)$", st, re.S)
+                if m and not CREATION_RE.search(m.group(1)) and scope.derived(m.group(1)):
+                    helpers[(cls, method)] = "masked" if scope.has_option(m.group(1)) else "derived"
+                    changed = True
+                    break
+                scope.update(st)
+        if not changed:
+            return helpers
+        names = sorted({name for _cls, name in helpers})
+        pattern = re.compile(DERIVE_RE.pattern + "|" + URL_RE.pattern + r"|\b(?:" + "|".join(names) + r")\s*\(")
+
+
+def find_unmasked(files, root=QLIB, allowed=ALLOWED):
+    """Returns the derivation sites without the mechanism, and the entries of the allowed list that are not found
+
+    Every object that a method creates (with new, a declaration, create_object() or a create...Client() factory) from
+    the options, the URL or the manager of another object, directly, through a variable assigned from them or through
+    a method that returns them, must be masked: an argument of the creation is a variable that has the option at that
+    point of the method (the option is set in it and not removed), a hash literal that sets the option or a call of a
+    method that returns options with it; or the class of the object sets the option in its constructor (with the
+    source argument given, for a class that sets it only when a source is given); or the object is created in a
+    variable that inheritUrlPathMaskFrom() is called on.
+    """
+    inheriting = inheriting_classes(files)
+    parents, defined = class_tree(files)
+    helpers = deriving_helpers(files, parents, defined)
+    found = []
+    seen = set()
+    names = sorted({name for _cls, name in helpers})
+    pattern = re.compile(DERIVE_RE.pattern + "|" + URL_RE.pattern
+                         + (r"|\b(?:" + "|".join(names) + r")\s*\(" if names else ""))
+    for path, cls, method, line, stmts in method_statements(files):
+        rel = path.relative_to(root).as_posix()
+        text = ";".join(stmts)
+        # a method that creates nothing or derives nothing has no site
+        if not CREATION_RE.search(text) or not pattern.search(text):
+            continue
+        inherited_vars = set(re.findall(r"(\w+)\s*\.\s*inheritUrlPathMaskFrom\s*\(", text))
+        scope = Scope(cls, helpers, parents, defined)
+        unmasked = False
+        for st in stmts:
+            target = assigned_var(st, True)
+            for name, args in creations(st):
+                if not any(scope.derived(a) for a in args) or COPY_RE.search(st):
                     continue
-                # the variable that the statement assigns is not one that it creates the object from
-                own = assigned_var(st, True)
-                used = [v for v in tainted if v != own and re.search(r"\b" + v + r"\b", st)]
-                if not (DERIVE_RE.search(st) or URL_RE.search(st) or used) or COPY_RE.search(st):
+                if any(scope.has_option(a) for a in args):
                     continue
-                if OPTION_TOKEN in st or any(re.search(r"\b" + v + r"\b", st) for v in masked_vars):
+                if name in inheriting and len(args) > inheriting[name]:
                     continue
-                if creation_satisfied(st, inheriting):
-                    continue
-                target = assigned_var(st, True)
                 if target and target in inherited_vars:
                     continue
-                unmasked.append(st)
-            if not unmasked:
-                continue
-            key = (rel, cls, method)
-            if key in allowed:
-                seen.add(key)
-                continue
-            found.append(f"qlib/{rel}:{line}: {cls}::{method}()")
+                unmasked = True
+            scope.update(st)
+        if not unmasked:
+            continue
+        key = (rel, cls, method)
+        if key in allowed:
+            seen.add(key)
+            continue
+        found.append(f"qlib/{rel}:{line}: {cls}::{method}()")
     return found, sorted(set(allowed) - seen)
 
 
@@ -365,6 +576,21 @@ class DerivedClientUrlPathMaskTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / "Y.qc").write_text("""
+public class RestClientIo {
+    constructor(hash<auto> opts) {
+    }
+
+    setConnectionPath(string path) {
+    }
+
+    private final constructorLogin() {
+    }
+
+    string getUrl() {
+        return "u";
+    }
+}
+
 public class YClientIo inherits RestClientIo {
     constructor(hash<auto> opts) : RestClientIo(opts) {
         setConnectionPath("/x");
@@ -377,6 +603,24 @@ public class YOtherIo inherits YClientIo {
         mgr.request(new YReq());
         code c = sub () { restGet("/x"); };
         constructorLogin();
+        string u = getUrl();
+    }
+}
+
+# a method with the name of a listed method, which the class defines itself
+public class YOwnIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+        string u = getUrl();
+        hash<auto> c = getCredentials(opts);
+        parse_url(u);
+    }
+
+    string getUrl() {
+        return restGet("/x").body;
+    }
+
+    hash<auto> getCredentials(hash<auto> opts) {
+        return restGet("/c").body;
     }
 }
 
@@ -386,10 +630,13 @@ public class YNotRest {
     }
 }
 """)
-            self.assertEqual(["qlib/Y.qc:3: YClientIo::constructor(): checkLogin()",
-                              "qlib/Y.qc:10: YOtherIo::constructor(): YReq()",
-                              "qlib/Y.qc:10: YOtherIo::constructor(): request()"],
-                             find_constructor_requests(qlib_sources(root), root))
+            files = qlib_sources(root)
+            self.assertEqual(["qlib/Y.qc:18: YClientIo::constructor(): checkLogin()",
+                              "qlib/Y.qc:25: YOtherIo::constructor(): new YReq()",
+                              "qlib/Y.qc:25: YOtherIo::constructor(): .request()",
+                              "qlib/Y.qc:35: YOwnIo::constructor(): YOwnIo::getCredentials()",
+                              "qlib/Y.qc:35: YOwnIo::constructor(): YOwnIo::getUrl()"],
+                             find_constructor_requests(files, root))
 
     def test_mask_not_given_out(self):
         # no method copies the mask to another object, and the getter of RestClientIo is private:internal
@@ -460,6 +707,50 @@ public class XProvider {
     static XCond goodCond(XClientIo rest) {
         return new XCond(rest.getConstructorOptions(), rest.getConnectionManager(), rest);
     }
+
+    # options that a method returns are derived as they are in the method
+    private hash<auto> derivedOpts(XClient rest) {
+        return rest.getConstructorOptions();
+    }
+
+    XClientIo badHelper(XClient rest) {
+        return new XClientIo(derivedOpts(rest));
+    }
+
+    private hash<auto> maskedOpts(XClient rest) {
+        return rest.getConstructorOptions() + {"url_path_mask_source": rest};
+    }
+
+    XClientIo goodHelper(XClient rest) {
+        return new XClientIo(self.maskedOpts(rest));
+    }
+
+    # a variable with the option that only appears in the arguments does not give the option
+    list<XClientIo> badAppears(XClient rest) {
+        hash<auto> opts = rest.getConstructorOptions() + {"url_path_mask_source": rest};
+        XClientIo a(opts);
+        hash<auto> opts2 = rest.getConstructorOptions();
+        XClientIo b(opts2 + {"x": opts});
+        return (a, b);
+    }
+
+    # an option that is removed before the creation is not given
+    XClientIo badRemoved(XClient rest) {
+        hash<auto> opts = rest.getConstructorOptions() + {"url_path_mask_source": rest};
+        remove opts.url_path_mask_source;
+        return new XClientIo(opts);
+    }
+
+    XClientIo badSubtracted(XClient rest) {
+        hash<auto> opts = rest.getConstructorOptions() + {"url_path_mask_source": rest};
+        return new XClientIo(opts - "url_path_mask_source");
+    }
+
+    XClientIo goodSet(XClient rest) {
+        hash<auto> opts = rest.getConstructorOptions();
+        opts.url_path_mask_source = rest;
+        return new XClientIo(opts);
+    }
 }
 
 public class XCond {
@@ -477,7 +768,10 @@ public class XRouter {
             found, stale = find_unmasked(files, root, {})
             self.assertEqual(["qlib/X.qc:4: XProvider::bad()", "qlib/X.qc:9: XProvider::badOpts()",
                               "qlib/X.qc:15: XProvider::badUrl()", "qlib/X.qc:19: XProvider::badMgr()",
-                              "qlib/X.qc:43: XProvider::badSecond()", "qlib/X.qc:50: XProvider::badCond()"], found)
+                              "qlib/X.qc:43: XProvider::badSecond()", "qlib/X.qc:50: XProvider::badCond()",
+                              "qlib/X.qc:63: XProvider::badHelper()", "qlib/X.qc:76: XProvider::badAppears()",
+                              "qlib/X.qc:85: XProvider::badRemoved()", "qlib/X.qc:91: XProvider::badSubtracted()"],
+                             found)
             self.assertEqual([], stale)
             # an allowed entry that is not found is reported
             self.assertEqual([("X.qc", "XProvider", "gone")],
