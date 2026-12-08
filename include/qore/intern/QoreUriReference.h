@@ -114,14 +114,14 @@ struct QoreUriReference {
         Non-ASCII octets are accepted wherever a \c pchar is allowed, as in IRIs (RFC 3987), unless @p ascii_only
         is set.  Percent-encoded octets must be well formed.
 
-        @param what what the reference is, for the exception text (e.g. \c "base URI")
-        @param full the reference as given, for the exception text
+        @param what what the reference is, for the exception text (e.g. \c "base URI"); the exception text gives
+        no text of the reference, also not with its password masked (qore#8959)
         @param ascii_only if true, a non-ASCII octet is an error rather than an IRI character
         @param xsink the exception is raised here; cancellation also stops the scan
 
         @return 0 if valid, -1 if an exception was raised
     */
-    DLLLOCAL int validate(const char* what, const char* full, bool ascii_only, ExceptionSink* xsink) const;
+    DLLLOCAL int validate(const char* what, bool ascii_only, ExceptionSink* xsink) const;
 
     //! Appends @p in to @p out, percent-encoding octets that cannot appear in a URI
     /** Controls, space, non-ASCII octets, and the characters \c "<>\\^`{|}" are encoded (RFC 3987 section 3.1); existing

@@ -563,8 +563,8 @@ const QURL_MAINTAIN_CASE = QURL_MAINTAIN_CASE;
     @par Example:
     @code{.py}
 resolve_url("", "urn:bad{value", RESOLVE_URL_RELATIVE_BASE | RESOLVE_URL_STRICT);
-# RESOLVE-URL-ERROR: URI reference 'urn:bad{value' has an invalid character (a character that must be
-#     percent-encoded) in its path
+# RESOLVE-URL-ERROR: URI reference has an invalid character (a character that must be percent-encoded) in its
+#     path
     @endcode
 */
 const RESOLVE_URL_STRICT = QRU_STRICT;
@@ -1707,8 +1707,8 @@ string get_class_name(object object_value) [flags=CONSTANT,NAMED_ARGS] {
 hash<UrlInfo> h = parse_url(url_string, True);
     @endcode
 
-    @throw PARSE-URL-ERROR The URL string given could not be parsed, or it contains a NUL character (the URL is not
-    shown in the exception in this case, as it can contain a password)
+    @throw PARSE-URL-ERROR The URL string given could not be parsed, or it contains a NUL character; the message gives
+    no text of the URL (see @ref url_refusal_messages)
 
     @note
     - URLs with UNIX sockets are generally supported in Qore with the following syntax:
@@ -1737,6 +1737,16 @@ hash<UrlInfo> h = parse_url(url_string, True);
       - an error for a URL that is refused gives no text of the URL in any form, also not with its password masked,
         as the credentials in it cannot be found reliably; the user modules give \c "<masked>" in its place where
         their messages name the URL (ex: a connection identifier or a file location)
+    - @anchor url_refusal_messages
+      (since %Qore 3.0) the message of an exception for a URL that is refused, for any reason (ex: an invalid port,
+      an IPv6 address without a closing \c "]", or an invalid scheme), gives no text of the URL, also not with its
+      password masked, as the user information of a URL that cannot be parsed cannot be found reliably: this applies
+      to @ref Qore::parse_url() "parse_url()", @ref Qore::get_safe_url() "get_safe_url()",
+      @ref Qore::resolve_url() "resolve_url()" (the message names the argument, ex: \c "URI reference"), and the
+      @ref Qore::HTTPClient "HTTPClient" and @ref Qore::FtpClient "FtpClient" URLs, proxy URLs and redirect
+      locations (\c "<masked>" where a message names a location that cannot be parsed); %Qore 2 gave the URL in such
+      a message (ex: <tt>URL '...' has an invalid empty port specification</tt>), release 2.2.1 with its password; a
+      URL that is parsed is still given with its password masked where a message names it
     - none of the string fields returned here are subjected to percent decoding; to decode percent encoding, call
       @ref Qore::decode_url() "decode_url()" on the strings manually or use the @ref parse_url(string, __7_ int) variant
       with the @ref QURL_DECODE or @ref QURL_DECODE_PATH option
@@ -1804,8 +1814,8 @@ hash<UrlInfo> parse_url(string url, bool keep_brackets) [flags=NAMED_ARGS] {
 hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     @endcode
 
-    @throw PARSE-URL-ERROR The URL string given could not be parsed, or it contains a NUL character (the URL is not
-    shown in the exception in this case, as it can contain a password)
+    @throw PARSE-URL-ERROR The URL string given could not be parsed, or it contains a NUL character; the message gives
+    no text of the URL (see @ref url_refusal_messages)
 
     @note
     - URLs with UNIX sockets are generally supported in Qore with the following syntax:
@@ -1883,7 +1893,8 @@ url = resolve_url("http://host/a/b/c.wsdl", "../d/ä e.xsd#frag", RESOLVE_URL_EN
     @throw RESOLVE-URL-ERROR the base URI has no scheme and @ref RESOLVE_URL_RELATIVE_BASE was not given; with
     @ref RESOLVE_URL_STRICT "RESOLVE_URL_STRICT": an argument does not match the RFC 3986
     \c URI-reference grammar; with
-    @ref RESOLVE_URL_ASCII "RESOLVE_URL_ASCII": an argument also contains a non-ASCII character
+    @ref RESOLVE_URL_ASCII "RESOLVE_URL_ASCII": an argument also contains a non-ASCII character; the message names
+    the argument (\c "base URI" or \c "URI reference") and gives no text of it (see @ref url_refusal_messages)
 
     @note
     - no scheme-specific normalization is performed; the scheme, authority, and case are returned as given
@@ -2198,8 +2209,8 @@ string get_http_accept_charset(*string accept_charset) [flags=RET_VALUE_ONLY,NAM
 
     @return the URL string passed without any password information
 
-    @throw PARSE-URL-ERROR the URL cannot be parsed; the message of the exception has any password masked; a URL with a
-    NUL character cannot be parsed, and it is not shown in the exception
+    @throw PARSE-URL-ERROR the URL cannot be parsed, also when it has a NUL character; the message gives no text of the
+    URL (see @ref url_refusal_messages)
 
     @note A URL with an ambiguous authority, which ends at a raw \c '#', \c '?' or \c '/' before an \c '@' that
     %Qore 2 took for the end of the user information, a host in brackets that is not an IPv6 address or that has a

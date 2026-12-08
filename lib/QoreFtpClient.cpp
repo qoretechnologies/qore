@@ -818,6 +818,12 @@ struct qore_ftp_private {
             xsink->raiseException("FTP-URL-ERROR", "URL cannot be parsed: %s", q_url_invalid_scheme_text);
             return;
         }
+        // a URL that the parser refuses is not given in any form, also not with its password masked, as the
+        // credentials in it cannot be found reliably (qore#8959)
+        if (!url.isValid()) {
+            xsink->raiseException("FTP-URL-ERROR", "URL cannot be parsed");
+            return;
+        }
         if (!url.getHost()) {
             xsink->raiseException("FTP-URL-ERROR", "no hostname given in URL '%s'",
                 q_mask_url_password(url_str->c_str()).c_str());

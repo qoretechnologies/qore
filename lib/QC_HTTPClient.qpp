@@ -741,7 +741,7 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
     \c ssl_pinned_cert that is not a certificate, which is not shown), or the \c username, \c password, \c default_path or \c http_version option or a name or value of the \c headers option contains a NUL or another control character than horizontal tab (since %Qore 3.0); passwords, paths and header values are not shown in the exception
     @throw HTTP-CLIENT-OPTION-ERROR the \c ssl_verify_cert option is not a boolean value (see
     @ref httpclient_bool_strings; since %Qore 3.0)
-    @throw HTTP-CLIENT-URL-ERROR invalid URL string, or the URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
+    @throw HTTP-CLIENT-URL-ERROR invalid URL string, or the URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; a URL that cannot be parsed is not shown in any form (since %Qore 3.0; see @ref url_refusal_messages)
     @throw HTTP-CLIENT-UNKNOWN-PROTOCOL unknown protocol passed in URL
     @throw HTTP-CLIENT-URL-ERROR the \c url or \c proxy option gives a port that is not from 1 to 65535 (since
     %Qore 3.0); see @ref httpclient_url_port
@@ -3333,7 +3333,7 @@ httpclient.setURL("https://user:password@hostname:8080/path");
 
     @param url the new URL for the object
 
-    @throw HTTP-CLIENT-URL-ERROR invalid URL string; invalid authorization credentials in  URL (username without password or vice-versa), or the URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
+    @throw HTTP-CLIENT-URL-ERROR invalid URL string; invalid authorization credentials in  URL (username without password or vice-versa), or the URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; a URL that cannot be parsed is not shown in any form (since %Qore 3.0; see @ref url_refusal_messages)
     @throw HTTP-CLIENT-UNKNOWN-PROTOCOL unknown protocol (scheme) passed in URL
     @throw HTTP-CLIENT-URL-ERROR the URL host (for example a decoded UNIX socket path) contains a NUL character;
     see @ref path_nul_characters
@@ -3414,7 +3414,7 @@ nothing HTTPClient::setProxyURL() {
 httpclient.setProxyURL("http://user:password@proxy_host:8080/path");
     @endcode
 
-    @throw HTTP-CLIENT-URL-ERROR invalid proxy URL string; invalid authorization credentials in proxy URL (username without password or vice-versa), or the proxy URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
+    @throw HTTP-CLIENT-URL-ERROR invalid proxy URL string; invalid authorization credentials in proxy URL (username without password or vice-versa), or the proxy URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; a proxy URL that cannot be parsed is not shown in any form (since %Qore 3.0; see @ref url_refusal_messages)
     @throw HTTP-CLIENT-PROXY-PROTOCOL-ERROR unknown protocol passed in URL
     @throw HTTP-CLIENT-URL-ERROR the proxy URL gives a port that is not from 1 to 65535 (since %Qore 3.0); see
     @ref httpclient_url_port

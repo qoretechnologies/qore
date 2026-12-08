@@ -3523,6 +3523,10 @@ DLLLOCAL std::string q_mask_url_password(const char* url);
 // masks the password in the whole string, including any part after a NUL character
 DLLLOCAL std::string q_mask_url_password(const std::string& url);
 
+//! Returns a URL for an error message: masked as q_mask_url_password() masks it, or \c "<masked>" for a URL that the
+//! parser refuses, as the credentials in such a URL cannot be found reliably (qore#8959)
+DLLLOCAL std::string q_url_message_text(const std::string& url);
+
 //! Returns true if release 2.2.1 read a non-empty password in a URL that the parser does not find where it read it
 /** That is, the parser finds no password, another one, or none at all, as the URL cannot be parsed; a URL with a NUL
     character gives false.  q_mask_url_password() masks the password that release 2.2.1 read too.

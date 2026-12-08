@@ -213,19 +213,24 @@ public class RestClientIoUrlPathMaskEntryPointsTest inherits QUnit::Test {
         return False;
     }
 
-    #! checks that the exception has no secret and has the masked path
-    checkMasked(string label, hash<ExceptionInfo> ex, *string err) {
+    #! checks that the exception has no secret and has the masked path, or no form of a URL that the parser refused
+    checkMasked(string label, hash<ExceptionInfo> ex, *string err, bool refused = False) {
         if (err) {
             assertEq(err, ex.err, label + ": premise: the error of the request");
         }
         string text = sprintf("%y", ex{"err", "desc", "arg"});
         # also in binary values, which %y shows in base64, and in chained exceptions
         assertFalse(hasSecret(ex{"err", "desc", "arg", "next"}), label + ": the exception has no secret: " + text);
-        assertNeq(-1, text.find("<masked>"), label + ": the exception has the masked path: " + text);
+        if (refused) {
+            # the error of the URL parser gives no form of a URL that it refuses (qore#8959)
+            assertEq(-1, text.find("[zz"), label + ": the exception gives no form of the refused URL: " + text);
+        } else {
+            assertNeq(-1, text.find("<masked>"), label + ": the exception has the masked path: " + text);
+        }
     }
 
     #! calls the code, which must raise, and checks its exception
-    checkCall(string label, code c, *string err = "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED") {
+    checkCall(string label, code c, *string err = "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", bool refused = False) {
         try {
             c();
             fail(label + ": no exception");
@@ -233,7 +238,7 @@ public class RestClientIoUrlPathMaskEntryPointsTest inherits QUnit::Test {
             if (ex.err == "TEST-EXCEPTION") {
                 rethrow;
             }
-            checkMasked(label, ex, err);
+            checkMasked(label, ex, err, refused);
         }
     }
 
@@ -562,13 +567,14 @@ public class RestClientIoUrlPathMaskEntryPointsTest inherits QUnit::Test {
             RestClientIo::RestClientIo rc = getClient(kind, getLogger(app));
             on_exit rc.close();
             string k = kind + ": ";
-            # an origin that the manager cannot parse has the secret path
+            # an origin that the manager cannot parse has the secret path; the URL is not given in any form
             checkCall(k + "submitRedirectAttemptWithNotifier()", sub () {
                 rc.submitRedirectAttemptWithNotifier("http://[zz" + base_path, "GET", base_path, NOTHING,
                     NOTHING, new EventNotifier());
-            }, "HTTPCLIENT-URL-ERROR");
-            # a URL that the copy cannot parse has the secret path
-            checkCall(k + "copyWithUrl()", sub () { rc.copyWithUrl("http://[zz" + base_path); }, "PARSE-URL-ERROR");
+            }, "HTTPCLIENT-URL-ERROR", True);
+            # a URL that the copy cannot parse has the secret path; the URL is not given in any form
+            checkCall(k + "copyWithUrl()", sub () { rc.copyWithUrl("http://[zz" + base_path); }, "PARSE-URL-ERROR",
+                True);
         }
     }
 

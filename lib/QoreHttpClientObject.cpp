@@ -2482,8 +2482,9 @@ struct qore_httpclient_priv {
         if (!url.isValid() || !url.getHost()) {
             // the origin is not given: it is built from the authority of a reference without its user information,
             // so the text of a password that the parser does not read as one (ex: after a raw '#') can be in its
-            // host, where q_mask_url_password() cannot find it; the caller appends the reference with its password
-            // masked (qore#8912)
+            // host, where q_mask_url_password() cannot find it; the caller appends the reference as
+            // q_url_message_text() gives it: with its password masked, or "<masked>" if the URL parser refuses it
+            // (qore#8912, qore#8959)
             xsink->raiseException("HTTP-CLIENT-URL-ERROR", "the origin of the URL cannot be parsed");
             return -1;
         }
@@ -2533,10 +2534,11 @@ struct qore_httpclient_priv {
         //! the status code of the redirect response
         int code;
 
-        //! Returns the name of the reference with any password masked
+        //! Returns the name of the reference with any password masked, or \c "<masked>" for a reference that the URL
+        //! parser refuses (qore#8959)
         DLLLOCAL std::string get() const {
             std::string rv = request_url ? "redirect location '" : "request URL '";
-            rv += q_mask_url_password(std::string(ref_str, ref_len));
+            rv += q_url_message_text(std::string(ref_str, ref_len));
             rv += '\'';
             if (request_url) {
                 rv += " from '";
@@ -2772,14 +2774,13 @@ struct qore_httpclient_priv {
         QoreURL url(str);
 
         if (!url.isValid()) {
-            // a URL whose text before "://" is not a scheme is refused without its text, which can hold the user
-            // information before the "://"; it is not read as a URL without a scheme, which would connect without
-            // TLS to the host after the "://" (qore#8959)
+            // a URL that is refused is not given in any form, also not with its password masked, as the credentials
+            // in it cannot be found reliably; a URL whose text before "://" is not a scheme is not read as a URL
+            // without a scheme, which would connect without TLS to the host after the "://" (qore#8959)
             if (q_url_has_invalid_scheme(str)) {
                 xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL cannot be parsed: %s", q_url_invalid_scheme_text);
             } else {
-                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL '%s' cannot be parsed",
-                    q_mask_url_password(str).c_str());
+                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL cannot be parsed");
             }
             return -1;
         }
@@ -2838,14 +2839,12 @@ struct qore_httpclient_priv {
         QoreURL url(pstr);
 
         if (!url.isValid()) {
-            // a proxy URL whose text before "://" is not a scheme is refused without its text, as for setUrlUnlocked()
-            // (qore#8959)
+            // a proxy URL that is refused is not given in any form, as for setUrlUnlocked() (qore#8959)
             if (q_url_has_invalid_scheme(pstr)) {
                 xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL cannot be parsed: %s",
                     q_url_invalid_scheme_text);
             } else {
-                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL '%s' cannot be parsed",
-                    q_mask_url_password(pstr).c_str());
+                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL cannot be parsed");
             }
             return -1;
         }
@@ -7842,10 +7841,11 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         if (!location) {
             location = "<no location>";
         }
-        // the location is given with any password masked (qore#8912)
+        // the location is given with any password masked (qore#8912), and not at all if the parser refuses it
+        // (qore#8959)
         xsink->raiseException("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED",
             "maximum redirections (%d) exceeded; redirect code %d to '%s' ignored (message: '%s')",
-            max_redirects, code, q_mask_url_password(location).c_str(), msg);
+            max_redirects, code, q_url_message_text(location).c_str(), msg);
         return nullptr;
     }
 
@@ -9632,10 +9632,11 @@ public:
             return -1;
         }
         if (request->chain.count >= request->max_redirects) {
-            // the location is given with any password masked (qore#8912)
+            // the location is given with any password masked (qore#8912), and not at all if the parser refuses it
+            // (qore#8959)
             xsink->raiseException("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED",
                 "maximum redirections (%d) exceeded; redirect code %d to '%s' ignored (message: '%s')",
-                request->max_redirects, code, q_mask_url_password(std::string(loc->c_str(), loc->size())).c_str(),
+                request->max_redirects, code, q_url_message_text(std::string(loc->c_str(), loc->size())).c_str(),
                 msg);
             return -1;
         }

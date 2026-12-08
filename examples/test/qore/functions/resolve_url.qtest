@@ -250,7 +250,7 @@ public class ResolveUrlTest inherits QUnit::Test {
                 sprintf("%y + %y", c[0], c[1]));
         }
         # a relative base with a colon in its first segment
-        assertThrows("RESOLVE-URL-ERROR", "base URI '1:a/' is a relative-path reference", \resolve_url(),
+        assertThrows("RESOLVE-URL-ERROR", "base URI is a relative-path reference", \resolve_url(),
             ("1:a/", "b", RESOLVE_URL_STRICT | RESOLVE_URL_RELATIVE_BASE));
         # without the option, such references are resolved as relative paths
         assertEq("http://h/a/1:relative", resolve_url("http://h/a/x", "1:relative"));
@@ -356,7 +356,7 @@ public class ResolveUrlTest inherits QUnit::Test {
         }
 
         # the base is validated with the same grammar
-        assertThrows("RESOLVE-URL-ERROR", "base URI 'http://\\[bad' has an unterminated IP literal",
+        assertThrows("RESOLVE-URL-ERROR", "base URI has an unterminated IP literal",
             \resolve_url(), ("http://[bad", "x", RESOLVE_URL_STRICT));
         assertThrows("RESOLVE-URL-ERROR", "base URI .* invalid port", \resolve_url(),
             ("http://h:8x/a", "b", RESOLVE_URL_STRICT));

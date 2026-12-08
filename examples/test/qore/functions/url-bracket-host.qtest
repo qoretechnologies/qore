@@ -78,12 +78,10 @@ class UrlBracketHostTest inherits QUnit::Test {
         );
 
         #! URLs with a password in a host of a list that starts with '[', which are refused for their form, and the
-        #! start of the message, which gives the URL with the password masked
+        #! start of the message, which gives no text of the URL (qore#8959)
         const SecretFormUrls = {
-            "http://a,[u:SECRET#x@proxy:1": "URL 'http://a,[u:<masked>@proxy:1' has an IPv6 address without a "
-                "closing ']'",
-            "http://a,[::1]SECRET:1#x@proxy": "URL 'http://a,[:<masked>@proxy' has invalid characters after the "
-                "IPv6 address",
+            "http://a,[u:SECRET#x@proxy:1": "URL has an IPv6 address without a closing ']'",
+            "http://a,[::1]SECRET:1#x@proxy": "URL has invalid characters after the IPv6 address",
         };
 
         #! other hosts in brackets that are not IPv6 addresses
