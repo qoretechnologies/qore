@@ -524,6 +524,7 @@ string sub get_lazy(LazySharedValue v) {
         addTestCase("governed: refused when the creator cannot be compared", \refusalTest());
         addTestCase("governed: a Program that a tenant creates with no manager", \flagOnlyProgramTest());
         addTestCase("class paths", \classPathTest());
+        addTestCase("references held as elements", \referenceInValueTest());
         set_return_value(main());
     }
 
@@ -725,6 +726,63 @@ string sub get_lazy(LazySharedValue v) {
         assertFalse(SandboxManager::isSharedObject(by_global));
         assertFalse(SandboxManager::isRegisteredObject(by_global));
         ref_global = NOTHING;
+    }
+
+    referenceInValueTest() {
+        # a reference that the value holds as an element of a list or a hash (also nested, or in a closure's captured
+        # list) is followed as one that a closure captured: the variable that it designates is registered and walked
+        # (qore#9043)
+        Model in_list();
+        Model in_hash();
+        Model in_nested();
+        Model in_closure();
+        auto tl = in_list;
+        auto th = in_hash;
+        auto tn = in_nested;
+        auto tc = in_closure;
+        list<auto> rl = ();
+        push rl, \tl;
+        list<auto> rn = ();
+        push rn, \tn;
+        list<auto> rc = ();
+        push rc, \tc;
+        code c = auto sub () { return rc; };
+        SandboxManager::freezePublishedObjects((rl, {"r": \th}, ({"h": rn},), c), Classes);
+        foreach object o in ((in_list, in_hash, in_nested, in_closure)) {
+            assertTrue(SandboxManager::isSharedObject(o), "shared: " + $#);
+            assertTrue(SandboxManager::isRegisteredObject(o), "registered: " + $#);
+        }
+
+        # a reference to a global variable as an element refuses the publication before any mark
+        Model by_global();
+        ref_global = by_global;
+        on_exit ref_global = NOTHING;
+        list<auto> gl = ();
+        push gl, \ref_global;
+        assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::freezePublishedObjects({"a": gl},
+            Classes); }));
+        assertFalse(SandboxManager::isSharedObject(by_global));
+        assertFalse(SandboxManager::isRegisteredObject(by_global));
+
+        if (!debugBuild()) {
+            testSkip("the busy part needs a debug build");
+        }
+        # the n-th variable of a chain of references (1: the reference parameter, 2: the variable that it refers to)
+        # taken as held by another thread: the publication waits for no lock, so it is refused as busy, with nothing
+        # marked; it is made again once the lock is free
+        foreach int n in (1, 2) {
+            Model target();
+            auto w = target;
+            list<auto> l = list<auto> sub (reference<auto> r) { list<auto> rv = (); push rv, \r; return rv; }(\w);
+            call_function("dbg_registration_reference_busy", n);
+            on_exit call_function("dbg_registration_reference_busy", 0);
+            assertEq("SANDBOX-REGISTRATION-BUSY", err(sub () { SandboxManager::freezePublishedObjects(l, Classes); }),
+                "busy " + n);
+            assertFalse(SandboxManager::isSharedObject(target), "busy: not shared " + n);
+            assertFalse(SandboxManager::isRegisteredObject(target), "busy: not registered " + n);
+            SandboxManager::freezePublishedObjects(l, Classes);
+            assertTrue(SandboxManager::isSharedObject(target), "shared after the busy refusal " + n);
+        }
     }
 
     boundObjectTest() {

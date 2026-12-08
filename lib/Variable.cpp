@@ -4282,6 +4282,8 @@ LValueHelper::RegisteredCellWrite::~RegisteredCellWrite() {
         delete walk;
         xs.clear();
     }
+    // a dropped write that releaseRegisteredCellWrite() did not take (qore#9043)
+    delete dropped;
     ExceptionSink xs;
     cell->deref(&xs);
     xs.clear();
@@ -4391,6 +4393,12 @@ int LValueHelper::setRegisteredCellWrite(ClosureVarValue* cell, QoreLValueGeneri
         // change reaches be copied before it is changed, so the variable is not changed until the copy is committed
         rw->temp = cur.refSelf();
         rw->orig = cur.refSelf();
+        rw->bound_robj = robj;
+        // the path went through another registered variable to this one, by a reference that its value held: the
+        // write of that variable is dropped, as its value is not changed, and released with this one (qore#9043)
+        if (cold_flags & ColdRegisteredCell) {
+            rw->dropped = registered_cell;
+        }
         registered_cell = rw.release();
         cold_flags |= ColdRegisteredCell;
     } catch (...) {
@@ -4404,8 +4412,10 @@ int LValueHelper::setRegisteredCellWrite(ClosureVarValue* cell, QoreLValueGeneri
 void LValueHelper::finishRegisteredCellWrite() {
     RegisteredCellWrite& rw = *registered_cell;
     // the path went on to another object (the variable holds the same object as before): the write is dropped, and the
-    // other object's own rule applies to it
-    if (robj && robj != static_cast<RObject*>(rw.cell)) {
+    // other object's own rule applies to it; not the object of the path before the variable (the holder of a
+    // reference to the variable, a closure-bound variable or an object member, which the path set before it reached
+    // the variable: the write is the variable's own, qore#9043)
+    if (robj && robj != static_cast<RObject*>(rw.cell) && robj != rw.bound_robj) {
         return;
     }
     // trusted (governed) code: the new value is committed only if it is plain data or registered objects and drops no
@@ -4521,23 +4531,29 @@ int LValueHelper::markRegisteredCellWrite(RegisteredCellWrite& rw) {
 void LValueHelper::releaseRegisteredCellWrite() {
     assert(registered_cell);
     // released however this ends, with no lock of the lvalue held: the values that the walk kept, the copy and the
-    // variable's value when the lvalue was bound (qore#7937)
+    // variable's value when the lvalue was bound (qore#7937), also for the writes of the variables that the path went
+    // through before by a reference, which were dropped (qore#9043)
     std::unique_ptr<RegisteredCellWrite> rw(registered_cell);
     registered_cell = nullptr;
     cold_flags &= ~ColdRegisteredCell;
-    if (rw->walk) {
-        rw->walk->release(vl.xsink);
-        delete rw->walk;
-        rw->walk = nullptr;
+    while (rw) {
+        if (rw->walk) {
+            rw->walk->release(vl.xsink);
+            delete rw->walk;
+            rw->walk = nullptr;
+        }
+        rw->temp.discard(vl.xsink);
+        rw->temp = QoreValue();
+        rw->orig.discard(vl.xsink);
+        rw->orig = QoreValue();
+        for (QoreValue& t : rw->weak_targets) {
+            t.discard(vl.xsink);
+        }
+        rw->weak_targets.clear();
+        std::unique_ptr<RegisteredCellWrite> next(rw->dropped);
+        rw->dropped = nullptr;
+        rw = std::move(next);
     }
-    rw->temp.discard(vl.xsink);
-    rw->temp = QoreValue();
-    rw->orig.discard(vl.xsink);
-    rw->orig = QoreValue();
-    for (QoreValue& t : rw->weak_targets) {
-        t.discard(vl.xsink);
-    }
-    rw->weak_targets.clear();
 }
 
 bool LValueHelper::checkRegisteredGateWrite() {

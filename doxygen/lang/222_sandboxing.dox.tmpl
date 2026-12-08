@@ -1687,20 +1687,20 @@ authenticate();
     marks the objects that its check walked and then checks the value again, so that a change made in between is
     seen; a registration of code that no sandbox governs marks its graph with no check, each object before what it
     holds is read.  A registration whose graph cannot be read in full at the time of the call is refused (fails
-    closed).  A reference, or a weak reference to a list or a hash, that code that no sandbox governs registers is not
-    followed: what it designates is not part of the registered value.  A reference that a closure of the value
-    captured is the exception: the local variable that it designates (also through an element, a key or a member of
+    closed).  A reference that the value of code that no sandbox governs holds (an element of a list or a hash, a
+    member of an object or a value that a closure captured, also nested) is followed: the local variable that it
+    designates (also through an element, a key or a member of
     its value, or through other references) is registered with what it holds, so that a later write to it is checked
     as a write of the closure's own captured variables, and the object of a reference to a member is marked, also
     when the closure is bound to that object (so a host closure over a reference to a member of its own object makes
-    the whole object registered); a registration of a closure that captured a reference to any other storage (a
-    global, thread-local or static class variable), which cannot be registered, is refused with
-    \c SANDBOX-REGISTRATION-ERROR.  A reference inside a value that a closure captured (in a list or a hash, or in a
-    member of an object) is not followed.  Likewise, a weak list or hash reference that
+    the whole object registered); a registration of a value that holds a reference to any other storage (a global,
+    thread-local or static class variable), which cannot be registered, is refused with
+    \c SANDBOX-REGISTRATION-ERROR.  A weak list or hash reference is not followed: what it designates is not part of
+    the registered value; a weak list or hash reference that
     code that no sandbox governs stores anywhere in registered data, or hands out where code that a sandbox governs can
     reach it, gives the code that reads it a path to change the target container in place, which no check of the
     registered object sees, as copies of the list or hash that holds it, and iterations over it, keep the weak
-    reference: as with a reference, storing or handing one out is the host's responsibility (qore#8185).  Code that a
+    reference: storing or handing one out is the host's responsibility (qore#8185).  Code that a
     sandbox governs is refused a write whose path goes from a member of a registered object through a weak list or hash
     reference, also into an object that the target holds, which the strong path to that object leaves to the object's
     own rule.  The mark is never cleared
@@ -1833,9 +1833,9 @@ authenticate();
     Before anything is marked, every object that the walk reaches is checked: an object that records the provenance of
     a sandbox (also an object of a library class that restricted code created, see @ref sandbox_provenance), an object
     of a class that sandboxed code declared (also a subclass of a selected class), and code or a callback with origin
-    restrictions refuse the publication (\c SANDBOX-REGISTRATION-ERROR).  References, and weak references to lists
-    and hashes, are not followed, as for a registration, except a reference that a closure captured, which a
-    publication of code that no sandbox governs follows as its registration does.
+    restrictions refuse the publication (\c SANDBOX-REGISTRATION-ERROR).  Weak references to lists and hashes are
+    not followed, as for a registration; a reference is refused for code that a sandbox governs, and a publication of
+    code that no sandbox governs follows it as its registration does.
 
     The publication never waits for a lock that other code can hold: it takes the lock of each object that it reads
     only if it is free, and a lock that another thread holds refuses it with \c SANDBOX-REGISTRATION-BUSY, which the
