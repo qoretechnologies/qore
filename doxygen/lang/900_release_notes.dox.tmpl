@@ -3273,10 +3273,10 @@
       - OAuth2 client credentials that trusted code supplies can be sealed into a client: they are used for its token
         requests but never given out (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials";
         <a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>)
-      - a client can mask secret URL path segments in its logs and exceptions
+      - a client and the clients created from it mask secret URL path segments in their logs and exceptions
         (@ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()",
-        @ref RestClientIo::RestClientIo::setUrlPathMask() "RestClientIo::setUrlPathMask()";
-        <a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
+        @ref RestClientIo::RestClientIo::setUrlPathMask() "RestClientIo::setUrlPathMask()"; issues
+        <a href="https://github.com/qoretechnologies/qore/issues/8630">8630</a>, <a href="https://github.com/qoretechnologies/qore/issues/8810">8810</a>)
       - see @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules

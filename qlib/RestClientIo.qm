@@ -4530,7 +4530,15 @@ rest.addSensitiveHeaders("Qorus-Token");
             leave it.
 
             Copies made with @ref copyWithUrl() have the callback of the client; changing the callback of a copy or of
-            the client later does not change the other's.
+            the client later does not change the other's.  Code that creates another client from this client (from its
+            options or with its connection manager) gives it the callback with @ref copyUrlPathMaskTo(), as the
+            streams of @ref RestClientSyncSseStream and the data providers that derive clients do (the generic-call
+            and upload clients of \c LinkedInDataProvider, \c LinkedInOrganizationsDataProvider and
+            \c GoogleCloudStorageDataProvider, the asynchronous clients of \c DiscordDataProvider,
+            \c ServiceNowRestDataProvider, \c CdsRestDataProvider and \c FileLocationHandler, and the re-created
+            client of \c GoogleDocumentAiDataProvider); the control-plane client of
+            \c BedrockDataProvider::BedrockEndpointRestClientIo is masked where its exceptions leave the routing
+            client (qoretechnologies/qore#8810).
 
             @param mask callback receiving a URL path or a diagnostic text and returning it with its secret segments
             masked, or @ref nothing "NOTHING" to clear it; the callback must be idempotent, as a text can be masked

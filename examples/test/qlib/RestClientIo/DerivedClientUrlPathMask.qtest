@@ -110,6 +110,7 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
             addTestCase(name + ": the exceptions are masked", \maskTest(), name);
         }
         addTestCase("Document AI re-created client: masked", \documentAiTest());
+        addTestCase("copyUrlPathMaskTo(): the mask is copied when it is called", \copyTest());
 
         set_return_value(main());
     }
@@ -180,7 +181,8 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
                 client.restDoRequest("GET", "organizations", NOTHING);
             }),
             "Google Cloud Storage generic call": (RedirErr, sub () {
-                GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo rc = setMask(new GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo({"url": url}), mask);
+                GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo rc = setMask(
+                    new GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo({"url": url}), mask);
                 object client = new GoogleCloudStorageDataProvider(rc, <GcsAuthContext>{"project_id": "p1",
                     "access_token": "tok"}).getRestClientForGenericCall();
                 assertNeq(rc, client, "premise: the generic call client is derived");
@@ -312,5 +314,46 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
             assertFalse(hasSecret(masked), kind + ": the path is masked: " + masked);
             assertNeq(-1, masked.find("<masked>"), kind + ": the path has the mask: " + masked);
         }
+    }
+
+    #! copyUrlPathMaskTo() of each client class gives the derived client (of either class) the mask that the client has
+    #! when it is called, and does nothing when it has none
+    copyTest() {
+        string path = "/links/" + sec + "/x";
+        foreach string src_class in ("RestClient", "RestClientIo") {
+            foreach string dst_class in ("RestClient", "RestClientIo") {
+                string label = src_class + " -> " + dst_class;
+                object src = getRestClient(src_class);
+                object dst = getRestClient(dst_class);
+
+                # no mask: nothing is copied, and the mask of the derived client is kept
+                src.copyUrlPathMaskTo(dst);
+                assertEq(path, dst.maskDiagnosticPath(path), label + ": no mask is copied");
+                dst.setUrlPathMask(getMask("text"));
+                src.copyUrlPathMaskTo(dst);
+                assertEq("/links/<masked>/x", dst.maskDiagnosticPath(path),
+                    label + ": a client without a mask does not clear the mask of the derived client");
+
+                # the mask is copied
+                dst = getRestClient(dst_class);
+                src.setUrlPathMask(getMask("path-anchored"));
+                src.copyUrlPathMaskTo(dst);
+                assertEq("/links/<masked>/x", dst.maskDiagnosticPath(path), label + ": the mask is copied");
+
+                # a later change of the mask of the client does not change the mask of the derived client
+                src.setUrlPathMask();
+                assertEq(path, src.maskDiagnosticPath(path), label + ": premise: the mask of the client is cleared");
+                assertEq("/links/<masked>/x", dst.maskDiagnosticPath(path),
+                    label + ": the derived client keeps the mask that was copied");
+            }
+        }
+    }
+
+    #! returns a client of the class given, which does not connect
+    object getRestClient(string cls) {
+        if (cls == "RestClient") {
+            return new RestClient({"url": getUrl(), "data": "json"}, True);
+        }
+        return new RestClientIo({"url": getUrl(), "data": "json"});
     }
 }

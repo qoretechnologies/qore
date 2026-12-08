@@ -251,8 +251,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       a callback that masks secret URL path segments in everything that the client logs and in every exception of its
       requests and poll operations, with the methods that apply it (\c maskDiagnosticText(), \c maskDiagnosticPath(),
       \c maskDiagnosticUrl(), \c maskDiagnosticRequestUri(), \c maskDiagnosticException(), \c maskDiagnosticValue())
-      and the @ref RestClient::RestDiagnostics "RestDiagnostics" functions that implement it
-      (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
+      and the @ref RestClient::RestDiagnostics "RestDiagnostics" functions that implement it, and
+      @ref RestClient::RestClient::copyUrlPathMaskTo() "RestClient::copyUrlPathMaskTo()", which gives the mask to a
+      client created from the client (issues <a href="https://github.com/qoretechnologies/qore/issues/8630">8630</a>
+      and <a href="https://github.com/qoretechnologies/qore/issues/8810">8810</a>)
     - @ref RestClient::RestClient::getLogger() "RestClient::getLogger()" returns @ref nothing "NOTHING" to code that is
       sandboxed or acts for sandboxed code whose sandbox did not create the client, under tenant isolation; the
       client's own logging is unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
@@ -3156,7 +3158,9 @@ rest.addSensitiveHeaders("Qorus-Token");
         The strings in an exception argument are masked at any depth, as is the text in its binary values (such as
         a raw response body).
 
-        Copies made with @ref copyWithUrl() have the callback of the client.  The methods inherited from
+        Copies made with @ref copyWithUrl() have the callback of the client; code that creates another client from
+        this client (from its options, such as an asynchronous client) gives it the callback with
+        @ref copyUrlPathMaskTo() (qoretechnologies/qore#8810).  The methods inherited from
         @ref Qore::HTTPClient "HTTPClient", which send requests without the REST layer, do not mask, nor do the
         native token poll operations (@ref startOAuth2PollSendRecv(), @ref startPollCustomGetToken()).  An exception
         chained to a masked exception (raised while the request ended, for example by an \c on_exit block) is not
