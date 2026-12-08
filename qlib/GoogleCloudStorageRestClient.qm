@@ -483,7 +483,7 @@ public class GoogleCloudStorageRestConnection inherits RestClient::RestConnectio
             return src.opts.gcp_access_token;
         }
         return GcpAuth::getAccessToken(src.opts.gcp_sa_json_path, gcsScopes(src.opts.gcp_storage_access), NOTHING,
-            src.opts{RestClient::ServiceTlsTrustOptions});
+            RestClient::rest_credential_tls_options(src.opts));
     }
 
     #! Verifies the connection with an authenticated Google Cloud Storage metadata request

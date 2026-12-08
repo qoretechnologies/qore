@@ -1247,10 +1247,16 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
     another server than the client's: it has no opt-out, and it is given the options of
     @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" for a URL of another origin of a pinned
     client, whether or not the client is pinned:
-    - the client's trust options (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions")
+    - the client's trust options (@ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions") that have a
+      value: one with an empty string gives no trust, as for
+      @ref RestClient::rest_service_tls_options() "rest_service_tls_options()"
     - \c ssl_verify_cert @ref True "True" if the client has a setting that turns verification on (a
-      \c ssl_verify_mode other than \c SSL_VERIFY_NONE, or \c ssl_verify_cert @ref True "True"); without one, the
-      exchange follows the process-wide TLS verification mode (see set_global_tls_verify_mode())
+      \c ssl_verify_mode other than \c SSL_VERIFY_NONE, or else a \c ssl_verify_cert that is true), converted as
+      for @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()": \c ssl_verify_cert must be a
+      boolean value (a \c bool, an \c int or a string that @ref Util::parse_boolean_strict() "parse_boolean_strict()"
+      accepts, qore#8875), so that a string such as \c "false" or \c "no" is an opt-out, which is not given to the
+      exchange, and a string that is not a boolean value raises an exception; without a setting that turns
+      verification on, the exchange follows the process-wide TLS verification mode (see set_global_tls_verify_mode())
     - never the pinned certificate, the client certificate and key, or a setting that turns verification off, which
       are those of the client's own server
 
@@ -1270,18 +1276,27 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
 
     @return the TLS options for the client of the credential exchange, if any
 
+    @throw RESTCLIENT-ERROR \c ssl_verify_cert is not a boolean value (a \c bool, an \c int or a string that
+    @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts), as for
+    @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"
+
     @since RestClient 2.7 (qore#8724)
 */
 public *hash<auto> sub rest_credential_tls_options(*hash<auto> opts) {
     # the result has values of different types (a trust store, strings and a bool)
     hash<auto!> rv = {};
+    # a trust option counts only with a value, as for rest_service_tls_options(): one with an empty string (ex: an
+    # empty form field) gives no trust, so that it cannot take the place of the trust of another source
     foreach string opt in (ServiceTlsTrustOptions) {
-        if (exists opts{opt}) {
+        if (rest_service_tls_trust_value(opts{opt})) {
             rv{opt} = opts{opt};
         }
     }
-    if (opts.ssl_verify_cert === True
-            || (exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE)) {
+    # the settings are converted as in rest_tls_options_for_url(): an ssl_verify_mode other than SSL_VERIFY_NONE, or
+    # else a true ssl_verify_cert (ex: 1 or "1" from a configuration), which must be a boolean value, so that "false"
+    # or "no" is an opt-out, which is not given, and a string that is not a boolean value is refused (qore#8875)
+    if ((exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE)
+            || (exists opts.ssl_verify_cert && rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert))) {
         rv.ssl_verify_cert = True;
     }
     return rv ?* NOTHING;

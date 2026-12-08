@@ -25,7 +25,8 @@ const HangGuard = 60s;
     their request context and its header information (two levels), the listener object of the context, the public
     accessor of the process-wide controller, and the controller of a WebSocket connection; for each controller found,
     they try to replace its logger through reflection.  The public accessor gives them the process-wide wrapper of
-    restricted callers, which is shared and never has a logger (qore#8816), and only a WebSocket connection may give
+    restricted callers, which is shared, created without a logger, and refuses setLogger() (qore#8816), and only a
+    WebSocket connection may give
     the trusted controller (the shared process-wide wrapper of trusted code) that it got: the attempt is refused on
     both (SHARED-OBJECT-ERROR), and the logger of the trusted controller stays the host's
 */
@@ -274,8 +275,8 @@ AbstractHttpSocketHandler sub get_ws_handler(Queue to_host) {
     #! Only the paths of the shared process-wide wrapper give the trusted controller, whose logger the tenant cannot
     #! replace
     private checkFound(hash<auto> r) {
-        # the public accessor gives the tenant the shared process-wide wrapper of restricted callers, which never has
-        # a logger and is not the trusted controller (qore#8816)
+        # the public accessor gives the tenant the shared process-wide wrapper of restricted callers, which is created
+        # without a logger, refuses setLogger(), and is not the trusted controller (qore#8816)
         foreach hash<auto> f in (r.found) {
             if (f.path == "getGlobalAsyncIoController()") {
                 assertTrue(f.ctrl != trusted, "the accessor gives the wrapper of restricted callers");
