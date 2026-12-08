@@ -6265,17 +6265,25 @@ class HttpRequestAuthScope {
         #! the authenticator that the handler had when the request started; a deleted object is kept as the value
         #! that it is (it is falsy, and fails closed where it authenticates)
         auto configured;
+
+        #! the state of the scope's entry: invalid once the scope ended on another thread
+        HttpRawRequestState state();
     }
 
     #! Creates the scope on this thread: reads the handler's authenticator once
     constructor(AbstractHttpRequestHandler handler) {
         configured = handler.auth;
-        push http_request_auths, {"token": token, "handler": handler, "authenticator": configured};
+        HttpRequestAuthScope::dropInvalid();
+        push http_request_auths, {"token": token, "handler": handler, "authenticator": configured, "state": state};
     }
 
-    #! Removes the scope; it ends on the thread that created it
+    #! Removes the scope
+    /** A scope that ends on another thread than the one that created it invalidates its entry, which the thread that
+        created it then drops (it is never used again: its lookups read the member)
+    */
     destructor() {
         if (tid != string(gettid())) {
+            state.valid = False;
             return;
         }
         for (int i = elements http_request_auths - 1; i >= 0; --i) {
@@ -6292,6 +6300,13 @@ class HttpRequestAuthScope {
         return exists configured;
     }
 
+    #! drops the entries of the scopes that ended on another thread from the entries of this thread
+    private:internal static dropInvalid() {
+        if (http_request_auths && (select http_request_auths, !$1.state.valid)) {
+            http_request_auths = select http_request_auths, $1.state.valid;
+        }
+    }
+
     #! Tells the authenticator that the request started with that the request ended
     /** A deleted authenticator is not told
     */
@@ -6306,6 +6321,7 @@ class HttpRequestAuthScope {
         request of the handler has a scope on this thread
     */
     static *hash<auto> get(AbstractHttpRequestHandler handler) {
+        HttpRequestAuthScope::dropInvalid();
         for (int i = elements http_request_auths - 1; i >= 0; --i) {
             if (http_request_auths[i].handler === handler) {
                 return {"authenticator": http_request_auths[i].authenticator};
@@ -8326,10 +8342,12 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         lets its holder make a request of its own making current for the handlers that it calls (qore#6843).
 
         A host also calls \c beginRequest(handler) of the capability when a request of a handler starts, before any
-        code of the handler runs for the request, and destroys the object that it returns, on the same thread, when
-        the request ends (with its \c endRequest(), the authenticator that the request started with is told that the
-        request ended): the handler's authentication of the request, the request filter and the trailer fields that
-        are read on that thread then use the authenticator that the handler had when the request started, whatever
+        code of the handler runs for the request, calls \c endRequest() of the object that it returns when the request
+        ends, to tell the authenticator that the request started with that the request ended (destroying the object
+        does not), and destroys it on the same thread (an object that is destroyed on another thread is no longer
+        used by the thread that created it): the handler's authentication of the request, the request filter and the
+        trailer fields that are read on that thread then use the authenticator that the handler had when the request
+        started, whatever
         the code of the handler or other threads do with the member \c auth meanwhile.  A host that does not call it
         gets the authenticator of the member at each of those points.
 

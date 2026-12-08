@@ -272,6 +272,8 @@ hash<string, int> sub get_calls() {
         addTestCase("a handler with an authenticator is not answered inline", \inlineAuthTest());
         addTestCase("a handler of restricted code that opts in to inline handling is authenticated",
             \restrictedInlineTest());
+        addTestCase("a request's authenticator is used on its thread, whatever the member holds", \scopeDirectTest());
+        addTestCase("a scope destroyed on another thread is not used", \scopeOtherThreadTest());
         addTestCase("the request filter uses the authenticator that the request started with",
             \preprocessFilterTest());
         addTestCase("the request authenticator E is kept when preprocessRequest() removes it",
@@ -508,6 +510,67 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
         AbstractHttpRequestHandler n = p.callFunction("make_handler", "inline");
         assertEq(200, send(n)[0], "no authenticator");
         assertEq(1, p.callFunction("get_calls").inline, "answered inline");
+    }
+
+    scopeDirectTest() {
+        # on the thread that started a request, authentication uses the authenticator that the request started with,
+        # whatever the member holds, also when a decision for the member's authenticator is kept; after the request
+        # ends, the member counts again
+        CountingAuthenticator a();
+        CountingAuthenticator b();
+        ServingHandler h(b);
+        object cap = AbstractHttpRequestHandler::claimHostDispatch();
+        hash<auto> hdr = {"authorization": GoodCredentials};
+        code authenticate = sub () {
+            hash<auto> cx = {"handler_name": "h"};
+            assertNothing(h.authenticateRequest(new TestListener(), hdr, \cx));
+        };
+        # a decision is kept for b
+        authenticate();
+        assertEq(1, b.authed, "b authenticates the request");
+        h.auth = a;
+        object request = cap.beginRequest(h);
+        h.auth = b;
+        authenticate();
+        assertEq(1, a.authed, "a, the authenticator that the request started with, authenticates it");
+        assertEq(1, b.authed, "b, which the member holds, does not");
+        request.endRequest();
+        delete request;
+        assertEq(1, a.ended, "the authenticator of the request start is told that it ended");
+        assertEq(0, b.ended, "the member's authenticator is not");
+        authenticate();
+        assertEq(2, b.authed, "after the request ended, the member counts again");
+        assertEq(1, a.authed, "and a does not authenticate");
+    }
+
+    scopeOtherThreadTest() {
+        # a scope that is destroyed on another thread than the one that created it is not used by the thread that
+        # created it
+        CountingAuthenticator a();
+        CountingAuthenticator b();
+        ServingHandler h(a);
+        object cap = AbstractHttpRequestHandler::claimHostDispatch();
+        Queue created();
+        Queue destroyed();
+        Queue result();
+        background sub () {
+            try {
+                created.push(cap.beginRequest(h));
+                destroyed.get(HangGuard);
+                h.auth = b;
+                hash<auto> cx = {"handler_name": "h"};
+                h.authenticateRequest(new TestListener(), {"authorization": GoodCredentials}, \cx);
+                result.push(True);
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        object request = created.get(HangGuard);
+        delete request;
+        destroyed.push(True);
+        assertEq(True, result.get(HangGuard), "the authentication ran");
+        assertEq(1, b.authed, "the member's authenticator authenticates: the entry of the destroyed scope is dropped");
+        assertEq(0, a.authed, "the authenticator of the scope that ended does not");
     }
 
     deletedAuthTest() {
