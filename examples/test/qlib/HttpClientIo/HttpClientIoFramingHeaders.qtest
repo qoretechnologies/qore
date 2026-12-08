@@ -158,7 +158,11 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             foreach list<auto> row in (Refused) {
                 hash<auto> hdr = row[0];
                 *string body = row[1];
-                string field = trim((keys hdr)[0]);
+                string field = (keys hdr)[0];
+                # a name that is not a token is not given in the error
+                if (field !~ /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
+                    field = "not an HTTP token";
+                }
                 string label = sprintf("%s %y", protocol, hdr);
                 assertRefused(sub () { mgr.request(url, "POST", "/", hdr, body); }, field, label + " request()");
                 assertRefused(sub () { mgr.acquireStream(url).request("POST", "/", hdr, body); }, field,
