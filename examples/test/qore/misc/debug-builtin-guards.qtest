@@ -712,8 +712,8 @@ class DebugBuiltinFile {
                     g = "def";
                 } else if (inGuardedClass(pos)) {
                     g = "class";
-                } else if (u[2] == "source" && assignedVarGuarded(pos)) {
-                    # source code in a constant or a variable that is read only under a guard
+                } else if ((u[2] == "source" || u[2] == "name") && assignedVarGuarded(pos)) {
+                    # source code or a builtin name in a constant or a variable that is read only under a guard
                     g = "var";
                 }
             }
@@ -847,6 +847,10 @@ class DebugBuiltinFile {
             # a declaration or an assignment is not a read
             int ss = max(stmtStart(p), code.rfind("\n", p - 1) + 1);
             if (code.substr(ss, p - ss) =~ /^[\s\w:<>*,]*$/ && code.substr(p + m.length, 10) =~ /^\s*(=(?!=)|;)/) {
+                continue;
+            }
+            # passing the name to exists_function()/function_exists()/existsFunction() checks for it, not calls it
+            if (code.substr(max(0, p - 40), min(p, 40)) =~ /(exists_function|function_exists|existsFunction)\s*\(\s*$/) {
                 continue;
             }
             read = True;
@@ -1080,11 +1084,31 @@ class DebugBuiltinFile {
         foreach hash<RegexMatchInfo> m in (regex_extract_detailed(code, names_re, RE_Global) ?? ()) {
             int p = m.offset;
             string before = p ? code.substr(p - 1, 1) : "";
-            if (before == "." || (p > 1 && code.substr(p - 2, 2) == "::")) {
+            if (before == ".") {
                 continue;
             }
+            # qualified calls (Class::dbg_x(), Namespace::dbg_x(), \Class::dbg_x()) are direct calls too (qore#8822)
+            int start = p;
+            if (p > 1 && code.substr(p - 2, 2) == "::") {
+                int q = p;
+                while (q > 1 && code.substr(q - 2, 2) == "::") {
+                    int id_end = q - 2;
+                    int id_start = id_end;
+                    while (id_start > 0 && code.substr(id_start - 1, 1) =~ /\w/) {
+                        --id_start;
+                    }
+                    if (id_start == id_end) {
+                        # leading root-namespace "::" (e.g. ::dbg_x() or \::Qore::dbg_x())
+                        q = id_end;
+                        break;
+                    }
+                    q = id_start;
+                }
+                start = q;
+                before = start ? code.substr(start - 1, 1) : "";
+            }
             if (before == "\\" || code.substr(p + m.length, 40) =~ /^\s*\(/) {
-                uses += ((p, m.match, "call"),);
+                uses += ((start, m.match, "call"),);
             }
         }
         # the strings with source code, which a Program parses: offset -> True
@@ -1096,12 +1120,12 @@ class DebugBuiltinFile {
                 continue;
             }
             string s = strings{o};
-            if (s == m.match) {
+            if (s == m.match || regex(s, "^(?:\\w*::)+" + regex_escape(m.match) + "$")) {
                 # its name: not a use when it is checked
                 if (code.substr(max(0, o - 40), min(o, 40)) =~ /(exists_function|function_exists|existsFunction)\s*\(\s*$/) {
                     continue;
                 }
-                uses += ((o, s, "name"),);
+                uses += ((o, m.match, "name"),);
             } else if (s =~ /[;{]/) {
                 sources{o} = True;
             }
@@ -1583,7 +1607,7 @@ class DebugBuiltinFile {
 
 class DebugBuiltinGuardsTest inherits QUnit::Test {
     public {
-        #! the directories scanned, relative to the root
+        #! the directories scanned, relative to the root (modules/*/test is added by scanDirs())
         const ScanDirs = ("examples/test",);
 
         #! the files that are not scanned, relative to the root
@@ -1607,6 +1631,21 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
     #! the root of the repository
     private static string root() {
         return normalize_dir(get_script_dir() + "/../../../..");
+    }
+
+    #! returns every in-repo test root under \a r: ScanDirs plus every existing modules/<name>/test (qore#8822)
+    static list<string> scanDirs(string r) {
+        list<string> dirs = ScanDirs;
+        Dir modules();
+        if (modules.chdir(r + "/modules")) {
+            foreach string name in (sort(modules.listDirs())) {
+                string rel = "modules/" + name + "/test";
+                if (is_dir(r + "/" + rel)) {
+                    dirs += rel;
+                }
+            }
+        }
+        return dirs;
     }
 
     derivedNames() {
@@ -1723,6 +1762,68 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             "sub v() { testSkip(\"needs dbg_x()\"); /* dbg_y() */ }\n"
             "t(); u(); v();\n"
         }));
+
+        # qualified calls (Class::dbg_x(), Namespace::dbg_x(), \Class::dbg_y(), call_function("Class::dbg_y")),
+        # an unguarded constant holding a qualified name, and runtime-only guards on direct qualified calls (qore#8822)
+        assertEq((
+            "qual.qtest:10 dbg_x call (runtime guard)",
+            "qual.qtest:13 dbg_x call (runtime guard)",
+            "qual.qtest:2 dbg_y name",
+            "qual.qtest:4 dbg_x call",
+            "qual.qtest:5 dbg_y call",
+            "qual.qtest:6 dbg_y name",
+        ), scanSample({"qual.qtest":
+            "%modern\n"
+            "const BadHook = \"DataFrame::dbg_y\";\n"
+            "sub t() {\n"
+            "    DataFrame::dbg_x(1);\n"
+            "    code c = \\DataFrame::dbg_y();\n"
+            "    call_function(\"DataFrame::dbg_y\");\n"
+            "    call_function(BadHook);\n"
+            "}\n"
+            "sub u() {\n"
+            "    if (exists_function(\"DataFrame::dbg_x\")) { DataFrame::dbg_x(); }\n"
+            "}\n"
+            "sub v() {\n"
+            "    if (Option::HAVE_LIBRARY_DEBUGGING) { Qore::dbg_x(); }\n"
+            "}\n"
+            "t(); u(); v();\n"
+        }));
+
+        # qualified calls under a parse-time guard or runtime-guarded call_function() (including via a constant) are accepted
+        assertEq((), scanSample({"qual_good.qtest":
+            "%modern\n"
+            "const Hook = \"DataFrame::dbg_x\";\n"
+            "%ifdef QoreDebug\n"
+            "sub a() { DataFrame::dbg_x(); Qore::dbg_y(); }\n"
+            "%endif\n"
+            "sub b() {\n"
+            "    if (exists_function(\"DataFrame::dbg_x\")) {\n"
+            "        call_function(\"DataFrame::dbg_x\");\n"
+            "    }\n"
+            "    if (!exists_function(Hook)) {\n"
+            "        testSkip(\"needs debug hook\");\n"
+            "    }\n"
+            "    call_function(Hook);\n"
+            "}\n"
+            "a(); b();\n"
+        }));
+
+        # scanDirs() includes modules/*/test as well as examples/test (qore#8822)
+        {
+            TmpDir tmp("debug-builtin-guards-roots-");
+            mkdir(tmp.path + "/examples/test", 0755, True);
+            mkdir(tmp.path + "/modules/dataframe/test", 0755, True);
+            File f();
+            f.open2(tmp.path + "/modules/dataframe/test/bad.qtest", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\nsub t() { DataFrame::dbg_x(); }\nt();\n");
+            f.close();
+            list<string> dirs = scanDirs(tmp.path);
+            assertEq(("examples/test", "modules/dataframe/test"), dirs);
+            DebugBuiltinScanner ms(tmp.path, ("dbg_x",), dirs);
+            assertEq(("modules/dataframe/test/bad.qtest:2 dbg_x call",),
+                map sprintf("%s:%d %s %s", $1.file, $1.line, $1.name, $1.kind), ms.scan());
+        }
 
         # every guard is accepted
         assertEq((), scanSample({"good.qtest":
@@ -2030,7 +2131,7 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
         }
         list<string> names = keys new DebugBuiltinSources(r).get();
         assertTrue(names.size() > 0, sprintf("derived at least one debug-only builtin name from %y", r));
-        DebugBuiltinScanner s(r, names, ScanDirs, Exempt);
+        DebugBuiltinScanner s(r, names, scanDirs(r), Exempt);
         list<string> found = map sprintf("%s:%d: %s() %s", $1.file, $1.line, $1.name, $1.runtime_guard
             ? "is a direct call under a runtime guard: a release build cannot parse it; use call_function() or "
                 "\"%ifdef QoreDebug\""
