@@ -1856,10 +1856,10 @@ static QoreValue dbg_owner_probe_method(QoreObject* self, AbstractPrivateData* p
 }
 #endif
 
-//! Returns the owners recorded by classes created under QoreClassOwnerModuleHelper (qore#7858)
+//! Returns the owners recorded by classes and enums created under QoreClassOwnerModuleHelper (qore#7858, qore#8948)
 /** Creates classes, not added to any namespace, before, in and after nested helpers, after an exception that unwinds
     a helper, and a copy of a class made under another helper, and returns the module of each (the string "(none)" for
-    none)
+    none); the same for enums, under the \c enum_ keys
 */
 static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
 #ifdef DEBUG
@@ -1871,20 +1871,33 @@ static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, Runti
         std::unique_ptr<QoreBuiltinClass> qc(new QoreBuiltinClass("DbgOwnerProbe", "::DbgOwnerProbe"));
         return owner(*qc);
     };
+    // the owner of an enum, which takes it as a class does (qore#8948)
+    auto enum_owner = [](const QoreEnumDecl& ed) -> QoreStringNode* {
+        const char* m = ed.getModuleName();
+        return new QoreStringNode(m ? m : "(none)");
+    };
+    auto enum_created = [&enum_owner]() -> QoreStringNode* {
+        QoreEnumDeclHolder ed(new QoreEnumDecl("DbgOwnerEnum", "::DbgOwnerEnum", bigIntTypeInfo));
+        return enum_owner(**ed);
+    };
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(stringTypeInfo), xsink);
     rv->setKeyValue("before", created(), xsink);
+    rv->setKeyValue("enum_before", enum_created(), xsink);
     {
         QoreClassOwnerModuleHelper outer("dbg-outer");
         rv->setKeyValue("outer", created(), xsink);
+        rv->setKeyValue("enum_outer", enum_created(), xsink);
         {
             QoreClassOwnerModuleHelper inner("dbg-inner");
             rv->setKeyValue("inner", created(), xsink);
+            rv->setKeyValue("enum_inner", enum_created(), xsink);
         }
         rv->setKeyValue("after_inner", created(), xsink);
         {
             // nullptr: the module in whose context the class is created
             QoreClassOwnerModuleHelper none(nullptr);
             rv->setKeyValue("default", created(), xsink);
+            rv->setKeyValue("enum_default", enum_created(), xsink);
         }
         try {
             QoreClassOwnerModuleHelper thrown("dbg-thrown");
@@ -1917,6 +1930,7 @@ static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, Runti
         {
             const char* old_ctx = set_module_context_name("dbg-module");
             rv->setKeyValue("module_load", created(), xsink);
+            rv->setKeyValue("enum_module_load", enum_created(), xsink);
             set_module_context_name(old_ctx);
         }
         rv->setKeyValue("after_module_load", created(), xsink);
@@ -1927,6 +1941,7 @@ static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, Runti
             {
                 QoreProgramContextHelper pch(*pgm);
                 rv->setKeyValue("other_program", created(), xsink);
+                rv->setKeyValue("enum_other_program", enum_created(), xsink);
             }
         }
         rv->setKeyValue("after_other_program", created(), xsink);
@@ -1958,13 +1973,17 @@ static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, Runti
         }
         // a copy of a class keeps the owner of the class that it copies
         std::unique_ptr<QoreBuiltinClass> src(new QoreBuiltinClass("DbgOwnerSource", "::DbgOwnerSource"));
+        QoreEnumDeclHolder enum_src(new QoreEnumDecl("DbgOwnerEnumSource", "::DbgOwnerEnumSource", bigIntTypeInfo));
         {
             QoreClassOwnerModuleHelper other("dbg-other");
             DbgClassWrapper copy(*src);
             rv->setKeyValue("copy", owner(copy), xsink);
+            QoreEnumDeclHolder enum_copy(new QoreEnumDecl(**enum_src));
+            rv->setKeyValue("enum_copy", enum_owner(**enum_copy), xsink);
         }
     }
     rv->setKeyValue("after", created(), xsink);
+    rv->setKeyValue("enum_after", enum_created(), xsink);
     return rv.release();
 #else
     return QoreValue();
