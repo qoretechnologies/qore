@@ -461,7 +461,8 @@ public class UnstructuredRestClientIo inherits RestClientIo::RestClientIo, Unstr
         @throw REST-RESPONSE-ERROR any other error response of the submission
 
         Once the job is accepted, every exception's argument has its \c job_id and \c poll_url, so that the job
-        can be followed rather than submitted again.
+        can be followed rather than submitted again; the \c poll_url is the location that the server gave for the
+        job, as given (the message of the exception gives it with any password masked).
 
         @par Example
         @code{.py}

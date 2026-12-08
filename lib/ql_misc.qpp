@@ -49,6 +49,7 @@
 
 #include <llvm/Config/llvm-config.h>
 #include "qore/intern/QoreHttpBodyCharset.h"
+#include "qore/intern/QoreUriReference.h"
 #include "qore/intern/StringReaderHelper.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/qore_list_private.h"
@@ -2256,6 +2257,43 @@ logger.info("connecting to %s", get_masked_url(url));
 */
 string get_masked_url(string url) [flags=CONSTANT,NAMED_ARGS] {
     return new QoreStringNode(q_mask_url_password(std::string(url->c_str(), url->size())), url->getEncoding());
+}
+
+//! Returns the scheme of a URL for messages and logs: the scheme if it is a valid URL scheme, otherwise \c "<masked>"
+/** The \c protocol of the hash that @ref parse_url() returns is the text before the first \c "://" of the URL; in a
+    string without a scheme that has a \c "://" later, such as in its path or its query, that text can hold the user
+    information of the URL and so its password.  This function returns the scheme only if it is a valid scheme
+    (RFC 3986 section 3.1: a letter followed by letters, digits, \c '+', \c '-' and \c '.'), as the builtin clients
+    check it before they give a scheme in an error message, so that a scheme can be given in an error message
+    without giving a password.
+
+    @param scheme the scheme to check, normally the \c protocol of the hash that @ref parse_url() returns
+
+    @return the scheme as given if it is a valid scheme, @ref nothing if no scheme is given, otherwise
+    \c "<masked>"
+
+    @par Example:
+    @code{.py}
+hash<UrlInfo> h = parse_url(url);
+if (h.protocol && h.protocol != "https") {
+    throw "URL-ERROR", sprintf("scheme %y in URL %y is not supported", get_masked_url_scheme(h.protocol),
+        get_masked_url(url));
+}
+    @endcode
+
+    @see get_masked_url()
+
+    @since %Qore 3.0
+*/
+*string get_masked_url_scheme(*string scheme) [flags=CONSTANT,NAMED_ARGS] {
+    if (!scheme) {
+        return QoreValue();
+    }
+    if (QoreUriReference::isValidScheme(scheme->c_str(), scheme->size())) {
+        scheme->ref();
+        return scheme;
+    }
+    return new QoreStringNode("<masked>");
 }
 
 //! This function variant does nothing at all; it is only included for backwards-compatibility with qore prior to version 0.8.0 for functions that would ignore type errors in arguments

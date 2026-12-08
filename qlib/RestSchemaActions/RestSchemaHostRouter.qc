@@ -246,7 +246,7 @@ public class RestSchemaHostRouter {
             throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to %y, which uses scheme %y "
                 "where the declaration requires %y; the scheme is never taken from the response, so that a "
                 "credentialed request cannot be moved onto cleartext by the service that answers the "
-                "lookup", src.name, get_masked_url(host), info.protocol, src.scheme);
+                "lookup", src.name, get_masked_url(host), get_masked_url_scheme(info.protocol), src.scheme);
         }
         if (info.username.val() || info.password.val()) {
             throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to a URL carrying credentials, "

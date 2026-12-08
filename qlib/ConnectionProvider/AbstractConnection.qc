@@ -3248,7 +3248,9 @@ scheme://user:pass@hostname:port/path
         @endcode
     */
     private string getSafeUrl(hash<auto> urlh) {
-        string url = urlh.protocol + "://";
+        # the scheme is given only if it is one: the text before the first "://" can hold the password of a URL
+        # without a scheme (qore#8912)
+        string url = get_masked_url_scheme(urlh.protocol) + "://";
         bool has_user_or_pass;
         if (urlh.username) {
             url += urlh.username;

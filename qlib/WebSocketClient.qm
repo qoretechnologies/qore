@@ -382,8 +382,8 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
 
     @section wsc_v2_5 v2.5
-    - errors and logs give the URL of the client with any password masked
-      (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
+    - errors and logs give the URL of the client with any password masked, and its scheme only if it is a valid
+      scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - a \c ssl_verify_cert or \c accept_all_certs option that is not a boolean value (see
       @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()"), such as an empty string, \c 0.0 or
       an empty list, raises \c WEBSOCKET-ERROR when the client is created
@@ -4300,7 +4300,8 @@ ws.setEventQueue();
             hash<auto> sh = getSchemes();
             *hash<auto> ph = sh{uh.protocol};
             if (!ph) {
-                raiseError("schema %y is unknown in %y; known schemes: %y", uh.protocol,
+                # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
+                raiseError("schema %y is unknown in %y; known schemes: %y", get_masked_url_scheme(uh.protocol),
                     get_masked_url(http_opts.url), sh.keys());
             }
             # replace websocket scheme with an http scheme

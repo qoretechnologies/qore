@@ -3807,9 +3807,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - security fix: an error message of @ref Qore::HTTPClient "HTTPClient" (also while following a redirect),
-      @ref Qore::FtpClient "FtpClient" and some user modules could contain a URL with unmasked credentials; URLs are
-      given masked as by @ref Qore::get_masked_url() "get_masked_url()"
+    - security fix: errors of @ref Qore::HTTPClient "HTTPClient", @ref Qore::FtpClient "FtpClient" and some user
+      modules could give a URL with its password; URLs are masked as by @ref Qore::get_masked_url() "get_masked_url()"
+      and schemes as by @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - @ref Qore::ReadOnlyFile::getchar() "ReadOnlyFile::getchar()" returned the byte order mark at the start of a file
       or a pipe as a character, and in \c "UTF-16" read the text after a little-endian mark in the wrong byte order

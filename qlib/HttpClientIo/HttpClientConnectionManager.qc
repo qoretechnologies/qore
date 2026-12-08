@@ -687,7 +687,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             # an HTTP proxy is reached with plain HTTP or with TLS (an HTTPS proxy)
             if (purl.protocol && purl.protocol != "http" && purl.protocol != "https") {
                 throw "HTTPCLIENT-OPTION-ERROR", sprintf("proxy URL %y has unsupported scheme %y; expecting "
-                    "\"http\" or \"https\"", get_safe_url(self.opts.proxy_url), purl.protocol);
+                    "\"http\" or \"https\"", get_safe_url(self.opts.proxy_url),
+                    get_masked_url_scheme(purl.protocol));
             }
             bool proxy_ssl = (purl.protocol == "https");
             proxy_info = {
@@ -3272,9 +3273,9 @@ printf("%d connection(s) migrated\n", migrated);
         if (!url_info.protocol) {
             url_info.protocol = "https";
         } else if (url_info.protocol != "http" && url_info.protocol != "https") {
-            # only the scheme is reported: the URL can carry credentials
+            # only the scheme is reported, and only if it is one: the URL can carry credentials (qore#8912)
             throw "HTTP-CLIENT-UNKNOWN-PROTOCOL", sprintf("URL scheme %y is not supported; expecting \"http\" or "
-                "\"https\"", url_info.protocol);
+                "\"https\"", get_masked_url_scheme(url_info.protocol));
         }
         if (!url_info.port) {
             url_info.port = url_info.protocol == "https" ? 443 : 80;

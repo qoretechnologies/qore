@@ -114,6 +114,9 @@ module Util {
 
 
     @section util_3_0 Util 3.0
+    - @ref Util::get_file_from_url() "get_file_from_url()" gives the scheme of a URL in an error only if it is a
+      valid scheme, as the text that @ref Qore::parse_url() "parse_url()" returns as the scheme can hold the
+      password of a URL without one (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
     - added @ref Util::parse_boolean_strict() "parse_boolean_strict()", which returns @ref nothing for a string that
       is not a boolean value instead of @ref False "False"
       (<a href="https://github.com/qoretechnologies/qore/issues/8857">issue 8857</a>)
@@ -3255,8 +3258,9 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
         }
 
         default:
+            # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
             throw "GET-FILE-FROM-URL-ERROR", sprintf("do not know how to retrieve data with scheme %y given in "
-                "URL %y", url_info.protocol, get_safe_url(url));
+                "URL %y", get_masked_url_scheme(url_info.protocol), get_safe_url(url));
     }
 }
 
