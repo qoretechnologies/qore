@@ -1772,7 +1772,11 @@ hash<UrlInfo> h = parse_url(url_string, True);
     fragment after a \c ":" as \c "%40", also in a URL without user information (ex: <tt>https://host/p?at=12:00,by=a\@b.com</tt>,
     in which %Qore 2 read the user information <tt>host/p?at=12:00,by=a</tt> and the host \c "b.com"), and a \c "/"
     or \c "?" in a password, which %Qore 2 read up to the \c "\@" (ex: <tt>https://user:pa/ss\@host</tt>), as \c "%2F"
-    or \c "%3F"; a URL with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
+    or \c "%3F"; a password that starts with digits before a raw \c "/" or \c "?" is read as a port, as %Qore 2 read
+    it, unless the URL is refused as above (ex: <tt>https://user:1234?pw\@host</tt> has the host \c "user", the port
+    \c 1234 and the path <tt>?pw\@host</tt>), so that a client connects to the user name as the host and sends the rest
+    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL
+    with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
     after a \c ":": it has no host, and all after the \c "//" is its path; previously the user information ended at
     the last \c "\@" before the path, also after a
     \c "#", and it was taken up to an \c "\@" after a \c "/" or a \c "?" when a \c ":" came before it, so that the
@@ -1859,7 +1863,11 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     fragment after a \c ":" as \c "%40", also in a URL without user information (ex: <tt>https://host/p?at=12:00,by=a\@b.com</tt>,
     in which %Qore 2 read the user information <tt>host/p?at=12:00,by=a</tt> and the host \c "b.com"), and a \c "/"
     or \c "?" in a password, which %Qore 2 read up to the \c "\@" (ex: <tt>https://user:pa/ss\@host</tt>), as \c "%2F"
-    or \c "%3F"; a URL with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
+    or \c "%3F"; a password that starts with digits before a raw \c "/" or \c "?" is read as a port, as %Qore 2 read
+    it, unless the URL is refused as above (ex: <tt>https://user:1234?pw\@host</tt> has the host \c "user", the port
+    \c 1234 and the path <tt>?pw\@host</tt>), so that a client connects to the user name as the host and sends the rest
+    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL
+    with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
     after a \c ":": it has no host, and all after the \c "//" is its path; previously the user information ended at
     the last \c "\@" before the path, also after a
     \c "#", and it was taken up to an \c "\@" after a \c "/" or a \c "?" when a \c ":" came before it, so that the
@@ -2337,7 +2345,11 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
     not account for also has the text between that \c ':' and the last \c '@' masked, as the \c ':' can end a
     user name whose password a raw \c '#', \c '?' or \c '/' hides from the parser.  The \c ':' characters that
     the parser's reading accounts for are those of the password that it finds (also an empty one), those in a host
-    in brackets (an IPv6 address), and the one before the port of the host that it finds.  A URL with an authority
+    in brackets (an IPv6 address), and the one before the port of the host that it finds, so that a password that
+    starts with digits before a raw \c '/' or \c '?' is not masked, as the parser and %Qore 2 read it as a port with
+    the rest of the password in the path or the query (ex: <tt>https://user:1234?pw\@host</tt> is returned unchanged,
+    as is <tt>http://host:8080/users/a\@b.com</tt>, which it cannot be told from); such a password must be given with
+    \c "%2F" or \c "%3F" in place of the \c '/' or \c '?' (see @ref parse_url()).  A URL with an authority
     in which %Qore 2 read user information across a path, a query or a fragment up to a later \c '@' (most URLs with
     a \c ':' and a later \c '@' after the authority) cannot be parsed (see @ref parse_url()), so it is returned as
     \c "<masked>"; a URL with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is parsed with no host and all
