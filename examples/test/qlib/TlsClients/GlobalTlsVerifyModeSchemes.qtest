@@ -327,14 +327,22 @@ class GlobalTlsVerifyModeSchemesTest inherits QUnit::Test {
 
         # the option would be ignored, as the client's own verification applies: it is refused, whatever its value,
         # before any connection is made
-        foreach auto v in ((False, True, "false")) {
+        # the error names the option but not the value, which can be a credential (qore#8875)
+        foreach auto v in ((False, True, "false", "SENTINEL-8875-VALUE", {"SENTINEL-8875-VALUE": True})) {
             RecordingTlsServer server(pki.localhost_cert, pki.localhost_key);
             FtpClient ftp("ftps://u:p@127.0.0.1:" + server.getPort());
             ftp.setSslVerifyCert(True);
-            assertThrows("FTPPOLLER-CONSTRUCTOR-ARG-ERROR",
-                sprintf("^the \"ssl_verify_cert\" option \\(%s\\) cannot be given with an FtpClient object, whose own "
-                    "TLS verification applies", sprintf("%y", v)),
-                sub () { TestFtpPoller poller(ftp, {"ssl_verify_cert": v}); }, NOTHING, sprintf("%y", v));
+            *hash<ExceptionInfo> ex;
+            try {
+                TestFtpPoller poller(ftp, {"ssl_verify_cert": v});
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("FTPPOLLER-CONSTRUCTOR-ARG-ERROR", ex.err, sprintf("%y", v));
+            assertEq("the \"ssl_verify_cert\" option cannot be given with an FtpClient object, whose own TLS "
+                "verification applies; set it on the FtpClient with FtpClient::setSslVerifyCert() instead", ex.desc,
+                sprintf("%y", v));
+            assertEq(-1, (ex.desc ?? "").find("SENTINEL"), sprintf("%y", v));
             assertFalse(server.connectionPending(), sprintf("%y: no connection was made", v));
         }
     }
@@ -343,11 +351,19 @@ class GlobalTlsVerifyModeSchemesTest inherits QUnit::Test {
         assertThrows("FTPPOLLER-CONSTRUCTOR-ERROR", "ssl_verify_cert.*boolean", sub () {
             TestFtpPoller poller({"protocol": "ftps", "host": "127.0.0.1", "port": 1, "ssl_verify_cert": 1});
         });
-        # the message names the option and the value (qore#8744)
-        assertThrows("FTPPOLLER-CONSTRUCTOR-ERROR", "^FtpPoller option \"ssl_verify_cert\" was passed with integer 1, "
-            "which is not a boolean value; expecting True or False$", sub () {
-            TestFtpPoller poller({"protocol": "ftps", "host": "127.0.0.1", "port": 1, "ssl_verify_cert": 1});
-        });
+        # the message names the option and the type, but not the value, which can be a credential (qore#8875)
+        foreach auto v in ((1, "SENTINEL-8875-VALUE", ("SENTINEL-8875-VALUE",), {"SENTINEL-8875-VALUE": True}, 0.0)) {
+            *hash<ExceptionInfo> ex;
+            try {
+                TestFtpPoller poller({"protocol": "ftps", "host": "127.0.0.1", "port": 1, "ssl_verify_cert": v});
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("FTPPOLLER-CONSTRUCTOR-ERROR", ex.err, sprintf("%y", v));
+            assertEq(sprintf("FtpPoller option \"ssl_verify_cert\" was passed with a value of type %y, which is not "
+                "a boolean value; expecting True or False", v.type()), ex.desc, sprintf("%y", v));
+            assertEq(-1, (ex.desc ?? "").find("SENTINEL"), sprintf("%y", v));
+        }
         # a connection option given as a string is converted to a boolean
         FtpConnection conn("ftp", "", "ftps://u:p@127.0.0.1:1", {"monitor": False}, {"ssl_verify_cert": "false"});
         FtpClient ftp = conn.get(False);
@@ -414,9 +430,16 @@ class GlobalTlsVerifyModeSchemesTest inherits QUnit::Test {
                 }
                 assertEq(err, ex.err, label + ": " + (ex ? ex.err + ": " + ex.desc : "no error"));
                 assertRegex("ssl_verify_cert", ex.desc ?? "", label + ": the error names the option");
-                # the message names the option and the value in the same words (qore#8744)
-                assertNeq(-1, (ex.desc ?? "").find(sprintf("option \"ssl_verify_cert\" was passed with string %y, "
-                    "which is not a boolean value", str)), label + ": " + (ex.desc ?? "no error"));
+                if (i.key == "FtpPoller") {
+                    # the poller's error names the option and the type, but not the value (qore#8875)
+                    assertEq("FtpPoller option \"ssl_verify_cert\" was passed with a value of type \"string\", which "
+                        "is not a boolean value; expecting True or False", ex.desc, label);
+                } else {
+                    # the error of a bool connection option names the option and the value, which is not sensitive,
+                    # in the same words (qore#8744)
+                    assertNeq(-1, (ex.desc ?? "").find(sprintf("option \"ssl_verify_cert\" was passed with string "
+                        "%y, which is not a boolean value", str)), label + ": " + (ex.desc ?? "no error"));
+                }
                 assertFalse(server.connectionPending(), label + ": no connection was made");
             }
         }
