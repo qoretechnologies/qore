@@ -24,9 +24,9 @@
 #
 # Environment:
 #   PYTHON - Python interpreter that creates the virtual environment (default: auto-detect)
-#   QORE_BINARY - explicit Qore executable to test (default: QORE_TEST_BUILD_DIR/qore, else the source tree build;
+#   QORE_TEST_BUILD_DIR - build directory containing the Qore to test (takes precedence over QORE_BINARY; qore#8698)
+#   QORE_BINARY - explicit Qore executable to test when QORE_TEST_BUILD_DIR is unset (default: source tree build;
 #                 PATH is never used); exported so that test_a2a_sdk_interop.py starts the same Qore (qore#8820)
-#   QORE_TEST_BUILD_DIR - build directory containing the Qore to test (used when QORE_BINARY is unset)
 #   VENVDIR - the directory of the virtual environments (default: .venvs next to this script)
 #
 
@@ -113,7 +113,7 @@ if ! "$PYTHON" -c "import httpx" 2>/dev/null; then
     exit 2
 fi
 
-# Check Qore (select QORE_BINARY, else QORE_TEST_BUILD_DIR/qore, else the tree build; never PATH)
+# Check Qore (select QORE_TEST_BUILD_DIR/qore, else QORE_BINARY, else the tree build; never PATH)
 echo -e "${YELLOW}Checking Qore...${NC}"
 if ! QORE_BINARY=$("$PYTHON" -I "$MODULE_DIR/examples/test/runner/qore_executable.py" --source-root "$MODULE_DIR"); then
     exit 2

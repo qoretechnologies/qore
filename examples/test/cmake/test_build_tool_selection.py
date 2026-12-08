@@ -69,7 +69,7 @@ class BuildToolSelectionTest(unittest.TestCase):
             with self.subTest(entry=entry.__qualname__):
                 self.check_selection(entry, build, "qcc", unittest.SkipTest)
 
-    def test_explicit_tool_path_takes_precedence_over_build_directory(self):
+    def test_build_directory_takes_precedence_over_explicit_paths(self):
         os.environ["QORE_TEST_BUILD_DIR"] = str(self.build)
         case = fresh.QccFreshBuildTest()
         self.addCleanup(case.doCleanups)
@@ -78,8 +78,8 @@ class BuildToolSelectionTest(unittest.TestCase):
             os.environ[variable] = str(self.root / "installed" / filename)
             (self.build / filename).touch(mode=0o755)
         case.setUp()
-        self.assertEqual(self.root / "installed" / ("qcc" + self.suffix), case.qcc)
-        self.assertEqual(self.root / "installed" / ("qore" + self.suffix), case.qore)
+        self.assertEqual(self.build / ("qcc" + self.suffix), case.qcc)
+        self.assertEqual(self.build / ("qore" + self.suffix), case.qore)
 
     def test_explicit_tool_path_without_build_directory(self):
         for name, variable in (("qcc", "QORE_QCC_EXECUTABLE"), ("qore", "QORE_BINARY")):

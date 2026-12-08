@@ -31,9 +31,9 @@
 #
 # Environment:
 #   PYTHON  - Python interpreter to use (default: auto-detected)
-#   QORE_BINARY - explicit Qore executable to test (default: QORE_TEST_BUILD_DIR/qore, else the source tree build;
+#   QORE_TEST_BUILD_DIR - build directory containing the Qore to test (takes precedence over QORE_BINARY; qore#8698)
+#   QORE_BINARY - explicit Qore executable to test when QORE_TEST_BUILD_DIR is unset (default: source tree build;
 #                 PATH is never used; qore#8820)
-#   QORE_TEST_BUILD_DIR - build directory containing the Qore to test (used when QORE_BINARY is unset)
 #   VENVDIR - directory holding the per-protocol virtual environments (default: ./.venvs)
 #
 

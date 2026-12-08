@@ -19,3 +19,8 @@ _SPEC.loader.exec_module(_QORE_EXECUTABLE)
 def build_tool(root, name, path_variable=None):
     """An explicitly requested tool is mandatory; an unbuilt default checkout can skip."""
     return _QORE_EXECUTABLE.select_build_tool(name, path_variable=path_variable, source_root=root)
+
+
+def build_tools(root, tools):
+    """Selects multiple tools together from one build so a test never mixes builds."""
+    return _QORE_EXECUTABLE.select_build_tools(tools, source_root=root)

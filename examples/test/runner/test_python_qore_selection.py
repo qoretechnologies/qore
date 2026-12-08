@@ -115,10 +115,10 @@ class SelectionTest(unittest.TestCase):
             self.select(QORE_BINARY=str(missing))
         self.assertIn(str(missing), str(raised.exception))
 
-    def test_explicit_binary_comes_before_the_build_dir(self):
+    def test_build_dir_comes_before_explicit_binary(self):
         chosen = build(self.fixture.root / "chosen", self.fixture.log)
         test_build = build(self.fixture.root / "test-build", self.fixture.log)
-        self.assertEqual(str(chosen / "qore"),
+        self.assertEqual(str(test_build / "qore"),
                          self.select(QORE_BINARY=str(chosen / "qore"), QORE_TEST_BUILD_DIR=str(test_build)))
 
     def test_explicit_build_dir_is_used(self):
@@ -168,17 +168,29 @@ class SelectionTest(unittest.TestCase):
         finally:
             os.chdir(old_cwd)
 
-    def test_stale_tree_build_is_skipped(self):
-        stale = build(self.tree / "build", self.fixture.log)
-        lib = stale / "libqore.so"
-        exe = stale / "qore"
+    def test_older_tool_than_libqore_is_accepted(self):
+        # qore and qcc load libqore at run time, so a tool older than libqore is valid (qore#8820 fu2)
+        tree_build = build(self.tree / "build", self.fixture.log)
+        lib = tree_build / "libqore.so"
+        exe = tree_build / "qore"
         now = lib.stat().st_mtime
         os.utime(exe, (now - 10, now - 10))
         os.utime(lib, (now + 10, now + 10))
-        with self.assertRaises(unittest.SkipTest):
-            self.select()
-        fresh = build(self.tree / "build-debug", self.fixture.log)
-        self.assertEqual(str(fresh / "qore"), self.select())
+        self.assertEqual(str(exe), self.select())
+
+    def test_tool_set_comes_from_one_complete_build(self):
+        # build/ has qore but no qcc; build-debug/ has both: both tools must come from build-debug/
+        partial = build(self.tree / "build", self.fixture.log)
+        complete = build(self.tree / "build-debug", self.fixture.log)
+        recorder(complete / "qcc", self.fixture.log)
+        tools = QORE_EXECUTABLE.select_build_tools(
+            (("qcc", "QORE_QCC_EXECUTABLE"), ("qore", "QORE_BINARY")),
+            source_root=self.tree,
+            environ=self.fixture.environment(),
+        )
+        self.assertEqual(complete / "qcc", tools["qcc"])
+        self.assertEqual(complete / "qore", tools["qore"])
+        self.assertNotEqual(partial / "qore", tools["qore"])
 
     def test_build_tools_shares_selection_rules(self):
         spec = importlib.util.spec_from_file_location("build_tools", BUILD_TOOLS_PATH)
@@ -188,13 +200,13 @@ class SelectionTest(unittest.TestCase):
         test_build = build(self.fixture.root / "test-build", self.fixture.log)
         old_env = os.environ.copy()
         try:
-            # explicit tool path beats QORE_TEST_BUILD_DIR, matching qore_executable.py and run_tests.sh
+            # QORE_TEST_BUILD_DIR beats per-tool variables (qore#8698)
             os.environ.clear()
             os.environ.update(self.fixture.environment(
                 QORE_BINARY=str(chosen / "qore"),
                 QORE_TEST_BUILD_DIR=str(test_build),
             ))
-            self.assertEqual(chosen / "qore", build_tools.build_tool(self.tree, "qore", "QORE_BINARY"))
+            self.assertEqual(test_build / "qore", build_tools.build_tool(self.tree, "qore", "QORE_BINARY"))
             # empty explicit settings fail rather than being ignored
             for variable in ("QORE_BINARY", "QORE_TEST_BUILD_DIR"):
                 with self.subTest(empty=variable):
@@ -202,15 +214,15 @@ class SelectionTest(unittest.TestCase):
                     os.environ.update(self.fixture.environment(**{variable: ""}))
                     with self.assertRaises(AssertionError):
                         build_tools.build_tool(self.tree, "qore", "QORE_BINARY")
-            # stale tree build is rejected by build_tool() too
-            stale = build(self.tree / "build", self.fixture.log)
-            now = (stale / "libqore.so").stat().st_mtime
-            os.utime(stale / "qore", (now - 10, now - 10))
-            os.utime(stale / "libqore.so", (now + 10, now + 10))
+            # tool-set selection skips a build missing qcc and takes both from the complete build
+            build(self.tree / "build", self.fixture.log)
+            complete = build(self.tree / "build-debug", self.fixture.log)
+            recorder(complete / "qcc", self.fixture.log)
             os.environ.clear()
             os.environ.update(self.fixture.environment())
-            with self.assertRaises(unittest.SkipTest):
-                build_tools.build_tool(self.tree, "qore", "QORE_BINARY")
+            selected = build_tools.build_tools(self.tree, (("qcc", "QORE_QCC_EXECUTABLE"), ("qore", "QORE_BINARY")))
+            self.assertEqual(complete / "qcc", selected["qcc"])
+            self.assertEqual(complete / "qore", selected["qore"])
         finally:
             os.environ.clear()
             os.environ.update(old_env)
@@ -336,7 +348,10 @@ class EntryPointTest(unittest.TestCase):
             self.assertEqual(0, process.returncode, process.stdout + process.stderr)
             self.assertIn("SKIP", process.stdout)
             line = next(line for line in process.stdout.splitlines() if line.startswith("RESULTS "))
-            self.assertEqual([], json.loads(line[len("RESULTS "):]))
+            results = json.loads(line[len("RESULTS "):])
+            self.assertEqual(1, len(results), process.stdout)
+            self.assertTrue(results[0].get("skipped"), results)
+            self.assertTrue(results[0].get("passed"), results)
             self.assertEqual([], self.fixture.ran())
 
     def test_a2a_integration_script_uses_selected_or_tree_build_never_path(self):

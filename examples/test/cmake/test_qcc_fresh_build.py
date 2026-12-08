@@ -32,9 +32,9 @@ import tempfile
 import unittest
 
 if __package__:
-    from .build_tools import build_tool
+    from .build_tools import build_tool, build_tools
 else:
-    from build_tools import build_tool
+    from build_tools import build_tool, build_tools
 
 ROOT = Path(__file__).resolve().parents[3]
 CMAKE = os.environ.get("CMAKE_EXECUTABLE", "cmake")
@@ -56,8 +56,9 @@ def source_id(path):
 
 class QccFreshBuildTest(unittest.TestCase):
     def setUp(self):
-        self.qcc = build_tool(ROOT, "qcc", "QORE_QCC_EXECUTABLE")
-        self.qore = build_tool(ROOT, "qore", "QORE_BINARY")
+        tools = build_tools(ROOT, (("qcc", "QORE_QCC_EXECUTABLE"), ("qore", "QORE_BINARY")))
+        self.qcc = tools["qcc"]
+        self.qore = tools["qore"]
         if not shutil.which(CMAKE):
             self.skipTest("CMake is required")
         # qore runs qore-qo-source-order at configure time, which loads binary modules (json): those of the build that
