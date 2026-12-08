@@ -395,6 +395,11 @@ void QoreClassList::namespaceDeleted(const qore_ns_private* ns) {
     }
 }
 
+//! Returns true if two declarations come from the same module (qore#8948)
+static bool q_same_module_origin(const char* existing_module, const char* new_module) {
+    return existing_module && new_module && !strcmp(existing_module, new_module);
+}
+
 bool QoreClassList::setExported(const char* name, bool exported) {
     hm_qc_t::iterator i = hm.find(name);
     if (i == hm.end() || i->second.priv != exported) {
@@ -413,11 +418,13 @@ void QoreClassList::assimilate(QoreClassList& n, qore_ns_private& ns,
             qore_class_private::derefClass(*i.second.cls, i.second.consts, i.second.vars, i.second.data);
         } else if (QoreClass* existing = ns.classList.find(i.first)) {
             if (ns.imported && qore_class_private::isPublic(*existing)
-                && qore_class_private::isPublic(*i.second.cls)) {
+                && qore_class_private::isPublic(*i.second.cls)
+                && q_same_module_origin(existing->getModuleName(), i.second.cls->getModuleName())) {
                 // A child Program can parse a user module that redeclares public API classes inherited from the
                 // parent Program. Keep the inherited class and drop the redundant parsed declaration.  The Program
                 // declares the class, so it exports the inherited one as its own from now on: a module loaded into
-                // it exports its API (qore#8948)
+                // it exports its API (qore#8948).  Only a class of the same module is the same declaration: a class
+                // of another module, or of no module, with the same name is a duplicate
                 // the record for the rollback is allocated before the setting is changed, so that the change is
                 // always recorded
                 std::string export_name(i.first);

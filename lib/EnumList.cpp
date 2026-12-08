@@ -178,8 +178,12 @@ void EnumList::assimilate(EnumList& n, qore_ns_private& ns,
             n.remove(i);
         } else if (QoreEnumDecl* existing = ns.enumList.find(i->first)) {
             qore_enum_decl_private* existing_priv = qore_enum_decl_private::get(*existing);
-            if (!(ns.imported && existing_priv->isPublic()
-                && qore_enum_decl_private::get(*i->second)->isPublic())) {
+            const qore_enum_decl_private* new_priv = qore_enum_decl_private::get(*i->second);
+            // only an enum of the same module is the same declaration: an enum of another module, or of no module,
+            // with the same name is a duplicate (qore#8948)
+            if (!(ns.imported && existing_priv->isPublic() && new_priv->isPublic()
+                && existing_priv->getModuleName() && new_priv->getModuleName()
+                && !strcmp(existing_priv->getModuleName(), new_priv->getModuleName()))) {
                 parse_error(*qore_enum_decl_private::get(*i->second)->getParseLocation(), "enum '%s' has already " \
                     "been defined in namespace '%s'", i->first, ns.name.c_str());
             } else {

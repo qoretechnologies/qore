@@ -6434,7 +6434,14 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
         EnumListIterator eli(pns->enumList);
         while (eli.next()) {
             QoreEnumDecl* existing = enumList.find(eli.getName());
-            if (existing && qore_enum_decl_private::get(*existing)->isPublic() && eli.isPublic()) {
+            if (!existing || !qore_enum_decl_private::get(*existing)->isPublic() || !eli.isPublic()) {
+                continue;
+            }
+            // only an enum of the same module is discarded; another one is a duplicate (EnumList::assimilate(),
+            // qore#8948)
+            const char* existing_module = qore_enum_decl_private::get(*existing)->getModuleName();
+            const char* new_module = qore_enum_decl_private::get(*eli.get())->getModuleName();
+            if (existing_module && new_module && !strcmp(existing_module, new_module)) {
                 pns->nsl.parseRemove(eli.getName(), nullptr);
             }
         }
