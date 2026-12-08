@@ -31,6 +31,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires Util
 %requires HttpClientIo
 
 %exec-class HttpClientIoRequestWireTest
@@ -129,6 +130,7 @@ public class HttpClientIoRequestWireTest inherits QUnit::Test {
     constructor() : Test("HttpClientIoRequestWireTest", "1.0") {
         url = sprintf("http://127.0.0.1:%d", server.port);
         addTestCase("Host is sent once", \testHost());
+        addTestCase("trailers cannot start another request", \testTrailers());
         set_return_value(main());
     }
 
@@ -199,5 +201,61 @@ public class HttpClientIoRequestWireTest inherits QUnit::Test {
         string req = nextCapture();
         assertEq(1, countField(req, "host"), req);
         assertRegex(sprintf("\r\nhost: 127\\.0\\.0\\.1:%d\r\n", server.port), req.lwr());
+    }
+
+    #! returns the response body of a stream
+    private string readResponse(HttpClientStreamHandle sh) {
+        string rv;
+        date deadline = microseconds(clock_get_monotonic_us()) + 30s;
+        while (True) {
+            if (microseconds(clock_get_monotonic_us()) > deadline) {
+                fail("timed out reading the response");
+            }
+            auto chunk = sh.readData(5s);
+            if (!exists chunk) {
+                continue;
+            }
+            if (chunk.typeCode() == NT_HASH) {
+                if (chunk.error) {
+                    fail(sprintf("stream error: %y", chunk));
+                }
+                if (chunk.end_stream) {
+                    break;
+                }
+                continue;
+            }
+            rv += chunk.typeCode() == NT_BINARY ? chunk.toString() : chunk;
+        }
+        return rv;
+    }
+
+    testTrailers() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        # a CR or LF in a value, or a name that is not a token, would end the trailer section of the chunked body and
+        # start another request on the connection
+        hash<string, string> smuggled = {"X-T": "v\r\n\r\nGET /zqvsmuggled HTTP/1.1\r\nHost: x\r\n"};
+        hash<string, string> name = {"X-T: v\r\n\r\nGET /zqvsmuggled HTTP/1.1\r\nHost": "x"};
+        foreach hash<string, string> trailers in ((smuggled, name)) {
+            HttpClientStreamHandle sh = mgr.acquireAndStartStreaming(url, "POST", "/", NOTHING, True);
+            on_exit sh.cancel();
+            sh.setTrailers({"X-Ok": "1"});
+            foreach code call in ((sub () { sh.setTrailers(trailers); },
+                    sub () { cast<Http1ClientConnection>(sh.getConnection()).setTrailers(trailers); })) {
+                try {
+                    call();
+                    fail("not refused");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertRegex("HTTP(CLIENT-REQUEST)?-HEADER-ERROR", ex.err);
+                    assertEq(-1, get_exception_string(ex).find("zqv"), "no value or name is given");
+                }
+            }
+            # the trailers set before are sent, and the request ends with them
+            sh.sendData("abc", True);
+            assertEq("ok", readResponse(sh));
+            string req = nextCapture();
+            assertEq("3\r\nabc\r\n0\r\nX-Ok: 1\r\n\r\n", req.substr(req.find("\r\n\r\n") + 4));
+        }
+        assertEq(0, server.captures.size(), "no other request reaches the server");
     }
 }

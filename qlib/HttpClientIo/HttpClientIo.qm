@@ -147,6 +147,11 @@ module HttpClientIo {
     as given, but \c Host is given once (RFC 9112 section 3.2): a \c Host field given more than once (in another case,
     or as a list of more than one value) or as an empty list is refused, as servers and proxies that take the first
     or the last one would send the request to different hosts.
+    The trailer fields of a streamed request (\c setTrailers() of a stream handle) are checked when they are set:
+    a name that is not an HTTP token, a field above that frames the message or is specific to the connection,
+    \c Host or \c Trailer (RFC 9110 section 6.5.1), or a value with a control character other than horizontal tab
+    (a CR or LF would end the trailer section and start another request on an HTTP/1.1 connection) is refused with
+    \c HTTPCLIENT-REQUEST-HEADER-ERROR, which gives no value and no character of a name that is not a token.
 
     @section httpclientio_components Components
 
@@ -1395,6 +1400,53 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
                 throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y frames the message or is "
                     "specific to the connection, which the client manages, and is refused with this value or on this "
                     "protocol", i.key);
+            }
+        }
+    }
+
+    #! The lower-case names of the fields that a request trailer section cannot have (qore#9020)
+    /** They frame or route the message or are specific to the connection (RFC 9110 section 6.5.1)
+    */
+    const TrailerRefusedFields = {
+        "connection": True,
+        "content-length": True,
+        "host": True,
+        "keep-alive": True,
+        "proxy-connection": True,
+        "te": True,
+        "trailer": True,
+        "transfer-encoding": True,
+        "upgrade": True,
+    };
+
+    #! Refuses request trailer fields that cannot be sent in a trailer section (qore#9020)
+    /** A trailer section is written to an HTTP/1.1 message as given: a name that is not a token or a value with a
+        CR or LF would end the section and start another request on the connection; see
+        @ref httpclientio_request_headers.
+
+        @param trailers the trailer fields of the caller
+
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a field is refused; the error names a field that is an HTTP token, never
+        its value; for a name that is not a token, it gives only the name's length and the offset of its first
+        character that is not allowed
+    */
+    sub check_http_request_trailers(*hash<string, string> trailers) {
+        foreach hash<auto> i in (trailers.pairIterator()) {
+            if (i.key !~ /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
+                *string prefix = (i.key =~ x/^([!#$%&'*+.^_`|~0-9A-Za-z-]*)/)[0];
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("a request trailer field name is not an HTTP "
+                    "token (length %d, first character that is not allowed at offset %d)", i.key.length(),
+                    (prefix ?? "").length());
+            }
+            if (TrailerRefusedFields{i.key.lwr()}) {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request trailer field %y frames or routes the "
+                    "message or is specific to the connection, and cannot be sent in a trailer section", i.key);
+            }
+            # no control character but horizontal tab (RFC 9110 section 5.5)
+            if (i.value =~ /[\x00-\x08\x0a-\x1f\x7f]/) {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("the value of request trailer field %y contains a "
+                    "control character; trailer field values cannot contain control characters other than "
+                    "horizontal tab", i.key);
             }
         }
     }

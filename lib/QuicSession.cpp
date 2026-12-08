@@ -4049,6 +4049,14 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
 
 int QuicSession::submitTrailers(int64_t stream_id, const qore_http_header_pairs_t& trailers,
                                 ExceptionSink* xsink) {
+    // a trailer section with a field that cannot be in one is refused before anything is sent: an intermediary that
+    // writes it to an HTTP/1.1 message would write a CR or LF in a value, or a name that is not a token, as given
+    for (const auto& t : trailers) {
+        if (q_check_http_trailer_field(t.first.c_str(), t.first.size(), t.second.c_str(), t.second.size(),
+                "HTTP-HEADER-ERROR", xsink)) {
+            return -1;
+        }
+    }
     // Build trailer name-value pairs OUTSIDE the lock
     std::vector<nghttp3_nv> nva;
     nva.reserve(trailers.size());
