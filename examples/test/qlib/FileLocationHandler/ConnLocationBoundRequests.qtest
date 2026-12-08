@@ -195,6 +195,13 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
             "SSL-Client-Cert": "zqvcert3",
             "X-Client-Cert": "zqvcert4",
             "X-ARR-ClientCert": "zqvcert5",
+            "SSL-Client-Verify": "zqvcert6",
+            "X-SSL-Cert": "zqvcert7",
+            "X-Amzn-Oidc-Identity": "zqvcloud1",
+            "X-Goog-Authenticated-User-Email": "zqvcloud2",
+            "X-Goog-IAP-JWT-Assertion": "zqvcloud3",
+            "X-MS-Client-Principal-Name": "zqvcloud4",
+            "Cf-Access-Jwt-Assertion": "zqvcloud5",
             # every character other than a letter or a digit is taken as "-"
             "X.Forwarded.For": "zqvfold1",
             "X+Forwarded+For": "zqvfold2",
@@ -262,6 +269,11 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
             ex = getError(\h.getTextFile(), ("http", "/f.txt", {"headers": hdr}));
             assertEq("LOCATION-ERROR", ex.err, sprintf("%y (http): %s", hdr, ex.desc));
         }
+        # ... also when the location string gives one to the REST handler's text read
+        hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://rest-rec/f.txt{headers=zqvnothash}",));
+        assertEq("LOCATION-ERROR", ex.err, "string (rest, text): " + ex.desc);
+        assertRegex("the headers option must be a hash", ex.desc, "string (rest, text)");
         assertEq(start, handler.getRequests().size(), "a request reached the server");
 
         # other headers are sent, with any token characters
