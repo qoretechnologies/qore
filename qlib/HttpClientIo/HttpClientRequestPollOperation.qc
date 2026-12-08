@@ -1035,13 +1035,13 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         };
     }
 
-    #! Returns a URL without user information, for error messages
+    #! Returns a URL without user information and with its sensitive query values masked, for error messages
     private static string safeUrl(string url) {
         # a URL that is not valid in its encoding cannot be processed; it is not given, as it can hold credentials (qore#6553)
         try {
             # any password is masked first, as the expression ends the user information at a '/', '?' or '#', which
             # a password can have (a raw '#' as before Qore 3; qore#8827)
-            return regex_subst(get_masked_url(url), "^([^:/?#]+://)[^/?#]*@", "$1");
+            return http_client_diagnostic_target(regex_subst(get_masked_url(url), "^([^:/?#]+://)[^/?#]*@", "$1"));
         } catch () {
             return sprintf("<URL of %d bytes not valid in its encoding>", url.size());
         }

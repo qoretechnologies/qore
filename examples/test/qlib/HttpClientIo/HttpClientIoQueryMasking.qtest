@@ -1,0 +1,476 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 over TLS and HTTP/3 over QUIC connections, and responses cut on the kernel's sockets
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientIoQueryMaskingTest
+
+#! Captures every message logged
+class LogCapture inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages();
+        Mutex m();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+
+    list<string> snapshot() {
+        AutoLock al(m);
+        return messages;
+    }
+}
+
+#! Holds "/stall" requests until the test ends, redirects "/loop" to itself and "/badloc" to an unsupported scheme,
+#! answers "/sse" with an event stream and the other requests with a short body
+class QueryHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! "/stall" requests wait until this counter is zero
+        Counter stall(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = (cx.raw_path =~ x/^([^?]*)/)[0];
+        switch (path) {
+            case "/stall":
+                stall.waitForZero(60s);
+                break;
+            case "/loop":
+                return <HttpResponseInfo>{
+                    "code": 302,
+                    "hdr": {"Location": "/loop?sig=" + HttpClientIoQueryMaskingTest::Sig},
+                };
+            case "/badloc":
+                return <HttpResponseInfo>{
+                    "code": 302,
+                    "hdr": {"Location": "ftp://127.0.0.1/x?sig=" + HttpClientIoQueryMaskingTest::Sig},
+                };
+            case "/sse":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": "text/event-stream"},
+                    "body": "data: x\n\n",
+                };
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/plain"},
+            "body": "0123456789",
+        };
+    }
+}
+
+#! An HTTP/1.1 server that answers each request with the raw response of its mode
+/** Modes:
+    - \c "partial": the headers and part of the body, then the connection is closed
+    - \c "headers-stall": the headers, then nothing until the server is stopped
+    - \c "close": the connection is closed without a response
+*/
+class RawServer {
+    private {
+        Socket sock();
+        int port;
+        string mode;
+        Counter release(1);
+        Counter threads();
+        bool stopping;
+        Mutex lck();
+    }
+
+    constructor(string mode) {
+        self.mode = mode;
+        sock.bind("127.0.0.1:0", True);
+        sock.listen();
+        port = sock.getSocketInfo().port;
+        threads.inc();
+        background acceptLoop();
+    }
+
+    string getUrl() {
+        return "http://127.0.0.1:" + port;
+    }
+
+    #! Stops the server and waits for its threads
+    stop() {
+        {
+            AutoLock al(lck);
+            if (stopping) {
+                return;
+            }
+            stopping = True;
+        }
+        release.dec();
+        try {
+            Socket wake();
+            wake.connect("127.0.0.1:" + port, 5s);
+            wake.close();
+        } catch () {
+        }
+        threads.waitForZero();
+    }
+
+    private acceptLoop() {
+        on_exit threads.dec();
+        while (True) {
+            *Socket conn;
+            try {
+                conn = sock.accept(30s);
+            } catch () {
+                return;
+            }
+            {
+                AutoLock al(lck);
+                if (stopping || !conn) {
+                    return;
+                }
+            }
+            threads.inc();
+            background serve(conn);
+        }
+    }
+
+    private serve(Socket conn) {
+        on_exit threads.dec();
+        try {
+            conn.readHTTPHeader(30s);
+            switch (mode) {
+                case "partial":
+                    conn.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 100\r\n\r\nabc");
+                    break;
+                case "headers-stall":
+                    conn.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 100\r\n\r\n");
+                    release.waitForZero(60s);
+                    break;
+            }
+            conn.close();
+        } catch () {
+        }
+    }
+}
+
+#! The logs and exceptions of HttpClientIo give request targets with the values of sensitive query parameters masked
+class HttpClientIoQueryMaskingTest inherits QUnit::Test {
+    public {
+        # obviously fake values
+        const Token = "fake-token-9001";
+        const Sig = "fake-sig-9001";
+        const Secrets = (Token, Sig);
+    }
+
+    private {
+        HttpServer server;
+        QueryHandler handler();
+        #! the URL of each protocol's listener
+        hash<string, string> urls;
+    }
+
+    constructor() : QUnit::Test("HttpClientIoQueryMasking", "1.0") {
+        addTestCase("URL check messages mask query values", \urlCheckMasked());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        server.setDefaultHandler("q", handler);
+        urls.h1 = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+        urls.h2 = sprintf("https://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+        }).port);
+        server.waitForAsyncIo();
+        try {
+            int quic_port = server.addQuicListener(<HttpListenerOptionInfo>{
+                "cert": new SSLCertificate(CertPem),
+                "key": new SSLPrivateKey(KeyPem),
+            }).port;
+            server.waitForAsyncIo();
+            urls.h3 = sprintf("https://127.0.0.1:%d", quic_port);
+        } catch (hash<ExceptionInfo> ex) {
+            printf("NOT RUN: HTTP/3: no QUIC listener: %s: %s\n", ex.err, ex.desc);
+        }
+    }
+
+    globalTearDown() {
+        handler.stall.dec();
+        server.stop();
+    }
+
+    #! The checks of a request URL give no sensitive query value
+    urlCheckMasked() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+        hash<ExceptionInfo> ex = getException(sub () {
+            new HttpClientRequestPollOperation(mgr, "ftp://127.0.0.1/x?token=" + Token + "&page=2");
+        });
+        assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err);
+        assertRegex("ftp://127.0.0.1/x\\?token=<masked>&page=2", ex.desc);
+        checkNoSecret((ex.desc,));
+    }
+
+    #! The errors of a redirect that cannot be followed give no sensitive query value of the request or of the
+    #! location
+    redirectErrorsMasked() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_redirects": 2,
+        });
+        on_exit mgr.closeAll();
+        hash<ExceptionInfo> ex = getException(sub () {
+            mgr.request(urls.h1, "GET", "/loop?token=" + Token + "&page=2");
+        });
+        assertEq("HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", ex.err);
+        assertRegex("/loop\\?sig=<masked>", ex.desc);
+        checkNoSecret((ex.desc,));
+
+        # the first hop: the request of the caller
+        ex = getException(sub () { mgr.request(urls.h1, "GET", "/badloc?token=" + Token + "&page=2"); });
+        assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err);
+        assertRegex("ftp://127.0.0.1/x\\?sig=<masked>", ex.desc);
+        assertRegex("/badloc\\?token=<masked>&page=2", ex.desc);
+        checkNoSecret((ex.desc,));
+
+        # the same with a poll operation
+        ex = getException(sub () {
+            HttpClientIoQueryMaskingTest::runPoller(new HttpClientRequestPollOperation(mgr,
+                urls.h1 + "/badloc?token=" + Token));
+        });
+        assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err);
+        checkNoSecret((ex.desc,));
+    }
+
+    #! The timeouts of the requests give no sensitive query value
+    timeoutsMasked() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_request_retries": 0,
+        });
+        on_exit mgr.closeAll();
+        string target = "/stall?token=" + Token + "&page=2";
+        string masked = "/stall\\?token=<masked>&page=2";
+
+        # a request with a body limit is made with a poll operation, which raises its own timeout
+        hash<ExceptionInfo> ex = getException(sub () {
+            mgr.request(urls.h1, "GET", target, NOTHING, NOTHING, 300ms, True,
+                <HttpClientRequestOptions>{"max_response_body_size": 1000});
+        });
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err);
+        assertRegex(masked, ex.desc);
+        checkNoSecret((ex.desc,));
+
+        # the deadline of a poll operation
+        ex = getException(sub () {
+            HttpClientIoQueryMaskingTest::runPoller(new HttpClientRequestPollOperation(mgr, urls.h1 + target,
+                "GET", NOTHING, NOTHING, <HttpClientRequestPollOptions>{"timeout": 300}));
+        });
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err);
+        assertRegex(masked, ex.desc);
+        checkNoSecret((ex.desc,));
+
+        # the inactivity timeout of a poll operation
+        HttpClientConnectionManager iomgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_request_retries": 0,
+            "io_timeout": 300ms,
+        });
+        on_exit iomgr.closeAll();
+        ex = getException(sub () {
+            HttpClientIoQueryMaskingTest::runPoller(new HttpClientRequestPollOperation(iomgr, urls.h1 + target));
+        });
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err);
+        assertRegex("io_timeout", ex.desc);
+        assertRegex(masked, ex.desc);
+        checkNoSecret((ex.desc,));
+
+        # the response of a stream that is opened: its deadline and its inactivity timeout
+        ex = getException(sub () {
+            mgr.openStream(urls.h1 + target, NOTHING, <HttpClientOpenStreamOptions>{"timeout": 300ms});
+        });
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err);
+        assertRegex(masked, ex.desc);
+        checkNoSecret((ex.desc,));
+        ex = getException(sub () { iomgr.openStream(urls.h1 + target); });
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err);
+        assertRegex("io_timeout", ex.desc);
+        assertRegex(masked, ex.desc);
+        checkNoSecret((ex.desc,));
+
+        # a response body that is larger than the limit
+        ex = getException(sub () {
+            mgr.request(urls.h1, "GET", "/a?token=" + Token, NOTHING, NOTHING, NOTHING, True,
+                <HttpClientRequestOptions>{"max_response_body_size": 2});
+        });
+        assertEq("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", ex.err);
+        assertRegex("/a\\?token=<masked>", ex.desc);
+        checkNoSecret((ex.desc,));
+    }
+
+    #! The errors of the responses that end early, and of a response stream, give no sensitive query value
+    responseErrorsMasked() {
+        string target = "/x?token=" + Token + "&page=2";
+        string masked = "/x\\?token=<masked>&page=2";
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_request_retries": 0,
+        });
+        on_exit mgr.closeAll();
+
+        # a connection closed without a response, when a stream is opened
+        {
+            RawServer srv("close");
+            on_exit srv.stop();
+            hash<ExceptionInfo> ex = getException(sub () { mgr.openStream(srv.getUrl() + target); });
+            assertRegex(masked, ex.desc, ex.err);
+            checkNoSecret((ex.desc,));
+        }
+
+        # a body cut short: the error of the response stream
+        {
+            RawServer srv("partial");
+            on_exit srv.stop();
+            HttpClientResponseStream stream = mgr.openStream(srv.getUrl() + target);
+            hash<ExceptionInfo> ex = getException(sub () {
+                while (exists stream.read(10s)) {
+                }
+            });
+            assertRegex("error receiving the response body from .*" + masked, ex.desc, ex.err);
+            checkNoSecret((ex.desc,));
+        }
+
+        # a body that does not arrive: the timeout of the response stream
+        {
+            RawServer srv("headers-stall");
+            on_exit srv.stop();
+            HttpClientResponseStream stream = mgr.openStream(srv.getUrl() + target);
+            on_exit stream.cancel();
+            hash<ExceptionInfo> ex = getException(sub () { stream.read(300ms); });
+            assertEq("HTTPCLIENT-TIMEOUT", ex.err);
+            assertRegex("no response data received from .*" + masked, ex.desc);
+            checkNoSecret((ex.desc,));
+        }
+    }
+
+    #! The request logs of each protocol give no sensitive query value
+    protocolLogsMasked() {
+        foreach hash<auto> i in (urls.pairIterator()) {
+            LogCapture log();
+            Logger logger("test", LoggerLevel::getLevelDebug());
+            logger.addAppender(log);
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+                "protocol": i.key,
+                "logger": logger,
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+            });
+            on_exit mgr.closeAll();
+
+            # a request on a new connection, which waits for it
+            assertEq(200, mgr.requestAsync(i.value, "GET", "/a?token=" + Token).get(30s).status_code, i.key);
+            assertEq(200, mgr.request(i.value, "GET", "/b?token=" + Token).status_code, i.key);
+            # a stream and an event stream
+            HttpClientResponseStream stream = mgr.openStream(i.value + "/c?token=" + Token);
+            while (exists stream.read(10s)) {
+            }
+            HttpClientStreamHandle sh = mgr.acquireStream(i.value);
+            on_exit sh.cancel();
+            Queue q = sh.startSseStreaming("GET", "/sse?token=" + Token, NOTHING, NOTHING);
+            q.get(10s);
+
+            list<string> messages = log.snapshot();
+            checkNoSecret(messages);
+            foreach string rx in ("/a\\?token=<masked>", "/b\\?token=<masked>", "/c\\?token=<masked>",
+                    "SSE.*/sse\\?token=<masked>") {
+                assertTrue((select messages, regex($1, rx)).size() > 0,
+                    sprintf("%s: a message matches %y: %N", i.key, rx, messages));
+            }
+        }
+        if (!urls.h3) {
+            testSkip("NOT RUN: HTTP/3: no QUIC listener");
+        }
+    }
+
+    #! The log of a request that waits for its connection gives no sensitive query value
+    connectionWaitMasked() {
+        LogCapture log();
+        Logger logger("test", LoggerLevel::getLevelDebug());
+        logger.addAppender(log);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "logger": logger,
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+        });
+        on_exit mgr.closeAll();
+        # a stream acquired without waiting from a new manager: its TLS connection is still being established when
+        # the request is made
+        HttpClientStreamHandle sh = mgr.acquireStream(urls.h2, True);
+        assertEq(200, sh.request("GET", "/w?token=" + Token).status_code);
+        list<string> messages = log.snapshot();
+        checkNoSecret(messages);
+        assertTrue((select messages, $1 =~ /waits for its connection: GET \/w\?token=<masked>$/).size() > 0,
+            sprintf("the request is logged with its query masked: %N", messages));
+    }
+
+    #! Runs a poll operation to its end, or for at most 30 s
+    static auto runPoller(AbstractPollOperation op) {
+        int deadline = clock_get_monotonic_us() + 30000000;
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (op.goalReached()) {
+                break;
+            }
+            int remaining = (microseconds(deadline - clock_get_monotonic_us())).durationMilliseconds();
+            if (remaining <= 0) {
+                op.abort();
+                throw "TEST-TIMEOUT", sprintf("poll operation %y did not complete", op.getGoal());
+            }
+            if (pi) {
+                Socket::poll((pi,), remaining);
+            }
+        }
+        return op.getOutput();
+    }
+
+    private checkNoSecret(list<string> texts) {
+        foreach string text in (texts) {
+            foreach string secret in (Secrets) {
+                assertEq(-1, text.find(secret), sprintf("no secret in %y", text));
+            }
+        }
+    }
+
+    #! Returns the exception that a call throws
+    private hash<ExceptionInfo> getException(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception was thrown";
+    }
+}
