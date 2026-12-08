@@ -34097,11 +34097,19 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
                     llvm::Value* depth = llvm::ConstantInt::get(i64_type, ci->second);
                     if (catch_scope_count) {
-                        // the frame's catch scopes are counted from the depth of the catch stack at its first one,
-                        // which this catch block opened or followed
+                        // the frame's catch scopes are counted from the depth of the catch stack at its first one;
+                        // only the scopes that the frame opened above the depth of the cleanup are closed: an
+                        // exception anchor's cleanup (emitCatchLeave()) is also reached by an exception raised before
+                        // the frame opened a catch scope (or after it closed them), when the base is not set or no
+                        // scope of the frame is open above the depth, and unwinding there would close the catch
+                        // scopes of the callers and delete their exceptions, which a rethrow in them then needs
                         llvm::Value* base = builder->CreateLoad(i64_type, catch_depth_saved);
-                        builder->CreateCall(unwind_fn, {builder->CreateAdd(base, depth), xsink_arg});
-                        builder->CreateStore(depth, catch_scope_count);
+                        llvm::Value* active = builder->CreateLoad(i64_type, catch_scope_count);
+                        llvm::Value* left = builder->CreateICmpUGT(active, depth);
+                        llvm::Value* target = builder->CreateSelect(left, builder->CreateAdd(base, depth),
+                            llvm::ConstantInt::get(i64_type, UINT64_MAX));
+                        builder->CreateCall(unwind_fn, {target, xsink_arg});
+                        builder->CreateStore(builder->CreateSelect(left, depth, active), catch_scope_count);
                     } else {
                         builder->CreateCall(unwind_fn, {builder->CreateAdd(catch_depth_saved, depth), xsink_arg});
                     }

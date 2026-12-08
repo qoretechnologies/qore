@@ -1,0 +1,13 @@
+#!/usr/bin/env qr
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# The worker of catch-scope-caller.qtest: prints the events of each check of the module CatchScopeCaller
+
+%requires CatchScopeCaller
+
+foreach string when in (("early", "late", "own")) {
+    # twice, so that the second call runs the code that the first one compiled in the tiered mode
+    for (int i = 0; i < 2; ++i) {
+        printf("%s: %y\n", when, CatchScopeCaller::check(when));
+    }
+}

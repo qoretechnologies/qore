@@ -1,0 +1,75 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# The functions of catch-scope-caller.qtest: compiled with qcc -m, all of them run as native code (qore#9067)
+
+%modern
+
+module CatchScopeCaller {
+    version = "1.0";
+    desc = "the catch scopes of a caller are not closed by an exception that a callee raises (qore#9067)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the functions of the test
+public namespace CatchScopeCaller {
+#! the events of the last check
+our list<string> log;
+
+#! raises "B"
+sub thrower() {
+    throw "B";
+}
+
+#! a frame whose exceptions leave a catch block of simple statements at an exception anchor
+/** The block has an on_exit handler and a block with a local in it, so its exception path is an anchor that leaves
+    the catch block (the catch block's statement can raise and it has no exit block of its own).
+
+    @param when "early": raises before the frame opens a catch scope; "late": raises after the frame closed its
+    catch scope; otherwise the catch block's call raises
+*/
+sub callee(string when) {
+    on_exit log += "oe";
+    {
+        int i = 1;
+        log += "i:" + i;
+    }
+    if (when == "early") {
+        throw "EARLY";
+    }
+    if (when == "late") {
+        try {
+            throw "A";
+        } catch (hash<ExceptionInfo> ex) {
+            log += "c:" + ex.err;
+        }
+        throw "LATE";
+    }
+    try {
+        throw "A";
+    } catch (hash<ExceptionInfo> ex) {
+        thrower();
+    }
+}
+
+#! calls callee() in a catch block and rethrows the exception of the catch block, which must still be its own
+public list<string> sub check(string when) {
+    log = ();
+    try {
+        try {
+            throw "OUTER";
+        } catch (hash<ExceptionInfo> ex) {
+            try {
+                callee(when);
+            } catch (hash<ExceptionInfo> e2) {
+                log += "inner:" + e2.err;
+            }
+            rethrow;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        log += "caught:" + ex.err;
+    }
+    return log;
+}
+}
