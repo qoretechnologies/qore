@@ -1212,19 +1212,26 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         DataProvider::publishObjects(value, True);
     }
 
-    #! Defers publication and commit of a shared-schema object into an active catalog batch, if one is open
-    /** When @ref DataProviderActionCatalog::resolveOutputTypes() resolves multiple deferred output types for an
-        application, it opens a thread-local publication batch so shared-schema objects (such as
-        \c RestSchemaActionOperation) can register their newly built types and commit callbacks to be published once
-        with the batch instead of walking the shared type graph once per action.
+    #! Adds a value and the commit that stores it to the publication batch of the output-type callback that runs
+    /** When the catalog resolves the deferred output types of more than one action at once (see
+        @ref dataprovider_deferred_output_type_publication), host code calls each callback with a publication batch of
+        its own: a shared object that the callback builds a value for (such as a \c RestSchemaActionOperation of the
+        RestSchemaActions module that builds its response type) passes the value and the commit that stores it here
+        instead of publishing it at once.  The catalog then publishes the value with the output types of the
+        callback's application in one publication walk, and runs the commit after that publication succeeded and
+        outside the catalog lock.
 
-        @param value the value to include in the batch's @ref freezePublishedObjects() call
-        @param commit a zero-argument callback run after @ref freezePublishedObjects() succeeds on the batch; it is
-        not run if the batch publication fails
+        The commit is not run if the publication of the batch is refused or stopped, nor if the callback's action was
+        resolved, removed or replaced while the callback ran (its values are then left out of the batch): the caller
+        must keep its state so that it builds and publishes the value again when it is next asked for it.
 
-        @return @ref True if a host publication batch was active and the entry was queued (the caller must not
-        publish or store \a value immediately); @ref False if no batch is active or the caller is sandboxed (the
-        caller must publish \a value immediately)
+        @param value the value to publish with the batch
+        @param commit the code that stores \a value; called with no arguments after the batch was published
+
+        @return @ref True if the callback that runs in the current thread has a publication batch, and the value was
+        added to it: the caller must neither publish nor store \a value itself; @ref False otherwise (no catalog
+        resolution with a batch runs a callback in the thread, a resolution without a batch of its own runs one
+        nested in it, or the caller is sandboxed): the caller publishes \a value itself
 
         @since DataProvider 3.14
     */

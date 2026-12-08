@@ -1263,6 +1263,17 @@ hashdecl DataProviderDiscoveryStateInfo {
     Callbacks run without the catalog lock held, so a callback can load provider modules.  Two threads asking for
     the same action can both call its callback; the first result is published, and both threads return it.
 
+    @anchor dataprovider_deferred_output_type_publication
+    When a getter resolves the output types of more than one action at once, the output types of each application
+    are published together, in one publication walk, which a schema that the actions share is walked by once.  Each
+    callback has a publication batch of its own, to which a shared object that the callback builds a value for adds
+    the value and the commit that stores it (see DataProvider::DataProvider::deferPublishedObject()).  Only the
+    values of an action that was not resolved, removed or replaced while its callback ran are published, and the
+    commits of only those run, after the publication succeeded and without the catalog lock held.  If the publication
+    of the batch is refused, the output types are published one at a time, so that only the actions whose output
+    types are refused record a failure, and no deferred value is committed; if it is stopped (a cancellation, an
+    interrupt, a limit) or a lock that it needs is busy, the exception is raised and the actions stay unresolved.
+
     @par Example
     @code{.py}
 # throws ACTION-OUTPUT-TYPE-ERROR if the output type of the action cannot be built
@@ -4355,6 +4366,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     /** Publishes all actions belonging to the same application together as one list so that a shared schema or type
         graph is walked once per action set rather than once per action (qore#6947).
 
+        The whole list is checked for publication before any action of it is validated or registered, also in a
+        deferred initialization (see @ref registerLazyAppActions()): a value that cannot be published refuses the
+        list, and no callback of the list is called first; the admission rules are those of @ref registerAction().
+
         @param actions the list of action definitions to register
 
         @throw ACTION-ERROR an action definition is invalid, duplicates another entry in \a actions, or conflicts
@@ -4376,10 +4391,12 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProviderSandboxState::runRegistration(sub () { DataProviderActionCatalog::registerActions(actions); });
             return;
         }
-        # checkRegistrationAdmission() already ran checkPublication(actions) unless inside an already-checked
-        # registration; trusted deferred host init publishes the whole batch via publishForCatalog() below
-        # (which runs the full publication check before marking anything) without paying an extra full-graph walk
-        if (DataProviderSandboxState::inCheckedRegistration() && !Priv::_trusted_deferred_init) {
+        # checkRegistrationAdmission() ran checkPublication(actions) unless in a deferred initialization that trusted
+        # code registered or in an already-checked registration, where it returns at once: the list is checked here,
+        # before prepareAction() calls its callbacks (get_output_type and get_dynamic_options, which it runs at once
+        # for code that a sandbox governs), and before anything of it is published, so that a list that spans
+        # several apps is refused as a whole (qore#6947, qore#7745)
+        if (Priv::_trusted_deferred_init || DataProviderSandboxState::inCheckedRegistration()) {
             DataProvider::checkPublication(actions);
         }
         *string module_path = DataProviderActionCatalog::registrationModulePath();
@@ -6615,9 +6632,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             # Output-type callbacks can lazily load provider modules whose initializers register apps or actions.
             # Never hold the catalog mutex while invoking them.  Two threads asking for the same action both call
             # its callback; the first result is published and the second finds the action resolved.
+            # With more than one callback to call, each callback's values that a shared schema object defers with
+            # DataProvider::deferPublishedObject() are collected and published with the output types of their app.  A
+            # resolution without a batch of its own, also one nested in a callback of an outer resolution, collects
+            # nothing: a deferral in it is refused, and its caller publishes the value itself
             bool use_pub_batch = pending.size() > 1 && !SandboxManager::isSandboxed();
             *list<hash<auto>> prev_pub_batch = _dp_pub_batch;
             on_exit _dp_pub_batch = prev_pub_batch;
+            remove _dp_pub_batch;
             list<hash<auto>> results = ();
             foreach hash<auto> item in (pending) {
                 if (use_pub_batch) {
@@ -6646,45 +6668,58 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                         app_indices{results[i].app} += (i,);
                     }
                 }
-                hash<string, bool> batch_published;
                 foreach string app in (keys app_indices) {
                     list<int> idxs = app_indices{app};
-                    if (idxs.size() <= 1) {
+                    # one output type with no deferred values is published by publishOutputType() below
+                    if (idxs.size() == 1 && !results[idxs[0]].deferred_pub) {
                         continue;
                     }
                     DataProviderActionCatalog::waitForPublication(app);
                     list<auto> batch_types = ();
+                    list<int> included = ();
                     foreach int idx in (idxs) {
                         hash<auto> item = results[idx];
                         string key = item.app + "/" + item.action;
                         *hash<DataProviderActionInfo> top_action = top_actionmap{key};
                         *hash<DataProviderActionInfo> app_action = app_actionmap{item.app}{item.action};
+                        # an action resolved, removed or replaced while its callback ran gets nothing: its values
+                        # are left out of the batch, and so are its commits below (qore#6947)
                         if (top_action && app_action && top_action.get_output_type == item.get_output_type) {
                             if (item.output_type) {
                                 push batch_types, item.output_type;
                             }
+                            # the values deferred by the callback are published with the batch: a commit stores
+                            # its value in a shared object, and the output type need not reach it
                             if (item.deferred_pub) {
                                 foreach hash<auto> d in (item.deferred_pub) {
                                     push batch_types, d.value;
                                 }
                             }
+                            push included, idx;
                         }
                     }
                     if (batch_types) {
                         try {
                             DataProviderActionCatalog::publishForCatalog(app, batch_types);
-                            batch_published{app} = True;
+                            map results[$1].published = True, included;
                         } catch (hash<ExceptionInfo> ex) {
-                            # Fall back to per-action publication below so only the failing action(s) record failures.
+                            # a stop of the walk (a cancellation, an interrupt, a limit) or a busy lock is not a
+                            # refusal of a value: it ends the resolution, and the actions stay pending
+                            if (DataProviderActionCatalog::isTransientFailure(ex)) {
+                                rethrow;
+                            }
+                            # a refused batch publishes each output type alone below, so that only the actions
+                            # whose output types are refused record failures; no deferred value is committed
                         }
                     }
                 }
                 foreach hash<auto> item in (results) {
                     if (!item.ex) {
                         try {
+                            # only the values of an action that the batch included are published
                             DataProviderActionCatalog::publishOutputType(item.app, item.action, item.get_output_type,
-                                item.output_type, batch_published{item.app} ?? False);
-                            if (batch_published{item.app} && item.deferred_pub) {
+                                item.output_type, item.published ?? False);
+                            if (item.published && item.deferred_pub) {
                                 foreach hash<auto> d in (item.deferred_pub) {
                                     push deferred_commits, d.commit;
                                 }

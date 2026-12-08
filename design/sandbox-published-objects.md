@@ -203,6 +203,47 @@ a `get_dynamic_options` callback completes (`checkAppActionOptions()`) is publis
 no sandbox governs, and only if the catalog still holds the action that the callback completed (qore#8803); a governed
 caller gets the completed action for itself, and the callback stays registered.
 
+### Publication once per action set (qore#6947)
+
+`DataProviderActionCatalog::registerActions()` registers a list of actions (a `RestSchemaActionSet` and the
+hand-written and event actions of its module) with one `publishForCatalog()` per app instead of one per action:
+
+- the whole list is checked (`checkPublication()`) before `prepareAction()` validates it. Outside a deferred
+  initialization the admission check (`checkRegistrationAdmission(..., publication=True)`) makes that check; in a
+  deferred initialization that trusted code registered (`Priv::_trusted_deferred_init`) or in an already-checked
+  registration the admission check returns at once, and `registerActions()` makes it itself. It must:
+  `prepareAction()` calls `get_output_type` and `get_dynamic_options` at once for code that a sandbox governs (and
+  `get_output_type` when there is no catalog worker), and a deferred initialization can run a value that a governed
+  Program passed to library code; the check refuses a closure that runs the code of a sandboxed Program before it is
+  called (the qore#7745 rule). It also makes a list that spans several apps all or nothing: the apps are published
+  one after the other.
+- a duplicated action of the list is refused (`ACTION-ERROR`) before anything is registered.
+
+`resolveOutputTypes()` calls the callbacks of the pending output types without the catalog lock, then publishes the
+results of each app in one walk:
+
+- with more than one callback to call, each callback runs with a thread-local publication batch of its own
+  (`_dp_pub_batch`, module-private); `DataProvider::deferPublishedObject(value, commit)` adds a value and the commit
+  that stores it there (`RestSchemaActionOperation::getResponseValues()` defers its built response type when the
+  operation is shared and registered) and returns `False` with no batch, in a nested resolution without a batch of
+  its own (the batch is removed while its callbacks run), and for sandboxed callers: the caller then publishes the
+  value itself.
+- only the values of an action that still has the callback (not resolved, removed or replaced while it ran) go into
+  the app's batch: its output type and its deferred values, which the output type need not reach. An app with one
+  output type and no deferred value is published by `publishOutputType()` alone.
+- the commits of the included actions run after the batch was published, outside the catalog lock (the commit takes
+  the schema's build lock). An action that the batch did not include commits nothing, and its output type is
+  published by `publishOutputType()`.
+- a refused batch (`DATA-PROVIDER-REGISTRATION-DENIED`) falls back to one publication per output type, so that only
+  the refused actions record failures; nothing deferred is committed, and the shared objects stay pending. A stopped
+  walk (`TransientFailures`: interrupt, cancellation, limit) and `SANDBOX-REGISTRATION-BUSY` are raised: the actions
+  stay pending for the next reader.
+
+Tests: `examples/test/qlib/DataProvider/ActionPublicationBatch.qtest`,
+`examples/test/qlib/RestSchemaActions/PublishedObjectsFu3.qtest` (walk counts).
+
+### REST schema type builds
+
 A type build on a published REST schema holds the schema's build lock while resolving nested fields and recursive
 references. When the caller cannot publish, the transaction restores its cache writes before returning the private
 result. A later host build starts with the original cache and publishes its own response type.
