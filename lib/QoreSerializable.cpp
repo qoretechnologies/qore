@@ -1366,7 +1366,7 @@ int qore_class_private::initTransientMembers(QoreObject& o, ExceptionSink* xsink
         if (*xsink) {
             return -1;
         }
-        const QoreTypeInfo* member_type = qore_substitute_type_params_if_needed(info.getInitializerTypeInfo(),
+        const QoreTypeInfo* member_type = qore_substitute_type_params_if_needed_inline(info.getInitializerTypeInfo(),
             obj_type);
         if (QoreTypeInfo::hasType(member_type) || QoreTypeInfo::mayRequireFilter(member_type, *val)) {
             val.ensureReferencedValue();

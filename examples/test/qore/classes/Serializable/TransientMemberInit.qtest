@@ -3,6 +3,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
+%no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
@@ -312,6 +313,19 @@ class BadTypeTransient inherits Serializable {
     }
 }
 
+class GenericBox<T> inherits Serializable {
+    public {
+        *T val;
+        transient *T copy_val = self.val;
+        transient int tag = 7;
+    }
+
+    constructor(T v) {
+        val = v;
+        copy_val = v;
+    }
+}
+
 class TransientMemberInitTest inherits QUnit::Test {
     constructor() : Test("TransientMemberInitTest", "1.0") {
         addTestCase("Basic transient member initialization", \basicTest());
@@ -323,6 +337,9 @@ class TransientMemberInitTest inherits QUnit::Test {
         addTestCase("Nested deserialization and exception propagation", \nestedAndErrorTest());
         addTestCase("Typed transient member conversion and type errors", \typedTransientTest());
         addTestCase("Bare self value passed and captured in transient initializers", \selfAsValueTest());
+        addTestCase("Declaring parse options restored during transient initialization", \parseOptionsSwapTest());
+        addTestCase("Class from child Program deserialized on parent and background thread", \childProgramBackgroundTest());
+        addTestCase("Generic class transient member type substitution", \genericClassTest());
         set_return_value(main());
     }
 
@@ -483,5 +500,107 @@ class TransientMemberInitTest inherits QUnit::Test {
             }
         }();
         assertEq({"same": True, "a": 21}, q.get(10s));
+    }
+
+    private parseOptionsSwapTest() {
+        # Declaring Program enables PO_BROKEN_SPRINTF so sprintf("%s") with no arguments returns "%s"
+        # instead of ""; a child Program without PO_BROKEN_SPRINTF deserializes it, exercising
+        # TransientMemberInitParseOptionsHelper's parse-option swap and restore.
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_BROKEN_SPRINTF);
+        p.parse("
+public class BrokenSprintfTransient inherits Serializable {
+    public {
+        int a = 1;
+        transient string s = sprintf(\"%s\");
+    }
+    constructor(int a = 1) {
+        self.a = a;
+        s = sprintf(\"%s\");
+    }
+}
+binary sub make_data(int a) {
+    BrokenSprintfTransient obj(a);
+    return obj.serialize();
+}
+Program sub make_strict_child() {
+    Program c(PO_NEW_STYLE);
+    c.parse(\"
+hash<auto> sub deser_and_check(binary d) {
+    auto obj = Serializable::deserialize(d);
+    return {
+        \\\"a\\\": obj.a,
+        \\\"s\\\": obj.s,
+        \\\"after\\\": sprintf(\\\"%s\\\"),
+    };
+}
+\", \"strict-child\");
+    return c;
+}
+", "broken-sprintf-transient");
+        binary data = p.callFunction("make_data", 42);
+        Program strict_child = p.callFunction("make_strict_child");
+        hash<auto> res = strict_child.callFunction("deser_and_check", data);
+        assertEq(42, res.a);
+        assertEq("%s", res.s);
+        assertEq("", res.after);
+    }
+
+    private childProgramBackgroundTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse("
+our int g_offset = 5;
+int sub child_add(int v) {
+    return v + g_offset;
+}
+class ChildPgmTransient inherits Serializable {
+    public {
+        int a = 5;
+        transient int b = child_add(self.a);
+        transient int c = g_offset;
+    }
+    constructor(int a = 5) {
+        self.a = a;
+        b = child_add(a);
+        c = g_offset;
+    }
+}
+binary sub make_data(int a) {
+    ChildPgmTransient obj(a);
+    return obj.serialize();
+}
+list<int> sub deser_and_read(binary data) {
+    ChildPgmTransient obj = Serializable::deserialize(data);
+    return (obj.a, obj.b, obj.c);
+}
+", "child-pgm-transient");
+        p.run();
+        binary data = p.callFunction("make_data", 5);
+        assertEq((5, 10, 5), p.callFunction("deser_and_read", data));
+
+        Queue q();
+        background sub () {
+            try {
+                q.push({"res": p.callFunction("deser_and_read", data)});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        assertEq({"res": (5, 10, 5)}, q.get(10s));
+    }
+
+    private genericClassTest() {
+        GenericBox<int> gi(3);
+        binary gi_data = gi.serialize();
+        GenericBox<int> gi_rest = Serializable::deserialize(gi_data);
+        assertEq(3, gi_rest.val);
+        assertEq(3, gi_rest.copy_val);
+        assertEq(7, gi_rest.tag);
+
+        GenericBox<string> gs("hello");
+        binary gs_data = gs.serialize();
+        GenericBox<string> gs_rest = Serializable::deserialize(gs_data);
+        assertEq("hello", gs_rest.val);
+        assertEq("hello", gs_rest.copy_val);
+        assertEq(7, gs_rest.tag);
     }
 }
