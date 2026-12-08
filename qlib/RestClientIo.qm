@@ -751,8 +751,8 @@ hash<RestResponseInfo> resp = f.get(30s);
         followed with the rules of @ref HttpUtil::HttpRedirectFollower "HttpRedirectFollower", the same as with
         @ref Qore::HTTPClient "HTTPClient", up to the \c max_redirects option of the connection manager, unless
         its \c redirect_passthru option is set.  The request is prepared once (serialization, authentication,
-        and signing); a redirect repeats it as prepared, sending the \c Authorization, \c Cookie, and \c Host
-        headers only to the origin of the original request.  The response hash gives the final URL in
+        and signing); a redirect repeats it as prepared, sending the \c Host header, the headers that carry
+        credentials and the headers declared sensitive only to the origin of the original request.  The response hash gives the final URL in
         \c effective_url and the redirects followed in \c redirects; a redirect that cannot be followed raises
         \c HTTP-CLIENT-REDIRECT-ERROR, \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED, or
         \c HTTP-CLIENT-UNKNOWN-PROTOCOL.

@@ -608,9 +608,11 @@ public string sub compute_default_path(string request_path) {
     - a 303 redirect is retrieved with \c GET (a \c HEAD request stays \c HEAD), a \c POST redirected with 301 or
       302 is changed to \c GET, and 307 and 308 repeat the request; a request that changes to \c GET is sent without
       its body and content headers
-    - the \c Authorization, \c Cookie, and \c Host request headers are sent only to the origin (scheme, host, and
-      port) of the original request; origins are compared case-insensitively and with default ports applied, so
-      \c https://example.com and \c HTTPS://EXAMPLE.COM:443 are the same origin
+    - the \c Host request header and every request header that carries credentials (see
+      @ref Qore::HTTPClient::isOriginBoundHeader() "HTTPClient::isOriginBoundHeader()"), as well as the headers
+      declared sensitive, are sent only to the origin (scheme, host, and port) of the original request;
+      \c Proxy-Authorization belongs to the proxy and is kept; origins are compared case-insensitively and with
+      default ports applied, so \c https://example.com and \c HTTPS://EXAMPLE.COM:443 are the same origin
     - user information in a redirect location is never used as credentials
     - only \c http and \c https locations are followed, and only a request on a UNIX domain socket can be
       redirected to a UNIX domain socket
