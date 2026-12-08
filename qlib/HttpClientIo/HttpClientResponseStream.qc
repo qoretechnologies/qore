@@ -55,8 +55,8 @@ public hashdecl HttpClientOpenStreamOptions {
     */
     bool cookies = True;
 
-    #! Additional header names carrying credentials, compared case-insensitively, stripped on cross-origin redirects
-    #! alongside \c Authorization, \c Cookie, and \c Host
+    #! Further header names carrying credentials, compared case-insensitively, stripped on cross-origin redirects
+    #! alongside the headers that carry credentials by their names (see @ref HttpUtil::HttpRedirectFollower)
     /** @since HttpClientIo 1.0
     */
     *list<string> sensitive_headers;

@@ -151,7 +151,6 @@ public class ElevenLabsRestClientBase {
         if (!opts.url) {
             rv.url = (opts.region == "eu" ? EuUrl : DefaultUrl);
         }
-        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers, "xi-api-key");
         return RestClient::rest_service_tls_options(rv);
     }
 }

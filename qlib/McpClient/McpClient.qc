@@ -571,7 +571,10 @@ public class McpClient {
     /**
         @param url the URL of the MCP server endpoint
         @param opts optional client options; the \c headers option gives extra default headers as a hash: a value
-        that is not a string is converted to a string, and the elements of a list are sent as repeated headers
+        that is not a string is converted to a string, and the elements of a list are sent as repeated headers; the
+        \c sensitive_headers option gives a list of the names of further headers that carry credentials, which are
+        not sent to another origin on a redirect, like the session header and the headers that carry credentials by
+        their names (see @ref Qore::HTTPClient::isOriginBoundHeader() "HTTPClient::isOriginBoundHeader()")
 
         @throw MCP-CLIENT-ERROR if URL is invalid
         @throw RUNTIME-TYPE-ERROR a value of the \c headers option is a hash, \c NULL or has no value
@@ -2199,9 +2202,8 @@ public class McpClient {
             remove inflight_requests{id_str};
         }
 
-        hash<auto> mod_headers = getModernHeaders(method, req_params);
-        hash<auto> resp = mgr.request(url, "POST", url_path, mod_headers,
-            body, streamable_read_timeout, True, getMcpRequestOptions(mod_headers));
+        hash<auto> resp = mgr.request(url, "POST", url_path, getModernHeaders(method, req_params),
+            body, streamable_read_timeout);
         logDebug("Response status: %d", resp.status_code);
 
         auto msg = parseModernResponseBody(resp, id);
@@ -2498,8 +2500,7 @@ public class McpClient {
             "Accept": "application/json, text/event-stream",
         } + default_headers;
 
-        hash<auto> resp = mgr.request(url, "POST", endpoint, headers, body, NOTHING, True,
-            getMcpRequestOptions(headers));
+        hash<auto> resp = mgr.request(url, "POST", endpoint, headers, body);
         if ((resp.status_code / 100) != 2) {
             throw "MCP-HTTP-ERROR", sprintf("HTTP error posting to %y: %d %s", endpoint,
                 resp.status_code, resp.body ?? "");
@@ -2529,12 +2530,10 @@ public class McpClient {
         if (params) {
             request.params = params;
         }
-        hash<auto> notif_headers = {
+        mgr.request(url, "POST", endpoint, {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
-        } + default_headers;
-        mgr.request(url, "POST", endpoint, notif_headers, make_json(request), NOTHING, True,
-            getMcpRequestOptions(notif_headers));
+        } + default_headers, make_json(request));
     }
 
     #! Internal: Sends a JSON-RPC request using legacy HTTP transport
@@ -2577,8 +2576,7 @@ public class McpClient {
             headers{McpSessionHeader} = session_id;
         }
 
-        hash<auto> resp = mgr.request(url, "POST", url_path, headers, body, NOTHING, True,
-            getMcpRequestOptions(headers));
+        hash<auto> resp = mgr.request(url, "POST", url_path, headers, body);
 
         logDebug("Response status: %d", resp.status_code);
 
@@ -2635,8 +2633,7 @@ public class McpClient {
 
         hash<auto> resp;
         try {
-            resp = mgr.request(url, "POST", url_path, headers, body, streamable_read_timeout, True,
-                getMcpRequestOptions(headers));
+            resp = mgr.request(url, "POST", url_path, headers, body, streamable_read_timeout);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-ERROR"
                     || ex.err == "SOCKET-CLOSED" || ex.err == "HTTPCLIENT-CONNECT-ERROR"
@@ -2882,7 +2879,7 @@ public class McpClient {
             headers{McpSessionHeader} = session_id;
         }
         try {
-            mgr.request(url, "POST", url_path, headers, body, NOTHING, True, getMcpRequestOptions(headers));
+            mgr.request(url, "POST", url_path, headers, body);
         } catch (hash<ExceptionInfo> ex) {
             logDebug("Failed to answer server request %y: %s: %s", id, ex.err, ex.desc);
             invokeCallback("onError", (sprintf("failed to answer server request: %s", ex.desc),));
@@ -2917,7 +2914,7 @@ public class McpClient {
             headers{McpSessionHeader} = session_id;
         }
 
-        mgr.request(url, "POST", url_path, headers, body, NOTHING, True, getMcpRequestOptions(headers));
+        mgr.request(url, "POST", url_path, headers, body);
 
         # We don't expect a response for notifications
     }
@@ -2991,23 +2988,6 @@ public class McpClient {
             default:
                 logDebug("Unknown notification: %s", method);
         }
-    }
-
-    #! Builds per-request options with origin-bound sensitive headers (session ID, declared and pattern-matched headers)
-    private:internal hash<HttpClientIo::HttpClientRequestOptions> getMcpRequestOptions(*hash<auto> hdr) {
-        hash<string, bool> sh = {McpSessionHeader.lwr(): True} + sensitive_headers;
-        if (hdr) {
-            foreach string k in (keys hdr) {
-                string lk = k.lwr();
-                if (lk != "proxy-authorization"
-                        && ConnectionProvider::AbstractConnection::isSensitiveHeader(lk, sensitive_headers)) {
-                    sh{lk} = True;
-                }
-            }
-        }
-        return <HttpClientIo::HttpClientRequestOptions>{
-            "sensitive_headers": keys sh,
-        };
     }
 
     #! Creates a new connection manager with current settings

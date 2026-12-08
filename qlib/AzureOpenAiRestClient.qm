@@ -266,7 +266,6 @@ public class AzureOpenAiRestClientBase {
         rv.headers = {"accept": MimeTypeJson} + rv.headers;
         # Authentication is applied per request, independently of generic OAuth2/token options.
         rv -= ("token", "token_type", "token_api_key_header", "oauth2_grant_type");
-        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers, "api-key");
         return RestClient::rest_service_tls_options(rv);
     }
 

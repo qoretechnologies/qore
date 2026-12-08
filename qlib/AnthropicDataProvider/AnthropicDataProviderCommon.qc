@@ -445,8 +445,7 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
         while (True) {
             try {
                 hash<auto> raw = rest.getConnectionManager().request(rest.getUrl(),
-                    method, full_path, hdr, msg, NOTHING, True,
-                    <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getOriginBoundHeaders(hdr)});
+                    method, full_path, hdr, msg);
                 # parse response
                 int status = raw.status_code;
                 if (status >= 400) {

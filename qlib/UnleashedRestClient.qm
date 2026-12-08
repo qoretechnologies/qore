@@ -155,8 +155,6 @@ public class UnleashedRestClientBase {
         remove rv.api_id;
         remove rv.apikey;
 
-        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers,
-            (ApiIdHeader, SignatureHeader));
         return rv;
     }
 }

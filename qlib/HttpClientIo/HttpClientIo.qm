@@ -584,8 +584,8 @@ public namespace HttpClientIo {
         */
         *int max_response_body_size;
 
-        #! Additional header names carrying credentials, compared case-insensitively, stripped on cross-origin
-        #! redirects alongside \c Authorization, \c Cookie, and \c Host
+        #! Further header names carrying credentials, compared case-insensitively, stripped on cross-origin
+        #! redirects alongside the headers that carry credentials by their names
         /** Merged with @ref HttpClientConnectionManagerOptions::sensitive_headers.
 
             @since HttpClientIo 1.0
@@ -924,8 +924,8 @@ public namespace HttpClientIo {
         */
         bool redirect_passthru = False;
 
-        #! Additional header names carrying credentials, compared case-insensitively, stripped on cross-origin
-        #! redirects alongside \c Authorization, \c Cookie, and \c Host
+        #! Further header names carrying credentials, compared case-insensitively, stripped on cross-origin
+        #! redirects alongside the headers that carry credentials by their names
         /** @since HttpClientIo 1.0
         */
         *list<string> sensitive_headers;

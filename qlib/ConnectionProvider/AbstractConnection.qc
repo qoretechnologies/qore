@@ -268,27 +268,19 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         );
 
         #! Header names that always carry credentials and are redacted in connection information, in lower case
-        /** @since ConnectionProvider 3.1
-        */
-        const hash<string, bool> SensitiveHeaders = {
-            "authorization": True,
-            "proxy-authorization": True,
-            "cookie": True,
-            "set-cookie": True,
-            "x-api-key": True,
-            "api-key": True,
-            "apikey": True,
-            "x-auth-token": True,
-            "x-amz-security-token": True,
-            "unstructured-api-key": True,
-            "ocp-apim-subscription-key": True,
-            "x-key": True,
-        };
+        /** The same header names are bound to the origin of a request on HTTP redirects; this is
+            @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders"
 
-        #! Text of the case-insensitive regex literal used by @ref isSensitiveHeader()
-        /** @since ConnectionProvider 3.1
+            @since ConnectionProvider 3.1
         */
-        const string SensitiveHeaderPattern = "token|secret|api-?key|password|auth";
+        const hash<string, bool> SensitiveHeaders = Qore::HttpCredentialHeaders;
+
+        #! Text of the case-insensitive regex matching the names of further sensitive headers
+        /** This is @ref Qore::HttpCredentialHeaderPattern "HttpCredentialHeaderPattern"
+
+            @since ConnectionProvider 3.1
+        */
+        const string SensitiveHeaderPattern = Qore::HttpCredentialHeaderPattern;
     }
 
     private:internal {
@@ -1086,9 +1078,8 @@ class MyDataProvider inherits AbstractDataProvider {
         @since ConnectionProvider 3.1
     */
     static bool isSensitiveHeader(string name, *hash<string, bool> extra) {
-        string lname = name.lwr();
-        # Keep this parse-time regex literal in sync with SensitiveHeaderPattern for performance
-        return SensitiveHeaders{lname} || extra{lname} || (lname =~ /token|secret|api-?key|password|auth/);
+        # the definition of credential headers is shared with the HTTP redirect handling of HTTPClient
+        return HTTPClient::isCredentialHeader(name) || (extra && extra{name.lwr()});
     }
 
     #! Returns a byte string: a string in ISO-8859-1 that holds the given bytes, one character per byte

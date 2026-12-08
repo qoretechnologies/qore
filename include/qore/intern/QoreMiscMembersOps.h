@@ -612,9 +612,6 @@ public:
         return getSensitiveHeadersImpl(b);
     }
 
-    DLLLOCAL static void pushRequestSensitiveHeaders(const QoreListNode* names, ExceptionSink* xsink);
-    DLLLOCAL static void popRequestSensitiveHeaders();
-
 #ifdef DEBUG
     //! Test hook of dbg_http_client_stream_hold(): reserves, reads or releases a stream of a connection of the client
     /** @param action 1: reserves a stream of a connection to the client's target, as another request of its

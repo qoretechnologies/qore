@@ -188,7 +188,6 @@ public class PineconeRestClientBase {
             rv.headers = dh;
             delete rv.apikey;
         }
-        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers, ApiKeyHeader);
         return RestClient::rest_service_tls_options(rv);
     }
 }

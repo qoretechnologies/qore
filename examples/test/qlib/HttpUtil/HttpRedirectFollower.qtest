@@ -196,19 +196,44 @@ public class HttpRedirectFollowerTest inherits QUnit::Test {
         rf.follow(302, NOTHING, {"location": "https://a.example:443/x"});
         assertEq(hdr, rf.getHeaders());
 
-        foreach string name in (("Authorization", "cookie", "HOST")) {
+        # Host and every header that carries credentials by its name are origin-bound, without being declared
+        foreach string name in (("Authorization", "cookie", "HOST", "X-Api-Key", "Unstructured-Api-Key",
+                "Ocp-Apim-Subscription-Key", "X-KEY", "X-Vendor-Token", "X-Client-Secret", "xi-api-key",
+                "X-My-Password", "Api-Auth-Id")) {
             assertTrue(HttpRedirectFollower::isOriginBoundHeader(name), name);
+            # the predicate is the one of HTTPClient
+            assertTrue(HTTPClient::isOriginBoundHeader(name), name);
         }
-        foreach string name in (("Proxy-Authorization", "X-Cookie", "Hosts")) {
+        foreach string name in (("Proxy-Authorization", "X-Cookie", "Hosts", "X-Other", "X-Sfdc-Session",
+                "Content-Type", "X-Keys")) {
             assertFalse(HttpRedirectFollower::isOriginBoundHeader(name), name);
+            assertFalse(HTTPClient::isOriginBoundHeader(name), name);
         }
 
         # additional declared sensitive headers are bound to the original origin, case-insensitively
-        hash<string, bool> extra = {"unstructured-api-key": True, "x-custom-cred": True};
-        assertTrue(HttpRedirectFollower::isOriginBoundHeader("Unstructured-Api-Key", extra));
+        hash<string, bool> extra = {"x-sfdc-session": True, "x-custom-cred": True};
+        assertTrue(HttpRedirectFollower::isOriginBoundHeader("X-SFDC-Session", extra));
         assertTrue(HttpRedirectFollower::isOriginBoundHeader("X-CUSTOM-CRED", extra));
         assertFalse(HttpRedirectFollower::isOriginBoundHeader("X-Other", extra));
         assertFalse(HttpRedirectFollower::isOriginBoundHeader("Proxy-Authorization", extra));
+
+        # undeclared credential headers are bound to the original origin: dropped on a cross-origin 307, kept on a
+        # same-origin one and restored on return; Proxy-Authorization is proxy-bound and kept
+        hash<auto> undeclared_hdr = {
+            "X-Api-Key": "k",
+            "X-Vendor-Token": "t",
+            "Ocp-Apim-Subscription-Key": "s",
+            "Proxy-Authorization": "Basic cA==",
+            "X-Other": "o",
+        };
+        rf = new HttpRedirectFollower("http://a.example", "/start", "POST", undeclared_hdr, "payload");
+        assertEq((), rf.getSensitiveHeaders());
+        rf.follow(307, NOTHING, {"location": "/same"});
+        assertEq(undeclared_hdr, rf.getHeaders());
+        rf.follow(307, NOTHING, {"location": "http://b.example/other"});
+        assertEq({"Proxy-Authorization": "Basic cA==", "X-Other": "o"}, rf.getHeaders());
+        rf.follow(302, NOTHING, {"location": "http://a.example/back"});
+        assertEq(undeclared_hdr, rf.getHeaders());
 
         hash<auto> cred_hdr = {
             "Authorization": "Bearer t",

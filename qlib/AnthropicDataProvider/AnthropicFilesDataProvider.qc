@@ -305,8 +305,7 @@ public class AnthropicFileUploadDataProvider inherits AnthropicDataProviderCommo
         while (True) {
             try {
                 hash<auto> raw = rest.getConnectionManager().request(rest.getUrl(),
-                    "POST", full_path, hdr, msg, NOTHING, True,
-                    <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getOriginBoundHeaders(hdr)});
+                    "POST", full_path, hdr, msg);
                 int status = raw.status_code;
                 if (status >= 400) {
                     throw "ANTHROPIC-FILE-ERROR", sprintf("HTTP %d: %s", status, raw.body);

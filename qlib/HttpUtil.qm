@@ -680,7 +680,8 @@ public class HttpRedirectFollower {
         raises an exception
         @param redirect_passthru if @ref True, redirects are not followed; see @ref isFollowed()
         @param sensitive_headers optional list of additional header names carrying credentials, compared
-        case-insensitively, that are bound to the original origin alongside \c Authorization, \c Cookie, and \c Host
+        case-insensitively, that are bound to the original origin alongside the headers for which
+        @ref isOriginBoundHeader() returns @ref True; \c Proxy-Authorization is never origin-bound
 
         @throw HTTP-CLIENT-URL-ERROR the URL is invalid or has no host
         @throw HTTP-CLIENT-REDIRECT-ERROR \a max_redirects is negative
@@ -909,20 +910,17 @@ public class HttpRedirectFollower {
     }
 
     #! Returns @ref True if the given request header is bound to the origin of the request
-    /** \c Authorization, \c Cookie, and \c Host name or authenticate the origin of a request; when a redirect leads
-        to another origin, they are not sent there.  When \a extra is given, header names in that lower-case set are
-        treated as origin-bound as well.
+    /** Origin-bound headers name or authenticate the origin of a request: \c Host and every header that carries
+        credentials except \c Proxy-Authorization (see @ref Qore::HTTPClient::isOriginBoundHeader()
+        "HTTPClient::isOriginBoundHeader()"); when a redirect leads to another origin, they are not sent there.  When
+        \a extra is given, header names in that lower-case set are treated as origin-bound as well.
 
         @param name the header name, compared case-insensitively
         @param extra optional set of lower-case names of additional sensitive headers bound to the origin
     */
     static bool isOriginBoundHeader(string name, *hash<string, bool> extra) {
-        if (name =~ /^(authorization|cookie|host)$/i) {
+        if (HTTPClient::isOriginBoundHeader(name)) {
             return True;
-        }
-        # Proxy-Authorization authenticates the proxy, not the origin server (RFC 9110 section 11.7.2)
-        if (name =~ /^proxy-authorization$/i) {
-            return False;
         }
         return extra ? (extra{name.lwr()} ?? False) : False;
     }

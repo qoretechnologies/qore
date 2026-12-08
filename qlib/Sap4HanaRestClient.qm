@@ -138,7 +138,6 @@ public class Sap4HanaRestClientBase {
         return opts + {
             "data": "json",
             "headers": hdr,
-            "sensitive_headers": RestClient::RestDiagnostics::mergeSensitiveHeaders(opts.sensitive_headers, "ApiKey"),
         };
     }
 }

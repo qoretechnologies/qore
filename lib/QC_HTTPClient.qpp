@@ -80,6 +80,25 @@ const UC_PATH = UC_PATH;
 const URL_NORMAL = URL_NORMAL;
 ///@}
 
+/** @defgroup http_credential_headers HTTP Credential Headers
+    The definition of the HTTP headers that carry credentials; see @ref Qore::HTTPClient::isCredentialHeader()
+    "HTTPClient::isCredentialHeader()"
+
+    @since %Qore 3.0
+ */
+///@{
+//! A hash of the lower-case names of the HTTP headers that always carry credentials; each value is @ref True "True"
+/** Further headers carry credentials if their names match @ref HttpCredentialHeaderPattern
+*/
+const HttpCredentialHeaders = qore(qore_http_get_credential_headers());
+
+//! The case-insensitive regular expression matching the names of further HTTP headers that carry credentials
+/** A header whose name contains \c token, \c secret, \c api-key or \c apikey, \c password, or \c auth carries
+    credentials
+*/
+const HttpCredentialHeaderPattern = str(QORE_HTTP_CREDENTIAL_HEADER_PATTERN);
+///@}
+
 //! Information about one HTTP redirect response that was followed
 /** One hash of this type is created for each redirect response that is followed; the list of them, from the first
     response to the last redirect followed, is returned in the \c redirects key of the request information hash of
@@ -685,8 +704,8 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
     - \c redirect_passthru: if @ref True "True" then redirect responses will be passed to the caller instead of
       processed
     - \c sensitive_headers: a header name or list of header names carrying credentials, matched without regard to case;
-      bound to the request's original origin and stripped on cross-origin redirects alongside \c Authorization,
-      \c Cookie, and \c Host (since %Qore 3.0)
+      bound to the request's original origin and stripped on cross-origin redirects like the headers that carry
+      credentials by their names (see @ref isOriginBoundHeader() and @ref httpclient_redirects; since %Qore 3.0)
     - \c ssl_cert_data: a binary (DER) or string (PEM) value representing the certificate; if this option is used,
       then \c ssl_cert_path is ignored
     - \c ssl_cert_path: a path to an X.509 client certificate file in PEM format; if this option is used, then the
@@ -3955,8 +3974,10 @@ hash<auto> HTTPClient::getDefaultHeaders() [flags=CONSTANT] {
 }
 
 //! Declares additional header names as sensitive so they are not forwarded on cross-origin redirects
-/** Headers declared here are bound to the original origin of a request alongside \c Authorization, \c Cookie, and
-    \c Host: they are removed when a redirect leads to another origin and kept on same-origin redirects.
+/** Headers declared here are bound to the original origin of a request like the headers for which
+    @ref isOriginBoundHeader() returns @ref True "True": they are removed when a redirect leads to another origin and
+    kept on same-origin redirects.  Headers that carry credentials by their names (see @ref isCredentialHeader()) need
+    not be declared; declare the names of other headers that carry credentials or session identifiers.
 
     @param names one or more header names, compared case-insensitively
 
@@ -3982,22 +4003,49 @@ list<string> HTTPClient::getSensitiveHeaders() [flags=CONSTANT] {
     return qore_http_client_object_ops(client).getSensitiveHeaders();
 }
 
-//! Pushes per-request origin-bound sensitive header names for the calling thread without mutating client state
-/** @param names optional list of additional header names bound to the original origin for the current request
+//! Returns @ref True "True" if the given HTTP header carries credentials
+/** A header carries credentials if its name, compared case-insensitively, is a key of
+    @ref Qore::HttpCredentialHeaders "HttpCredentialHeaders" or matches
+    @ref Qore::HttpCredentialHeaderPattern "HttpCredentialHeaderPattern".  This is the definition used to redact
+    diagnostics and connection information and, with @ref isOriginBoundHeader(), to bind credentials to the origin
+    of a request on redirects.
 
-    @throw SENSITIVE-HEADER-ERROR a name is not a non-empty string
+    @param name the header name
+
+    @return @ref True "True" if the header carries credentials
+
+    @par Example:
+    @code{.py}
+bool b = HTTPClient::isCredentialHeader("X-Vendor-Api-Key"); # True
+    @endcode
+
+    @see @ref httpclient_redirects
 
     @since %Qore 3.0
 */
-private static nothing HTTPClient::pushRequestSensitiveHeaders(*softlist<auto> names) {
-    qore_http_client_object_ops::pushRequestSensitiveHeaders(names, xsink);
+static bool HTTPClient::isCredentialHeader(string name) [flags=CONSTANT] {
+    return qore_http_is_credential_header(name->c_str(), name->size());
 }
 
-//! Pops per-request origin-bound sensitive header names pushed by pushRequestSensitiveHeaders()
-/** @since %Qore 3.0
+//! Returns @ref True "True" if the given HTTP request header is bound to the origin of a request
+/** Origin-bound headers are sent only to the origin of the original request: when a redirect leads to another
+    origin, they are removed from the request, and they are restored if the redirect chain returns to the original
+    origin.  They are \c Host and every header that carries credentials (see @ref isCredentialHeader()) except
+    \c Proxy-Authorization, which authenticates the proxy rather than the origin.
+
+    Headers declared with the \c sensitive_headers option or @ref addSensitiveHeaders() are origin-bound as well;
+    this method does not consider them, as it is not called on a client object.
+
+    @param name the header name
+
+    @return @ref True "True" if the header is bound to the origin of a request
+
+    @see @ref httpclient_redirects
+
+    @since %Qore 3.0
 */
-private static nothing HTTPClient::popRequestSensitiveHeaders() {
-    qore_http_client_object_ops::popRequestSensitiveHeaders();
+static bool HTTPClient::isOriginBoundHeader(string name) [flags=CONSTANT] {
+    return qore_http_is_origin_bound_header(name->c_str(), name->size());
 }
 
 //! Sets the default path used by the object if no path is set in the URL

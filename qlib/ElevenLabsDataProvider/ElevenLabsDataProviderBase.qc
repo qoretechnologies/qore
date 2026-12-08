@@ -324,8 +324,7 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
             try {
                 debug("REST multipart POST %y body size: %d", path, msg.size());
                 hash<auto> raw = rest.getConnectionManager().request(rest.getUrl(), "POST", path,
-                    hdr, msg, NOTHING, True,
-                    <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getOriginBoundHeaders(hdr)});
+                    hdr, msg);
                 return processRawResponse(raw);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -369,8 +368,7 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
             try {
                 debug("REST raw POST %y body size: %d", path, json_body.size());
                 hash<auto> raw = rest.getConnectionManager().request(rest.getUrl(), "POST", path,
-                    hdr, json_body, NOTHING, True,
-                    <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getOriginBoundHeaders(hdr)});
+                    hdr, json_body);
                 return processRawResponse(raw);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {

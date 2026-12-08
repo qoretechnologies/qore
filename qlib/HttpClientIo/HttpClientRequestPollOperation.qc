@@ -108,8 +108,8 @@ public hashdecl HttpClientRequestPollOptions {
     */
     *int max_response_body_size;
 
-    #! Additional header names carrying credentials, compared case-insensitively, stripped on cross-origin redirects
-    #! alongside \c Authorization, \c Cookie, and \c Host
+    #! Further header names carrying credentials, compared case-insensitively, stripped on cross-origin redirects
+    #! alongside the headers that carry credentials by their names (see @ref HttpUtil::HttpRedirectFollower)
     /** Merged with @ref HttpClientConnectionManagerOptions::sensitive_headers.
 
         @since HttpClientIo 1.0

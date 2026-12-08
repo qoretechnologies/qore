@@ -141,7 +141,6 @@ public class SystemeIoRestClientBase {
         if (exists hdr) {
             rv.headers = hdr;
         }
-        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers, "X-API-Key");
         return rv;
     }
 }

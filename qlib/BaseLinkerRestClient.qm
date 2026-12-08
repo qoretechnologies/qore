@@ -174,7 +174,6 @@ public class BaseLinkerRestClientBase {
         if (exists hdr) {
             rv.headers = hdr;
         }
-        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers, "X-BLToken");
         return rv;
     }
 }

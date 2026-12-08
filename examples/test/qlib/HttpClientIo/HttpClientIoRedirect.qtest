@@ -621,6 +621,46 @@ public class HttpClientIoRedirectTest inherits QUnit::Test {
         assertEq(200, resp.status_code);
         assertEq(("k-secret", "k-secret"), (map $1.api_key, peer_a.getRequests()));
         assertEq(("c-secret", "c-secret"), (map $1.custom_cred, peer_a.getRequests()));
+
+        # headers that carry credentials by their names are bound to the origin without being declared, on every
+        # request API of the manager; the cross-origin chain returns to the original origin, which gets them again
+        HttpClientConnectionManager pmgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "enable_cookies": False,
+        });
+        on_exit pmgr.closeAll();
+        hash<auto> name_hdr = {"X-Api-Key": "k-secret", "X-Custom": "keep"};
+        hash<string, code> apis = {
+            "request": auto sub () {
+                return pmgr.request(url_a, "POST", "/xo307", name_hdr, "body").status_code;
+            },
+            "request with a body limit": auto sub () {
+                return pmgr.request(url_a, "POST", "/xo307", name_hdr, "body", NOTHING, True,
+                    <HttpClientRequestOptions>{"max_response_body_size": 65536}).status_code;
+            },
+            "requestAsync": auto sub () {
+                return pmgr.requestAsync(url_a, "POST", "/xo307", name_hdr, "body").get().status_code;
+            },
+            "openStream": auto sub () {
+                HttpClientResponseStream ns = pmgr.openStream(url_a + "/xo307", name_hdr,
+                    <HttpClientOpenStreamOptions>{"method": "POST", "body": "body"});
+                while (ns.read(5s)) {}
+                return ns.getStatusCode();
+            },
+        };
+        foreach hash<auto> i in (apis.pairIterator()) {
+            peer_a.clear();
+            peer_b.clear();
+            assertEq(200, i.value(), i.key);
+            assertEq(("k-secret", "k-secret"), (map $1.api_key, peer_a.getRequests()), i.key);
+            assertEq(1, peer_b.getRequests().size(), i.key);
+            assertNothing(peer_b.getRequests()[0].api_key, i.key);
+            assertEq("keep", peer_b.getRequests()[0].custom, i.key);
+        }
+        # a same-origin redirect keeps them
+        peer_a.clear();
+        assertEq(200, pmgr.request(url_a, "POST", "/so307", name_hdr, "body").status_code);
+        assertEq(("k-secret", "k-secret"), (map $1.api_key, peer_a.getRequests()));
     }
 
     testUnixSocket() {

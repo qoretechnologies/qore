@@ -128,7 +128,6 @@ public class ExaRestClientBase {
             rv.headers = dh;
             delete rv.apikey;
         }
-        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers, "x-api-key");
         return RestClient::rest_service_tls_options(rv);
     }
 }

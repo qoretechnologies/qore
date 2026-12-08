@@ -237,8 +237,6 @@ public class UnstructuredRestClientBase {
             rv.headers = dh;
             delete rv.apikey;
         }
-        rv.sensitive_headers = RestClient::RestDiagnostics::mergeSensitiveHeaders(rv.sensitive_headers,
-            "unstructured-api-key");
         return RestClient::rest_service_tls_options(rv);
     }
 }
