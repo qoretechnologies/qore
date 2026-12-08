@@ -23,10 +23,10 @@ driven by the manager, never by its callers:
   `EventNotifier`, which is added to `race.waiters`, and the race's HTTP/3 candidate as the connection it
   tracks.  Every waiter is notified once, when the race ends, and the list is cleared then.  A waiter that is not
   polled any more (its request was cancelled, aborted, timed out or dropped, or its notifier was
-  dropped) costs only its notifier until the race ends; leaving needs no action.  Known cost: a caller that calls
-  again on each tick of its own poll timeout instead of on its notifier (the connection-monitor ping in its
-  `SPS_CONNECTING` state, with its 1 s tick) adds a waiter per tick; the list is bounded by the race's bound and
-  freed when the race ends.
+  dropped) costs only its notifier until the race ends; leaving needs no action.  A call adds a waiter each time,
+  so the callers that poll their notifier with a timeout (the request operation, RestClientIo's connector and its
+  connection-monitor ping, with a 1 s tick) do not call again on a tick while the candidate that they track is a leg
+  of the race in flight (`isUnresolvedRaceLeg()`): they wait again on the same notifier.
 - **The race's notifier.**  `race.race_notifier` is registered on every candidate (`registerReadyNotifier()`),
   and the stagger and recheck timers signal it (only while the race is still the key's current one).
 - **Steps.**  `heWatchAsyncRace()` submits an `HttpClientRaceWatchOperation` on the race's notifier, owned by
@@ -79,12 +79,13 @@ background race keeps its count across each watch it submits again).
   `HTTPCLIENT-CONNECT-ERROR`) is recorded as the outcome of each candidate, and the candidates are closed.  When the
   first step (in the caller's call) fails, the error is also raised to that caller.  A caller that calls
   `acquireConnectionAsync()` (or `acquireConnectionStatusAsync()`) again with a candidate of a failed race as the
-  connection it tracks gets the race's error, and the connection is no longer tracked, so that a caller that re-enters
-  on each wake (as the callers did when they drove the race) sees the error once and does not start a new race by
-  accident.
+  connection it tracks gets the race's error, and the connection is cleared, so that a caller that re-enters on each
+  wake sees the error once and does not start a new race by accident.
 - **Abandoned.**  `abandonAsyncHEForUrl()`/`abandonAsyncHEByKey()` are an optional early teardown: they end the
   race with `HTTPCLIENT-CONNECT-ERROR` ("abandoned before a protocol connected") for every waiter.  No caller has to
-  call them; RestClientIo's ping no longer does.
+  call them, and the callers in HttpClientIo and RestClientIo (the request operation, the connector and the ping)
+  do not: an operation that stops waiting leaves the race to the manager.  Like the other public entry points, each
+  call is counted in `in_flight`, so `closeAll()` and the destructor wait for it.
 - **Closed.**  `closeAll()` ends every race with `HTTPCLIENT-SHUTDOWN` under `async_race_lock`, and then waits for
   `in_flight`; the race's pending watch is cancelled with the manager's owner id.
 

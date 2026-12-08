@@ -8375,6 +8375,16 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                         "poll_timeout_ms": AsyncNotifierPollTimeoutMs,
                     };
                 }
+                # a wake while the connection is a candidate of a race in flight is a poll timeout tick: the ping
+                # waits again on the same notifier, which the connection manager signals when it ends the race, and
+                # does not join the race again on every tick (see racePending())
+                if (racePending(oauth2_connection_ready_conn, True)) {
+                    return <SocketPollInfo>{
+                        "events": SOCK_POLLIN,
+                        "socket": oauth2_conn_notifier,
+                        "poll_timeout_ms": AsyncNotifierPollTimeoutMs,
+                    };
+                }
                 # Notifier fired — connection ready, still establishing, or closed
                 oauth2_conn_notifier.acknowledge();
                 delete oauth2_conn_notifier;
@@ -8435,6 +8445,18 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                 if (!waiting_for_connection) {
                     # First call in SPS_CONNECTING — return poll info to the PollingConnectionMonitor
                     waiting_for_connection = True;
+                    return <SocketPollInfo>{
+                        "events": SOCK_POLLIN,
+                        "socket": connection_ready_notifier,
+                        "poll_timeout_ms": AsyncNotifierPollTimeoutMs,
+                    };
+                }
+                # A wake while the connection is a candidate of a race in flight
+                # is a poll timeout tick (every AsyncNotifierPollTimeoutMs): the
+                # ping waits again on the same notifier, which the connection
+                # manager signals when it ends the race (qore#8913), and does
+                # not join the race again on every tick (see racePending()).
+                if (racePending(connection_ready_conn, False)) {
                     return <SocketPollInfo>{
                         "events": SOCK_POLLIN,
                         "socket": connection_ready_notifier,
@@ -8775,6 +8797,24 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
             oauth2_connection_ready_conn = NOTHING;
         }
         return rv;
+    }
+
+    #! Returns @ref True while the connection of the last acquisition step is a candidate of a race in flight
+    /** A candidate of a happy-eyeballs race that its connection manager has not ended yet is pending, whether or not
+        it settled itself, as for the requests (RestClientIoAsyncConnector::connectionPending()): the notifier of
+        the acquisition is signaled only when the manager ends the race (qore#8913), so a wake while the race is in
+        flight is a poll timeout tick, which must not re-enter the acquisition and join the race again.
+
+        @param tracked_conn the connection handed back by the last acquisition step, if any
+        @param oauth2 @ref True if the connection is to the OAuth2 token endpoint, acquired with the client of the
+        token endpoint, @ref False if it is to the ping target
+    */
+    private bool racePending(*HttpClientIo::HttpClientConnectionStatus tracked_conn, bool oauth2) {
+        if (!tracked_conn) {
+            return False;
+        }
+        *RestClientIo owner = oauth2 ? oauth2_rcio : rcio;
+        return owner ? tracked_conn.isUnresolvedRaceLeg(owner.getConnectionManager()) : False;
     }
 
     #! Records a connect failure for a closed tracked connection and counts the attempt

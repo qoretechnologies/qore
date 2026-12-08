@@ -18,11 +18,13 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 
-from test_ci_suites import macos_build_phases
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_ci_suites import macos_build_phases  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[3]

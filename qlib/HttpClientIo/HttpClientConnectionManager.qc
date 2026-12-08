@@ -4921,9 +4921,8 @@ printf("%d connection(s) migrated\n", migrated);
 
         A failure of the first step, also with a cancellation of the calling thread, ends the race: its candidates are
         closed (except a winner that the step already pooled) and its claim is released.  A call made again with the
-        candidate of a race that failed in \a conn_out raises the race's error, as the call whose step ended the race
-        did when the callers drove the race; \a conn_out is cleared then, so that a call made after it starts a new
-        race.
+        candidate of a race that failed in \a conn_out raises the race's error once, for every caller that waited for
+        the race; \a conn_out is cleared then, so that a call made after it starts a new race.
 
         @param url the target URL (only scheme, host, and port are used)
         @param conn_out the connection that the caller tracks, if any (a candidate of a race that failed raises the
@@ -5030,8 +5029,8 @@ printf("%d connection(s) migrated\n", migrated);
     private:internal *EventNotifier acquireConnectionAsyncIntern(string url,
             reference<*HttpClientConnection> conn_out) {
         # a caller that calls again with the connection that it tracked, a candidate of a race that failed, gets the
-        # race's error, as the caller whose step ended a race did when the callers drove the race; the connection is
-        # no longer tracked, so a caller that tries again starts a new race (qore#8913)
+        # race's error, whichever caller started the race; the connection is cleared, so a caller that tries again
+        # starts a new race (qore#8913)
         if (conn_out) {
             if (*hash<ExceptionInfo> race_err = conn_out.getRaceError()) {
                 remove conn_out;
@@ -5159,6 +5158,13 @@ printf("%d connection(s) migrated\n", migrated);
     */
     abandonAsyncHEByKey(string key) {
         checkStateCaller();
+        # Pin @c pool_lock across this method: see @ref pool_lock_pin.
+        RWLock pool_lock_pin = pool_lock;
+        # Register as an in-flight caller, so that closeAll() and the destructor wait for this call, which takes
+        # async_race_lock and can end a race (dropping the race's own count) before it returns: see
+        # @ref in_flight_drain.
+        in_flight.inc();
+        on_exit in_flight.dec();
         # a cleanup: it completes with a pending cancellation of the thread deferred, as its lock is a cancellation
         # point, so that the race's candidates are closed and its claim of the creation is released (qore#8891)
         defer_thread_cancel(\abandonAsyncHEByKeyIntern(), key);

@@ -2,8 +2,8 @@
 """Caught TLS handshake failures preserve diagnostics without writing to stderr.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
-Runs a Debug Qore: the one that examples/test/runner/qore_executable.py selects (QORE_BINARY,
-else QORE_TEST_BUILD_DIR, else the build of the source tree; never the qore on PATH).
+Runs a Debug Qore: the one that examples/test/runner/qore_executable.py selects (QORE_TEST_BUILD_DIR,
+else QORE_BINARY, else the build of the source tree; never the qore on PATH).
 QORE_TEST_VALGRIND_DIR enables Valgrind with separate, unfiltered diagnostic logs.
 """
 from contextlib import contextmanager
