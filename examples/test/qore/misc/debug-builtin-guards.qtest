@@ -1916,6 +1916,59 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             "}\n"
         }));
 
+        # Single-check samples for defName()/isDefBlock() (qore#8877): each sample passes the other checks and fails
+        # if only its own check is removed (nested {m{"k"}} holds "{" so it bypasses the isDefBlock() body check):
+        # 1a. isDefBlock() body check (top-level non-empty key without ";" or "{", no operator or keyword prefix)
+        assertEq((), scanSample({"hash_lookup_isdefblock_body.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"k\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "string k = \"k\";\n"
+            "helper(){k}.size();\n"
+        }));
+        # 1b. isDefBlock() parent check (nested inside an if block with {m{"k"}} bypassing body check, no op/keyword)
+        assertEq((), scanSample({"hash_lookup_isdefblock_parent.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "sub run() {\n"
+            "    hash<string, string> m = {\"k\": \"a\"};\n"
+            "    if (Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "        helper(){m{\"k\"}}.size();\n"
+            "    }\n"
+            "}\n"
+            "run();\n"
+        }));
+        # 2. operator-prefix check (top-level {m{"k"}} passes isDefBlock(); "=" precedes the call)
+        assertEq((), scanSample({"hash_lookup_op_prefix.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "auto v = helper(){m{\"k\"}};\n"
+        }));
+        # 3. keyword-prefix check (top-level {m{"k"}} passes isDefBlock(); "exists" precedes the call)
+        assertEq((), scanSample({"hash_lookup_kw_prefix.qtest":
+            "%modern\n"
+            "hash<auto> sub helper() {\n"
+            "    return {\"a\": call_function(\"dbg_x\")};\n"
+            "}\n"
+            "if (!Option::HAVE_LIBRARY_DEBUGGING) {\n"
+            "    exit(0);\n"
+            "}\n"
+            "hash<string, string> m = {\"k\": \"a\"};\n"
+            "if (exists helper(){m{\"k\"}}) {}\n"
+        }));
+
         # every guard is accepted
         assertEq((), scanSample({"good.qtest":
             "%modern\n"
