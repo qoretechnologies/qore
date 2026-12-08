@@ -2940,9 +2940,10 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         the pool held); the first step of a race runs in the thread of the caller that starts it, the others on a
         callback worker; a cancellation of the thread in the hook stays pending, while any other exception fails the
         step there.  Two points are called without the lock of the async races: \c "watch" (heWatchAsyncRaceIntern():
-        a watch of the race is counted in the in-flight calls and not yet submitted to the I/O controller), and
+        a watch of the race is counted in the in-flight calls and not yet submitted to the I/O controller),
         \c "ended" (the step of a watch that finds the race ended, before it releases the watch's count in the
-        in-flight calls)
+        in-flight calls), and \c "stepped" (the step of a watch has run, and armed the next watch if the race goes
+        on, before it releases the watch's count in the in-flight calls)
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
     */
@@ -5151,10 +5152,15 @@ printf("%d connection(s) migrated\n", migrated);
         abandonAsyncHEByKey(getPoolKey(url_info));
     }
 
-    #! Internal: tears down any in-flight async happy-eyeballs race for a key
-    /** Idempotent.  Cancels race timers, closes every in-flight
-        candidate (none is pool-inserted until the race resolves), notifies the race's waiters and
-        drops the race state; see @ref abandonAsyncHEForUrl().
+    #! Cancels and tears down any in-flight async happy-eyeballs race for a pool key
+    /** As @ref abandonAsyncHEForUrl(), for the pool key of the URL: idempotent, and safe to call when no race exists.
+        Cancels the race's timers, closes every in-flight candidate (none is pooled until the race resolves), notifies
+        the race's waiters and drops the race state.
+
+        @param key the pool key of the race
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager (qore#7828):
+        the race is shared by every caller that connects to the origin
     */
     abandonAsyncHEByKey(string key) {
         checkStateCaller();
@@ -5837,6 +5843,7 @@ printf("%d connection(s) migrated\n", migrated);
         if (watch) {
             heWatchAsyncRace(race);
         }
+        callAsyncRaceStepHook(race.key, "stepped");
     }
 
     #! Internal: takes the lock of the races for a step of an async race; see @ref heStepAsyncRace()

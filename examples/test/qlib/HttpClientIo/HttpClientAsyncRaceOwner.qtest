@@ -116,6 +116,13 @@ class RaceManager inherits HttpClientConnectionManager {
         return in_flight.getCount();
     }
 
+    #! Waits until nothing is in flight: the watch of a race is counted until its step has run, on a callback worker
+    /** @return @ref True if nothing is in flight
+    */
+    bool waitInFlightDone(timeout to) {
+        return !in_flight.waitForZero(to);
+    }
+
     #! Returns the claim of the creation of the key, if any
     *int getClaim(string key) {
         AutoLock al(create_mutex);
@@ -207,6 +214,8 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
             \testManagerStepCancel());
         addTestCase("closeAll() waits for a call of abandonAsyncHEByKey() that is inside the manager",
             \testAbandonByKeyDrain());
+        addTestCase("the race is counted in the in-flight calls until the step that ended it returns",
+            \testEndingStepCounted());
         set_return_value(main());
     }
 
@@ -498,7 +507,8 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         assertEq(1, winners.size(), "the race made an HTTP/1.1 candidate");
         assertEq(HttpClientConnectionState::Closed, winners[0].getConnectionState(), "the winner is closed");
         assertRegex("pool .* was full", winners[0].getCloseReason() ?? "", "the close reason names the full pool");
-        assertEq(0, mgr.getInFlight(), "the race is no longer counted in the manager's in-flight calls");
+        # the count of the watch whose step ended the race is dropped when that step returns (see checkRaceEnded())
+        assertTrue(mgr.waitInFlightDone(GuardMs), "the race is no longer counted in the manager's in-flight calls");
         # a later request uses the pooled connection
         assertEq(200, mgr.request(url, "GET", "/").status_code);
         assertEq(1, mgr.getMade("h1").size(), "no other connection was made");
@@ -832,16 +842,67 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         delete mgr;
     }
 
+    #! The race is counted in the manager's in-flight calls until the step that ended it has returned
+    /** The step of a watch ends the race (its HTTP/1.1 winner is pooled, the race removed and its claim released) with
+        the lock of the races held, and releases the count of its watch when it returns, after the lock, on a callback
+        worker: a check that the race ended (waitReleased(), hasAsyncRace()) does not order the count, which is waited
+        for (qore#8913).  The step is held at the end (the \c "stepped" point of the async race step hook): the race
+        has ended, and the watch is still counted; it is released, and the count drops to zero
+    */
+    testEndingStepCounted() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the async race step hook");
+        }
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        RaceManager mgr = newManager();
+        on_exit mgr.closeAll();
+        checkRace(mgr);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        Queue events();
+        Queue go();
+        setStepHook(sub (string hook_key, string point) {
+            # the step that ended the race: the lock of the races is not held at this point
+            if (hook_key == key && point == "stepped" && !mgr.hasAsyncRace(key)) {
+                events.push("stepped");
+                go.get(GuardMs);
+            }
+        });
+        on_exit setStepHook();
+        on_exit go.push(True);
+
+        HttpCancellableFuture f = newOp(mgr, url).startAsync();
+        assertTrue(mgr.hasAsyncRace(key), "the request started the race");
+        assertTrue(f.cancel(), "the request is cancelled");
+        assertThrows("HTTPCLIENT-CANCELLED", \f.get(), GuardMs);
+
+        server.open();
+        assertEq("stepped", events.get(GuardMs), "the step that ended the race is held before it returns");
+        assertTrue(mgr.waitReleased(key, GuardMs), "the race's claim is released");
+        assertFalse(mgr.hasAsyncRace(key), "the race has ended");
+        assertEq(1, mgr.getInFlight(), "the watch is counted in the in-flight calls until its step has returned");
+
+        go.push(True);
+        assertTrue(mgr.waitInFlightDone(GuardMs), "the count of the watch is dropped when its step returns");
+        assertEq(0, mgr.getInFlight(), "nothing is left in flight");
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        assertEq(1, in_pool.size(), "the winner is pooled");
+        assertEq("h1", in_pool[0].getProtocol(), "the pooled winner is the HTTP/1.1 candidate");
+    }
+
     #! Checks that the race ended with its HTTP/1.1 winner pooled and every other candidate closed, and that a later
     #! request uses the winner
     /** @param requests the number of requests made before
     */
     private checkRaceEnded(RaceManager mgr, GatedHttp1Server server, string url, string key, int requests = 0) {
         assertTrue(mgr.waitReleased(key, GuardMs), "the race's claim is released");
-        # the race is removed before its claim is released, and its count in the in-flight calls is dropped with the
-        # lock of the races held, which hasAsyncRace() takes
+        # the race is removed (with the lock of the races held, which hasAsyncRace() takes) before its claim is
+        # released; the count of the watch whose step ended the race is dropped only when that step returns, on a
+        # callback worker, after it released the lock of the races (see testEndingStepCounted()), so it is waited for
         assertFalse(mgr.hasAsyncRace(key), "the race has ended");
-        assertEq(0, mgr.getInFlight(), "the race is no longer counted in the manager's in-flight calls");
+        assertTrue(mgr.waitInFlightDone(GuardMs), "the race is no longer counted in the manager's in-flight calls");
         list<HttpClientConnection> h1 = mgr.getMade("h1");
         assertEq(1, h1.size(), "the race made one HTTP/1.1 candidate");
         assertEq(HttpClientConnectionState::Ready, h1[0].getConnectionState(), "the HTTP/1.1 winner is ready");
