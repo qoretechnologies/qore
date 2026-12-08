@@ -4258,7 +4258,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     */
     static private:internal *hash<DataProviderRoutingIndexInfo> readValidRoutingIndex(*reference<*string> sha256) {
         # skip silently when the index env var is not configured, as in readIndex()
-        if (!ENV{ProviderIndexEnvVar}.val()) {
+        if (!hasConfiguredIndexDir()) {
             return;
         }
         string routing_path;
@@ -4381,7 +4381,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     static private:internal *hash<DataProviderIndexInfo> readCanonicalDataProviderIndex() {
         # a missing canonical index file is the normal state of an index published without one; it must not clear
         # an error reading the metadata cache
-        if (!ENV{ProviderIndexEnvVar}.val()) {
+        if (!hasConfiguredIndexDir()) {
             return;
         }
         try {
@@ -5053,7 +5053,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         # Skip silently when the index env var is not configured — this is
         # the default in tests and non-Qorus deployments, not an error.
         # Check the env directly to avoid tryGetIndexDir()'s WARN log.
-        if (!ENV{ProviderIndexEnvVar}.val()) {
+        if (!hasConfiguredIndexDir()) {
             return;
         }
         *string path;
@@ -5234,6 +5234,15 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             return f.readBinary(-1) ?? binary();
         }
         return f.read(-1) ?? "";
+    }
+
+    #! Returns @ref True if a provider index directory is configured for the process
+    /** Reflects the exact same configuration read by @ref ProviderIndexUtil (startup @ref ProviderIndexEnvVar or a
+        directory configured via @ref setEnvironmentVariable()); returns only a boolean and does not reveal the
+        directory path, so it is safe for sandboxed and \c PO_NO_EXTERNAL_INFO callers (qore#8930).
+    */
+    static bool hasConfiguredIndexDir() {
+        return ENV{ProviderIndexEnvVar}.val();
     }
 
     #! Returns the configured index directory, normalized, or @ref NOTHING if none is configured
