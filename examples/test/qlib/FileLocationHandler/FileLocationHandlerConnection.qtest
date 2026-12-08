@@ -1854,6 +1854,14 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             ex = getError(\FileLocationHandler::getResourcePollerForLocation(), (loc,));
             assertEq("LOCATION-ERROR", ex.err, loc + " poller: " + ex.desc);
         }
+        # a method that ends in a newline is not GET (qore#8931)
+        foreach string method in ("GET\n", "HEAD\n") {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://https-noverify/f.txt", {"method": method}));
+            assertEq("LOCATION-ERROR", ex.err, sprintf("%y: %s", method, ex.desc));
+            assertRegex("may not be used in file locations with a request method other than GET or HEAD", ex.desc,
+                sprintf("%y", method));
+        }
         assertEq((), files.getRequests());
         foreach string method in ("GET", "get") {
             assertEq(FileContents, FileLocationHandler::getTextFileFromLocation(

@@ -169,6 +169,14 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
             "X-ProxyUser-Ip": "zqvip7",
             "Via": "zqvvia",
             "Max-Forwards": "zqvmaxfwd",
+            "CF-Connecting-IP": "zqvip8",
+            "Fastly-Client-IP": "zqvip9",
+            "X-Azure-ClientIP": "zqvip10",
+            "X-Envoy-External-Address": "zqvip11",
+            "X-Envoy-Original-Path": "zqvpath",
+            "Front-End-Https": "zqvscheme1",
+            "X-Url-Scheme": "zqvscheme2",
+            "X-Scheme": "zqvscheme3",
             # a name that lwr() maps to an ASCII token (with a Kelvin sign) is not a token
             "X-Key": "zqvkelvin",
         };
@@ -194,6 +202,16 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
             assertEq("LOCATION-ERROR", ex.err, i.key + " (http): " + ex.desc);
             assertRegex(msg_re, ex.desc, i.key + " (http)");
             assertEq(-1, ex.desc.find(i.value), i.key + " (http): the value is given");
+        }
+        # a name that ends in a newline is not a token (qore#8931)
+        foreach string name in ("Host\n", "Authorization\n", "X-Custom\n") {
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://rest-rec/f.txt", {"headers": {name: "zqvnl"}}));
+            assertEq("LOCATION-ERROR", ex.err, sprintf("%y (rest): %s", name, ex.desc));
+            assertRegex(msg_re, ex.desc, sprintf("%y (rest)", name));
+            ex = getError(\h.getTextFile(), ("http", "/f.txt", {"headers": {name: "zqvnl"}}));
+            assertEq("LOCATION-ERROR", ex.err, sprintf("%y (http): %s", name, ex.desc));
+            assertRegex(msg_re, ex.desc, sprintf("%y (http)", name));
         }
         # a method override is refused also with a filter that allows writes
         on_exit FileLocationHandler::setConnectionFilter();
