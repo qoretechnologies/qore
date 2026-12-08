@@ -149,10 +149,13 @@ class PublishedObjectsFu3Test inherits QUnit::Test {
         on_exit dbg_publication_node_limit(0);
         dbg_publication_node_limit(10);
 
-        # 1. Scalars do not count toward the graph-node limit: 1 list node + 100 strings passes
-        list<string> scalar_heavy = map sprintf("s%d", $1), xrange(100);
+        # 1. Scalars do not count toward the graph-node limit: an object and a list of 100 strings (2 nodes) are
+        #    published under the 10-node limit
+        PubHolder scalar_heavy(map sprintf("s%d", $1), xrange(100));
         SandboxManager::freezePublishedObjects(scalar_heavy, ("PubHolder",));
-        assertEq(100, scalar_heavy.size(), "scalar-heavy 1-node list passes under 10-node limit");
+        assertTrue(SandboxManager::isSharedObject(scalar_heavy), "scalar-heavy 2-node value is published (shared)");
+        assertTrue(SandboxManager::isRegisteredObject(scalar_heavy),
+            "scalar-heavy 2-node value is published (registered)");
 
         # 2. > 10 graph nodes fails host publication (hashes AND objects)
         list<hash<auto>> big_nodes = makeBigNodes(15);
@@ -358,6 +361,20 @@ sub build_and_register(string app, string schema_json, list<hash<RestSchemaActio
         assertEq(12, acts.size(), "all 12 eager actions registered by trusted governed builder");
     }
 
+%ifdef QoreDebug
+    #! loads the module of an app and checks the publication walks of the app's getApp()
+    private checkAppWalks(string mod, string app, int max) {
+        load_module(mod);
+        dbg_publication_walk_count(True);
+        *hash<DataProviderAppInfo> info = DataProviderActionCatalog::getApp(app);
+        int walks = dbg_publication_walk_count(False);
+        assertEq(app, info.name, sprintf("%s loaded", app));
+        assertTrue(DataProviderActionCatalog::getActions(app).size() > 0, sprintf("%s has actions", app));
+        assertTrue(walks > 0 && walks <= max,
+            sprintf("expected <= %d publication walks for %s getApp(), got %d", max, app, walks));
+    }
+%endif
+
     stopInsideHostWalkTest() {
 %ifdef QoreDebug
         # 1 graph node (list), 5000 scalar values -> crosses the 4096-value checkpoint
@@ -414,9 +431,18 @@ sub build_and_register(string app, string schema_json, list<hash<RestSchemaActio
         *hash<DataProviderAppInfo> stripe_app = DataProviderActionCatalog::getApp("Stripe");
         int stripe_app_walks = dbg_publication_walk_count(False);
         assertTrue(exists stripe_app, "Stripe app loaded");
-        # Before fu4: 170 walks for 57 actions (~3/action); now batched via registerActions() (3 batches: schema, record, events)
-        assertTrue(stripe_app_walks <= 15,
-            sprintf("expected <= 15 publication walks for Stripe getApp(), got %d", stripe_app_walks));
+        # Before fu4: 170 walks for 57 actions (~3/action); now 8: 2 for the app and 3 for each of its two
+        # registerActions() lists (the actions and the record actions): the check of the whole list before its
+        # callbacks run, and the check walks of its publication
+        assertTrue(stripe_app_walks > 0 && stripe_app_walks <= 8,
+            sprintf("expected <= 8 publication walks for Stripe getApp(), got %d", stripe_app_walks));
+
+        # the hand-written and event actions of Paddle and Klaviyo are registered in the list of their schema actions:
+        # one walk per action before (54 and 45 walks), now as many as for Stripe
+        map checkAppWalks($1.module, $1.app, 8), (
+            {"module": "PaddleDataProvider", "app": "Paddle"},
+            {"module": "KlaviyoDataProvider", "app": "Klaviyo"},
+        );
 
         dbg_publication_walk_count(True);
         *list<hash<DataProviderActionInfo>> stripe_acts = DataProviderActionCatalog::getActions("Stripe");
