@@ -142,6 +142,7 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
         string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
         string mod_dir = dir + "/qdp-mods";
         mkdir(mod_dir);
+        # Startup qlib modules required by bin/qdp; update this list if bin/qdp adds a new %requires dependency
         foreach string entry in ((
             "AsyncSocketIo", "BulkSqlUtil", "ConnectionProvider", "DataProvider",
             "DatasourceProvider.qm", "DbDataProvider", "FileLocationHandler", "FtpClientIo",
@@ -211,11 +212,22 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
         string marker_path = dir.path + "/sentinel-loaded.txt";
         string mod_dir = buildQdpSentinelModuleDir(dir.path, marker_path);
 
-        # 1. Positive control: unknown app with unset QORE_PROVIDER_INDEX_DIR triggers factory scan (sentinel loads)
+        # 1a. Positive control (showActions): unknown app with unset index triggers factory scan (sentinel loads)
         hash<auto> r_miss = runQdpWithSentinel(mod_dir, NOTHING, "'@NoSuchApp8930'");
-        assertEq(1, r_miss.rc, r_miss.err);
-        assertRegex("Application \"NoSuchApp8930\" is unknown", r_miss.err);
-        assertTrue(is_file(marker_path), "premise: unknown app without index must trigger registerKnownFactories()");
+        checkUsageError(r_miss, "Application \"NoSuchApp8930\" is unknown; known applications:",
+            "showActions unknown app without index");
+        assertTrue(is_file(marker_path),
+            "premise: showActions() unknown app without index must trigger registerKnownFactories()");
+        unlink(marker_path);
+
+        # 1b. Positive control (getDataProviderForAppAction): unknown app with unset index triggers factory scan
+        hash<auto> r_act_miss = runQdpWithSentinel(mod_dir, NOTHING, "'@NoSuchApp8930/x' info");
+        checkUsageError(r_act_miss, "Application \"NoSuchApp8930\" is unknown$",
+            "getDataProviderForAppAction unknown app without index");
+        assertEq("qdp: ERROR: Application \"NoSuchApp8930\" is unknown", trim(r_act_miss.err),
+            "exact error text for unknown app in getDataProviderForAppAction() without index");
+        assertTrue(is_file(marker_path),
+            "premise: getDataProviderForAppAction() unknown app without index must trigger registerKnownFactories()");
         unlink(marker_path);
 
         # 2. showActions() for already-registered Db app with unset QORE_PROVIDER_INDEX_DIR skips factory scan
@@ -231,13 +243,23 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
         assertFalse(is_file(marker_path),
             "getDataProviderForAppAction() must not call registerKnownFactories() on catalog hit");
 
-        # 4. Unknown app with configured empty QORE_PROVIDER_INDEX_DIR does not call registerKnownFactories()
+        # 4. showActions(): unknown app with configured empty QORE_PROVIDER_INDEX_DIR skips factory scan
         string empty_idx = dir.path + "/empty-index";
         mkdir(empty_idx);
         hash<auto> r_idx = runQdpWithSentinel(mod_dir, empty_idx, "'@NoSuchApp8930'");
-        assertEq(1, r_idx.rc, r_idx.err);
-        assertRegex("Application \"NoSuchApp8930\" is unknown", r_idx.err);
+        checkUsageError(r_idx, "Application \"NoSuchApp8930\" is unknown; known applications:",
+            "showActions unknown app with configured index");
         assertFalse(is_file(marker_path),
-            "configured QORE_PROVIDER_INDEX_DIR must prevent registerKnownFactories() fallback");
+            "configured QORE_PROVIDER_INDEX_DIR must prevent registerKnownFactories() fallback in showActions()");
+
+        # 5. getDataProviderForAppAction(): unknown app with configured empty QORE_PROVIDER_INDEX_DIR skips factory scan
+        hash<auto> r_act_idx = runQdpWithSentinel(mod_dir, empty_idx, "'@NoSuchApp8930/x' info");
+        checkUsageError(r_act_idx, "Application \"NoSuchApp8930\" is unknown$",
+            "getDataProviderForAppAction unknown app with configured index");
+        assertEq("qdp: ERROR: Application \"NoSuchApp8930\" is unknown", trim(r_act_idx.err),
+            "exact error text for unknown app in getDataProviderForAppAction() with configured index");
+        assertFalse(is_file(marker_path),
+            "configured QORE_PROVIDER_INDEX_DIR must prevent registerKnownFactories() fallback in "
+            "getDataProviderForAppAction()");
     }
 }
