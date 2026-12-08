@@ -1,0 +1,208 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Code that is confined to the tables that it is given (sandboxed code, and code that a parse option restricts) gets a
+# table from a name only for the table's own name: AbstractTable::getSubtableFromString() gives it the table for every
+# name that host code resolves to the same table (with or without a schema, and in the case that the database
+# resolves), and refuses every other name; checked on SQLite and on the PostgreSQL connection of the test, if any
+# (qore#8947).  A name with a schema gives the table on PostgreSQL; SQLite tables of SqlUtil have no schema.
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+
+%prepend-module-path "${SCRIPT_DIR}"
+%requires ./PgsqlTestIsolation.qm
+
+%exec-class SqlUtilSandboxOwnTableNamesTest
+
+class SqlUtilSandboxOwnTableNamesTest inherits QUnit::Test {
+    public {
+        #! the function of the confined code: True if the name gives the table itself
+        const ConfinedSource = "bool sub is_self(object t, string name) {
+    return t.getSubtableFromString(name) == t;
+}
+";
+    }
+
+    private {
+        string dir;
+    }
+
+    constructor() : Test("SqlUtil own table names of confined code", "1.0") {
+        dir = make_tmp_dir();
+        addTestCase("SQLite: own table names", \sqliteTest());
+        # the PostgreSQL connection of the test, if any: QORE_DB_CONNSTR_PGSQL, else QORE_DB_CONNSTR for pgsql
+        *string pg;
+        foreach string var in (("QORE_DB_CONNSTR_PGSQL", "QORE_DB_CONNSTR")) {
+            auto v = ENV{var};
+            if (v.typeCode() == NT_STRING && v.val()) {
+                try {
+                    if (parse_datasource(v).type == "pgsql") {
+                        pg = v;
+                        break;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    # not a datasource string of a driver
+                }
+            }
+        }
+        if (pg) {
+            PgsqlRunSchema::setup(pg, "SqlUtilSandboxOwnTableNames");
+            addTestCase("PostgreSQL: own table names", \pgsqlTest(), pg);
+        } else {
+            addTestCase("PostgreSQL: own table names", sub () { testSkip("no PostgreSQL connection"); });
+        }
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+        remove_tree(dir);
+    }
+
+    #! the Programs whose code is confined: sandboxed, and restricted by parse options without a sandbox
+    private static hash<string, Program> confinedPrograms() {
+        Program sandboxed(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        sandboxed.parse(ConfinedSource, "sandboxed");
+        sandboxed.setSandboxManager(new SandboxManager());
+        Program restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_FILESYSTEM | PO_NO_NETWORK, True);
+        restricted.parse(ConfinedSource, "restricted");
+        return {
+            "sandboxed": sandboxed,
+            "restricted": restricted,
+        };
+    }
+
+    #! returns the tag of the table, which names the table that a table object accesses
+    private static string getTag(AbstractTable t) {
+        return t.selectRow({"columns": "tag", "limit": 1}).tag;
+    }
+
+    #! returns the tag of the table that host code resolves the name to, or @ref nothing if it resolves none
+    private static *string hostResolve(AbstractDatasource ds, AbstractTable t, string name) {
+        try {
+            return getTag(t.getSubtableFromString(name));
+        } catch (hash<ExceptionInfo> ex) {
+            # a name of no table of the connection; PostgreSQL aborts a transaction with a failed statement
+            ds.rollback();
+        }
+    }
+
+    #! checks that confined code gets the table for exactly the names that host code resolves to the table
+    /** @return the names that give the table
+    */
+    private list<string> checkNames(AbstractDatasource ds, string label, AbstractTable t, list<string> names) {
+        hash<string, Program> pgms = confinedPrograms();
+        string own_tag = getTag(t);
+        list<string> rv = ();
+        foreach string name in (names) {
+            bool same = hostResolve(ds, t, name) == own_tag;
+            if (same) {
+                rv += name;
+            }
+            foreach hash<auto> i in (pgms.pairIterator()) {
+                string desc = sprintf("%s: %s: %y (host: %s)", label, i.key, name, same ? "the table" : "another");
+                if (same) {
+                    assertTrue(i.value.callFunction("is_self", t, name), desc);
+                } else {
+                    assertThrows("TABLE-ACCESS-DENIED", \i.value.callFunction(), ("is_self", t, name), desc);
+                }
+            }
+            ds.rollback();
+        }
+        return rv;
+    }
+
+    sqliteTest() {
+%ifdef NoSqlite
+        testSkip("the sqlite3 module is not available");
+%else
+        Datasource ds(sprintf("sqlite3:x/x@%s", dir + DirSep + "own.db"));
+        on_exit ds.close();
+        ds.exec("create table pub_t (id integer, tag varchar(40))");
+        ds.exec("insert into pub_t values (1, 'main.pub_t')");
+        ds.exec("create table secret_t (id integer, tag varchar(40))");
+        ds.exec("insert into secret_t values (1, 'main.secret_t')");
+        # a temporary table that a table of the main schema has the name of
+        ds.exec("create table shadow_t (id integer, tag varchar(40))");
+        ds.exec("insert into shadow_t values (1, 'main.shadow_t')");
+        ds.exec("create temp table shadow_t (id integer, tag varchar(40))");
+        ds.exec("insert into temp.shadow_t values (1, 'temp.shadow_t')");
+        ds.commit();
+
+        list<string> names = ("pub_t", "PUB_T", "Pub_T", "main.pub_t", "MAIN.PUB_T", "temp.pub_t", "x.pub_t",
+            "secret_t", "main.secret_t", "shadow_t", "SHADOW_T", "main.shadow_t", "temp.shadow_t");
+        # names are not case-sensitive in SQLite; a name with a schema gives no table in SqlUtil (its SQL is not
+        # valid), so it is not the table's own name either
+        assertEq(("pub_t", "PUB_T", "Pub_T"), checkNames(ds, "pub_t", (new Table(ds, "pub_t")).getTable(), names));
+        # a name without a schema gives the temporary table
+        assertEq(("shadow_t", "SHADOW_T"),
+            checkNames(ds, "shadow_t", (new Table(ds, "shadow_t")).getTable(), names));
+%endif
+    }
+
+    pgsqlTest(string connstr) {
+        Datasource ds;
+        try {
+            ds = new Datasource(connstr);
+            ds.open();
+        } catch (hash<ExceptionInfo> ex) {
+            # the module of the driver cannot be loaded (it is not installed, or it was built for another module API)
+            if (ex.err == "LOAD-MODULE-ERROR") {
+                testSkip(sprintf("cannot connect: %s: %s", ex.err, ex.desc));
+            }
+            rethrow;
+        }
+        on_exit ds.close();
+        string schema = PgsqlRunSchema::getName();
+        string aux = PgsqlRunSchema::getAuxName("aux");
+        ds.exec("create table pub_t (id integer, tag varchar(40))");
+        ds.exec("insert into pub_t values (1, 'run.pub_t')");
+        ds.exec("create table secret_t (id integer, tag varchar(40))");
+        ds.exec("insert into secret_t values (1, 'run.secret_t')");
+        # a table of the same name in another schema
+        ds.exec("create schema " + aux);
+        ds.exec("create table " + aux + ".pub_t (id integer, tag varchar(40))");
+        ds.exec("insert into " + aux + ".pub_t values (1, 'aux.pub_t')");
+        # a table whose name has upper case letters, which only a quoted name gives
+        ds.exec("create table \"Mixed_T\" (id integer, tag varchar(40))");
+        ds.exec("insert into \"Mixed_T\" values (1, 'run.Mixed_T')");
+        # a temporary table that a table of the run's schema has the name of
+        ds.exec("create table shadow_t (id integer, tag varchar(40))");
+        ds.exec("insert into shadow_t values (1, 'run.shadow_t')");
+        ds.exec("create temp table shadow_t (id integer, tag varchar(40))");
+        ds.exec("insert into pg_temp.shadow_t values (1, 'temp.shadow_t')");
+        ds.commit();
+
+        list<string> names = ("pub_t", "PUB_T", "Pub_T", "\"pub_t\"", schema + ".pub_t", schema + ".\"pub_t\"",
+            "\"" + schema + "\".pub_t", schema.upr() + ".pub_t", schema + ".PUB_T", aux + ".pub_t", "pg_temp.pub_t",
+            "secret_t", schema + ".secret_t", "\"Mixed_T\"", "Mixed_T", "mixed_t", schema + ".\"Mixed_T\"",
+            "shadow_t", schema + ".shadow_t", "pg_temp.shadow_t");
+        # names are case-sensitive: PgsqlSqlUtil does not fold an unquoted name to lower case
+        assertEq(("pub_t", "\"pub_t\"", schema + ".pub_t", schema + ".\"pub_t\"", "\"" + schema + "\".pub_t"),
+            checkNames(ds, "pub_t", (new Table(ds, "pub_t")).getTable(), names));
+        # a table named with its schema: the name without the schema resolves in the run's schema
+        assertEq(("pub_t", "\"pub_t\"", schema + ".pub_t", schema + ".\"pub_t\"", "\"" + schema + "\".pub_t"),
+            checkNames(ds, "schema.pub_t", (new Table(ds, schema + ".pub_t")).getTable(), names));
+        # the table of another schema is given only with its schema
+        assertEq((aux + ".pub_t",), checkNames(ds, "aux.pub_t", (new Table(ds, aux + ".pub_t")).getTable(), names));
+        # an unquoted name is folded to lower case in the SQL of a query
+        assertEq(("\"Mixed_T\"", schema + ".\"Mixed_T\""),
+            checkNames(ds, "Mixed_T", (new Table(ds, "\"Mixed_T\"")).getTable(), names));
+        # a name without a schema gives the temporary table
+        assertEq(("shadow_t", "pg_temp.shadow_t"),
+            checkNames(ds, "shadow_t", (new Table(ds, "shadow_t")).getTable(), names));
+        assertEq((schema + ".shadow_t",),
+            checkNames(ds, "schema.shadow_t", (new Table(ds, schema + ".shadow_t")).getTable(), names));
+    }
+}

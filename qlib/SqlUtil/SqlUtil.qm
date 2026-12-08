@@ -285,9 +285,11 @@ module SqlUtil {
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option is
       the expression of the column without its alias, generated as SQL, so a value, a quoted name or a cast in the
       column is given as in the select list (see @ref select_option_column_positions)
-    - code that a sandbox governs, that is restricted or that may not access a database gets from a table name (in a
-      sub-select, join, set operation or the member of a recursive query, also through a data provider) only its own
-      table or a table of a connection that its sandbox created; any other name raises \c TABLE-ACCESS-DENIED (see
+    - code that a sandbox governs, that is restricted, or that a parse option restricts from any functional domain
+      (a \c PO_NO_* option) gets from a table name (in a sub-select, join, set operation or the member of a recursive
+      query, also through a data provider) only its own table (a name that the database resolves to it, also with its
+      schema; see @ref SqlUtil::AbstractTable::isOwnTableName() "AbstractTable::isOwnTableName()") or, for sandboxed
+      code, a table of a connection that its sandbox created; any other name raises \c TABLE-ACCESS-DENIED (see
       @ref SqlUtil::AbstractTable::getSubtableFromString() "AbstractTable::getSubtableFromString()";
       <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - added @ref SqlUtil::AbstractSqlUtilBase::getSqlStringLiteral() "AbstractSqlUtilBase::getSqlStringLiteral()" and
@@ -9086,21 +9088,41 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     #! Returns the table resolver registered with sqlutil_register_table_resolver(), if any
     /** @return the registered resolver, or @ref nothing if none has been registered or if the caller is code that a
         sandbox governs, also a trusted (governed) sandbox, code that is restricted or acts for restricted code, or code
-        restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"): the resolver is code of the
-        application that registered it, which runs with that code's access and returns tables that access the database
+        that a @ref parse_options "parse option" restricts from any functional domain (any \c PO_NO_* option of a
+        domain, such as @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE" or @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM",
+        see @ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()"): the resolver is
+        code of the application that registered it, which runs with that code's access and returns tables that access
+        the database
 
         @see sqlutil_register_table_resolver()
 
         @since %SqlUtil 3.2.0
     */
     public *code sub sqlutil_get_table_resolver() {
-        # the resolver is host code that runs with its own Program's access: code that a sandbox governs, that is
-        # restricted or that may not access a database does not get it (qore#8800)
-        if (!SandboxManager::isProcessWideRegistrationAllowed() || SandboxManager::isRestricted()
-            || SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+        # the resolver is host code that runs with its own Program's access: code that is confined to the tables that
+        # it is given does not get it (qore#8800, qore#8947)
+        if (sqlutil_is_caller_confined()) {
             return;
         }
         return table_resolve;
+    }
+
+    # returns True if the calling code is sandboxed: a sandbox governs it (also a trusted one), or it is restricted or
+    # acts for restricted code; only for such code does SandboxManager::isObjectOwnedByCaller() tell the objects that
+    # it created from those that it was given (code without a sandbox owns every object)
+    bool sub sqlutil_is_caller_sandboxed() {
+        return !SandboxManager::isProcessWideRegistrationAllowed() || SandboxManager::isRestricted();
+    }
+
+    # returns True if the calling code is confined to the tables that it is given (qore#8800, qore#8947): it is
+    # sandboxed (sqlutil_is_caller_sandboxed()), or a parse option restricts it from any functional domain (any
+    # PO_NO_* option of a domain, also PO_NO_DATABASE: -1 gives every domain, of which only those that a parse option
+    # restricts are answered); a host that gives such code a table or a data provider of a table expects it to be
+    # confined to that table; the restrictions are those of the borrower (isLentToRestricted()), as a method of a
+    # table or provider that the host created and lent lends the file system, network and external information
+    # domains, so isCallerRestricted() would not see those parse options in it
+    bool sub sqlutil_is_caller_confined() {
+        return sqlutil_is_caller_sandboxed() || SandboxManager::isLentToRestricted(-1);
     }
 
     # process-wide registry getter (qore#8245)

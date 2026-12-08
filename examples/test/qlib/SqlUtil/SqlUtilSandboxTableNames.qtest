@@ -2,10 +2,12 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# Code that a sandbox governs, or that is restricted, gets no table of a connection that it does not own from a table
-# name: sub-selects, joins, set operations and the members of recursive queries refuse other names, through SqlUtil
-# and through a DbDataProvider; the table's own name, table objects and the names of tables of a connection that the
-# code created itself still work, and trusted code is unchanged (qore#8947).
+# Code that a sandbox governs, that is restricted, or that a parse option restricts from any functional domain (also
+# without a sandbox) gets no table of a connection that it does not own from a table name: sub-selects, joins, set
+# operations and the members of recursive queries refuse other names, through SqlUtil and through a DbDataProvider
+# (also in updates and deletes, which raise TABLE-ACCESS-DENIED); the table's own name, table objects and, for
+# sandboxed code, the names of tables of a connection that its sandbox created still work, and trusted code is
+# unchanged (qore#8947).
 
 %modern
 
@@ -33,6 +35,16 @@ class SqlUtilSandboxTableNamesTest inherits QUnit::Test {
 # a search of the provider of the table
 list<auto> sub dp_search(AbstractDataProvider dp, hash<auto> cond, *hash<auto> opts) {
     return map $1.id.toInt(), dp.searchRecords(cond, opts + {\"orderby\": \"id\"});
+}
+
+# an update of the provider of the table
+int sub dp_update(AbstractDataProvider dp, hash<auto> set, hash<auto> cond) {
+    return dp.updateRecords(set, cond);
+}
+
+# a delete of the provider of the table
+int sub dp_delete(AbstractDataProvider dp, hash<auto> cond) {
+    return dp.deleteRecords(cond);
 }
 
 # a select of the table
@@ -89,6 +101,10 @@ list<auto> sub own_connection(string connstr) {
         addTestCase("sandboxed code: table objects and the table's own name", \objectsTest());
         addTestCase("sandboxed code: its own connection", \ownConnectionTest());
         addTestCase("code restricted from database access", \noDatabaseTest());
+        addTestCase("sandboxed code: DbDataProvider updates and deletes", \providerUpdateDeleteTest());
+        addTestCase("code that a parse option restricts, without a sandbox", \parseOptionRestrictedTest());
+        addTestCase("each domain parse option confines the code", \eachDomainOptionTest());
+        addTestCase("parse options of no functional domain do not confine the code", \nonDomainOptionsTest());
         set_return_value(main());
     }
 
@@ -279,5 +295,104 @@ list<auto> sub own_connection(string connstr) {
             "no-database");
         assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(), ("subtable", pub, "secret_t"));
         assertEq("pub_t", p.callFunction("subtable", pub, "pub_t"));
+    }
+
+    providerUpdateDeleteTest() {
+        skipNoDb();
+        Program p = tenant();
+        AbstractDataProvider t = dp.getChildProviderEx("pub_t");
+        # the denial is raised with its own code, not wrapped in UPDATE-RECORDS-ERROR or DELETE-RECORDS-ERROR
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(),
+            ("dp_update", t, {"name": "z"}, inSelect("secret_t")));
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(),
+            ("dp_update", t, {"name": "z"}, inSelectExp("secret_t")));
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(), ("dp_delete", t, inSelect("secret_t")));
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(),
+            ("dp_delete", t, inSelectExp("secret_t")));
+        # nothing was changed
+        assertEq(("a", "b", "c"), map $1.name, pub.selectRows({"orderby": "id"}));
+        # the table's own name is still allowed: a sub-select of no rows changes nothing
+        hash<auto> none = {"id": op_in_select("pub_t", {"columns": "id", "where": {"id": 99}})};
+        assertEq(0, p.callFunction("dp_update", t, {"name": "z"}, none));
+        assertEq(0, p.callFunction("dp_delete", t, none));
+        # an update whose sub-select is of its own table changes the rows that it selects
+        assertEq(1, p.callFunction("dp_update", t, {"name": "b"},
+            {"id": op_in_select("pub_t", {"columns": "id", "where": {"id": 2}})}));
+        assertEq(("a", "b", "c"), map $1.name, pub.selectRows({"orderby": "id"}));
+    }
+
+    #! a Program that the given parse options restrict, with no sandbox, that is given the host's objects
+    private static Program restrictedProgram(int po) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | po, True);
+        p.parse("list<auto> sub dp_search(object dp, hash<auto> cond, *hash<auto> opts) {
+    return map $1.id.toInt(), dp.searchRecords(cond, opts + {\"orderby\": \"id\"});
+}
+int sub dp_update(object dp, hash<auto> set, hash<auto> cond) {
+    return dp.updateRecords(set, cond);
+}
+int sub dp_delete(object dp, hash<auto> cond) {
+    return dp.deleteRecords(cond);
+}
+string sub subtable(object t, string name) {
+    return t.getSubtableFromString(name).getName();
+}
+list<auto> sub select(object t, hash<auto> sh) {
+    return map $1.id.toInt(), t.selectRows(sh + {\"orderby\": \"id\"});
+}
+", "restricted");
+        return p;
+    }
+
+    parseOptionRestrictedTest() {
+        skipNoDb();
+        # a classic restricted Program: no sandbox, and it may use databases
+        Program p = restrictedProgram(PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_PROCESS_CONTROL | PO_NO_EXTERNAL_INFO);
+        AbstractDataProvider t = dp.getChildProviderEx("pub_t");
+        # the provider gives no other table of the connection by its name (a search would tell whether a guess is
+        # right)
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(), ("dp_search", t, inSelect("secret_t")));
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(),
+            ("dp_search", t, inSelectExp("secret_t")));
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(),
+            ("dp_search", t, {}, {"recursive": recursive("secret_t")}));
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(),
+            ("dp_update", t, {"name": "z"}, inSelect("secret_t")));
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(), ("dp_delete", t, inSelect("secret_t")));
+        # nor does a table
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(), ("subtable", pub, "secret_t"));
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(),
+            ("select", pub, {"columns": "id", "join": join_inner("secret_t", "s", {"id": "id"})}));
+        # its own table and table objects still work
+        assertEq((1, 2, 3), p.callFunction("dp_search", t, inSelect("pub_t")));
+        assertEq((1, 2, 3), p.callFunction("dp_search", t, {}, {"recursive": recursive("pub_t")}));
+        assertEq((2,), p.callFunction("select", pub, {"where": {"id": op_in_select(secret, {"columns": "id"})}}));
+        assertEq("pub_t", p.callFunction("subtable", pub, "pub_t"));
+        # the host's resolution is unchanged afterwards
+        assertEq("secret_t", pub.getSubtableFromString("secret_t").getName());
+    }
+
+    eachDomainOptionTest() {
+        skipNoDb();
+        AbstractDataProvider t = dp.getChildProviderEx("pub_t");
+        foreach int po in (PO_NO_FILESYSTEM, PO_NO_NETWORK, PO_NO_PROCESS_CONTROL, PO_NO_EXTERNAL_PROCESS,
+                PO_NO_EXTERNAL_INFO, PO_NO_THREAD_CONTROL, PO_NO_THREAD_CLASSES, PO_NO_THREAD_INFO, PO_NO_GUI,
+                PO_NO_TERMINAL_IO, PO_NO_LOCALE_CONTROL, PO_NO_MODULES, PO_NO_EMBEDDED_LOGIC, PO_NO_UNCONTROLLED_APIS,
+                PO_NO_REFLECTION) {
+            Program p = restrictedProgram(po);
+            string label = sprintf("parse option 0x%x", po);
+            assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(), ("dp_search", t, inSelect("secret_t")),
+                label);
+            assertEq((1, 2, 3), p.callFunction("dp_search", t, inSelect("pub_t")), label);
+        }
+    }
+
+    nonDomainOptionsTest() {
+        skipNoDb();
+        # options that restrict what the code may define, not what it may access, are of no functional domain: such
+        # code resolves names as trusted code does
+        Program p = restrictedProgram(PO_NO_GLOBAL_VARS | PO_NO_TOP_LEVEL_STATEMENTS | PO_NO_INHERIT_GLOBAL_VARS);
+        AbstractDataProvider t = dp.getChildProviderEx("pub_t");
+        assertEq((2,), p.callFunction("dp_search", t, inSelect("secret_t")));
+        assertEq("secret_t", p.callFunction("subtable", pub, "secret_t"));
     }
 }

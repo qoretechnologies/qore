@@ -650,9 +650,6 @@ entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc 
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetConnectHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClientIo.qc ServerSentEventClientIo::dbgSetReopenHook
 entry never-handed-out+code qlib/SharePointDataProvider/SharePointDataProvider.qc SharePointDataProvider::registerChild
-gate - qlib/SqlUtil/AbstractTable.qc AbstractTable::getRecursiveQueryJoinTableIntern
-gate - qlib/SqlUtil/AbstractTable.qc AbstractTable::getSelectSqlStringIntern
-gate - qlib/SqlUtil/AbstractTable.qc AbstractTable::getSetOperandTableIntern
 gate - qlib/SqlUtil/AbstractTable.qc AbstractTable::getSubtableFromString
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::clear
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::get
@@ -660,6 +657,8 @@ entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::getCached
 entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::put
 getter handed-out-live:f qlib/SqlUtil/SqlUtil.qm sqlutil_get_cached_table TableCache
 getter handed-out-live:f+code qlib/SqlUtil/SqlUtil.qm sqlutil_get_table_resolver table-resolver
+gate - qlib/SqlUtil/SqlUtil.qm sqlutil_is_caller_confined
+gate - qlib/SqlUtil/SqlUtil.qm sqlutil_is_caller_sandboxed
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_credential_resolver
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_deserializer
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_serializer

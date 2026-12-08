@@ -225,10 +225,14 @@ string sub remove_registration(string site) {
         Program p = program(PO_NEW_STYLE | PO_NO_DATABASE);
         p.parse(TenantSource, "no-database");
         assertFalse(p.callFunction("has_resolver"), "restricted database access");
-        # code restricted only from other functional domains gets it
+        # nor does code that a parse option restricts from another functional domain (qore#8947)
         p = program(PO_NEW_STYLE | PO_NO_FILESYSTEM);
         p.parse(TenantSource, "no-filesystem");
-        assertTrue(p.callFunction("has_resolver"), "restricted filesystem access");
+        assertFalse(p.callFunction("has_resolver"), "restricted filesystem access");
+        # code whose parse options restrict only what it may define gets it
+        p = program(PO_NEW_STYLE | PO_NO_GLOBAL_VARS);
+        p.parse(TenantSource, "no-global-vars");
+        assertTrue(p.callFunction("has_resolver"), "no global variables");
         # the registration is unchanged
         assertEq("host", sqlutil_get_table_resolver()());
     }

@@ -98,8 +98,13 @@ file api again: False
 trusted file api: False
 ";
 
-        #! the output of the SqlUtil cases after the line of the unrestricted code
-        const ExpectedSql = "select: \"joined rc_t2\"
+        #! the output of the SqlUtil cases after the line of the unrestricted code: code that parse options restrict
+        #! resolves no table name other than the table's own name in SQL generation, also on a connection that it
+        #! created, as only a sandbox tells its own connections from those that it was given (qore#8947); the cache
+        #! that the unrestricted code registered still resolves tables for it
+        const ExpectedSql = "select: TABLE-ACCESS-DENIED: sqlite3:****/****@****: table rc_t1: the calling code is "
+            "sandboxed or restricted, so it cannot resolve the table name \"rc_t2\" on a connection that it did not "
+            "create; give a table object instead
 cached: \"rc_t2\"
 not cached: \"rc_t3\"
 ";
@@ -243,7 +248,7 @@ direct call: PARSE-EXCEPTION: functional domain: PROCESS_CONTROL
         addTestCase("lookups load the modules that the data provider index names", \testIndex());
         addTestCase("DPQL resolution loads the known factory modules", \testDpql());
         addTestCase("a failed module load that a lookup made leaves no file API", \testFileApi());
-        addTestCase("the SqlUtil table resolver resolves tables for restricted code", \testSqlUtil());
+        addTestCase("the SqlUtil table cache resolves tables for restricted code", \testSqlUtil());
         addTestCase("deferred registrations of a library module's initialization run for a restricted reader",
             \testLazy());
         addTestCase("deferred registrations of the initialization of a qcc-compiled library module run as deferred "
