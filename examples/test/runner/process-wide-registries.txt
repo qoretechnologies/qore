@@ -254,7 +254,6 @@ entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::clea
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::deferStaticInitialization data-provider-static-init
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::deregisterShutdownHandler data-provider-shutdown-handlers
 gate - qlib/DataProvider/DataProvider.qc DataProvider::envModulesLive
-gate - qlib/DataProvider/DataProvider.qc DataProvider::explainPublication
 getter frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::getFactory data-provider-factories
 getter frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::getFactoryEx data-provider-factories
 reader - qlib/DataProvider/DataProvider.qc DataProvider::getFactoryObject
@@ -585,18 +584,18 @@ entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::w
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeDataProviderIndexByApp provider-index
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeModuleDiagnostic
 gate - qlib/QUnit.qm callersMayControlProcess
-entry frozen-on-publish+code qlib/QoreLlmTypes.qm LlmProviderRegistry::deregisterFactory  # stores no object: a removal
-getter frozen-on-publish+code qlib/QoreLlmTypes.qm LlmProviderRegistry::getFactory
-getter frozen-on-publish+code qlib/QoreLlmTypes.qm LlmProviderRegistry::getFactoryEx
-entry frozen-on-publish+code qlib/QoreLlmTypes.qm LlmProviderRegistry::registerFactory
-entry frozen-on-publish+code qlib/QoreMediaUtils.qm MediaProviderRegistry::deregisterImageGeneratorFactory  # stores no object: a removal
-entry frozen-on-publish+code qlib/QoreMediaUtils.qm MediaProviderRegistry::deregisterVideoGeneratorFactory  # stores no object: a removal
-getter frozen-on-publish+code qlib/QoreMediaUtils.qm MediaProviderRegistry::getImageGeneratorFactory
-getter frozen-on-publish+code qlib/QoreMediaUtils.qm MediaProviderRegistry::getImageGeneratorFactoryEx
-getter frozen-on-publish+code qlib/QoreMediaUtils.qm MediaProviderRegistry::getVideoGeneratorFactory
-getter frozen-on-publish+code qlib/QoreMediaUtils.qm MediaProviderRegistry::getVideoGeneratorFactoryEx
-entry frozen-on-publish+code qlib/QoreMediaUtils.qm MediaProviderRegistry::registerImageGeneratorFactory
-entry frozen-on-publish+code qlib/QoreMediaUtils.qm MediaProviderRegistry::registerVideoGeneratorFactory
+entry frozen-on-publish qlib/QoreLlmTypes.qm LlmProviderRegistry::deregisterFactory  # stores no object: a removal
+getter frozen-on-publish qlib/QoreLlmTypes.qm LlmProviderRegistry::getFactory
+getter frozen-on-publish qlib/QoreLlmTypes.qm LlmProviderRegistry::getFactoryEx
+entry frozen-on-publish qlib/QoreLlmTypes.qm LlmProviderRegistry::registerFactory
+entry frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::deregisterImageGeneratorFactory  # stores no object: a removal
+entry frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::deregisterVideoGeneratorFactory  # stores no object: a removal
+getter frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::getImageGeneratorFactory
+getter frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::getImageGeneratorFactoryEx
+getter frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::getVideoGeneratorFactory
+getter frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::getVideoGeneratorFactoryEx
+entry frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::registerImageGeneratorFactory
+entry frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::registerVideoGeneratorFactory
 gate - qlib/QoreModelRegistry/ModelExecutableAdapter.qc ModelExecutableAdapter::bindTensorOutputsUnlocked
 gate - qlib/QoreModelRegistry/ModelRegistry.qc ModelRegistry::makeScratchDir
 gate - qlib/QoreModelRegistry/ModelRegistry.qc ModelRegistry::runOnnxTool
@@ -605,30 +604,30 @@ helper - qlib/QoreRagTypes.qm EmbedderRateLimiter::checkSeam
 getter handed-out-live:f+code qlib/QoreRagTypes.qm EmbedderRateLimiter::getShared
 entry handed-out-live:f+code qlib/QoreRagTypes.qm EmbedderRateLimiter::setClock
 entry handed-out-live:f+code qlib/QoreRagTypes.qm EmbedderRateLimiter::setWaiter
-entry frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::deregisterChunkerFactory  # stores no object: a removal
-entry frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::deregisterEmbedderFactory  # stores no object: a removal
-entry frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::deregisterRerankerFactory  # stores no object: a removal
-entry frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::deregisterVectorStoreFactory  # stores no object: a removal
-getter frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::getChunkerFactory
-getter frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::getChunkerFactoryEx
-getter frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::getEmbedderFactory
-getter frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::getEmbedderFactoryEx
-getter frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::getRerankerFactory
-getter frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::getRerankerFactoryEx
-getter frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::getVectorStoreFactory
-getter frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::getVectorStoreFactoryEx
-entry frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::registerChunkerFactory
-entry frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::registerEmbedderFactory
-entry frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::registerRerankerFactory
-entry frozen-on-publish+code qlib/QoreRagTypes.qm RagProviderRegistry::registerVectorStoreFactory
-entry frozen-on-publish+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::deregisterSynthesizerFactory  # stores no object: a removal
-entry frozen-on-publish+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::deregisterTranscriberFactory  # stores no object: a removal
-getter frozen-on-publish+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getSynthesizerFactory
-getter frozen-on-publish+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getSynthesizerFactoryEx
-getter frozen-on-publish+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTranscriberFactory
-getter frozen-on-publish+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTranscriberFactoryEx
-entry frozen-on-publish+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerSynthesizerFactory
-entry frozen-on-publish+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::deregisterChunkerFactory  # stores no object: a removal
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::deregisterEmbedderFactory  # stores no object: a removal
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::deregisterRerankerFactory  # stores no object: a removal
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::deregisterVectorStoreFactory  # stores no object: a removal
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getChunkerFactory
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getChunkerFactoryEx
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getEmbedderFactory
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getEmbedderFactoryEx
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getRerankerFactory
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getRerankerFactoryEx
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getVectorStoreFactory
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getVectorStoreFactoryEx
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::registerChunkerFactory
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::registerEmbedderFactory
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::registerRerankerFactory
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::registerVectorStoreFactory
+entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::deregisterSynthesizerFactory  # stores no object: a removal
+entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::deregisterTranscriberFactory  # stores no object: a removal
+getter frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getSynthesizerFactory
+getter frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getSynthesizerFactoryEx
+getter frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTranscriberFactory
+getter frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTranscriberFactoryEx
+entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerSynthesizerFactory
+entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
 entry never-handed-out+code qlib/RestClientDataProvider/RestClientDataProvider.qm module::init generic-api-call-builder
 gate - qlib/RestHandler.qm RestHandler::setRestContextKeys
@@ -651,6 +650,7 @@ getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getTypeForReference rest-schema-types
 entry never-handed-out+code qlib/SGLangDataProvider/SGLangDataProvider.qc SGLangDataProvider::registerChild
 entry never-handed-out+code qlib/SalesforceRestDataProvider/SalesforceRestDataProvider.qc SalesforceRestDataProvider::registerChild
+gate - qlib/SandboxPublication.qm SandboxPublication::explainRefusal
 gate - qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgCheckProcessControl
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetConnectHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetEventHook

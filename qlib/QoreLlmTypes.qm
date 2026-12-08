@@ -27,6 +27,7 @@
 %allow-weak-references
 
 %requires reflection
+%requires SandboxPublication
 %requires json
 
 module QoreLlmTypes {
@@ -1051,6 +1052,15 @@ public class LlmProviderRegistry {
         static hash<string, string> factory_module_map = {};
     }
 
+    #! Throws \a err with the message \a fmt for \a key if \a cache has a factory for \a key
+    /** The caller holds the registry's lock (qore#8245)
+    */
+    private:internal static checkNotRegistered(hash<auto> cache, string key, string err, string fmt) {
+        if (cache{key}) {
+            throw err, sprintf(fmt, key);
+        }
+    }
+
     private:internal {
         #! Serializes access to the factory cache
         static Mutex factory_cache_lock();
@@ -1067,8 +1077,9 @@ public class LlmProviderRegistry {
         @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
-            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused (see
-            @ref sandbox_published_objects)
+            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused, also because
+            its class is declared by a module that is not library code and that restricted code loaded first, which
+            the message names with the remedy (see @ref sandbox_published_objects)
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of an object that the factory reaches, so that it
             cannot be published; nothing is stored
 
@@ -1079,20 +1090,38 @@ public class LlmProviderRegistry {
     static registerFactory(AbstractLlmProviderFactory factory) [dom=PROCESS_CONTROL] {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
         # registers only values that record no sandbox (qore#6744, qore#7745)
-        SandboxManager::checkProcessWideRegistrationOf("change the LLM provider factory registry", factory);
+        try {
+            SandboxManager::checkProcessWideRegistrationOf("change the LLM provider factory registry", factory);
+        } catch (hash<ExceptionInfo> ex) {
+            # a module outside of library code that sandboxed code loaded first: the refusal names the
+            # module and the remedy
+            SandboxPublication::explainRefusal(factory, "LLM provider factory", ex);
+            rethrow;
+        }
+        string mode = factory.getMode();
+        # a key that is taken is refused before the factory is published, so that a refused registration does
+        # not leave the caller's factory frozen; the store below checks again under the lock
+        {
+            factory_cache_lock.lock();
+            on_exit factory_cache_lock.unlock();
+            checkNotRegistered(factory_cache, mode, "LLM-CONFIG-ERROR",
+                "LLM provider factory for mode %y has already been registered");
+        }
         # every caller of the registry gets the factory itself, so it is published (registered, and frozen) before
         # it is stored, outside of the registry's lock: restricted code then cannot change, delete, copy or
         # serialize it; a lock that another thread holds fails the registration, which stores nothing (qore#8245)
-        SandboxManager::freezePublishedObjects(factory, PublishedClasses);
+        try {
+            SandboxManager::freezePublishedObjects(factory, PublishedClasses);
+        } catch (hash<ExceptionInfo> ex) {
+            # the class of a module outside of library code that restricted code loaded first: the refusal
+            # names the module and the remedy
+            SandboxPublication::explainRefusal(factory, "LLM provider factory", ex);
+            rethrow;
+        }
         factory_cache_lock.lock();
         on_exit factory_cache_lock.unlock();
-
-        string mode = factory.getMode();
-        if (factory_cache{mode}) {
-            throw "LLM-CONFIG-ERROR",
-                sprintf("LLM provider factory for mode %y has already been "
-                    "registered", mode);
-        }
+        checkNotRegistered(factory_cache, mode, "LLM-CONFIG-ERROR",
+            "LLM provider factory for mode %y has already been registered");
         *string module_name = Class::getClass(factory).getModuleName();
         if (exists module_name) {
             factory_module_map{Class::getClass(factory).getName()} = module_name;

@@ -693,7 +693,7 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
         try {
             DataProviderSandboxState::checkPublicationOf("data provider factory", factory.getName(), factory);
         } catch (hash<ExceptionInfo> ex) {
-            DataProvider::explainPublication(factory, "factory", ex);
+            SandboxPublication::explainRefusal(factory, "factory", ex);
             rethrow;
         }
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
@@ -722,7 +722,7 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
                 DataProviderSandboxState::FactoryClasses);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "DATA-PROVIDER-REGISTRATION-DENIED") {
-                DataProvider::explainPublication(factory, "factory", ex);
+                SandboxPublication::explainRefusal(factory, "factory", ex);
             }
             rethrow;
         }
@@ -778,51 +778,6 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
                 return True;
             });
         });
-    }
-
-    #! Raises the refusal of the publication of a factory or type again, naming the module that declares its class
-    #! and the remedy, if the class can be the cause (qore#8245)
-    /** A module that is not library code takes the restrictions of the code that loads it first: if restricted code
-        loads it first, its classes are declared by restricted code, and an object of such a class cannot be published
-        to every %Program.  Returns, so that the caller rethrows the exception, if the module is library code or
-        unknown, if the publication found a lock busy, or if the caller itself can be the cause: code that may not
-        register process-wide (restricted, or acts for restricted code, or governed by a sandbox whose objects record
-        it) other than the initialization of that module
-
-        @param value the factory or type
-        @param what \c "factory" or \c "type"
-        @param ex the refusal
-    */
-    private:internal static explainPublication(object value, string what, hash<ExceptionInfo> ex) {
-        if (ex.desc =~ /SANDBOX-REGISTRATION-BUSY/) {
-            return;
-        }
-        *string mod = Class::getClass(value).getModuleName();
-        if (!mod) {
-            return;
-        }
-        # the caller's own restrictions can be the cause, unless it is the initialization of the module, whose
-        # restrictions are those of its classes
-        if (get_module_context_name() != mod && (!SandboxManager::isProcessWideRegistrationAllowed()
-                || SandboxManager::isSandboxed())) {
-            return;
-        }
-        *string path;
-        # a module that is being initialized is not yet in the module hash
-        *hash<auto> info = get_module_hash(){mod};
-        if (info) {
-            if (info.library ?? False) {
-                return;
-            }
-            path = info.filename;
-        } else if (get_module_context_name() == mod) {
-            path = get_module_context_path();
-        }
-        throw ex.err, sprintf("%s; the %s's class is declared by module %y (%s): a module that is not in a "
-            "directory of library code takes the restrictions of the code that loads it first, and a %s whose "
-            "class restricted code declared cannot be registered for every Program; install the module in a directory "
-            "of library code (the module path when the library is initialized, such as QORE_MODULE_DIR), or load it "
-            "first from code that is not restricted", ex.desc, what, mod, path ?? "unknown file", what), ex.arg;
     }
 
     # process-wide registry getter (qore#8245)
@@ -1266,7 +1221,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         try {
             DataProviderSandboxState::checkPublicationOf("data provider type", path, type);
         } catch (hash<ExceptionInfo> ex) {
-            DataProvider::explainPublication(type, "type", ex);
+            SandboxPublication::explainRefusal(type, "type", ex);
             rethrow;
         }
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
@@ -1278,7 +1233,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
             type_cache.registerType(path, type, NOTHING, True);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "DATA-PROVIDER-REGISTRATION-DENIED") {
-                DataProvider::explainPublication(type, "type", ex);
+                SandboxPublication::explainRefusal(type, "type", ex);
                 rethrow;
             }
             if (ex.err == "TYPE-ERROR") {

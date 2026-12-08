@@ -33,6 +33,7 @@
 # enable all warnings
 
 %requires(reexport) reflection
+%requires SandboxPublication
 %requires(reexport) Util
 %requires(reexport) MapperUtil
 %requires(reexport) Mime

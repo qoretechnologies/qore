@@ -1880,7 +1880,13 @@ authenticate();
     \c QoreSpeechUtils::SpeechProviderRegistry) hand every caller the registered factory itself, so they publish each
     factory before they store it: restricted code that gets a factory cannot change, delete, copy or serialize it.  A
     refused publication fails the registration with \c SANDBOX-REGISTRATION-ERROR, or \c SANDBOX-REGISTRATION-BUSY
-    when another thread holds a lock of an object that the factory reaches, and stores nothing.
+    when another thread holds a lock of an object that the factory reaches, and stores nothing; a key that is taken is
+    refused before the factory is published.  As for the data provider factories, a provider module that is not in a
+    directory of library code takes the restrictions of the code that loads it first: if restricted code loads it
+    first, the publication refuses its factories, for every caller, and the refusal names the module, its file and the
+    remedy (install the module in a directory of library code, or load it first from code that is not restricted; see
+    @ref sandboxpublicationintro "SandboxPublication").  The standard provider modules are library code: their
+    factories are published also when a restricted or sandboxed reader loads them first.
 
     @since %Qore 3.0
 

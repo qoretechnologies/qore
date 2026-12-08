@@ -26,6 +26,7 @@
 %modern
 
 %requires reflection
+%requires SandboxPublication
 %requires RestClientIo
 
 module QoreRagTypes {
@@ -2129,6 +2130,15 @@ public class RagProviderRegistry {
         static hash<string, AbstractChunkerFactory> chunker_cache = {};
     }
 
+    #! Throws \a err with the message \a fmt for \a key if \a cache has a factory for \a key
+    /** The caller holds the registry's lock (qore#8245)
+    */
+    private:internal static checkNotRegistered(hash<auto> cache, string key, string err, string fmt) {
+        if (cache{key}) {
+            throw err, sprintf(fmt, key);
+        }
+    }
+
     private:internal {
         static Mutex registry_lock();
     }
@@ -2140,8 +2150,9 @@ public class RagProviderRegistry {
         @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
-            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused (see
-            @ref sandbox_published_objects)
+            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused, also because
+            its class is declared by a module that is not library code and that restricted code loaded first, which
+            the message names with the remedy (see @ref sandbox_published_objects)
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of an object that the factory reaches, so that it
             cannot be published; nothing is stored
 
@@ -2152,19 +2163,38 @@ public class RagProviderRegistry {
     static registerEmbedderFactory(AbstractEmbedderFactory factory) {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
         # registers only values that record no sandbox (qore#6744, qore#7745)
-        SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
+        try {
+            SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
+        } catch (hash<ExceptionInfo> ex) {
+            # a module outside of library code that sandboxed code loaded first: the refusal names the
+            # module and the remedy
+            SandboxPublication::explainRefusal(factory, "embedder factory", ex);
+            rethrow;
+        }
+        string type = factory.getType();
+        # a key that is taken is refused before the factory is published, so that a refused registration does
+        # not leave the caller's factory frozen; the store below checks again under the lock
+        {
+            registry_lock.lock();
+            on_exit registry_lock.unlock();
+            checkNotRegistered(embedder_cache, type, "RAG-CONFIG-ERROR",
+                "embedder factory for %y has already been registered");
+        }
         # every caller of the registry gets the factory itself, so it is published (registered, and frozen) before
         # it is stored, outside of the registry's lock: restricted code then cannot change, delete, copy or
         # serialize it; a lock that another thread holds fails the registration, which stores nothing (qore#8245)
-        SandboxManager::freezePublishedObjects(factory, PublishedClasses);
+        try {
+            SandboxManager::freezePublishedObjects(factory, PublishedClasses);
+        } catch (hash<ExceptionInfo> ex) {
+            # the class of a module outside of library code that restricted code loaded first: the refusal
+            # names the module and the remedy
+            SandboxPublication::explainRefusal(factory, "embedder factory", ex);
+            rethrow;
+        }
         registry_lock.lock();
         on_exit registry_lock.unlock();
-        string type = factory.getType();
-        if (embedder_cache{type}) {
-            throw "RAG-CONFIG-ERROR",
-                sprintf("embedder factory for %y has already been registered",
-                    type);
-        }
+        checkNotRegistered(embedder_cache, type, "RAG-CONFIG-ERROR",
+            "embedder factory for %y has already been registered");
         embedder_cache{type} = factory;
     }
 
@@ -2172,8 +2202,9 @@ public class RagProviderRegistry {
     /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
-            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused (see
-            @ref sandbox_published_objects)
+            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused, also because
+            its class is declared by a module that is not library code and that restricted code loaded first, which
+            the message names with the remedy (see @ref sandbox_published_objects)
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of an object that the factory reaches, so that it
             cannot be published; nothing is stored
 
@@ -2184,19 +2215,38 @@ public class RagProviderRegistry {
     static registerRerankerFactory(AbstractRerankerFactory factory) {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
         # registers only values that record no sandbox (qore#6744, qore#7745)
-        SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
+        try {
+            SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
+        } catch (hash<ExceptionInfo> ex) {
+            # a module outside of library code that sandboxed code loaded first: the refusal names the
+            # module and the remedy
+            SandboxPublication::explainRefusal(factory, "reranker factory", ex);
+            rethrow;
+        }
+        string type = factory.getType();
+        # a key that is taken is refused before the factory is published, so that a refused registration does
+        # not leave the caller's factory frozen; the store below checks again under the lock
+        {
+            registry_lock.lock();
+            on_exit registry_lock.unlock();
+            checkNotRegistered(reranker_cache, type, "RAG-CONFIG-ERROR",
+                "reranker factory for %y has already been registered");
+        }
         # every caller of the registry gets the factory itself, so it is published (registered, and frozen) before
         # it is stored, outside of the registry's lock: restricted code then cannot change, delete, copy or
         # serialize it; a lock that another thread holds fails the registration, which stores nothing (qore#8245)
-        SandboxManager::freezePublishedObjects(factory, PublishedClasses);
+        try {
+            SandboxManager::freezePublishedObjects(factory, PublishedClasses);
+        } catch (hash<ExceptionInfo> ex) {
+            # the class of a module outside of library code that restricted code loaded first: the refusal
+            # names the module and the remedy
+            SandboxPublication::explainRefusal(factory, "reranker factory", ex);
+            rethrow;
+        }
         registry_lock.lock();
         on_exit registry_lock.unlock();
-        string type = factory.getType();
-        if (reranker_cache{type}) {
-            throw "RAG-CONFIG-ERROR",
-                sprintf("reranker factory for %y has already been registered",
-                    type);
-        }
+        checkNotRegistered(reranker_cache, type, "RAG-CONFIG-ERROR",
+            "reranker factory for %y has already been registered");
         reranker_cache{type} = factory;
     }
 
@@ -2204,8 +2254,9 @@ public class RagProviderRegistry {
     /** @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
-            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused (see
-            @ref sandbox_published_objects)
+            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused, also because
+            its class is declared by a module that is not library code and that restricted code loaded first, which
+            the message names with the remedy (see @ref sandbox_published_objects)
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of an object that the factory reaches, so that it
             cannot be published; nothing is stored
 
@@ -2216,19 +2267,38 @@ public class RagProviderRegistry {
     static registerVectorStoreFactory(AbstractVectorStoreFactory factory) {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
         # registers only values that record no sandbox (qore#6744, qore#7745)
-        SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
+        try {
+            SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
+        } catch (hash<ExceptionInfo> ex) {
+            # a module outside of library code that sandboxed code loaded first: the refusal names the
+            # module and the remedy
+            SandboxPublication::explainRefusal(factory, "vector store factory", ex);
+            rethrow;
+        }
+        string type = factory.getType();
+        # a key that is taken is refused before the factory is published, so that a refused registration does
+        # not leave the caller's factory frozen; the store below checks again under the lock
+        {
+            registry_lock.lock();
+            on_exit registry_lock.unlock();
+            checkNotRegistered(vector_store_cache, type, "RAG-CONFIG-ERROR",
+                "vector-store factory for %y has already been registered");
+        }
         # every caller of the registry gets the factory itself, so it is published (registered, and frozen) before
         # it is stored, outside of the registry's lock: restricted code then cannot change, delete, copy or
         # serialize it; a lock that another thread holds fails the registration, which stores nothing (qore#8245)
-        SandboxManager::freezePublishedObjects(factory, PublishedClasses);
+        try {
+            SandboxManager::freezePublishedObjects(factory, PublishedClasses);
+        } catch (hash<ExceptionInfo> ex) {
+            # the class of a module outside of library code that restricted code loaded first: the refusal
+            # names the module and the remedy
+            SandboxPublication::explainRefusal(factory, "vector store factory", ex);
+            rethrow;
+        }
         registry_lock.lock();
         on_exit registry_lock.unlock();
-        string type = factory.getType();
-        if (vector_store_cache{type}) {
-            throw "RAG-CONFIG-ERROR",
-                sprintf("vector-store factory for %y has already been "
-                    "registered", type);
-        }
+        checkNotRegistered(vector_store_cache, type, "RAG-CONFIG-ERROR",
+            "vector-store factory for %y has already been registered");
         vector_store_cache{type} = factory;
     }
 
@@ -2239,8 +2309,9 @@ public class RagProviderRegistry {
         @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
-            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused (see
-            @ref sandbox_published_objects)
+            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused, also because
+            its class is declared by a module that is not library code and that restricted code loaded first, which
+            the message names with the remedy (see @ref sandbox_published_objects)
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of an object that the factory reaches, so that it
             cannot be published; nothing is stored
 
@@ -2251,19 +2322,38 @@ public class RagProviderRegistry {
     static registerChunkerFactory(AbstractChunkerFactory factory) {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
         # registers only values that record no sandbox (qore#6744, qore#7745)
-        SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
+        try {
+            SandboxManager::checkProcessWideRegistrationOf("change the RAG provider factory registry", factory);
+        } catch (hash<ExceptionInfo> ex) {
+            # a module outside of library code that sandboxed code loaded first: the refusal names the
+            # module and the remedy
+            SandboxPublication::explainRefusal(factory, "chunker factory", ex);
+            rethrow;
+        }
+        string type = factory.getStrategy();
+        # a key that is taken is refused before the factory is published, so that a refused registration does
+        # not leave the caller's factory frozen; the store below checks again under the lock
+        {
+            registry_lock.lock();
+            on_exit registry_lock.unlock();
+            checkNotRegistered(chunker_cache, type, "RAG-CONFIG-ERROR",
+                "chunker factory for %y has already been registered");
+        }
         # every caller of the registry gets the factory itself, so it is published (registered, and frozen) before
         # it is stored, outside of the registry's lock: restricted code then cannot change, delete, copy or
         # serialize it; a lock that another thread holds fails the registration, which stores nothing (qore#8245)
-        SandboxManager::freezePublishedObjects(factory, PublishedClasses);
+        try {
+            SandboxManager::freezePublishedObjects(factory, PublishedClasses);
+        } catch (hash<ExceptionInfo> ex) {
+            # the class of a module outside of library code that restricted code loaded first: the refusal
+            # names the module and the remedy
+            SandboxPublication::explainRefusal(factory, "chunker factory", ex);
+            rethrow;
+        }
         registry_lock.lock();
         on_exit registry_lock.unlock();
-        string type = factory.getStrategy();
-        if (chunker_cache{type}) {
-            throw "RAG-CONFIG-ERROR",
-                sprintf("chunker factory for %y has already been registered",
-                    type);
-        }
+        checkNotRegistered(chunker_cache, type, "RAG-CONFIG-ERROR",
+            "chunker factory for %y has already been registered");
         chunker_cache{type} = factory;
     }
 
