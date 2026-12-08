@@ -186,8 +186,8 @@ some choose the upstream host), the identity family `Remote-User`, `Sudo`, `X-Mi
 `X-Amzn-OIDC-*`, `X-Goog-Authenticated-User-*`, `X-Goog-IAP-JWT-Assertion`, `X-MS-Client-Principal*`,
 `Cf-Access-*` (also the `CF-Access-Client-Id`/`-Secret` service-token credentials) and the mTLS
 client-certificate headers `SSL-Client-*`, `X-SSL-Client-*`, `X-SSL-Cert`, `X-Client-Cert`,
-`X-ARR-ClientCert` (they ride on the connection's credentials, so they could change the identity a request acts as, not just swap in credentials
-the caller has), and names that are not HTTP tokens, checked before lower-casing as `lwr()` folds some
+`X-ARR-ClientCert` (they ride on the connection's credentials, so they could change the identity a request
+acts as, not just swap in credentials the caller has), and names that are not HTTP tokens, checked before lower-casing as `lwr()` folds some
 non-ASCII letters and anchored with `\z` (a `$` also matches before a final newline); names are compared
 case-insensitively with every non-alphanumeric character taken as `-`, as servers that map names to
 variables can fold `_`, `.` and others, so `X.Forwarded.For` is refused like `X-Forwarded-For`; a `headers`
