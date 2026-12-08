@@ -1607,9 +1607,12 @@ authenticate();
       them in the registry (qore#7685)
     - the two process-wide async I/O controller wrappers of the \c AsyncSocketIo module, marked when the module
       creates them; \c getGlobalAsyncIoController() gives trusted code the one with the logger that trusted code sets
-      and code that is sandboxed or acts for sandboxed code the one that never has a logger, so that such code, which
-      can read the private members of a shared object under @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", has no
-      logger to read (qore#7666, qore#8816)
+      and code that is sandboxed or acts for sandboxed code a second wrapper created without a logger that refuses
+      \c setLogger(), so that such code, which can read the private members of a shared object under
+      @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", can neither read a host logger from it nor set one on it
+      (trusted code is not prevented from writing the inherited @ref Logger::LoggerWrapper "LoggerWrapper" member
+      directly through Reflection or a subclass; if trusted code sets a logger without \c setLogger(), restricted
+      callers can then read it under @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY"; qore#7666, qore#8816)
     - the entries that the process-wide type cache of the \c DataProvider module creates for the fields of a
       registered type, which sandboxed code cannot change, as it cannot change the cache's other entries (qore#7674)
 
