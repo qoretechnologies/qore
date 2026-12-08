@@ -254,7 +254,7 @@ public class RestSchemaHostRouter {
         }
         if (!info.host.val()) {
             throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to %y, which names no host",
-                src.name, host);
+                src.name, get_masked_url(host));
         }
         if (!RestSchemaHostRouter::hostMatchesSuffix(info.host, src.allowed_host_suffixes)) {
             throw "REST-SCHEMA-HOST-ERROR", sprintf("host source %y resolved to host %y, which is not any of "

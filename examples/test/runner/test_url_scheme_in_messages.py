@@ -19,6 +19,11 @@ tainted value as a value (an argument, an operand of '+' or '??', a value of a h
 not wrap.  A protocol that a module checked against a fixed list of schemes before it gives it can be listed in
 ALLOWED with the reason.
 
+The scan works on the text of one file and cannot follow: a scheme stored in a member and given in another method; a
+parsed URL stored in a member hash (other than urlh); a helper method or function that returns
+parse_url(x).protocol; a slice of a parsed URL such as uh{"protocol", "host"}; and a parsed URL merged into a hash in
+one file of a module and given in another file of it.
+
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
@@ -32,8 +37,10 @@ QLIB = ROOT / "qlib"
 
 # a statement that gives text to a message: an exception, an error or a log line (a formatted string assigned to a
 # variable is followed as a tainted value)
-MESSAGE = re.compile(r"\b(?:throw|rethrow)\b|\b(?:raiseError|printf|log|logInfo|logError|logWarn|logDebug|logTrace|"
-                     r"error|warning|warn|info|debug|trace|fatal)\s*\(")
+# (the logging helpers of the modules too, such as logArgs(), logIntern(), logErrorToListener(), logDiagnostic(); not
+# sprintf() alone, which builds URLs more often than messages)
+MESSAGE = re.compile(r"\b(?:throw|rethrow)\b|\b(?:\w*[Ll]og\w*|\w*[Ee]rror\w*|\w*[Ww]arn\w*|raise\w*|printf|info|"
+                     r"debug|trace|fatal|detail\w*)\s*\(")
 # a call that returns a parsed URL
 PARSE_CALL = r"(?:\bQore\s*::\s*)?\bparse_url\s*\(|(?:\b\w+\s*(?:::|\.)\s*)?\bparseUrl\s*\("
 # a call that returns a parsed URL, then the field taken from it, if any
@@ -280,6 +287,17 @@ class UrlSchemeInMessagesTest(unittest.TestCase):
             'bool ssl = uh.protocol == "https";\n'
             'throw "X", sprintf("%y", ssl);\n',
             [])
+
+    def test_logging_helpers(self):
+        """The logging helpers of the modules give messages too"""
+        self.check(
+            'hash<UrlInfo> uh = parse_url(url);\n'
+            'logArgs(LoggerLevel::INFO, "scheme %y", uh.protocol);\n'
+            'logIntern("scheme %y", uh.protocol);\n'
+            'logErrorToListener("scheme %y", uh.protocol);\n'
+            'logDiagnostic(sprintf("scheme %y", uh.protocol));\n'
+            'logArgs(LoggerLevel::INFO, "scheme %y", get_masked_url_scheme(uh.protocol));\n',
+            ["t.qm:2: uh.protocol", "t.qm:3: uh.protocol", "t.qm:4: uh.protocol", "t.qm:5: uh.protocol"])
 
     def test_members(self):
         self.check('throw "X", sprintf("%y %y", name, urlh.protocol);\n'
