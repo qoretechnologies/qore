@@ -1980,8 +1980,8 @@ static bool is_caller_judged_uncontrolled_api(const QoreFunction* func, const Ab
 
     @return 0 if the call may proceed, -1 if it is refused (INVALID-FUNCTION-ACCESS raised)
 */
-//! the part of check_sandbox_uncontrolled_api() for a builtin variant of the uncontrolled-API or external-information
-//! domain: out of line, so that the frame of the per-call code that calls it does not grow (qore#7678)
+//! the part of check_sandbox_uncontrolled_api() for a builtin variant of the uncontrolled-API, external-information or
+//! debugger domain: out of line, so that the frame of the per-call code that calls it does not grow (qore#7678)
 static QORE_INTERN_NOINLINE int check_sandbox_restricted_builtin(const QoreFunction* func,
         const AbstractQoreFunctionVariant* variant, int64 functionality, ExceptionSink* xsink) {
     // a function of the external-information domain called by the code of a host Program that runs for a borrower
@@ -1992,6 +1992,19 @@ static QORE_INTERN_NOINLINE int check_sandbox_restricted_builtin(const QoreFunct
         std::string class_path = func->classPath();
         xsink->raiseException("INVALID-FUNCTION-ACCESS", "the code of a Program called for code restricted from "
             "external information cannot access builtin %s '%s%s%s(%s)'; functional domain: EXTERNAL_INFO",
+            !class_path.empty() ? "method" : "function", !class_path.empty() ? class_path.c_str() : "",
+            !class_path.empty() ? "::" : "", func->getName(), variant->getSignature()->getSignatureText());
+        return -1;
+    }
+    // a function of the DEBUGGER domain called by the code of a host Program in a lent call is decided for the
+    // borrower, which could otherwise get the control of any Program through the host's debugger (qore#8782); not the
+    // destructor of a builtin class (see below)
+    if ((functionality & QDOM_DEBUGGER) && qore_lent_program_refuses_debugger_builtin()
+            && !dynamic_cast<const DestructorMethodFunction*>(func)) {
+        std::string class_path = func->classPath();
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the code of a Program called for code restricted from "
+            "external information cannot access builtin %s '%s%s%s(%s)' for code that does not allow the debugger; "
+            "functional domain: DEBUGGER (requires PO_ALLOW_DEBUGGER)",
             !class_path.empty() ? "method" : "function", !class_path.empty() ? class_path.c_str() : "",
             !class_path.empty() ? "::" : "", func->getName(), variant->getSignature()->getSignatureText());
         return -1;
@@ -2028,7 +2041,7 @@ static QORE_INTERN_ALWAYS_INLINE int check_sandbox_uncontrolled_api(const QoreFu
         return 0;
     }
     int64 functionality = variant->getFunctionality();
-    if (!(functionality & (QDOM_UNCONTROLLED_API | QDOM_EXTERNAL_INFO))) {
+    if (!(functionality & (QDOM_UNCONTROLLED_API | QDOM_EXTERNAL_INFO | QDOM_DEBUGGER))) {
         return 0;
     }
     return check_sandbox_restricted_builtin(func, variant, functionality, xsink);
@@ -2123,6 +2136,14 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
         xsink->raiseException("INVALID-FUNCTION-ACCESS", "the code of a Program called for code restricted from "
             "external information cannot access %s%s%s of builtin class '%s'; functional domain: EXTERNAL_INFO",
             member ? "member '" : "a static variable", member ? member : "", member ? "'" : "", class_path.c_str());
+        return -1;
+    }
+    if ((domain & QDOM_DEBUGGER) && qore_lent_program_refuses_debugger_builtin()) {
+        std::string class_path = cls.getNamespacePath(true);
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the code of a Program called for code restricted from "
+            "external information cannot access %s%s%s of builtin class '%s' for code that does not allow the "
+            "debugger; functional domain: DEBUGGER (requires PO_ALLOW_DEBUGGER)", member ? "member '"
+            : "a static variable", member ? member : "", member ? "'" : "", class_path.c_str());
         return -1;
     }
     if ((domain & QDOM_UNCONTROLLED_API)

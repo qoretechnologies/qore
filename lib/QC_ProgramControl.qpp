@@ -182,8 +182,8 @@ auto v = pgm.callFunction("eval");
     @throw OPTION-ERROR the new Program would have @ref modern "%modern" and a compatibility option that it does not
     allow, given or from this Program (see @ref modern_option_consistency)
     @throw PROGRAM-ERROR this Program is being parsed, or has been deleted, or the restrictions of the calling code
-    could not be resolved (see @ref program_creator_restrictions), or the calling code runs in a lent call of this
-    Program, or in a lent call whose record cannot be made (see @ref sandbox_lent_program_information)
+    could not be resolved (see @ref program_creator_restrictions), or the calling code runs in a lent call (of any
+    Program: see @ref sandbox_lent_program_information)
 
     @note if a binary module cannot copy its data in this %Program to the new %Program, the exception of the module
     is raised, and no %Program is created
@@ -198,8 +198,9 @@ Program ProgramControl::createEvalProgram(softint parse_options = PO_DEFAULT) [f
     if (qore_program_private::checkSystemParseOptions(parse_options, xsink)) {
         return QoreValue();
     }
-    // not a child of the Program of a lent call, which would inherit all of its code (qore#8782)
-    if (qore_lent_call_check_child_program(p, xsink)) {
+    // no Program is made in a lent call, which would inherit all of the code of the Program that it copies, the
+    // Program of the call or any other (qore#8782)
+    if (qore_lent_call_check_program_control("createEvalProgram", xsink)) {
         return QoreValue();
     }
     // the namespace of this Program is copied when the new Program is created: the Program is held while it is
@@ -467,10 +468,16 @@ list<int> ProgramControl::getThreadList() [flags=CONSTANT] {
     @throw PROGRAM-THREAD-ERROR invalid ID or self-cancellation
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
 */
 bool ProgramControl::cancelThread(int tid, *string reason) [dom=THREAD_CONTROL] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("cancelThread", xsink)) {
         return QoreValue();
     }
    if (tid <= 0 || tid > INT_MAX) {
@@ -521,10 +528,16 @@ bool ProgramControl::existsFunction(string function_name) [flags=RET_VALUE_ONLY,
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
     a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
     for the host (see @ref sandbox_lent_program_information)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 auto ProgramControl::getGlobalVariable(string variable_name, *reference<bool> found) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("getGlobalVariable", xsink)) {
         return QoreValue();
     }
     if (!p->checkAllowDebugging(xsink))
@@ -568,10 +581,16 @@ auto ProgramControl::getGlobalVariable(string variable_name, *reference<bool> fo
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
     a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
     for the host (see @ref sandbox_lent_program_information)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 hash<auto> ProgramControl::getGlobalVars() [flags=CONSTANT] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("getGlobalVars", xsink)) {
         return QoreValue();
     }
    if (!p->checkAllowDebugging(xsink))
@@ -595,10 +614,16 @@ hash<auto> ProgramControl::getGlobalVars() [flags=CONSTANT] {
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the variable is a
     process-information variable (\c Qore::ARGV, \c Qore::QORE_ARGV, \c Qore::ENV) of a %Program that is not (since
     %Qore 3.0; see @ref sandbox_program_process_information)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("setGlobalVarValue", xsink)) {
         return QoreValue();
     }
     // the name is looked up as a C string, which would be cut at a NUL character and name another variable
@@ -612,10 +637,16 @@ nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [fla
 
 //! Assign @ref Breakpoint instance to @ref Qore::Program "Program". If breakpoint has been assigned to an program then is unassigned in the first step.
 /** @param breakpoint the breakpoint to assign to this program
+   @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+   @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 nothing ProgramControl::assignBreakpoint(Breakpoint[QoreBreakpoint] breakpoint) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("assignBreakpoint", xsink)) {
         return QoreValue();
     }
    if (!p->checkAllowDebugging(xsink))
@@ -625,10 +656,16 @@ nothing ProgramControl::assignBreakpoint(Breakpoint[QoreBreakpoint] breakpoint) 
 
 //! delete all breakpoints from instance
 /**
+   @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+   @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 nothing ProgramControl::deleteAllBreakpoints() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("deleteAllBreakpoints", xsink)) {
         return QoreValue();
     }
    if (!p->checkAllowDebugging(xsink))
@@ -638,10 +675,16 @@ nothing ProgramControl::deleteAllBreakpoints() {
 
 //! get list of breakpoint assigned to program.
 /**
+   @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+   @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 list<Breakpoint> ProgramControl::getBreakpoints() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("getBreakpoints", xsink)) {
         return QoreValue();
     }
     if (!p->checkAllowDebugging(xsink))
@@ -673,10 +716,16 @@ hash<auto> h = pc.getTopLevelLocalVars();
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
     a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
     for the host (see @ref sandbox_lent_program_information)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
 */
 hash<auto> ProgramControl::getTopLevelLocalVars() [dom=DEBUGGER] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("getTopLevelLocalVars", xsink)) {
         return QoreValue();
     }
    if (!p->checkAllowDebugging(xsink)) {

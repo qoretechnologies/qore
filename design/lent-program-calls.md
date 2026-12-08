@@ -55,10 +55,25 @@ of the walk.
   by both `Program` constructors before the child is created): a child inherits the public functions, classes, global
   variables, constants and hashdecls of its parent, and, whatever its options (`PO_NO_USER_API` included), the
   typedefs and enums of the root namespace (qore#8910), which can name a class that is not public; they would answer
-  for the target in the child as an import would.  Only an independent Program, which has no parent, is allowed;
-  `ProgramControl::createEvalProgram()` of the target, whose child inherits all of its code, is refused too.  Module
-  code's child of its module's Program is allowed, as its parent is not the target (but not while a record could not
-  be pushed).
+  for the target in the child as an import would.  Only an independent Program, which has no parent, is allowed.
+  Module code's child of its module's Program is allowed, as its parent is not the target (but not while a record
+  could not be pushed).
+- The DEBUGGER domain of the target's code is decided for the borrowers (`qore_lent_program_refuses_debugger_builtin()`,
+  checked with the external-information domain in `check_sandbox_restricted_builtin()` for every call of a builtin,
+  and in `qore_check_builtin_member_code_domain()`): a builtin of the domain (all of `ProgramControl` and
+  `Breakpoint`) that the target's own code calls (not module code that it calls) raises `INVALID-FUNCTION-ACCESS`
+  unless every borrower of the lent calls on the thread's stack allows the debugger (`PO_ALLOW_DEBUGGER`); a record
+  that could not be pushed refuses it (fails closed).  Otherwise a target that allows the debugger would give a
+  borrower that does not the `ProgramControl` of any Program (`resolveProgramId()`, `getAllPrograms()`), whose
+  `createEvalProgram()` makes a child that runs that Program's code with its rights outside of any call, and whose
+  `setGlobalVarValue()` writes its globals (qore#8782).
+- No `ProgramControl` operation that gives the code, the data or the control of a Program runs while a lent record
+  applies to the calling code (`qore_lent_call_check_program_control()`, `PROGRAM-ERROR`), whatever Program it is
+  made on and whether the borrower allows the debugger or not: `createEvalProgram()`, `getGlobalVariable()`,
+  `getGlobalVars()`, `setGlobalVarValue()`, `getTopLevelLocalVars()`, `cancelThread()`, `assignBreakpoint()`,
+  `deleteAllBreakpoints()` and `getBreakpoints()`.  A borrower that allows the debugger can call them with its own
+  debugger, but not with the code of the Program that it was lent.  The methods that only describe a Program (its
+  options, script path, time zone, defines, thread list, statement IDs and function variants) are not refused.
 
 ## Work and callables
 

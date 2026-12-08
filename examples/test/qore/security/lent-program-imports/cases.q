@@ -398,7 +398,8 @@ hash<auto> sub run_debugger(Program hp, Program hd) {
             999999));
     });
     rv.\"assignBreakpoint() in another host in the debug host's call\" = td(string sub () {
-        # made by name: the class is of the DEBUGGER domain, which the other borrower that parses this code does not have
+        # made by name: the class is of the DEBUGGER domain, which the other borrower that parses this code does not
+        # have
         object b = create_object(\"Breakpoint\");
         hd.callFunction(\"call_object_method\", pc_of(hp.getProgramId()), \"assignBreakpoint\", b);
         return \"assigned\";
@@ -422,6 +423,8 @@ LentImportsModule::importInto(hp);
 # is inherited)
 hp.disableParseOptions(PO_ALLOW_DEBUGGER);
 hp.parse(HostCode, "hp");
+# its top-level code initializes its global, which the cases must not change
+hp.run();
 
 Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
 if (kind == "sandboxed") {

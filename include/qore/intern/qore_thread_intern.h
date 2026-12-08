@@ -1689,6 +1689,12 @@ DLLLOCAL bool qore_lent_program_refuses_external_info();
 //! at run time (qore#7678)
 DLLLOCAL bool qore_lent_program_refuses_external_info_builtin();
 
+//! returns true if the code of a host Program called for a borrower restricted from external information makes the
+//! call itself (not module code that it calls) and a borrower of a lent call on the thread's stack does not allow the
+//! debugger, or is not known: the functions of the DEBUGGER domain are refused to it at run time, as they are to the
+//! borrower (qore#8782)
+DLLLOCAL bool qore_lent_program_refuses_debugger_builtin();
+
 class ThreadData;
 
 //! Records a call into a host Program for code restricted from external information, for the duration of the call
@@ -1772,6 +1778,11 @@ DLLLOCAL int qore_lent_call_check_import(const QoreProgram* source, const char* 
     could not be pushed (fails closed).  An independent Program, which has no parent, is not affected.
 */
 DLLLOCAL int qore_lent_call_check_child_program(const QoreProgram* parent, ExceptionSink* xsink);
+
+//! raises a \c PROGRAM-ERROR exception and returns -1 if the calling code runs in a lent Program call, or in one whose
+//! record could not be pushed, for the ProgramControl method \a method, which gives the code, the data or the control
+//! of a Program (any Program, not only the Program of the call); returns 0 otherwise (qore#8782)
+DLLLOCAL int qore_lent_call_check_program_control(const char* method, ExceptionSink* xsink);
 
 //! The record of a lent Program call (see QoreLentProgramInfoHelper) that a call reference carries (qore#8690)
 /** A call reference that a builtin makes from a name in a lent call of the Program that it resolves the name in

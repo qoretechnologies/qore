@@ -2652,11 +2652,27 @@ pgm.setTempDir(tmp);
     <tt>new Program()</tt> in its own code): a child inherits the public functions, classes, global variables,
     constants and hashdecls of its parent, and, also with @ref PO_NO_USER_API, the typedefs and enums of its root
     namespace, which can name a class that is not public, so the constructor raises \c PROGRAM-ERROR unless the new
-    %Program is independent; @ref Qore::ProgramControl::createEvalProgram() "ProgramControl::createEvalProgram()"
-    of the lent %Program, whose child inherits all of its code, raises it too.  The imports and the children of the
-    borrower's own code, and the imports and the children of module code from its module's %Program, are not
-    affected; while the record of a call cannot be made, however, no import and no such child is made in any code of
-    the thread, as the %Program that the call was lent from is not known (fails closed).
+    %Program is independent.  The imports and the children of the borrower's own code, and the imports and the
+    children of module code from its module's %Program, are not affected; while the record of a call cannot be made,
+    however, no import and no such child is made in any code of the thread, as the %Program that the call was lent
+    from is not known (fails closed).
+
+    The debugger of a lent %Program that allows it (@ref PO_ALLOW_DEBUGGER) is decided for the borrower in such a call:
+    a function or a class of the \c DEBUGGER domain (@ref Qore::ProgramControl "ProgramControl",
+    @ref Qore::Breakpoint "Breakpoint") that the lent %Program's own code uses in the call raises
+    \c INVALID-FUNCTION-ACCESS unless the borrower (and the borrower of each such call that the call was made in)
+    allows the debugger too, as it would otherwise give the borrower the control of any %Program of the process.  And
+    no @ref Qore::ProgramControl "ProgramControl" method that gives the code, the data or the control of a %Program
+    (@ref Qore::ProgramControl::createEvalProgram() "createEvalProgram()",
+    @ref Qore::ProgramControl::getGlobalVariable() "getGlobalVariable()",
+    @ref Qore::ProgramControl::getGlobalVars() "getGlobalVars()",
+    @ref Qore::ProgramControl::setGlobalVarValue() "setGlobalVarValue()",
+    @ref Qore::ProgramControl::getTopLevelLocalVars() "getTopLevelLocalVars()",
+    @ref Qore::ProgramControl::cancelThread() "cancelThread()",
+    @ref Qore::ProgramControl::assignBreakpoint() "assignBreakpoint()",
+    @ref Qore::ProgramControl::deleteAllBreakpoints() "deleteAllBreakpoints()",
+    @ref Qore::ProgramControl::getBreakpoints() "getBreakpoints()") can be called in such a call, on any %Program,
+    also for a borrower that allows the debugger: it raises \c PROGRAM-ERROR (qore#8782).
 
     @anchor sandbox_lent_program_callables
     A callable that a builtin makes from a name in such a call is part of the call, not a hand-out: a call reference

@@ -13478,6 +13478,20 @@ int qore_lent_call_check_import(const QoreProgram* source, const char* err, cons
     return -1;
 }
 
+int qore_lent_call_check_program_control(const char* method, ExceptionSink* xsink) {
+    if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
+        return 0;
+    }
+    ThreadData* td = thread_data.get();
+    if (!td || !qore_lent_program_record(td)) {
+        return 0;
+    }
+    xsink->raiseException("PROGRAM-ERROR", "cannot call ProgramControl::%s() in a call of a Program for code "
+        "restricted from external information (see Program::callFunction()): it would give the code, the data or the "
+        "control of a Program to the code of the call", method);
+    return -1;
+}
+
 int qore_lent_call_check_child_program(const QoreProgram* parent, ExceptionSink* xsink) {
     if (!qore_lent_call_refuses_grant(parent)) {
         return 0;
@@ -13517,6 +13531,36 @@ bool qore_lent_program_refuses_external_info_builtin() {
     // borrower calls it directly (qore#7678)
     const QoreProgram* pgm = td->current_pgm;
     return pgm && !qore_program_is_module_inline(pgm) && qore_find_lent_program_info(td, pgm);
+}
+
+bool qore_lent_program_refuses_debugger_builtin() {
+    if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return false;
+    }
+    // the code of a host Program itself, not module code that it calls, as for external information
+    const QoreProgram* pgm = td->current_pgm;
+    if (!pgm || qore_program_is_module_inline(pgm)) {
+        return false;
+    }
+    // a record that could not be pushed: no borrower is known (fails closed)
+    if (td->lent_program_info_failed) {
+        return true;
+    }
+    if (td->lent_program_info.empty() || !qore_find_lent_program_info(td, pgm)) {
+        return false;
+    }
+    // the debugger of the host Program is decided for the borrowers: each lent call on the thread's stack, also the
+    // ones that the borrower of the inner call was itself called in, must be made by a borrower that allows it
+    for (const ThreadData::LentProgramInfo& i : td->lent_program_info) {
+        if (!i.borrower || !(qore_program_private::getParseOptions(*i.borrower).getLo() & PO_ALLOW_DEBUGGER)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool qore_caller_may_read_external_info() {
