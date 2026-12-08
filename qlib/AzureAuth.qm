@@ -79,11 +79,13 @@ module AzureAuth {
 
     The managed-identity endpoint is reached with plain HTTP at its default link-local address, where TLS options do
     not apply.  When it is reached over \c https, with the \c imds_endpoint option of
-    @ref AzureAuth::getEntraTokenManagedIdentity() "getEntraTokenManagedIdentity()" (ex: a test or a proxy), it takes
+    @ref AzureAuth::getEntraTokenManagedIdentity() "getEntraTokenManagedIdentity()" (ex: a test or a proxy), which is
+    also an endpoint without a scheme, since the HTTP client connects to a URL without a scheme over \c https, it takes
     the same options of \a trust as the client-credentials exchange: a setting that turns verification on or a pinned
     certificate makes the request verify the endpoint also under the @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant"
     process-wide mode, so that the token request is not sent to a server that fails verification, and without them
-    the request follows the process-wide TLS verification mode.
+    the request follows the process-wide TLS verification mode.  The managed-identity request does not follow
+    redirects, so that it is never moved to another server or to plain HTTP.
 
     @par Example: client credentials for Azure OpenAI
 
@@ -228,7 +230,9 @@ sub checkEndpointAccess(string endpoint) {
     if (!url.host.val()) {
         throw "AZURE-AUTH-ERROR", sprintf("token endpoint %y has no host", get_masked_url(endpoint));
     }
-    SandboxManager::checkNetworkConnect(url.host, url.port ?? (url.protocol == "https" ? 443 : 80));
+    # the port of the scheme that the HTTP client connects with: a URL without a scheme is reached over https
+    SandboxManager::checkNetworkConnect(url.host, url.port
+        ?? (HttpClientIo::HttpClientConnectionManager::getRequestScheme(url).lwr() == "https" ? 443 : 80));
 }
 
 #! Fetches an Entra access token via the client-credentials OAuth2 grant
@@ -337,7 +341,8 @@ public bool sub hostCredentialsAllowed() {
           \c http://169.254.169.254 (for tests, App Service, or sovereign clouds)
         - \c api_version (\c string): override \c "2018-02-01"
         - \c force_refresh (\c bool): bypass the cache
-    @param trust the TLS options of an \c https \c imds_endpoint: of them, the options of
+    @param trust the TLS options of an \c https \c imds_endpoint (also one without a scheme, which is reached over
+        \c https): of them, the options of
         @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" are taken, as for the
         client-credentials exchange (see @ref azureauthintro): the trust options (\c ssl_trust_store,
         \c ssl_ca_file, \c ssl_ca_path), and \c ssl_verify_cert @ref True "True", or a pinned certificate
@@ -374,11 +379,12 @@ public string sub getEntraTokenManagedIdentity(string resource, *string client_i
     if (client_id.val()) {
         path += "&client_id=" + encode_url(client_id, True);
     }
-    hash<auto!> rest_opts = {"url": endpoint};
-    # the default endpoint is plain HTTP, where TLS options do not apply; an https endpoint takes the options of a
-    # credential exchange, as the client-credentials exchange does, so that a pinned client's request is always
-    # verified (qore#9007)
-    if ((parse_url(endpoint).protocol ?? "http").lwr() != "http") {
+    # a redirect is not followed, so that the request is never moved to another server or to plain HTTP (qore#9007)
+    hash<auto!> rest_opts = {"url": endpoint, "max_redirects": 0};
+    # the default endpoint is plain HTTP, where TLS options do not apply; an https endpoint, which is also one without
+    # a scheme, as the HTTP client connects to it over https, takes the options of a credential exchange, as the
+    # client-credentials exchange does, so that a pinned client's request is always verified (qore#9007)
+    if (HttpClientIo::HttpClientConnectionManager::getRequestScheme(parse_url(endpoint)).lwr() != "http") {
         rest_opts += RestClient::rest_credential_tls_options(trust);
         rest_opts = RestClient::rest_service_tls_options(rest_opts);
     }

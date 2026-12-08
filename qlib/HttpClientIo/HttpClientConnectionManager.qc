@@ -3622,6 +3622,25 @@ printf("%d connection(s) migrated\n", migrated);
         return !url_info.port && url_info.host =~ /^\//;
     }
 
+    #! Returns the scheme that a request to the parsed URL is made with
+    /** A URL without a scheme is requested over \c https, except a UNIX domain socket target (see
+        isUnixSocketTarget()), which is requested over \c http; this is the scheme that the request methods of the
+        manager use, so that code that gives a client of a URL its TLS options can tell whether the connection uses
+        TLS
+
+        @param url_info the parsed URL (see @ref Qore::parse_url() "parse_url()")
+
+        @return the scheme of the URL, or the scheme that a request to a URL without one is made with
+
+        @since %HttpClientIo 1.0 (qore#9007)
+    */
+    static string getRequestScheme(hash<auto> url_info) {
+        if (url_info.protocol) {
+            return url_info.protocol;
+        }
+        return isUnixSocketTarget(url_info) ? "http" : "https";
+    }
+
     # Include the scheme for UNIX socket origins too.
     private:internal static string tlsOriginKey(hash<UrlInfo> target) {
         return target.protocol + "|" + HttpRedirectFollower::getOriginKey(target);
@@ -3675,10 +3694,11 @@ printf("%d connection(s) migrated\n", migrated);
         if (!url_info.host) {
             throw "HTTPCLIENT-URL-ERROR", sprintf("invalid URL: %y (missing host)", get_masked_url(url));
         }
+        # a URL without a scheme takes the scheme of getRequestScheme(), which code that gives a client its TLS
+        # options uses to tell whether the connection uses TLS (qore#9007)
+        url_info.protocol = getRequestScheme(url_info);
         if (isUnixSocketTarget(url_info)) {
-            if (!url_info.protocol) {
-                url_info.protocol = "http";
-            } else if (url_info.protocol != "http") {
+            if (url_info.protocol != "http") {
                 # only the socket path is reported: the URL can carry credentials
                 throw "HTTPCLIENT-URL-ERROR", sprintf("UNIX domain socket %y: TLS is not supported over UNIX "
                     "domain sockets; use an http://socket= URL", url_info.host);
@@ -3692,9 +3712,7 @@ printf("%d connection(s) migrated\n", migrated);
             checkBoundOrigin(url_info, getBindingProof());
             return url_info;
         }
-        if (!url_info.protocol) {
-            url_info.protocol = "https";
-        } else if (url_info.protocol != "http" && url_info.protocol != "https") {
+        if (url_info.protocol != "http" && url_info.protocol != "https") {
             # only the scheme is reported, and only if it is one: the URL can carry credentials (qore#8912)
             throw "HTTP-CLIENT-UNKNOWN-PROTOCOL", sprintf("URL scheme %y is not supported; expecting \"http\" or "
                 "\"https\"", get_masked_url_scheme(url_info.protocol));

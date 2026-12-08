@@ -115,7 +115,9 @@ printf("%Y\n", ans.body);
     The instance metadata (IMDSv2) and container (ECS task-role) credential endpoints are reached with plain HTTP at
     their default link-local addresses, where TLS options do not apply.  When one is reached over \c https, with the
     \c aws_imds_url option or the \c AWS_CONTAINER_CREDENTIALS_FULL_URI environment variable (ex: a test or a
-    proxy), it takes the TLS options of a credential exchange, as the STS exchange does (see
+    proxy), which is also an \c aws_imds_url without a scheme, since the HTTP client connects to a URL without a
+    scheme over \c https (an \c AWS_CONTAINER_CREDENTIALS_FULL_URI without a scheme is reached with plain HTTP), it
+    takes the TLS options of a credential exchange, as the STS exchange does (see
     @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()"): the client's trust options and
     \c ssl_verify_cert @ref True "True" if the client has a setting that turns verification on or a pinned
     certificate, also one of the shared connection manager of an
@@ -123,7 +125,8 @@ printf("%Y\n", ans.body);
     verified, also under the @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode, and the request is
     not sent to a server that fails verification; it never takes the pin, the client certificate or an opt-out, which
     are those of the client's own server.  A client without such a setting or a pin follows the process-wide TLS
-    verification mode for the credential endpoint.
+    verification mode for the credential endpoint.  The credential endpoints do not follow redirects, so that a
+    request and the IMDSv2 session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
 
@@ -858,9 +861,12 @@ public class AwsRestClientBase {
 
     #! Returns the options of the client of an instance or container credential endpoint
     /** A credential endpoint reached with plain HTTP (the default link-local endpoints) takes no TLS options; one
-        reached over \c https takes the options of a credential exchange of the client, as the STS exchange does:
-        its trust options and \c ssl_verify_cert @ref True "True" if it has a setting that turns verification on or a
-        pinned certificate, never the pin, the client certificate or an opt-out (qore#9007)
+        reached over \c https, which is also a URL without a scheme (see
+        @ref HttpClientIo::HttpClientConnectionManager::getRequestScheme()
+        "HttpClientConnectionManager::getRequestScheme()"), takes the options of a credential exchange of the client,
+        as the STS exchange does: its trust options and \c ssl_verify_cert @ref True "True" if it has a setting that
+        turns verification on or a pinned certificate, never the pin, the client certificate or an opt-out; the client
+        of a credential endpoint does not follow redirects (qore#9007)
 
         @param client_opts the options of the client of the credential endpoint, with its \c url
         @param tls the TLS options of the AWS client, if any
@@ -868,11 +874,15 @@ public class AwsRestClientBase {
         @return the options of the client of the credential endpoint
     */
     private:internal static hash<auto> credentialEndpointOptions(hash<auto> client_opts, *hash<auto> tls) {
-        if ((parse_url(client_opts.url).protocol ?? "http").lwr() == "http") {
-            return client_opts;
-        }
-        # the options may be narrowed (ex: hash<string, string>), and a bool value is added
+        # the options may be narrowed (ex: hash<string, string>), and other values are added
         hash<auto!> rv = client_opts;
+        # a credential endpoint does not follow redirects, which could move the request and its session token to
+        # another server or to plain HTTP (qore#9007)
+        rv.max_redirects = 0;
+        # the scheme that the HTTP client connects with: a URL without a scheme is reached over https (qore#9007)
+        if (HttpClientIo::HttpClientConnectionManager::getRequestScheme(parse_url(rv.url)).lwr() == "http") {
+            return rv;
+        }
         rv += RestClient::rest_credential_tls_options(tls);
         return RestClient::rest_service_tls_options(rv);
     }

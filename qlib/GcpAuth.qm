@@ -107,11 +107,12 @@ module GcpAuth {
 
     The metadata server is reached with plain HTTP at its default endpoint, where TLS options do not apply.  When it is
     reached over \c https, with the \c metadata_endpoint option of
-    @ref GcpAuth::getAccessTokenFromMetadataServer() "getAccessTokenFromMetadataServer()" (ex: a test or a proxy), it
-    takes the same options of \a trust as the token exchanges: a setting that turns verification on or a pinned
-    certificate makes the request verify the endpoint also under the @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant"
-    process-wide mode, so that the token request is not sent to a server that fails verification, and without them
-    the request follows the process-wide TLS verification mode.
+    @ref GcpAuth::getAccessTokenFromMetadataServer() "getAccessTokenFromMetadataServer()" (ex: a test or a proxy),
+    which is also an endpoint without a scheme, since the HTTP client connects to a URL without a scheme over
+    \c https, it takes the same options of \a trust as the token exchanges: a setting that turns verification on or a
+    pinned certificate makes the request verify the endpoint also under the
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode, so that the token request is not sent to a
+    server that fails verification, and without them the request follows the process-wide TLS verification mode.
 
     Credential types and the fields of token responses are validated, and authentication errors never include
     secrets. Token requests have bounded timeouts and do not follow redirects, metadata-server tokens are cached
@@ -241,7 +242,9 @@ sub checkEndpointAccess(string endpoint) {
     if (!url.host.val()) {
         throw "GCP-AUTH-ERROR", sprintf("token endpoint %y has no host", get_masked_url(endpoint));
     }
-    SandboxManager::checkNetworkConnect(url.host, url.port ?? (url.protocol == "https" ? 443 : 80));
+    # the port of the scheme that the HTTP client connects with: a URL without a scheme is reached over https
+    SandboxManager::checkNetworkConnect(url.host, url.port
+        ?? (HttpClientIo::HttpClientConnectionManager::getRequestScheme(url).lwr() == "https" ? 443 : 80));
 }
 
 #! Fetches a GCP access token from a service-account JSON key file
@@ -365,7 +368,8 @@ public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
           \c http://metadata.google.internal (useful for tests with a fake
           IMDS server)
         - \c force_refresh (\c bool): bypass the cache
-    @param trust the TLS options of an \c https \c metadata_endpoint: of them, the options of
+    @param trust the TLS options of an \c https \c metadata_endpoint (also one without a scheme, which is reached
+        over \c https): of them, the options of
         @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" are taken, as for the token
         exchanges (see @ref gcpauthintro): the trust options (\c ssl_trust_store, \c ssl_ca_file, \c ssl_ca_path),
         and \c ssl_verify_cert @ref True "True", or a pinned certificate (\c ssl_pinned_cert, which is not applied to
@@ -400,10 +404,10 @@ public string sub getAccessTokenFromMetadataServer(list<string> scopes,
         }
     }
     hash<auto!> rest_opts = {"url": endpoint, "timeout": 30s, "connect_timeout": 10s, "max_redirects": 0};
-    # the default endpoint is plain HTTP, where TLS options do not apply; an https endpoint takes the options of a
-    # credential exchange, as the token exchanges do, so that a pinned client's request is always verified
-    # (qore#9007)
-    if ((parse_url(endpoint).protocol ?? "http").lwr() != "http") {
+    # the default endpoint is plain HTTP, where TLS options do not apply; an https endpoint, which is also one without
+    # a scheme, as the HTTP client connects to it over https, takes the options of a credential exchange, as the
+    # token exchanges do, so that a pinned client's request is always verified (qore#9007)
+    if (HttpClientIo::HttpClientConnectionManager::getRequestScheme(parse_url(endpoint)).lwr() != "http") {
         rest_opts += RestClient::rest_credential_tls_options(trust);
         rest_opts = RestClient::rest_service_tls_options(rest_opts);
     }
