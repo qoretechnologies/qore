@@ -72,6 +72,26 @@ class TestListener inherits HttpListenerInterface {
     }
 }
 
+#! a trusted authenticator that declares the credential header fields of its platform (qore#8946)
+class PlatformHeaderAuth inherits AbstractAuthenticator {
+    private {
+        *list<string> declared;
+        bool raise = False;
+    }
+
+    constructor(*list<string> declared, bool raise = False) {
+        self.declared = declared;
+        self.raise = raise;
+    }
+
+    *list<string> getPlatformCredentialHeaders() {
+        if (raise) {
+            throw "PLATFORM-ERROR", "the declaration of the platform fails";
+        }
+        return declared;
+    }
+}
+
 #! a stream request that reports what its subclass code gets: the size of the body, the trailers and its context
 class RecordRequest inherits AbstractStreamRequest {
     public {
@@ -304,6 +324,9 @@ class DelegatingHandler inherits AbstractHttpRequestHandler {
 
 const TenantOpts = PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES;
 
+#! the trailer fields that HttpRequestFilterTest::platformCall() sends, as the server gives them
+const Trailers = {"x-api-key": "trailer-key", "x-session-token": "trailer-token", "x-checksum": "1"};
+
 const Tenant = "%requires HttpServerUtil
 %requires RestHandler
 %requires reflection
@@ -352,6 +375,7 @@ class TenantRequest inherits AbstractStreamRequest {
                 'ctx': getContext(){'group_namespace', 'sandboxed', 'user_flags', 'socket', 'uctx'},
                 # what the accessors give: the header fields and the paths
                 'headers': getHeaders(){'x-api-key', 'authorization', 'cookie', 'path'},
+                'platform-headers': getHeaders(){'x-api-key', 'x-session-token', 'x-other'},
                 'paths': getContext(){'orig_path', 'raw_path', 'url'},
                 'headers-raw': getContext().'header-info'.'headers-raw'}),
         };
@@ -500,6 +524,46 @@ class TenantRestStream inherits AbstractRestStreamRequestHandler {
 
 hash<auto> sub rest_stream_context(hash<auto> cx) {
     return new TenantRestStream(cx).ctx();
+}
+
+#! returns the lower-case names of the credential header fields of the platform that the hash has (qore#8946)
+list<string> sub probe(*hash<auto> h) {
+    *hash<string, bool> lc = map {$1.lwr(): True}, keys h;
+    return (map $1, ('x-api-key', 'x-session-token', 'x-other'), lc{$1}) ?? ();
+}
+
+#! a handler of the tenant that reports the header fields of the platform that it gets in every place (qore#8946)
+class TenantProbeHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator auth) : AbstractHttpRequestHandler(auth) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            'code': 200,
+            'hdr': {'Content-Type': 'application/json'},
+            'body': make_json({
+                'hdr': probe(hdr),
+                'cx.hdr': probe(cx.hdr),
+                'headers-raw': probe(cx.'header-info'.'headers-raw'),
+                'trailers': probe(cx.trailers),
+            }),
+        };
+    }
+}
+
+AbstractHttpRequestHandler sub probe_handler(*AbstractAuthenticator auth) {
+    return new TenantProbeHandler(auth);
+}
+
+#! an authenticator of the tenant that declares a credential header field of the platform: it is not trusted code
+class TenantHeaderAuth inherits AbstractAuthenticator {
+    *list<string> getPlatformCredentialHeaders() {
+        return ('X-Api-Key', 'x-session-token');
+    }
+}
+
+AbstractAuthenticator sub tenant_header_auth() {
+    return new TenantHeaderAuth();
 }
 
 AbstractHttpRequestHandler sub stream_handler() {
@@ -694,6 +758,14 @@ l50Xb2GWQesIt9k5jF5IOw==
             \platformFilterAccessorsTest());
         addTestCase("the credential trailer fields come from the trusted options of the handler",
             \trailerKeepTest());
+        addTestCase("platform credential header fields: a handler of restricted code (qore#8946)",
+            \platformHeadersHandlerTest());
+        addTestCase("platform credential header fields: a stream request of restricted code (qore#8946)",
+            \platformHeadersStreamTest());
+        addTestCase("platform credential header fields: trusted code gets them (qore#8946)",
+            \platformHeadersTrustedTest());
+        addTestCase("platform credential header fields: declarations that have no effect (qore#8946)",
+            \platformHeadersNegativeTest());
         addTestCase("the raw request is current only while the handler serves the request", \lateScopeTest());
         addTestCase("a socket of a request alone is of an allowed class, or not open", \viewClassTest());
         addTestCase("the dispatch of a request that is not filtered reads no option of the filter",
@@ -801,6 +873,18 @@ l50Xb2GWQesIt9k5jF5IOw==
             "own_headers": "authorization",
         });
         assertFalse(f.hdr.hasKey("authorization"));
+    }
+
+    platformHeadersContextTest() {
+        # the trailers of the request context (HTTP/2 and HTTP/3 give them to every handler)
+        hash<auto> raw = rawContext(1);
+        raw.trailers += {"X-Api-Key": "k", "x-SESSION-token": "t", "x-other": "o"};
+        hash<HttpFilteredRequestInfo> f = AbstractStreamRequest::filterRequest(raw, header(),
+            <HttpRequestFilterOptions>{"platform_headers": ("x-api-key", "X-Session-Token")});
+        assertEq({"x-checksum": "1", "x-other": "o"}, f.cx.trailers, "declared trailer fields are withheld");
+        f = AbstractStreamRequest::filterRequest(raw, header());
+        assertEq(("x-api-key", "x-checksum", "x-other", "x-session-token"), sort(map $1.lwr(), keys f.cx.trailers),
+            "no declaration: the fields are given");
     }
 
     trailerTest() {
@@ -1371,6 +1455,127 @@ l50Xb2GWQesIt9k5jF5IOw==
         serve(h, raw, header(), f.cx, f.hdr, NOTHING, True, binary("hello"));
         assertEq({"authorization": "Bearer trailer", "x-checksum": "1"}, h.made[0].trailers,
             "a host's dispatch with the handler");
+    }
+
+    #! sends a chunked request with header fields and trailer fields of the platform's credentials: returns the body
+    private hash<auto> platformCall(AbstractHttpRequestHandler h) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setHandler("stream", "^stream", NOTHING, h);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        Socket s();
+        s.connect("127.0.0.1:" + port);
+        on_exit s.close();
+        # the names are in other cases than the declarations of the tests
+        s.send("POST /stream HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\nX-Api-Key: secret-key\r\n"
+            "X-SESSION-token: secret-token\r\nX-Other: kept\r\nTransfer-Encoding: chunked\r\n"
+            "Trailer: X-Api-Key, x-session-token, X-Checksum\r\n\r\n"
+            "5\r\nhello\r\n0\r\nX-API-KEY: trailer-key\r\nx-Session-Token: trailer-token\r\nX-Checksum: 1\r\n\r\n");
+        hash<auto> resp = s.readHTTPHeader(10s);
+        string body = resp."transfer-encoding" == "chunked"
+            ? s.readHTTPChunkedBody(10s).body
+            : s.recv(resp."content-length".toInt(), 10s);
+        assertEq(200, resp.status_code, body);
+        return parse_json(body);
+    }
+
+    platformHeadersHandlerTest() {
+        Program t = tenantProgram();
+        list<string> all = ("x-api-key", "x-session-token", "x-other");
+        # no declaration: the fields are given, as no credential field of the platform is known
+        hash<auto> rv = platformCall(t.callFunction("probe_handler"));
+        assertEq(all, rv.hdr, "no declaration: hdr");
+        assertEq(all, rv."cx.hdr", "no declaration: cx.hdr");
+        assertEq(all, rv."headers-raw", "no declaration: headers-raw");
+        # a trusted authenticator that declares two fields, in other cases than the request has them
+        rv = platformCall(t.callFunction("probe_handler", new PlatformHeaderAuth(("X-API-key", "X-Session-Token"))));
+        assertEq(("x-other",), rv.hdr, "hdr");
+        assertEq(("x-other",), rv."cx.hdr", "cx.hdr");
+        assertEq(("x-other",), rv."headers-raw", "headers-raw");
+        # only the fields that it declares
+        rv = platformCall(t.callFunction("probe_handler", new PlatformHeaderAuth(("x-session-token",))));
+        assertEq(("x-api-key", "x-other"), rv.hdr, "one declared field: hdr");
+        assertEq(("x-api-key", "x-other"), rv."cx.hdr", "one declared field: cx.hdr");
+        assertEq(("x-api-key", "x-other"), rv."headers-raw", "one declared field: headers-raw");
+    }
+
+    platformHeadersStreamTest() {
+        Program t = tenantProgram();
+        # no declaration: the stream request of restricted code gets the fields and their trailer fields
+        hash<auto> rv = platformCall(t.callFunction("stream_handler"));
+        assertEq({"x-api-key": "secret-key", "x-session-token": "secret-token", "x-other": "kept"},
+            rv."platform-headers", "no declaration: getHeaders()");
+        assertEq(Trailers, rv.trailers, "no declaration: the trailer fields");
+        list<string> raw_names = map $1.lwr(), keys rv."headers-raw";
+        assertTrue(inlist("x-api-key", raw_names) && inlist("x-session-token", raw_names),
+            "no declaration: headers-raw has the fields");
+        # the declaration of a trusted authenticator withholds them from the stream request: its header fields and
+        # the header information of its context, and its trailer fields
+        rv = platformCall(t.callFunction("stream_handler_auth",
+            new PlatformHeaderAuth(("X-Api-Key", "x-SESSION-token"))));
+        assertEq(5, rv.size, "the body is read");
+        assertEq({"x-other": "kept"}, rv."platform-headers", "getHeaders()");
+        raw_names = map $1.lwr(), keys rv."headers-raw";
+        assertTrue(inlist("x-other", raw_names), "headers-raw: a field that is not declared is given");
+        assertFalse(inlist("x-api-key", raw_names), "headers-raw: the first field");
+        assertFalse(inlist("x-session-token", raw_names), "headers-raw: the second field");
+        assertEq({"x-checksum": "1"}, rv.trailers, "the trailer fields");
+    }
+
+    platformHeadersTrustedTest() {
+        PlatformHeaderAuth auth(("X-Api-Key", "x-session-token"));
+        # a trusted handler of trusted code, which does not ask for the filter: the request as the server made it
+        TestStreamHandler h(False);
+        h.auth = auth;
+        hash<auto> rv = platformCall(h);
+        assertEq(5, rv.size);
+        assertEq({"x-api-key": "trailer-key", "x-session-token": "trailer-token", "x-checksum": "1"}, rv.trailers,
+            "the trailer fields of trusted code");
+        # a handler of trusted code that filters its requests (setFilterRequests()) for the code that serves them
+        TestStreamHandler f();
+        f.auth = auth;
+        rv = platformCall(f);
+        assertEq({"x-checksum": "1"}, rv.trailers, "a trusted handler that filters: the trailer fields");
+    }
+
+    platformHeadersNegativeTest() {
+        Program t = tenantProgram();
+        list<string> all = ("x-api-key", "x-session-token", "x-other");
+        # an authenticator of restricted code declares nothing: its declaration is ignored
+        hash<auto> rv = platformCall(t.callFunction("probe_handler", t.callFunction("tenant_header_auth")));
+        assertEq(all, rv.hdr, "an authenticator of restricted code: hdr");
+        assertEq(all, rv."cx.hdr", "an authenticator of restricted code: cx.hdr");
+        assertEq(all, rv."headers-raw", "an authenticator of restricted code: headers-raw");
+        rv = platformCall(t.callFunction("stream_handler_auth", t.callFunction("tenant_header_auth")));
+        assertEq({"x-api-key": "secret-key", "x-session-token": "secret-token", "x-other": "kept"},
+            rv."platform-headers", "an authenticator of restricted code: a stream request");
+        assertEq(Trailers, rv.trailers, "an authenticator of restricted code: the trailer fields of a stream request");
+        # empty and invalid declarations withhold nothing, and a request is served
+        list<auto> invalid = (
+            NOTHING,
+            (),
+            ("",),
+            (" ", "\t"),
+            ("x api key", "x-api-key:", "x\r\nx-api-key"),
+            ("(x-api-key)", "x-api-key,x-session-token", "\"x-api-key\""),
+            (strmul("x", 257),),
+        );
+        foreach auto d in (invalid) {
+            string label = sprintf("declaration %y", d);
+            rv = platformCall(t.callFunction("probe_handler", new PlatformHeaderAuth(d)));
+            assertEq(all, rv.hdr, label + ": hdr");
+            assertEq(all, rv."cx.hdr", label + ": cx.hdr");
+            assertEq(all, rv."headers-raw", label + ": headers-raw");
+        }
+        # a name that is not valid does not stop the valid ones, the same name twice is the same name
+        rv = platformCall(t.callFunction("probe_handler",
+            new PlatformHeaderAuth(("", "bad name", "X-API-KEY", "x-api-key", "x-session-token:"))));
+        assertEq(("x-session-token", "x-other"), rv.hdr, "valid and invalid names: hdr");
+        # an authenticator whose declaration fails: nothing is withheld and the request is served
+        rv = platformCall(t.callFunction("probe_handler", new PlatformHeaderAuth(("x-api-key",), True)));
+        assertEq(all, rv.hdr, "a failing declaration: hdr");
+        rv = platformCall(t.callFunction("stream_handler_auth", new PlatformHeaderAuth(("x-api-key",), True)));
+        assertEq(Trailers, rv.trailers, "a failing declaration: the trailer fields of a stream request");
     }
 
     lateScopeTest() {
