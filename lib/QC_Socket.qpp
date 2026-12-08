@@ -9403,6 +9403,7 @@ bool Socket::isQuic() [guard=none; flags=CONSTANT] {
     @return the stream ID assigned to this request
 
     @throw QUIC-ERROR if no QUIC session is active or an error occurs, or the method or path contains a NUL or another control character than horizontal tab
+    @throw HTTP-HEADER-ERROR a header name or a string value (or a string in a list value) contains a NUL or another control character than horizontal tab; a value is not given, and the request is not sent
     @throw HTTP3-IDLE-CLOSE the QUIC connection was closed by its idle timer, including a connection that has been idle for longer than its idle timeout, whose timer has not run yet (RFC 9000 section 10.1); the request was not sent, and it can be repeated on a new connection
     @throw HTTP3-LOCAL-CLOSE the QUIC connection was closed locally; the request was not sent
     @throw HTTP3-PEER-CLOSE the QUIC connection was closed by the server; the request was not sent
@@ -9417,8 +9418,9 @@ bool Socket::isQuic() [guard=none; flags=CONSTANT] {
 int Socket::submitQuicRequest(string method, string path, *hash<auto> headers, *data body,
         bool suppress_wake = False) [flags=NAMED_ARGS] {
     (void)body;  // the body is read from the argument, where a short string is handled
-    // the method and path are sent as C strings, which would be cut at a NUL character
-    if (q_check_http_request(method, path, nullptr, "QUIC-ERROR", "QUIC-ERROR", nullptr, xsink)) {
+    // the method and path are sent as C strings, which would be cut at a NUL character; a CR or LF in a header would
+    // end a field written to an HTTP/1.1 message by an intermediary, as over HTTP/1.1 and HTTP/2
+    if (q_check_http_request(method, path, headers, "QUIC-ERROR", "QUIC-ERROR", "HTTP-HEADER-ERROR", xsink)) {
         return QoreValue();
     }
     const void* body_ptr = nullptr;
@@ -9457,6 +9459,7 @@ int Socket::submitQuicRequest(string method, string path, *hash<auto> headers, *
     @return the stream ID assigned to this request
 
     @throw QUIC-ERROR if no QUIC session is active or an error occurs, or the method or path contains a NUL or another control character than horizontal tab
+    @throw HTTP-HEADER-ERROR a header name or a string value (or a string in a list value) contains a NUL or another control character than horizontal tab; a value is not given, and the request is not sent
     @throw HTTP3-IDLE-CLOSE the QUIC connection was closed by its idle timer, including a connection that has been idle for longer than its idle timeout, whose timer has not run yet (RFC 9000 section 10.1); the request was not sent, and it can be repeated on a new connection
     @throw HTTP3-LOCAL-CLOSE the QUIC connection was closed locally; the request was not sent
     @throw HTTP3-PEER-CLOSE the QUIC connection was closed by the server; the request was not sent
@@ -9468,8 +9471,9 @@ int Socket::submitQuicRequest(string method, string path, *hash<auto> headers, *
 */
 int Socket::submitQuicRequestStreaming(string method, string path, *hash<auto> headers,
         bool suppress_wake = False) [flags=NAMED_ARGS] {
-    // the method and path are sent as C strings, which would be cut at a NUL character
-    if (q_check_http_request(method, path, nullptr, "QUIC-ERROR", "QUIC-ERROR", nullptr, xsink)) {
+    // the method and path are sent as C strings, which would be cut at a NUL character; a CR or LF in a header would
+    // end a field written to an HTTP/1.1 message by an intermediary, as over HTTP/1.1 and HTTP/2
+    if (q_check_http_request(method, path, headers, "QUIC-ERROR", "QUIC-ERROR", "HTTP-HEADER-ERROR", xsink)) {
         return QoreValue();
     }
     int64_t stream_id = suppress_wake
