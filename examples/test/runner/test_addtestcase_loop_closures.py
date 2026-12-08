@@ -14,7 +14,9 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 from pathlib import Path
 import re
+import sys
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -73,7 +75,11 @@ def offenders(text):
 
 
 def test_files(root=ROOT):
-    """returns every .qtest file under examples/test and modules/*/test, sorted"""
+    """returns every .qtest file under examples/test and modules/*/test, sorted.
+
+    Only *.qtest files are scanned (matching the original examples/test scope): helper .q/.qm files do not inherit
+    QUnit::Test or register cases with addTestCase().
+    """
     paths = list((root / "examples/test").rglob("*.qtest"))
     modules = root / "modules"
     if modules.is_dir():
@@ -86,7 +92,7 @@ class AddTestCaseLoopClosuresTest(unittest.TestCase):
 
     def test_no_loop_variable_in_closures(self):
         bad = []
-        for path in test_files():
+        for path in test_files(ROOT):
             found = offenders(path.read_text(errors="replace"))
             if found:
                 bad.append("%s (loop variable %s)" % (path.relative_to(ROOT), ", ".join(found)))
@@ -126,7 +132,7 @@ foreach string mode in (modes) {
 }'''))
 
     def test_scans_module_test_roots(self):
-        # qore#8822: test_files() includes modules/*/test as well as examples/test
+        # qore#8822: test_no_loop_variable_in_closures() reaches modules/*/test as well as examples/test
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -140,7 +146,10 @@ foreach string mode in (modes) {
             ex_test.write_text('addTestCase("ok", sub () {});\n')
             found = test_files(root)
             self.assertEqual([ex_test, mod_test], found)
-            self.assertEqual(["fmt"], offenders(mod_test.read_text()))
+            with mock.patch.object(sys.modules[__name__], "ROOT", root):
+                with self.assertRaises(AssertionError) as cm:
+                    self.test_no_loop_variable_in_closures()
+            self.assertIn("modules/sample/test/bad.qtest (loop variable fmt)", str(cm.exception))
 
 
 if __name__ == "__main__":

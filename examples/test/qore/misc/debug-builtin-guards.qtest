@@ -849,10 +849,6 @@ class DebugBuiltinFile {
             if (code.substr(ss, p - ss) =~ /^[\s\w:<>*,]*$/ && code.substr(p + m.length, 10) =~ /^\s*(=(?!=)|;)/) {
                 continue;
             }
-            # passing the name to exists_function()/function_exists()/existsFunction() checks for it, not calls it
-            if (code.substr(max(0, p - 40), min(p, 40)) =~ /(exists_function|function_exists|existsFunction)\s*\(\s*$/) {
-                continue;
-            }
             read = True;
             if (inParseGuard(p) || localGuard(p, False) || hasMarker(p)) {
                 continue;
@@ -1087,7 +1083,10 @@ class DebugBuiltinFile {
             if (before == ".") {
                 continue;
             }
-            # qualified calls (Class::dbg_x(), Namespace::dbg_x(), \Class::dbg_x()) are direct calls too (qore#8822)
+            # qualified calls (Class::dbg_x(), Namespace::dbg_x(), \Class::dbg_x()) are direct calls too (qore#8822).
+            # Conservative lexical limitation: a user-defined static method sharing a debug builtin name
+            # (e.g. Mine::dbg_x()) is also matched without a symbol table, matching unqualified dbg_x(); use
+            # "# debug-builtin-guard: <reason>" if a test intentionally defines such a method.
             int start = p;
             if (p > 1 && code.substr(p - 2, 2) == "::") {
                 int q = p;
@@ -1120,6 +1119,9 @@ class DebugBuiltinFile {
                 continue;
             }
             string s = strings{o};
+            # Conservative lexical limitation: any standalone string matching a debug builtin name (unqualified or
+            # qualified, e.g. log("DataFrame::dbg_x")) is flagged because name literals may be stored in constants or
+            # containers and passed to call_function() elsewhere; sentences like "needs DataFrame::dbg_x()" are ignored.
             if (s == m.match || regex(s, "^(?:\\w*::)+" + regex_escape(m.match) + "$")) {
                 # its name: not a use when it is checked
                 if (code.substr(max(0, o - 40), min(o, 40)) =~ /(exists_function|function_exists|existsFunction)\s*\(\s*$/) {
@@ -1827,10 +1829,12 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
         assertEq((), scanSample({"qual_good.qtest":
             "%modern\n"
             "const Hook = \"DataFrame::dbg_x\";\n"
+            "const CheckOnlyHook = \"Qore::dbg_y\";\n"
             "%ifdef QoreDebug\n"
             "sub a() { DataFrame::dbg_x(); Qore::dbg_y(); }\n"
             "%endif\n"
             "sub b() {\n"
+            "    bool has_y = exists_function(CheckOnlyHook);\n"
             "    if (exists_function(\"DataFrame::dbg_x\")) {\n"
             "        call_function(\"DataFrame::dbg_x\");\n"
             "    }\n"
