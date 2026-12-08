@@ -560,7 +560,7 @@ void QoreLoggerAppender::dispatchEvent(int type, const QoreValue params, Excepti
 //! true if the calling code may change the appender itself (ex: the host's code): it needs no update scope
 bool QoreLoggerAppender::callerMayChange() const {
     ExceptionSink check_xsink;
-    if (!qore_check_shared_object_change(self, "process an event of", &check_xsink)) {
+    if (!qore_check_shared_object_change(self, "process an event", &check_xsink)) {
         return true;
     }
     check_xsink.clear();

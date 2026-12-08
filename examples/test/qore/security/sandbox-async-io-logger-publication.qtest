@@ -258,6 +258,8 @@ string sub set_socket_controller_logger(object l) {
         addTestCase("restricted code cannot take the events of a frozen thread pool queue", \threadPoolQueueTest());
         addTestCase("restricted code processes the queue of an appender of a logger that is not published",
             \unpublishedQueueTest());
+        addTestCase("code of an isolation domain cannot take the events of a registered queue",
+            \isolationDomainQueueTest());
         addTestCase("code with restricting parse options and no sandbox processes a frozen queue",
             \parseOptionQueueTest());
         addTestCase("a logger of code with restricting parse options is refused for that cause",
@@ -685,6 +687,34 @@ string sub set_socket_controller_logger(object l) {
         assertEq(("logged by the tenant",), app.messages);
     }
 
+    isolationDomainQueueTest() {
+        Logger logger("isolation domain queue", LoggerLevel::getLevelInfo());
+        QueuedStatefulAppender app("isolation domain queue");
+        LoggerAppenderQueue queue(-1);
+        app.close();
+        app.setQueue(queue);
+        app.open();
+        queue.process();
+        assertEq(0, queue.size());
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        # code that a trusted sandbox governs is not restricted, but with an isolation domain it changes no object that
+        # a process-wide registration accepted (the publication registers the queue): it cannot take the events
+        # (qore#8245)
+        Program dp = tenant(True, sprintf("q8245-queue-%d", getpid()));
+        logger.info("queued by the host");
+        assertEq(1, queue.size());
+        assertEq("SANDBOX-REGISTRATION-ERROR", dp.callFunction("process_queue", logger));
+        assertEq(1, queue.size());
+        assertEq((), app.messages);
+        # the same code without an isolation domain processes them
+        Program tp = tenant(True);
+        assertEq("OK", tp.callFunction("process_queue", logger));
+        assertEq(0, queue.size());
+        assertEq(("queued by the host",), app.messages);
+    }
+
     parseOptionQueueTest() {
         Logger logger("parse options queue", LoggerLevel::getLevelInfo());
         QueuedStatefulAppender app("parse options queue");
@@ -805,13 +835,16 @@ string sub set_socket_controller_logger(object l) {
     }
 
     #! returns a tenant Program with a restricting manager, or with \a trusted a trusted manager, which governs the
-    #! tenant's code without restricting it
-    private static Program tenant(bool trusted = False) {
+    #! tenant's code without restricting it; with \a domain, the manager has that isolation domain
+    private static Program tenant(bool trusted = False, *string domain) {
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
         if (trusted) {
             sm.setUncontrolledApiPolicy(True);
+        }
+        if (domain) {
+            sm.setIsolationDomain(domain);
         }
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(sm);

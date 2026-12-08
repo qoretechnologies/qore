@@ -39,7 +39,7 @@
 // logger freezes the queues that its appenders hold), and checked as a change of a queue that a process-wide
 // registration accepted; both before an event is taken from the queue, so that none is lost (qore#8245)
 static int check_take_events(const QoreObject* self, ExceptionSink* xsink) {
-    if (qore_object_is_shared(self) && qore_check_shared_object_change(self, "process the events of", xsink)) {
+    if (qore_object_is_shared(self) && qore_check_shared_object_change(self, "process the events", xsink)) {
         return -1;
     }
     return qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "process the events of", xsink);
