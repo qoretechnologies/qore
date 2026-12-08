@@ -31,6 +31,7 @@
 
 %requires QUnit
 %requires ../../../TestSocketDir.qm
+%requires ../../../TestSocketRecv.qm
 %requires FsUtil
 %requires Util
 
@@ -298,15 +299,7 @@ class FileFifoTest inherits QUnit::Test {
         background sub () {
             try {
                 Socket peer = server.accept(Long);
-                binary got = binary();
-                while (peer.isOpen()) {
-                    *binary chunk = peer.recvBinary(0, Long);
-                    if (!chunk) {
-                        break;
-                    }
-                    got += chunk;
-                }
-                received.push(got);
+                received.push(TestSocketRecv::recv_binary_until_close(peer, Long));
             } catch (hash<ExceptionInfo> ex) {
                 received.push(ex);
             }
@@ -499,15 +492,7 @@ class FileFifoTest inherits QUnit::Test {
         background sub () {
             try {
                 Socket peer = server.accept(Long);
-                binary got = binary();
-                while (peer.isOpen()) {
-                    *binary chunk = peer.recvBinary(0, Long);
-                    if (!chunk) {
-                        break;
-                    }
-                    got += chunk;
-                }
-                received.push(got);
+                received.push(TestSocketRecv::recv_binary_until_close(peer, Long));
             } catch (hash<ExceptionInfo> ex) {
                 received.push(ex);
             }

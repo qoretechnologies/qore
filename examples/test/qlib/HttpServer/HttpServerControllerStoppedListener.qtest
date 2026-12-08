@@ -18,6 +18,7 @@
 %requires HttpServerAsyncIo
 %requires HttpServer
 %requires ../../TestSocketDir.qm
+%requires ../../TestSocketRecv.qm
 %exec-class HttpServerControllerStoppedListenerTest
 
 #! a hang guard only, never a timing assertion
@@ -746,14 +747,7 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
             s.connect(sprintf("127.0.0.1:%d", port), HangGuard);
             s.send("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
             # a closed connection ends the read (hang guard only)
-            string r = "";
-            while (s.isOpen()) {
-                string chunk = s.recv(0, HangGuard);
-                if (chunk.empty()) {
-                    break;
-                }
-                r += chunk;
-            }
+            string r = TestSocketRecv::recv_until_close(s, HangGuard);
             return r.substr(0, 15);
         } catch (hash<ExceptionInfo> ex) {
             return ex.err;

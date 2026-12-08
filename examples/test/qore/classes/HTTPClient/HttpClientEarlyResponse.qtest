@@ -34,6 +34,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires ../../../TestSocketRecv.qm
 
 %exec-class HttpClientEarlyResponseTest
 
@@ -261,8 +262,7 @@ class EarlyPeer {
                     case "eof": {
                         # the client closes or resets the connection, so the read may also fail
                         try {
-                            while (conn.isOpen() && conn.recvBinary(0, PeerTimeout).size()) {
-                            }
+                            TestSocketRecv::recv_binary_until_close(conn, PeerTimeout);
                         } catch (hash<ExceptionInfo> ex) {
                         }
                         what = "eof";

@@ -10,6 +10,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires ../../TestInterpreter.qm
+%requires ../../TestSocketRecv.qm
 %requires Util
 %requires FsUtil
 %requires DataProvider
@@ -971,15 +972,7 @@ DataProviderActionCatalog::waitForLazyInitsQueued(queued + 1, 60s);
         }
         *Socket child = listener.accept(Deadline);
         assertTrue(exists child, "the child reports");
-        string raw = "";
-        while (child.isOpen()) {
-            string chunk = child.recv(0, Deadline);
-            if (chunk.empty()) {
-                break;
-            }
-            raw += chunk;
-        }
-        string result = trim(raw);
+        string result = trim(TestSocketRecv::recv_until_close(child, Deadline));
         # the child's sandboxed reader starts a worker of its own, which runs the registration that a thread of the
         # parent was running
         assertEq("not refused; [\"eager-a\", \"lazy-b\", \"lazy-c\"]", result);

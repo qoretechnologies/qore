@@ -43,6 +43,7 @@
 %requires HttpServerUtil
 %requires HttpServerAsyncIo
 %requires HttpServer
+%requires ../../TestSocketRecv.qm
 %exec-class HttpServerRaisingLoggerShutdownTest
 
 #! a hang guard only, never a timing assertion
@@ -1550,15 +1551,7 @@ class HttpServerRaisingLoggerShutdownTest inherits QUnit::Test {
         socket: with the last data (the close had arrived with it), or with no data
     */
     private string readAll(Socket s) {
-        string rv = "";
-        while (s.isOpen()) {
-            string chunk = s.recv(0, HangGuard);
-            if (chunk.empty()) {
-                return rv;
-            }
-            rv += chunk;
-        }
-        return rv;
+        return TestSocketRecv::recv_until_close(s, HangGuard);
     }
 
     private hash<auto> startServer(int n, timeout drain_timeout, *AbstractHttpRequestHandler handler,

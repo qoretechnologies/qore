@@ -11,6 +11,7 @@
 %requires Util
 %requires QUnit
 %requires ../../../TestSocketDir.qm
+%requires ../../../TestSocketRecv.qm
 
 %exec-class SocketTest
 
@@ -1379,14 +1380,7 @@ class SocketTest inherits QUnit::Test {
         s1.send(str);
         s1.close();
 
-        string str0 = "";
-        while (s2.isOpen()) {
-            string chunk = s2.recv(0);
-            if (chunk.empty()) {
-                break;
-            }
-            str0 += chunk;
-        }
+        string str0 = TestSocketRecv::recv_until_close(s2);
         assertEq(str, str0);
     }
 

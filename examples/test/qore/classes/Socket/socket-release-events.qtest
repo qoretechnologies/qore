@@ -6,6 +6,7 @@
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires ../../../TestSocketRecv.qm
 
 %exec-class SocketReleaseEventsTest
 
@@ -38,15 +39,7 @@ class SocketReleaseEventsTest inherits QUnit::Test {
         s.send("payload");
         delete s;
         assertEq((EVENT_CHANNEL_CLOSED, EVENT_DELETED), events(q));
-        string got = "";
-        while (peer.isOpen()) {
-            string chunk = peer.recv(0, 10s);
-            if (chunk.empty()) {
-                break;
-            }
-            got += chunk;
-        }
-        assertEq("payload", got);
+        assertEq("payload", TestSocketRecv::recv_until_close(peer, 10s));
     }
 
     reopened() {

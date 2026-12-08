@@ -1,0 +1,284 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - Socket::recv()/recvBinary() size <= 0 available-data read, EOF close, and 2 MiB per-call cap
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestSocketRecv.qm
+
+%exec-class SocketRecvAvailableTest
+
+#! Pins Socket::recv() / Socket::recvBinary() behavior for size <= 0 (qore#8884)
+class SocketRecvAvailableTest inherits QUnit::Test {
+    public {
+        const HangGuard = 30s;
+        #! SocketRecvPacketPollState caps a single call at max_nonblock_ops (32) * DEFAULT_SOCKET_BUFSIZE (64 KiB)
+        const MaxPerCallBytes = 32 * 65536;
+    }
+
+    constructor() : QUnit::Test("SocketRecvAvailableTest", "1.0", \ARGV) {
+        addTestCase("available data returns without waiting for peer close or timeout", \availableReturnsImmediately());
+        addTestCase("no data waits up to timeout and throws SOCKET-TIMEOUT", \noDataTimesOut());
+        addTestCase("peer close with no data returns empty and closes without SOCKET-CLOSED", \eofNoData());
+        addTestCase("data + close in one read closes socket; documented loop succeeds, old loop throws SOCKET-NOT-OPEN",
+            \dataAndCloseInOneRead());
+        addTestCase("size > 0 throws SOCKET-CLOSED on early peer close", \positiveSizePeerClose());
+        addTestCase("per-call cap of ~2 MiB for recv(-1) and recvBinary(-1)", \perCallCap());
+        set_return_value(main());
+    }
+
+    private list<Socket> getPair() {
+        Socket l();
+        l.bindINET("127.0.0.1", "0", True);
+        l.listen();
+        on_exit l.close();
+        Socket c();
+        c.connectINET("127.0.0.1", l.getSocketInfo().port, HangGuard);
+        Socket s = l.accept(HangGuard);
+        return (c, s);
+    }
+
+    availableReturnsImmediately() {
+        list<Socket> pair = getPair();
+        Socket client = pair[0];
+        Socket server = pair[1];
+        on_exit {
+            client.close();
+            server.close();
+        }
+        client.send("hello");
+        assertEq("hello", server.recv(-1, HangGuard));
+        assertTrue(server.isOpen(), "socket stays open after recv(-1) when peer is open");
+
+        client.send(binary("world"));
+        assertEq(binary("world"), server.recvBinary(-1, HangGuard));
+        assertTrue(server.isOpen(), "socket stays open after recvBinary(-1) when peer is open");
+
+        client.send("zero");
+        assertEq("zero", server.recv(0, HangGuard));
+        assertTrue(server.isOpen(), "socket stays open after recv(0) when peer is open");
+    }
+
+    noDataTimesOut() {
+        list<Socket> pair = getPair();
+        Socket client = pair[0];
+        Socket server = pair[1];
+        on_exit {
+            client.close();
+            server.close();
+        }
+        assertThrows("SOCKET-TIMEOUT", \server.recv(), (-1, 50ms));
+        assertTrue(server.isOpen(), "socket stays open after recv(-1) SOCKET-TIMEOUT");
+
+        assertThrows("SOCKET-TIMEOUT", \server.recvBinary(), (-1, 50ms));
+        assertTrue(server.isOpen(), "socket stays open after recvBinary(-1) SOCKET-TIMEOUT");
+    }
+
+    eofNoData() {
+        # string recv(-1)
+        {
+            list<Socket> pair = getPair();
+            Socket client = pair[0];
+            Socket server = pair[1];
+            on_exit {
+                client.close();
+                server.close();
+            }
+            client.close();
+            assertEq("", server.recv(-1, HangGuard));
+            assertFalse(server.isOpen(), "recv(-1) closes socket on peer EOF with no data");
+            assertThrows("SOCKET-NOT-OPEN", \server.recv(), (-1, HangGuard));
+        }
+        # binary recvBinary(-1)
+        {
+            list<Socket> pair = getPair();
+            Socket client = pair[0];
+            Socket server = pair[1];
+            on_exit {
+                client.close();
+                server.close();
+            }
+            client.close();
+            assertEq(binary(), server.recvBinary(-1, HangGuard));
+            assertFalse(server.isOpen(), "recvBinary(-1) closes socket on peer EOF with no data");
+            assertThrows("SOCKET-NOT-OPEN", \server.recvBinary(), (-1, HangGuard));
+        }
+    }
+
+    dataAndCloseInOneRead() {
+        # When data and EOF arrive in the same recv(-1) call, recv(-1) returns the data and closes the socket;
+        # the old documented loop (looping unconditionally until "" or SOCKET-CLOSED) then throws SOCKET-NOT-OPEN.
+        {
+            list<Socket> pair = getPair();
+            Socket client = pair[0];
+            Socket server = pair[1];
+            on_exit {
+                client.close();
+                server.close();
+            }
+            Counter closed(1);
+            background sub () {
+                on_exit closed.dec();
+                client.send("payload");
+                client.close();
+            }();
+            closed.waitForZero();
+            # Wait for the peer's close to arrive alongside the data (loopback delivers both synchronously before
+            # close() returns on Linux/macOS)
+            string first = server.recv(-1, HangGuard);
+            assertEq("payload", first);
+            if (!server.isOpen()) {
+                # Old docs' recipe: calling recv(-1) again without checking isOpen() throws SOCKET-NOT-OPEN,
+                # never returning "" and never throwing SOCKET-CLOSED
+                assertThrows("SOCKET-NOT-OPEN", \server.recv(), (-1, HangGuard));
+            } else {
+                # If FIN arrived in a separate packet under heavy load, the next recv(-1) sees EOF and closes
+                assertEq("", server.recv(-1, HangGuard));
+                assertFalse(server.isOpen());
+                assertThrows("SOCKET-NOT-OPEN", \server.recv(), (-1, HangGuard));
+            }
+        }
+        # Documented loop (TestSocketRecv::recv_until_close / recv_binary_until_close) succeeds deterministically
+        {
+            list<Socket> pair = getPair();
+            Socket client = pair[0];
+            Socket server = pair[1];
+            on_exit {
+                client.close();
+                server.close();
+            }
+            Counter closed(1);
+            background sub () {
+                on_exit closed.dec();
+                client.send("payload-str");
+                client.close();
+            }();
+            closed.waitForZero();
+            assertEq("payload-str", TestSocketRecv::recv_until_close(server, HangGuard, -1));
+            assertFalse(server.isOpen());
+        }
+        {
+            list<Socket> pair = getPair();
+            Socket client = pair[0];
+            Socket server = pair[1];
+            on_exit {
+                client.close();
+                server.close();
+            }
+            Counter closed(1);
+            background sub () {
+                on_exit closed.dec();
+                client.send(binary("payload-bin"));
+                client.close();
+            }();
+            closed.waitForZero();
+            assertEq(binary("payload-bin"), TestSocketRecv::recv_binary_until_close(server, HangGuard, -1));
+            assertFalse(server.isOpen());
+        }
+    }
+
+    positiveSizePeerClose() {
+        list<Socket> pair = getPair();
+        Socket client = pair[0];
+        Socket server = pair[1];
+        on_exit {
+            client.close();
+            server.close();
+        }
+        client.send("hi");
+        client.close();
+        assertThrows("SOCKET-CLOSED", \server.recv(), (100, HangGuard));
+    }
+
+    perCallCap() {
+        # 6 MiB payload must require >= 3 recv calls and no single call may exceed 32 * 64 KiB (2 MiB)
+        int total_size = 6 * 1024 * 1024;
+        string payload = strmul("a", total_size);
+        # recvBinary(-1)
+        {
+            list<Socket> pair = getPair();
+            Socket client = pair[0];
+            Socket server = pair[1];
+            on_exit {
+                client.close();
+                server.close();
+            }
+            Counter done(1);
+            *hash<ExceptionInfo> send_ex;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    client.send(binary(payload), HangGuard);
+                    client.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    send_ex = ex;
+                }
+            }();
+            int calls = 0;
+            int max_chunk = 0;
+            int got_bytes = 0;
+            while (server.isOpen()) {
+                binary chunk = server.recvBinary(-1, HangGuard);
+                if (!chunk) {
+                    break;
+                }
+                ++calls;
+                if (chunk.size() > max_chunk) {
+                    max_chunk = chunk.size();
+                }
+                got_bytes += chunk.size();
+            }
+            done.waitForZero();
+            assertNothing(send_ex);
+            assertEq(total_size, got_bytes, "all 6 MiB received via recvBinary(-1) loop");
+            assertGe(3, calls, "6 MiB requires at least 3 recvBinary(-1) calls");
+            assertLe(MaxPerCallBytes, max_chunk, "single recvBinary(-1) call capped at 2 MiB (32 x 64 KiB)");
+            assertFalse(server.isOpen());
+        }
+        # recv(-1)
+        {
+            list<Socket> pair = getPair();
+            Socket client = pair[0];
+            Socket server = pair[1];
+            on_exit {
+                client.close();
+                server.close();
+            }
+            Counter done(1);
+            *hash<ExceptionInfo> send_ex;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    client.send(payload, HangGuard);
+                    client.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    send_ex = ex;
+                }
+            }();
+            int calls = 0;
+            int max_chunk = 0;
+            int got_bytes = 0;
+            while (server.isOpen()) {
+                string chunk = server.recv(-1, HangGuard);
+                if (chunk.empty()) {
+                    break;
+                }
+                ++calls;
+                if (chunk.size() > max_chunk) {
+                    max_chunk = chunk.size();
+                }
+                got_bytes += chunk.size();
+            }
+            done.waitForZero();
+            assertNothing(send_ex);
+            assertEq(total_size, got_bytes, "all 6 MiB received via recv(-1) loop");
+            assertGe(3, calls, "6 MiB requires at least 3 recv(-1) calls");
+            assertLe(MaxPerCallBytes, max_chunk, "single recv(-1) call capped at 2 MiB (32 x 64 KiB)");
+            assertFalse(server.isOpen());
+        }
+    }
+}
