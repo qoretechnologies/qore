@@ -183,11 +183,11 @@ list<auto> sub own_connection(string connstr) {
 
     #! a Program that a trusted sandbox governs, with the given parse options in addition to those of a Qorus
     #! interface
-    private static Program trustedGoverned(int po = 0) {
+    private static Program trustedGoverned(int po = 0, string extra = "") {
         Program p(PO_NEW_STYLE | PO_REQUIRE_OUR | PO_NO_TOP_LEVEL_STATEMENTS | PO_NO_THREAD_CONTROL
             | PO_NO_PROCESS_CONTROL | PO_NO_INHERIT_USER_FUNC_VARIANTS | PO_NO_INHERIT_GLOBAL_VARS
             | PO_ALLOW_WEAK_REFERENCES | PO_NO_CHILD_PO_RESTRICTIONS | po, True);
-        p.parse(TenantSource, "trusted-governed");
+        p.parse(TenantSource + extra, "trusted-governed");
         p.setSandboxManager(trustedManager());
         return p;
     }
@@ -514,6 +514,30 @@ list<auto> sub select(object t, hash<auto> sh) {
     actsForRestrictedTest() {
         skipNoDb();
         Program restricted = tenant();
+        # the code of a Program that a trusted sandbox governs (a deputy), called by restricted code with a name: a
+        # call reference, a closure that it created and a method of an object of one of its classes
+        Program trusted = trustedGoverned(0, "code sub make_subtable_closure() {
+    return string sub (AbstractTable tab, string name) { return tab.getSubtableFromString(name).getName(); };
+}
+class Deputy {
+    string subtable(AbstractTable tab, string name) { return tab.getSubtableFromString(name).getName(); }
+}
+object sub make_deputy() { return new Deputy(); }
+");
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \restricted.callFunction(),
+            ("call_code", trusted.getCallReference("subtable"), pub, "secret_t"));
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \restricted.callFunction(),
+            ("call_code", trusted.getCallReference("select"), pub,
+                {"columns": "id", "join": join_inner("secret_t", "s", {"id": "id"})}));
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \restricted.callFunction(),
+            ("call_code", trusted.callFunction("make_subtable_closure"), pub, "secret_t"));
+        object deputy = trusted.callFunction("make_deputy");
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \restricted.callFunction(),
+            ("call_code", \deputy.subtable(), pub, "secret_t"));
+        # the deputy resolves the name for trusted code
+        assertEq("secret_t", trusted.callFunction("subtable", pub, "secret_t"));
+        assertEq("secret_t", trusted.callFunction("make_subtable_closure")(pub, "secret_t"));
+        assertEq("secret_t", deputy.subtable(pub, "secret_t"));
         # the host's own code, called by restricted code
         code host_subtable = string sub (AbstractTable tab, string name) {
             return tab.getSubtableFromString(name).getName();

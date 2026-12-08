@@ -10909,12 +10909,16 @@ static bool qore_foreign_code_counts(ThreadData* td, const ThreadData::ModuleIni
     contexts that only such a sandbox governed (for the creator of a capability scope; see
     qore_scope_creator_is_sandboxed())
     @param visit called with each governing manager; returns false to end the walk
+    @param past_trusting true to go on past a Program's own manager that governs alone if it trusts uncontrolled APIs
+    (a trusted (governed) manager), for the restriction of the code: such a manager governs its Program's code for
+    its interrupts, limits and I/O policies, but code that it governs and that runs for restricted code (a caller
+    Program further out) is restricted as well (qore#8947)
 
     @return false if \a visit ended the walk, true otherwise
 */
 template <typename V>
 static bool visit_thread_sandbox_stack(ThreadData* td, qore_program_id_t* pgm_id, bool policy, bool skip_inherited,
-        V& visit) {
+        V& visit, bool past_trusting = false) {
     assert(td);
     assert(!pgm_id || !*pgm_id);
     // a module initialization barrier: nothing that the thread had when it was set is used
@@ -11075,7 +11079,8 @@ static bool visit_thread_sandbox_stack(ThreadData* td, qore_program_id_t* pgm_id
             }
         }
     } report_contrib{pgm_id, contrib_id};
-    auto try_pgm = [pgm_id, policy, &visit, &visited_any, &contrib_id](QoreProgram* p, bool& rv) -> bool {
+    auto try_pgm = [pgm_id, policy, past_trusting, &visit, &visited_any, &contrib_id](QoreProgram* p, bool& rv)
+            -> bool {
         if (!p) {
             return false;
         }
@@ -11101,8 +11106,10 @@ static bool visit_thread_sandbox_stack(ThreadData* td, qore_program_id_t* pgm_id
             return false;
         }
         // a manager that code a sandbox governs set adds to the sandbox of the callers, as a kept sandbox does; only a
-        // manager that governs alone ends the walk
-        const bool ends = own && !own_additive;
+        // manager that governs alone ends the walk.  For the restriction of the code, a trusted (governed) manager
+        // does not end it: the code that it governs runs for its callers, and a restricting sandbox further out
+        // still restricts it (qore#8947)
+        const bool ends = own && !own_additive && !(past_trusting && own->getUncontrolledApiPolicy());
         // the Program whose manager governs alone is reported, as before; otherwise the innermost Program that
         // contributes a manager (see report_contrib)
         if (pgm_id) {
@@ -11406,7 +11413,9 @@ bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found) {
         }
         return sm->getUncontrolledApiPolicy();
     };
-    return visit_thread_sandbox_stack(td, nullptr, policy, false, allows)
+    // a trusted manager of a Program does not end the walk: code that it governs and that runs for restricted code is
+    // restricted (see sandbox_manager_classes; qore#8947)
+    return visit_thread_sandbox_stack(td, nullptr, policy, false, allows, true)
         && visit_thread_provenance(td, policy, false, allows);
 }
 

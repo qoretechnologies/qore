@@ -1,0 +1,129 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxTrustedGovernedActsForRestrictedTest
+
+#! Code that a trusted manager governs and that runs for restricted code is restricted (qore#8947)
+/** The code of a Program that a trusted (governed) manager governs is restricted while restricted code calls it: through
+    a call reference to one of its functions, a method of an object of one of its classes and a closure that it
+    created; called by trusted code (code without a manager, or code that a trusted manager governs), the same code is
+    not restricted.  The Program's own manager governs its code alone for its interrupts, limits and I/O policies, but
+    it does not hide the restricted code that it runs for (see sandbox_manager_classes).
+*/
+class SandboxTrustedGovernedActsForRestrictedTest inherits QUnit::Test {
+    public {
+        #! the code of the Program that a trusted manager governs
+        const TrustedSource = "bool sub is_restricted() {
+    return SandboxManager::isRestricted();
+}
+code sub make_closure() {
+    return sub () { return SandboxManager::isRestricted(); };
+}
+class Probe {
+    bool isRestricted() {
+        return SandboxManager::isRestricted();
+    }
+}
+object sub make_object() {
+    return new Probe();
+}
+";
+
+        #! the code of a caller: it calls what it is given
+        const CallerSource = "auto sub call_code(code c) {
+    return c();
+}
+auto sub call_method(object o) {
+    return o.isRestricted();
+}
+auto sub call_code_via(code via, code c) {
+    return via(c);
+}
+";
+    }
+
+    constructor() : Test("trusted-governed code that acts for restricted code", "1.0") {
+        foreach string shape in (("call reference", "method", "closure")) {
+            addTestCase("restricted caller: " + shape, \restrictedCallerTest(), shape);
+            addTestCase("trusted callers: " + shape, \trustedCallerTest(), shape);
+        }
+        addTestCase("several steps", \severalStepsTest());
+        set_return_value(main());
+    }
+
+    #! a manager as a host attaches to trusted code only to interrupt it: it restricts nothing
+    private static SandboxManager trustedManager() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        return sm;
+    }
+
+    private static Program program(string source, string label, *SandboxManager sm) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.parse(source, label);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    #! the three shapes of the trusted-governed Program's code, by label
+    private static hash<string, list<auto>> shapes(Program trusted) {
+        return {
+            "call reference": ("call_code", trusted.getCallReference("is_restricted")),
+            "method": ("call_method", trusted.callFunction("make_object")),
+            "closure": ("call_code", trusted.callFunction("make_closure")),
+        };
+    }
+
+    restrictedCallerTest(string shape) {
+        Program trusted = program(TrustedSource, "trusted", trustedManager());
+        Program restricted = program(CallerSource, "restricted", new SandboxManager());
+        # the trusted-governed code is not restricted by itself
+        assertFalse(trusted.callFunction("is_restricted"));
+        assertTrue(call_function_args(\restricted.callFunction(), shapes(trusted){shape}), shape);
+        # afterwards, not restricted again
+        assertFalse(trusted.callFunction("is_restricted"));
+    }
+
+    trustedCallerTest(string shape) {
+        Program trusted = program(TrustedSource, "trusted", trustedManager());
+        assertFalse(call_function_args(\program(CallerSource, "unrestricted").callFunction(),
+            shapes(trusted){shape}), "no manager");
+        assertFalse(call_function_args(\program(CallerSource, "trusted-caller", trustedManager()).callFunction(),
+            shapes(trusted){shape}), "trusted manager");
+        # the same trusted-governed Program
+        Program same = program(TrustedSource + CallerSource, "trusted-both", trustedManager());
+        assertFalse(call_function_args(\same.callFunction(), shapes(same){shape}), "same Program");
+        # the host's own call
+        switch (shape) {
+            case "call reference": assertFalse(trusted.getCallReference("is_restricted")()); break;
+            case "method": assertFalse(trusted.callFunction("make_object").isRestricted()); break;
+            case "closure": assertFalse(trusted.callFunction("make_closure")()); break;
+        }
+    }
+
+    severalStepsTest() {
+        Program trusted = program(TrustedSource, "trusted", trustedManager());
+        Program restricted = program(CallerSource, "restricted", new SandboxManager());
+        Program unrestricted = program(CallerSource, "unrestricted");
+        code is_restricted = trusted.getCallReference("is_restricted");
+        # restricted code -> code without a manager -> trusted-governed code
+        assertTrue(restricted.callFunction("call_code_via", unrestricted.getCallReference("call_code"),
+            is_restricted));
+        # restricted code -> another trusted-governed Program -> trusted-governed code
+        Program other = program(CallerSource, "other-trusted", trustedManager());
+        assertTrue(restricted.callFunction("call_code_via", other.getCallReference("call_code"), is_restricted));
+        # unrestricted code -> another trusted-governed Program -> trusted-governed code
+        assertFalse(unrestricted.callFunction("call_code_via", other.getCallReference("call_code"), is_restricted));
+    }
+}
