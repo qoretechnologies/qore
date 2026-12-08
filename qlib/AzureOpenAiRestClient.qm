@@ -191,7 +191,8 @@ public class AzureOpenAiRestClientBase {
         #! Immutable authentication and deployment configuration
         hash<auto> azure_options;
 
-        #! The trust options that verify the Entra token endpoint, if any
+        #! The TLS options of the Entra token exchange, if any: the trust options of the client and a setting that
+        #! turns verification on, which a pinned client always has (see RestClient::rest_credential_tls_options())
         *hash<auto> tls_trust;
 
         #! Default audience for this client's endpoint; recalculated when a client is copied to another URL
@@ -202,7 +203,7 @@ public class AzureOpenAiRestClientBase {
     /** @param options Azure client options */
     constructor(hash<auto> options) {
         azure_options = options{AzureOptions};
-        tls_trust = options{RestClient::ServiceTlsTrustOptions};
+        tls_trust = RestClient::rest_credential_tls_options(options{RestClient::ServiceTlsOptions});
         default_entra_scope = options.url.val() && AzureOpenAiRestClientBase::getProjectPath(options.url).val()
             ? DefaultFoundryEntraScope : DefaultEntraScope;
     }
@@ -337,6 +338,9 @@ public class AzureOpenAiRestClientIo inherits RestClientIo::RestClientIo, AzureO
     constructor(hash<auto> options, *HttpClientIo::HttpClientConnectionManager shared_mgr)
             : RestClientIo(AzureOpenAiRestClientBase::getOptions(options), shared_mgr),
             AzureOpenAiRestClientBase(options) {
+        # the Entra token exchange is verified for a client whose connection manager pins a certificate, also a
+        # shared manager (qore#8723)
+        tls_trust = getCredentialTlsOptions();
         *string project = AzureOpenAiRestClientBase::getProjectPath(getUrl());
         if (project) {
             setConnectionPath(project);

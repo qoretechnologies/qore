@@ -157,7 +157,8 @@ public class GoogleDocumentAiRestClientBase {
         *string credential_location;
         *string quota_project;
         string credential_origin;
-        # the trust options that verify the token endpoint, if any
+        # the TLS options of the token exchange, if any: the trust options of the client and a setting that turns
+        # verification on, which a pinned client always has (see RestClient::rest_credential_tls_options())
         *hash<auto> tls_trust;
     }
 
@@ -165,7 +166,7 @@ public class GoogleDocumentAiRestClientBase {
         credential_location = opts.gcp_sa_json_path;
         quota_project = opts.gcp_quota_project_id;
         credential_origin = getOptions(opts).url;
-        tls_trust = opts{RestClient::ServiceTlsTrustOptions};
+        tls_trust = RestClient::rest_credential_tls_options(opts{RestClient::ServiceTlsOptions});
     }
 
     #! Builds the per-region Document AI URL
@@ -309,6 +310,9 @@ public class GoogleDocumentAiRestClientIo inherits RestClientIo::RestClientIo,
     constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr)
             : GoogleDocumentAiRestClientBase(opts),
             RestClientIo(GoogleDocumentAiRestClientBase::getOptions(opts), shared_mgr) {
+        # the token exchange is verified for a client whose connection manager pins a certificate, also a shared
+        # manager (qore#8723)
+        tls_trust = getCredentialTlsOptions();
     }
 
     private hash<auto> prepareRequest(string method, reference<string> path, auto body,

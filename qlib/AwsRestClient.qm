@@ -1675,7 +1675,12 @@ public class AwsRestClientIo inherits RestClientIo::RestClientIo, AwsRestClientB
         # IMDSv2 in that order (no-op when aws_imds_disabled is True)
         opts = AwsRestClientBase::applyInstanceCredentials(opts);
         # if aws_role_arn is set, perform a one-shot STS AssumeRole and
-        # overlay the temporary credentials onto opts
+        # overlay the temporary credentials onto opts; the STS exchange takes the TLS options of a credential
+        # exchange of this client, with the pin of its connection manager, also of a shared one, so that the exchange
+        # of a pinned client is always verified (qore#8723)
+        if (opts.aws_role_arn.val()) {
+            opts += getCredentialTlsOptions() ?? {};
+        }
         opts = AwsRestClientBase::applyAssumeRole(opts);
 
         # check required options

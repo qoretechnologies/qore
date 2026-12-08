@@ -33,6 +33,7 @@
 %requires BedrockRestClient
 %requires VertexAiRestClient
 %requires AzureAuth
+%requires AzureOpenAiRestClient
 %requires QdrantDataProvider
 %requires OpenSearchDataProvider
 %requires VertexAiDataProvider
@@ -66,6 +67,16 @@ class DocumentAiProbe inherits GoogleDocumentAiDataProvider::GoogleDocumentAiDat
 
     GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo client() {
         return rest;
+    }
+}
+
+#! Gives the tests the TLS options of the Entra token exchange of a direct Azure OpenAI client
+class AzureIoProbe inherits AzureOpenAiRestClient::AzureOpenAiRestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager mgr) : AzureOpenAiRestClientIo(opts, mgr) {
+    }
+
+    *hash<auto> tokenTls() {
+        return tls_trust;
     }
 }
 
@@ -110,6 +121,8 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
         addTestCase("the explicit opt-out disables verification", \optOutTest());
         addTestCase("the clients of fixed endpoints follow the process-wide TLS verification mode", \fixedEndpointTest());
         addTestCase("a pinned certificate is not given to a client for another server", \pinnedOtherOriginTest());
+        addTestCase("the credential exchange of a client pinned by its shared manager is verified",
+            \sharedPinCredentialTest());
         addTestCase("a re-created Document AI client keeps the connection manager of the supplied client open",
             \documentAiManagerLifetimeTest());
         set_return_value(main());
@@ -527,6 +540,72 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
         GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo given({"url": ep.trusted.url, "gcp_region": "us",
             "gcp_sa_json_path": sa_files.trusted, "ssl_ca_file": pki.ca_file});
         return new DocumentAiProbe({"restclient": given, "gcp_project_id": "p", "gcp_quota_project_id": "q"});
+    }
+
+    #! Runs the code; returns the error and the text of the exception and its chain, if it raises one
+    private *string errorOf(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + tls_error_text(ex);
+        }
+    }
+
+    sharedPinCredentialTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # under the Tolerant process-wide mode, the credential exchange of a client whose shared connection manager
+        # pins the certificate of its server, without a pin in its own options, is verified: an untrusted token
+        # endpoint is refused before it receives a request (qore#8723)
+        TlsVerifyMode saved = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(saved);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_pinned_cert": pki.localhost_cert,
+        });
+        on_exit mgr.closeAll();
+
+        # AWS STS AssumeRole
+        int before = ep.unknown.getHits();
+        *string err = errorOf(sub () {
+            AwsRestClient::AwsRestClientIo rc(AwsOpts + {"url": ep.trusted.url, "aws_service": "s3",
+                "aws_role_arn": "arn:aws:iam::123456789012:role/r", "aws_sts_endpoint": ep.unknown.url}, mgr);
+        });
+        assertEq(before, ep.unknown.getHits(), "AWS STS: no request reached the untrusted endpoint");
+        assertRegex("verify", err ?? "", "AWS STS: refused");
+
+        # the GCP token exchange of a direct Document AI client
+        GcpAuth::clearTokenCache();
+        before = ep.unknown.getHits();
+        err = errorOf(sub () {
+            GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo rc({"url": ep.trusted.url, "gcp_region": "us",
+                "gcp_sa_json_path": sa_files.unknown}, mgr);
+            rc.restPost("/v1/projects/p/locations/us/processors/x:process", {});
+        });
+        assertEq(before, ep.unknown.getHits(), "Document AI: no request reached the untrusted token endpoint");
+        assertRegex("^GCP-AUTH-ERROR", err ?? "", "Document AI: refused");
+
+        # the Entra token exchange of a direct Azure OpenAI client (its endpoint is fixed, so its options are checked)
+        hash<auto> az = {"url": "https://localhost:1", "azure_deployment": "d",
+            "azure_auth_mode": AzureOpenAiRestClient::AuthModeEntraClientCredentials, "azure_tenant_id": "t",
+            "azure_client_id": "c", "azure_client_secret": "s"};
+        assertEq({"ssl_verify_cert": True}, (new AzureIoProbe(az, mgr)).tokenTls(), "Azure OpenAI: shared pin");
+        assertEq({"ssl_verify_cert": True}, (new AzureIoProbe(az + {"ssl_pinned_cert": pki.localhost_cert}))
+            .tokenTls(), "Azure OpenAI: own pin");
+        assertEq(NOTHING, (new AzureIoProbe(az)).tokenTls(), "Azure OpenAI: no pin");
+
+        # the GCP token exchange of a pinned Cloud Storage connection
+        GcpAuth::clearTokenCache();
+        before = ep.unknown.getHits();
+        err = errorOf(sub () {
+            GoogleCloudStorageRestClient::GoogleCloudStorageRestConnection conn("gcs-pin", "test",
+                "gcs://storage.googleapis.com", {}, {"gcp_project_id": "p", "gcp_sa_json_path": sa_files.unknown,
+                "ssl_pinned_cert": pki.localhost_cert});
+            conn.getAccessToken();
+        });
+        assertEq(before, ep.unknown.getHits(), "Cloud Storage: no request reached the untrusted token endpoint");
+        assertRegex("^GCP-AUTH-ERROR", err ?? "", "Cloud Storage: refused");
     }
 
     documentAiManagerLifetimeTest() {
