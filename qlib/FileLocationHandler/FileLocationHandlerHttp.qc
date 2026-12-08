@@ -844,6 +844,15 @@ class HttpIoSupport {
             "x-proxyuser-ip": True,
             "x-real-ip": True,
             "x-remote-addr": True,
+            "cf-connecting-ip": True,
+            "fastly-client-ip": True,
+            "x-azure-clientip": True,
+            "x-envoy-external-address": True,
+            # the path and the scheme of the request
+            "x-envoy-original-path": True,
+            "front-end-https": True,
+            "x-url-scheme": True,
+            "x-scheme": True,
             # message framing, hop-by-hop and proxy routing headers
             "connection": True,
             "content-length": True,
@@ -1080,7 +1089,10 @@ class HttpIoSupport {
         \c Authorization, \c Cookie, \c Forwarded, \c X-Host, \c X-HTTP-Host-Override, \c X-Rewrite-URL,
         \c Proxy, any \c Proxy-*, \c X-Forwarded*, \c X-Original-* or <tt>:</tt>-prefixed header), a header that
         names the client's address (\c X-Real-IP, \c True-Client-IP, \c X-Client-IP, \c X-Cluster-Client-IP,
-        \c Client-IP, \c X-Originating-IP, \c X-Remote-Addr, \c X-ProxyUser-Ip), a header that frames the message,
+        \c Client-IP, \c X-Originating-IP, \c X-Remote-Addr, \c X-ProxyUser-Ip, \c CF-Connecting-IP,
+        \c Fastly-Client-IP, \c X-Azure-ClientIP, \c X-Envoy-External-Address), a header that names the path or the
+        scheme of the request (\c X-Envoy-Original-Path, \c Front-End-Https, \c X-Url-Scheme, \c X-Scheme), a
+        header that frames the message,
         applies to the connection or routes it through proxies (\c Transfer-Encoding, \c Content-Length, \c TE,
         \c Connection, \c Upgrade, \c Expect, \c Keep-Alive, \c Trailer, \c Via, \c Max-Forwards), a header that
         overrides the request method (\c X-HTTP-Method-Override, \c X-HTTP-Method, \c X-Method-Override), nor a
@@ -1098,7 +1110,8 @@ class HttpIoSupport {
             # the name is checked before it is lower-cased, as lwr() maps some non-ASCII characters (such as the
             # Kelvin sign) to ASCII letters (qore#8931)
             string lname;
-            if (name =~ /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/) {
+            # "\z" and not "$", which also matches before a final newline
+            if (name =~ /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
                 # a server can map "_" in a header name to "-" (qore#8931); a "." is a character of the name, not a
                 # separator, so "X.Forwarded.For" is another header than "X-Forwarded-For" and is not refused
                 lname = replace(name.lwr(), "_", "-");

@@ -391,7 +391,8 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
 
     #! Returns @ref True if the given request method option is a method other than GET or HEAD
     private static bool isWriteMethod(auto method) {
-        return exists method && method.toString().upr() !~ /^(GET|HEAD)$/;
+        # "\z" and not "$", which also matches before a final newline
+        return exists method && method.toString().upr() !~ /^(GET|HEAD)\z/;
     }
 
     #! Refuses a redirect whose location names another target than the connection's (qore#8931)
