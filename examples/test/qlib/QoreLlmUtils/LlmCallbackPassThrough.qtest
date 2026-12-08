@@ -48,8 +48,12 @@ class LlmCallbackPassThroughTest inherits QUnit::Test {
         addTestCase("only an argument hash with the key set to True passes through", \onlyDeclaredPassThrough());
         addTestCase("callback raising a Qore runtime error (RuntimeDiagnosticInfo arg) is not masked",
             \runtimeErrorNotMasked());
-        addTestCase("callback raising an exception with a hashdecl arg is not masked",
-            \hashdeclArgNotMasked());
+        addTestCase("callback raising a custom hashdecl arg is not masked across chat/complete/stream",
+            \customHashdeclArgNotMasked());
+        addTestCase("ExceptionInfo hashdecl arg returns False in isPassThrough",
+            \exceptionInfoHashdeclArgNotMasked());
+        addTestCase("hashdecl declaring PassThroughKey works for both True and False",
+            \declaredPassThroughHashdeclArg());
         set_return_value(main());
     }
 
@@ -129,7 +133,9 @@ class LlmCallbackPassThroughTest inherits QUnit::Test {
 
     runtimeErrorNotMasked() {
         # Reproducer from qore#8916: a callback that triggers RUNTIME-TYPE-ERROR
-        # (whose ex.arg is a typed hash<RuntimeDiagnosticInfo> hashdecl)
+        # (whose ex.arg is a typed hash<RuntimeDiagnosticInfo> hashdecl).
+        # The literal {"a": "b"} has inferred runtime type hash<string, string> even when held in hash<auto>,
+        # so assigning a list<int> to h.x raises RUNTIME-TYPE-ERROR with a RuntimeDiagnosticInfo arg.
         code trigger_runtime_error = sub () {
             hash<auto> h = {"a": "b"};
             auto v = (1, 2);
@@ -183,18 +189,12 @@ class LlmCallbackPassThroughTest inherits QUnit::Test {
         }
     }
 
-    hashdeclArgNotMasked() {
+    customHashdeclArgNotMasked() {
         hash<CustomCallbackErrorArg> custom_arg = <CustomCallbackErrorArg>{"detail": "upstream rejected", "code": 422};
         assertFalse(CallbackLlmProvider::isPassThrough(<ExceptionInfo>{
             "err": "CUSTOM-ERROR",
             "desc": "custom failure",
             "arg": custom_arg,
-        }));
-        # Built-in hashdecl arg (ExceptionInfo) must also return False without INVALID-MEMBER
-        assertFalse(CallbackLlmProvider::isPassThrough(<ExceptionInfo>{
-            "err": "WRAPPED-ERROR",
-            "desc": "wrapped",
-            "arg": <ExceptionInfo>{"err": "INNER", "desc": "inner"},
         }));
 
         LlmBackend llm = backend(throwing(custom_arg, "CUSTOM-ERROR"));
@@ -224,7 +224,18 @@ class LlmCallbackPassThroughTest inherits QUnit::Test {
         assertEq("LLM-ERROR", sex.err, "stream: custom hashdecl error wrapped as LLM-ERROR");
         assertEq("CUSTOM-ERROR", sex.arg.err, "stream: original CUSTOM-ERROR preserved");
         assertEq(custom_arg, sex.arg.arg, "stream: original CustomCallbackErrorArg preserved");
+    }
 
+    exceptionInfoHashdeclArgNotMasked() {
+        # Built-in hashdecl arg (ExceptionInfo) must return False without INVALID-MEMBER
+        assertFalse(CallbackLlmProvider::isPassThrough(<ExceptionInfo>{
+            "err": "WRAPPED-ERROR",
+            "desc": "wrapped",
+            "arg": <ExceptionInfo>{"err": "INNER", "desc": "inner"},
+        }));
+    }
+
+    declaredPassThroughHashdeclArg() {
         # A hashdecl that declares llm_callback_pass_through works cleanly for both True and False
         hash<PassThroughHashdeclArg> pt_true = <PassThroughHashdeclArg>{"llm_callback_pass_through": True, "id": 9};
         hash<PassThroughHashdeclArg> pt_false = <PassThroughHashdeclArg>{"llm_callback_pass_through": False, "id": 10};

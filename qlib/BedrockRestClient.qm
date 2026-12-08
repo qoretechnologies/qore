@@ -1778,9 +1778,11 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         @return \c ": " and the message, or an empty string if the exception has no response message
     */
     static string getErrorMessageSuffix(hash<ExceptionInfo> ex) {
-        auto message = ex.arg.typeCode() == NT_HASH && ex.arg.body.typeCode() == NT_HASH
-            ? (ex.arg.body.message ?? ex.arg.body.Message)
-            : NOTHING;
+        if (ex.arg.typeCode() != NT_HASH || !ex.arg.hasKey("body") || ex.arg.body.typeCode() != NT_HASH) {
+            return "";
+        }
+        hash<auto> body = {} + ex.arg.body;
+        auto message = body.message ?? body.Message;
         return message.typeCode() == NT_STRING && message.val() ? ": " + message : "";
     }
 
@@ -2304,7 +2306,8 @@ public class BedrockEmbedder inherits QoreRagUtils::AbstractEmbedder {
             if (inlist(ex.err, ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED"))) {
                 rethrow;
             }
-            hash<auto> error = {} + ex + {"attempts": ex.arg.attempts ?? 1};
+            int attempts = ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("attempts") ? (ex.arg.attempts ?? 1) : 1;
+            hash<auto> error = {} + ex + {"attempts": attempts};
             throw "EMBEDDER-ERROR",
                 sprintf("Bedrock InvokeModel embed request for %y failed: %s",
                     config.model, ex.desc), error;

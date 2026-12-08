@@ -384,17 +384,21 @@ public namespace RestClientIo {
                     hash<auto!> arg = ex.arg.typeCode() == NT_HASH ? {} + ex.arg
                         : (exists ex.arg ? {"original_arg": ex.arg} : {});
                     arg.attempts = attempts;
+                    # Pass a copy with the widened arg to helper methods (including subclass overrides) so hashdecl
+                    # exception arguments cannot raise INVALID-MEMBER and mask the original error (qore#8916).
+                    hash<ExceptionInfo> widened_ex = ex;
+                    widened_ex.arg = arg;
                     # nothing is retried while a data provider requests example data in this thread (see
                     # DataProvider::DataProviderRetryUtil::runWithoutRetries())
                     bool retryable = !DataProvider::DataProviderRetryUtil::retriesSuppressed()
-                        && isRetryableError(ex);
+                        && isRetryableError(widened_ex);
                     remaining = (deadline_us - retryNow()) / 1000;
-                    *int advised = retryAfter(ex);
+                    *int advised = retryAfter(widened_ex);
                     int delay = advised ?? retryJitter(backoff);
                     if (!retryable || attempts > options.max_retries || remaining <= delay) {
                         rethrow ex.err, ex.desc, arg;
                     }
-                    notifyRetry(ex, attempts, delay);
+                    notifyRetry(widened_ex, attempts, delay);
                     # An observer can take time; never begin a wait that would consume the remaining budget.
                     remaining = (deadline_us - retryNow()) / 1000;
                     if (remaining <= delay) {
@@ -409,7 +413,8 @@ public namespace RestClientIo {
         #! Only explicitly transient HTTP/transport failures are retryable
         private bool isRetryableError(hash<ExceptionInfo> ex) {
             if (ex.err == "REST-RESPONSE-ERROR") {
-                return inlist(ex.arg.status_code, (408, 425, 429, 500, 502, 503, 504));
+                return ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code")
+                    && inlist(ex.arg.status_code, (408, 425, 429, 500, 502, 503, 504));
             }
             return inlist(ex.err, ("HTTPCLIENT-TIMEOUT", "HTTP-CLIENT-TIMEOUT", "SOCKET-TIMEOUT",
                 "SOCKET-CONNECT-ERROR", "HTTPCLIENT-CONNECT-ERROR", "HTTP-CLIENT-CONNECT-ERROR",
@@ -418,7 +423,8 @@ public namespace RestClientIo {
 
         #! Reads Retry-After without letting malformed or overflowing guidance replace the original error
         private *int retryAfter(hash<ExceptionInfo> ex) {
-            if (ex.arg.typeCode() != NT_HASH || ex.arg.headers.typeCode() != NT_HASH) {
+            if (ex.arg.typeCode() != NT_HASH || !ex.arg.hasKey("headers")
+                    || ex.arg.headers.typeCode() != NT_HASH) {
                 return NOTHING;
             }
             foreach string key in (keys ex.arg.headers) {
@@ -475,7 +481,8 @@ public namespace RestClientIo {
             try {
                 options.retry_callback(<RestRetryEvent>{
                     "attempt": attempt,
-                    "status_code": ex.arg.typeCode() == NT_HASH ? ex.arg.status_code : NOTHING,
+                    "status_code": ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code")
+                        ? ex.arg.status_code : NOTHING,
                     "err": ex.err,
                     "delay_ms": delay,
                 });

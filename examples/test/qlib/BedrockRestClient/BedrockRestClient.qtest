@@ -179,6 +179,7 @@ public class BedrockTest inherits QUnit::Test {
         addTestCase("streamed reasoning is collected for its replay", \streamedReasoningTest());
         addTestCase("Bedrock connection metadata and provider", \connectionTest());
         addTestCase("Bedrock connection authenticated ping", \connectionPingTest());
+        addTestCase("getErrorMessageSuffix handles hashdecl exception args", \errorMessageSuffixHashdeclTest());
 
         if (LiveProvider::get("aws", "BEDROCK_LIVE")) {
             addTestCase("live: valid and invalid connection authentication",
@@ -789,6 +790,31 @@ public class BedrockTest inherits QUnit::Test {
         assertThrows("LLM-ERROR", "HTTP 400.*`temperature` is deprecated for this model", sub () {
             newProvider().chat((<QoreLlmUtils::ChatMessage>{"role": "user", "content": "ping"},));
         });
+    }
+
+    private errorMessageSuffixHashdeclTest() {
+        # Direct public calls with hashdecl exception args must not raise INVALID-MEMBER (qore#8916)
+        assertEq("", BedrockRestClient::BedrockLlmProvider::getErrorMessageSuffix(<ExceptionInfo>{
+            "err": "E",
+            "desc": "d",
+            "arg": <ExceptionInfo>{"err": "x", "desc": "y"},
+        }));
+        assertEq("", BedrockRestClient::BedrockLlmProvider::getErrorMessageSuffix(<ExceptionInfo>{
+            "err": "E",
+            "desc": "d",
+            "arg": {"body": <ExceptionInfo>{"err": "x", "desc": "y"}},
+        }));
+        # Positive controls: standard message and Message fields still format cleanly
+        assertEq(": bad model", BedrockRestClient::BedrockLlmProvider::getErrorMessageSuffix(<ExceptionInfo>{
+            "err": "REST-RESPONSE-ERROR",
+            "desc": "HTTP 400",
+            "arg": {"body": {"message": "bad model"}},
+        }));
+        assertEq(": throttled", BedrockRestClient::BedrockLlmProvider::getErrorMessageSuffix(<ExceptionInfo>{
+            "err": "REST-RESPONSE-ERROR",
+            "desc": "HTTP 429",
+            "arg": {"body": {"Message": "throttled"}},
+        }));
     }
 
     private BedrockRestClient::BedrockLlmProvider newProvider(string model = "anthropic.claude-3-5-sonnet-20240620-v1:0") {
