@@ -287,10 +287,34 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         rv += opts;
         remove rv{"username", "password", "refresh_token", "oauth2_refresh_token"};
         if (rv.url.typeCode() == NT_STRING) {
-            rv.url =~ s/^([a-z][a-z0-9+.-]*:\/\/)[^@\/]*@/$1/i;
+            rv.url = stripUrlUserInfo(rv.url);
         }
         rv.skip_login = True;
         return rv;
+    }
+
+    #! Strips user information from a URL using parse_url() so authority boundaries are preserved
+    private static string stripUrlUserInfo(string raw_url) {
+        hash<UrlInfo> url_info = parse_url(raw_url);
+        if (!exists url_info.username && !exists url_info.password) {
+            return raw_url;
+        }
+        *list<*string> parts = (raw_url =~ x/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s);
+        string prefix = parts ? parts[0] : "";
+        string rest_part = parts ? parts[1] : raw_url;
+        string user_info = (url_info.username ?? "")
+            + (exists url_info.password ? ":" + url_info.password : "") + "@";
+        if (rest_part.startsWith(user_info)) {
+            return prefix + rest_part.substr(user_info.length());
+        }
+        string host = url_info.host ?? "";
+        if (host.find(":") >= 0 && host !~ /^\[/) {
+            host = "[" + host + "]";
+        }
+        return (url_info.protocol.val() ? url_info.protocol + "://" : "")
+            + host
+            + (exists url_info.port ? ":" + url_info.port : "")
+            + (url_info.path ?? "");
     }
 
     #! Returns the credentials from the options
