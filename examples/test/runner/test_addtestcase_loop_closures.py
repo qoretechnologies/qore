@@ -536,9 +536,10 @@ class T inherits Base {
             qlib_mod_helper = root / "qlib/MyQUnitMod/Helper.qc"
             qlib_mod_user = root / "examples/test/qlib_mod_user.qtest"
             sync_only = root / "examples/test/d1/sync_only.qtest"
+            same_name_sync = root / "examples/test/d2/same_name_sync.qtest"
             for p in (ext_helper, helper, mid_helper, ext_test, p1_transitive, p2_override, p3_other_class,
                       test_mod_helper, p4_test_mod, qlib_helper, qlib_user, qlib_mod_helper, qlib_mod_user,
-                      sync_only):
+                      sync_only, same_name_sync):
                 p.parent.mkdir(parents=True, exist_ok=True)
             # Sorts BEFORE ProtoBase.qc so cross-file fixed-point iteration needs >1 pass (kills changed=True mutant)
             ext_helper.write_text(
@@ -646,6 +647,14 @@ class T inherits Base {
                 "    runSyncHelper(s1, sub () { check(s1); });\n"
                 "}\n"
             )
+            # Documented "fails loudly" contract: an unrelated file defining a same-named synchronous helper
+            # (addProtoCase) is flagged under the shared helper registrar set rather than silently shadowed
+            same_name_sync.write_text(
+                "sub addProtoCase(string name, code fn) { fn(); }\n"
+                "foreach string sn1 in ((\"a\", \"b\")) {\n"
+                "    addProtoCase(sn1, sub () { check(sn1); });\n"
+                "}\n"
+            )
             with mock.patch.object(sys.modules[__name__], "ROOT", root):
                 with self.assertRaises(AssertionError) as cm:
                     self.test_no_loop_variable_in_closures()
@@ -658,6 +667,7 @@ class T inherits Base {
             self.assertIn("examples/test/other/p4_test_mod.qtest (loop variable p4)", msg)
             self.assertIn("examples/test/qlib_user.qtest (loop variable qm)", msg)
             self.assertIn("examples/test/qlib_mod_user.qtest (loop variable mod_m)", msg)
+            self.assertIn("examples/test/d2/same_name_sync.qtest (loop variable sn1)", msg)
             self.assertNotIn("sync_only.qtest", msg)
 
 
