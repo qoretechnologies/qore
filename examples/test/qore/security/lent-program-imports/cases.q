@@ -701,9 +701,9 @@ foreach hash<auto> i in (rv.pairIterator()) {
 # a host Program that a debugger debugs, which the borrower calls: the callbacks of the debugger act for it, not for the
 # call
 Program hdbg(PO_NEW_STYLE);
-if (Modes{mode}) {
-    hdbg.setExecMode(Modes{mode});
-}
+# the AST interpreter in every mode: a Program that a debugger debugs runs its code there (a tiered or IR run would
+# report its calls as run on the AST tier, which the IR tier run of the test refuses)
+hdbg.setExecMode(EM_AST);
 # its code answers whether the record of the call applies to it after the callbacks of the debugger
 hdbg.parse("%new-style\nstring sub f() { int x = 1; x++; return sprintf(\"%d %y\", x, "
     "SandboxManager::callerMayReadExternalInfo()); }\n", "hdbg");
