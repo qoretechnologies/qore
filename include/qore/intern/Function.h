@@ -1376,7 +1376,7 @@ protected:
     static constexpr uint8_t GF_RESTORE_TYPE_PARAM_INSTANTIATION = 1;
     //! the call runs generic code with a parameterized receiver whose type arguments name user declarations, or with
     //! such inferred type arguments: it holds types read through derived types (the type arguments, the substituted
-    //! types), so the waits of the thread are not quiescent while it runs (issue #6419; see QoreTypeUnsafeFrameHelper)
+    //! types), so the waits of the thread are not quiescent while it runs (issue #6419; see qore_type_unsafe_frame_add())
     static constexpr uint8_t GF_TYPE_UNSAFE = 2;
 
     //! Marks the frame as holding types read through derived types (GF_TYPE_UNSAFE), once; out of line, as only

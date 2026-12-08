@@ -3422,19 +3422,6 @@ QoreQuiescentWaitHelper::~QoreQuiescentWaitHelper() noexcept {
     qore_quiescent_wait_leave(priv);
 }
 
-QoreTypeUnsafeFrameHelper::QoreTypeUnsafeFrameHelper() : td(thread_data.get()) {
-    if (td) {
-        ++static_cast<ThreadData*>(td)->type_unsafe_frames;
-    }
-}
-
-QoreTypeUnsafeFrameHelper::~QoreTypeUnsafeFrameHelper() {
-    if (td) {
-        assert(static_cast<ThreadData*>(td)->type_unsafe_frames);
-        --static_cast<ThreadData*>(td)->type_unsafe_frames;
-    }
-}
-
 void qore_type_unsafe_frame_add(int delta) {
     ThreadData* td = thread_data.get();
     if (td) {
