@@ -44,6 +44,111 @@ class TestAuthenticator inherits AbstractAuthenticator {
     }
 }
 
+#! counts the requests that it is told have ended
+class EndCountingAuthenticator inherits TestAuthenticator {
+    public {
+        int ended = 0;
+    }
+
+    endRequest() {
+        ++ended;
+    }
+}
+
+#! counts the requests that it authenticates and the requests that it is told have ended
+class CountingAuthenticator inherits EndCountingAuthenticator {
+    public {
+        int authed = 0;
+    }
+
+    authenticate(reference<hash<auto>> cx, string user, string pass = "") {
+        ++authed;
+        TestAuthenticator::authenticate(\cx, user, pass);
+    }
+}
+
+#! changes its authenticator in preprocessRequest(), before the request is authenticated
+class SwappingHandler inherits AbstractHttpRequestHandler {
+    public {
+        int served = 0;
+    }
+
+    private {
+        *AbstractAuthenticator replacement;
+        bool replace = False;
+    }
+
+    constructor(*AbstractAuthenticator a, bool replace, *AbstractAuthenticator replacement)
+            : AbstractHttpRequestHandler(a) {
+        self.replace = replace;
+        self.replacement = replacement;
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        if (replace) {
+            auth = replacement;
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++served;
+        return <HttpResponseInfo>{"code": 200, "body": "served"};
+    }
+}
+
+#! removes its authenticator before the request is authenticated, and reports whether the request filter that the
+#! handler's code calls gives it the credentials of the request
+class FilteringHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {
+        # the handler's code gets the Authorization field when no authenticator consumed it
+        setRequestCredentialHeaders("authorization");
+    }
+
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        auth = NOTHING;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<HttpFilteredRequestInfo> f = withholdCredentialsForDispatch(cx, hdr);
+        return <HttpResponseInfo>{"code": 200, "body": f.hdr.hasKey("authorization") ? "given" : "withheld"};
+    }
+}
+
+#! the handler of an inline request: removes its authenticator in canHandleInline(), and reports what the request
+#! filter that its code calls withholds
+class InlineHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {
+        setRequestCredentialHeaders("authorization");
+    }
+
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        auth = NOTHING;
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<HttpFilteredRequestInfo> f = withholdCredentialsForDispatch(cx, hdr);
+        return <HttpResponseInfo>{"code": 200, "body": f.hdr.hasKey("authorization") ? "given" : "withheld"};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 404};
+    }
+}
+
+#! removes its authenticator while it serves a request
+class ClearingHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        auth = NOTHING;
+        return <HttpResponseInfo>{"code": 200, "body": "served"};
+    }
+}
+
 #! records each request that it serves
 class ServingHandler inherits AbstractHttpRequestHandler {
     public {
@@ -86,6 +191,35 @@ class BaseAuthHandler inherits AbstractHttpRequestHandler {
         return <HttpResponseInfo>{\"code\": 200, \"body\": \"served\"};
     }
 }
+# removes the authenticator in preprocessRequest(), before the request is authenticated
+class ClearingTenantHandler inherits AbstractHttpRequestHandler {
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        auth = NOTHING;
+    }
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"served\"};
+    }
+}
+# removes the authenticator from a thread that it starts and joins in preprocessRequest()
+class ThreadClearingTenantHandler inherits AbstractHttpRequestHandler {
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        Counter c(1);
+        background clear(c);
+        c.waitForZero();
+    }
+    private clear(Counter c) {
+        auth = NOTHING;
+        c.dec();
+    }
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"served\"};
+    }
+}
+AbstractHttpRequestHandler sub make_handler(string name) {
+    return name == \"thread\" ? new ThreadClearingTenantHandler() : new ClearingTenantHandler();
+}
 AbstractHttpRequestHandler sub get_handler(string name) {
     return name == \"accepting\" ? new AcceptingHandler() : new BaseAuthHandler();
 }
@@ -100,6 +234,18 @@ hash<string, int> sub get_calls() {
         addTestCase("a handler without an authenticator is served", \noAuthTest());
         addTestCase("a handler with an authenticator authenticates its requests", \liveAuthTest());
         addTestCase("a handler whose authenticator was deleted fails closed", \deletedAuthTest());
+        addTestCase("the authenticator that the request started with is told that it ended", \endRequestTest());
+        addTestCase("the request authenticator A is kept when preprocessRequest() sets B", \preprocessSwapTest());
+        addTestCase("a request without an authenticator is kept when preprocessRequest() sets C",
+            \preprocessSetTest());
+        addTestCase("a handler of restricted code cannot change the request's authenticator",
+            \restrictedPreprocessTest());
+        addTestCase("restricted code cannot create a request scope", \forgedScopeTest());
+        addTestCase("an inline request uses the authenticator that it started with", \inlineTest());
+        addTestCase("the request filter uses the authenticator that the request started with",
+            \preprocessFilterTest());
+        addTestCase("the request authenticator E is kept when preprocessRequest() removes it",
+            \preprocessRemoveTest());
         addTestCase("an authenticator deleted after it authenticated requests", \deletedAfterUseTest());
         foreach hash<auto> i in (getFamilies().pairIterator()) {
             string name = i.key;
@@ -163,6 +309,134 @@ hash<string, int> sub get_calls() {
         r = send(h);
         assertEq(401, r[0], "no credentials");
         assertEq(1, h.served, "only the authenticated request is served");
+    }
+
+    endRequestTest() {
+        # the authenticator is read once for the request: a handler that removes its authenticator while it serves the
+        # request does not keep the authenticator from being told (qore#9011)
+        EndCountingAuthenticator a();
+        ClearingHandler h(a);
+        assertEq(200, send(h, GoodCredentials)[0], "the request is served");
+        assertEq(1, a.ended, "the authenticator that authenticated the request is told that it ended");
+        assertNothing(h.auth, "the handler removed its authenticator");
+        # a handler that keeps its authenticator tells it once for each request
+        EndCountingAuthenticator b();
+        ServingHandler s(b);
+        assertEq(200, send(s, GoodCredentials)[0]);
+        assertEq(200, send(s, GoodCredentials)[0]);
+        assertEq(2, b.ended, "once for each request");
+    }
+
+    # the authenticator that the request started with authenticates it, filters it and is told that it ended, also
+    # when the handler's own code changes the member before the request is authenticated (qore#9011)
+
+    preprocessSwapTest() {
+        CountingAuthenticator a();
+        CountingAuthenticator b();
+        SwappingHandler h(a, True, b);
+        assertEq(200, send(h, GoodCredentials)[0], "A -> B: the request is served");
+        assertEq(1, a.authed, "A -> B: the authenticator that the request started with authenticated it");
+        assertEq(0, b.authed, "A -> B: the authenticator that was set later did not");
+        assertEq(1, a.ended, "A -> B: the authenticator that authenticated the request is told that it ended");
+        assertEq(0, b.ended, "A -> B: the authenticator that was set later is not told");
+        assertEq(b, h.auth, "A -> B: the handler holds the new authenticator for the next request");
+        # the next request of the handler starts with B
+        assertEq(200, send(h, GoodCredentials)[0], "A -> B: the next request is served");
+        assertEq(1, a.authed, "A -> B: the next request is not authenticated by A");
+        assertEq(1, b.authed, "A -> B: the next request starts with B");
+        assertEq(1, b.ended, "A -> B: and B is told that it ended");
+
+    }
+
+    preprocessSetTest() {
+        # the request that started without an authenticator is served without authentication, and C, which was set
+        # after it started, plays no part in it
+        CountingAuthenticator c();
+        SwappingHandler n(NOTHING, True, c);
+        assertEq(200, send(n)[0], "none -> C: the request is served without authentication");
+        assertEq(0, c.authed, "none -> C: C did not authenticate the request");
+        assertEq(0, c.ended, "none -> C: C is not told that the request ended");
+        assertEq(c, n.auth, "none -> C: the handler holds the new authenticator for the next request");
+        assertEq(401, send(n)[0], "none -> C: the next request starts with C and needs credentials");
+
+    }
+
+    preprocessRemoveTest() {
+        # the request that started with E is authenticated by E, and E is told that it ended
+        CountingAuthenticator e();
+        SwappingHandler r(e, True, NOTHING);
+        assertEq(401, send(r)[0], "E removed: the request without credentials is refused");
+        assertEq(0, r.served, "E removed: it is not served");
+        assertEq(1, e.ended, "E removed: E is told that the request ended");
+        assertEq(200, send(r, GoodCredentials)[0], "E removed: the next request is served without authentication");
+        assertEq(0, e.authed, "E removed: E no longer authenticates");
+    }
+
+    preprocessFilterTest() {
+        # the request filter uses the authenticator that the request started with: it consumed the credentials, so the
+        # handler's code does not get them, although the handler removed the authenticator before the filter is used
+        CountingAuthenticator a();
+        FilteringHandler h(a);
+        list<auto> r = send(h, GoodCredentials);
+        assertEq(200, r[0], "the request is served");
+        assertEq("withheld", r[1], "the credentials that the authenticator consumed are withheld");
+        assertEq(1, a.authed, "the authenticator that the request started with authenticated it");
+        assertEq(1, a.ended, "and is told that it ended");
+        # the next request starts without an authenticator: the handler asked for the credentials
+        r = send(h, GoodCredentials);
+        assertEq(200, r[0], "the next request is served");
+        assertEq("given", r[1], "the next request starts without an authenticator, so it gets the credentials");
+    }
+
+    restrictedPreprocessTest() {
+        # a handler of restricted code that removes its authenticator in preprocessRequest(), or from a thread that it
+        # starts there, does not change the request in progress: the trusted authenticator that the request started
+        # with authenticates it and is told that it ended
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(TenantSource, "tenant");
+        foreach string name in ("preprocess", "thread") {
+            CountingAuthenticator a();
+            AbstractHttpRequestHandler h = p.callFunction("make_handler", name);
+            h.auth = a;
+            assertEq(401, send(h)[0], name + ": no credentials");
+            assertEq(0, a.authed, name + ": the request had none");
+            assertEq(1, a.ended, name + ": the authenticator is told that the request ended");
+            CountingAuthenticator b();
+            AbstractHttpRequestHandler g = p.callFunction("make_handler", name);
+            g.auth = b;
+            assertEq(200, send(g, GoodCredentials)[0], name + ": credentials");
+            assertEq(1, b.authed, name + ": the authenticator that the request started with authenticated it");
+            assertEq(1, b.ended, name + ": and is told that it ended");
+        }
+    }
+
+    forgedScopeTest() {
+        # restricted code cannot create a request scope of its own: the class is not public, and the capability of the
+        # server's dispatch is refused to it
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        assertThrows("PARSE-EXCEPTION", \p.parse(), ("%modern
+%requires HttpServerUtil
+object sub forge(AbstractHttpRequestHandler h) { return new HttpRequestAuthScope(h); }
+", "forge"));
+        Program q(PO_NO_CHILD_PO_RESTRICTIONS);
+        q.setSandboxManager(new SandboxManager());
+        q.parse("%modern
+%requires HttpServerUtil
+object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
+", "claim");
+        assertThrows("HTTP-SERVER-ERROR", \q.callFunction(), "claim");
+    }
+
+    inlineTest() {
+        # the authenticator that the request starts with is read once for an inline request as well: canHandleInline()
+        # that removes it does not change what the request filter withholds
+        CountingAuthenticator a();
+        InlineHandler h(a);
+        list<auto> r = send(h, GoodCredentials);
+        assertEq(200, r[0], "the inline request is served");
+        assertEq("withheld", r[1], "the credentials that the authenticator consumes are withheld");
     }
 
     deletedAuthTest() {

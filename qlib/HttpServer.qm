@@ -7360,6 +7360,15 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # kept (qore#7303)
             remove request_helper.platform_changes;
 
+            # the authenticator that the handler has when the request starts is read once, here, before any code of the
+            # handler runs for the request: the authentication of the request, the request filter and the end of the
+            # request use that value, not the member again (code of the handler or of other threads can change it while
+            # the request is served)
+            *object request_scope = handler && dispatch_capability
+                ? dispatch_capability.beginRequest(handler)
+                : NOTHING;
+            on_exit delete request_scope;
+
             *string expect = handler ? http_get_list_field(hdr, "expect") : NOTHING;
             if (expect) {
                 if (expect == "100-continue") {
@@ -7453,9 +7462,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 #printf("HTTP DEBUG: handler: %y (auth: %y) hdr: %y\n", cx.handler_name,
                 #    exists handler.auth && handler.auth.requiresAuthentication(), hdr);
 
-                # allow the handler to remove any authentication information in thread-local data, for example
-                on_exit if (handler.auth) {
-                    handler.auth.endRequest();
+                # allow the handler to remove any authentication information in thread-local data, for example; the
+                # authenticator that the handler had when the request started (request_scope) authenticates the
+                # request and is the one that is told
+                on_exit if (request_scope) {
+                    request_scope.endRequest();
                 }
 
                 *hash<auto> tld_save = handler.saveThreadLocalData();
@@ -9699,6 +9710,23 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         *HandlerInfo defaultHandler;
     }
 
+    private:internal {
+        #! The capability of the server's dispatch, claimed by the initialization of the module (see
+        #! HttpServer::dispatch_capability)
+        static *object inline_capability = HttpListener::claimInlineCapability();
+    }
+
+    #! Returns the capability of the server's dispatch, claimed by the initialization of the module, or @ref nothing
+    /** Fails closed: without it, the requests that are answered inline use the member \c auth, as the dispatch does
+        without a scope
+    */
+    private:internal static *object claimInlineCapability() {
+        try {
+            return AbstractHttpRequestHandler::claimServerDispatch();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
     private {
         HttpServer serv;
         #! private request-handling method from the server
@@ -10126,6 +10154,12 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         *hash<HttpServerAsyncIo::HttpRequestResultInfo> rv;
         *HttpServer server_hold = serv;
         *AbstractHttpRequestHandler handler = findHandlerForInlineCheck(hdr);
+        # the authenticator that the request starts with is read once for canHandleInline() and the request (the
+        # request is processed on this thread)
+        *object request_scope = handler && inline_capability
+            ? inline_capability.beginRequest(handler)
+            : NOTHING;
+        on_exit delete request_scope;
         if (handler && (handler.handlerCodeIsRestricted()
                 ? handler.canHandleInline(handler.withholdCredentialsForDispatch(cx, hdr).cx,
                     handler.withholdCredentialsForDispatch(cx, hdr).hdr)

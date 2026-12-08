@@ -143,6 +143,29 @@ class RecordRequest inherits AbstractStreamRequest {
 }
 
 #! a stream request handler whose factory does what the test asks for
+#! an authenticator that consumes credentials and accepts nothing
+class ConsumingAuthenticator inherits AbstractAuthenticator {
+    bool requiresAuthentication() {
+        return True;
+    }
+
+    authenticate(reference<hash<auto>> cx, string user, string pass = "") {
+        throw "AUTHENTICATION-ERROR", "invalid credentials";
+    }
+
+    authenticateByIP(reference<hash<auto>> cx, string ip, reference<bool> authenticated) {
+        authenticated = False;
+    }
+}
+
+#! a handler that sets an authenticator in preprocessRequest(), after the request started without one
+class AuthSettingStreamHandler inherits TestStreamHandler {
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        auth = new ConsumingAuthenticator();
+    }
+}
+
 class TestStreamHandler inherits AbstractHttpRequestHandler {
     public {
         #! what the factory got
@@ -805,6 +828,8 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("a trusted handler and a stream request of restricted code", \restrictedRequestTest());
         addTestCase("a request target with user information", \userInfoTest());
         addTestCase("the trailer fields for trusted code", \trustedTrailerTest());
+        addTestCase("the credential trailer fields use the authenticator that the request started with",
+            \trailerAuthScopeTest());
         addTestCase("a host's dispatch gives the handler the filtered request", \hostDispatchTest());
         addTestCase("the socket of the connection for trusted code only", \placeholderTest());
         addTestCase("the accessors of a stream request give the request as the platform filtered it",
@@ -1391,6 +1416,17 @@ l50Xb2GWQesIt9k5jF5IOw==
             : s.recv(resp."content-length".toInt(), 10s);
         assertEq(200, resp.status_code, body);
         return parse_json(body);
+    }
+
+    trailerAuthScopeTest() {
+        # the credential trailer fields that the handler's options keep are decided with the authenticator that the
+        # request started with (none): an authenticator that the handler sets in preprocessRequest() consumes none of
+        # them for this request
+        AuthSettingStreamHandler h();
+        h.setRequestCredentialHeaders("Authorization");
+        hash<auto> rv = chunkedCall(h);
+        assertEq("Bearer trailer", rv.trailers.authorization,
+            "the trailer field of the request without an authenticator");
     }
 
     trustedTrailerTest() {

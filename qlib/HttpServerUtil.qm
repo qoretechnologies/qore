@@ -4195,6 +4195,26 @@ class HttpServerDispatchCapability {
         return new HttpRawRequestScope(cx, hdr, s, trailer_keep_for, handler);
     }
 
+    #! Starts the request of a handler: reads the handler's authenticator once for the request
+    /** Returns an object that holds it until it is destroyed, on the thread that called this method: the
+        authentication of the request, the request filter and the trailer fields read on this thread use that value
+        instead of the member \c auth, and its endRequest() tells the authenticator that the request ended.  Only the
+        holder of the capability can call it, so that no other code can give a request an authenticator of its own.  A
+        dispatch creates it before any code of the handler runs for the request, and keeps it until the request ends
+        (see HttpRequestAuthScope).
+
+        @param handler the handler that the request is dispatched to
+
+        @return an object with the method \c endRequest(), which is of a class that is not public
+    */
+    object beginRequest(AbstractHttpRequestHandler handler) {
+        # a host's capability that trusted code exposes by mistake gives sandboxed code no scope
+        if (!path && HttpRawRequestScope::callerIsSandboxed()) {
+            throw "HTTP-SERVER-ERROR", "sandboxed code cannot start a request";
+        }
+        return new HttpRequestAuthScope(handler);
+    }
+
     #! Registers a class of the sockets of a request alone that the host gives the handlers that it calls
     /** For the capability of a host (AbstractHttpRequestHandler::claimHostDispatch()): a socket of the class is a
         socket of its request alone (a view), not the socket of a connection, in the decisions about the socket that
@@ -6217,6 +6237,77 @@ hashdecl HttpAuthenticatorTrustInfo {
     int epoch;
 }
 
+#! The authenticators that the requests being served on the thread started with, the innermost last
+/** Not public: only HttpRequestAuthScope changes it; see there */
+thread_local *list<hash<auto>> http_request_auths;
+
+#! The authenticator that a handler has when a request starts, for the thread that serves the request
+/** Not public: only the dispatch of the HTTP server, or of a host, can create one, with the capability that it holds
+    (HttpServerDispatchCapability::beginRequest()); no other code can create or look up a scope, so restricted code
+    cannot push a value of its own.
+
+    The dispatch creates one for each request of a handler, before any code of the handler runs for the request, and
+    deletes it on the same thread when the request ends.  It reads the member AbstractHttpRequestHandler::auth once,
+    and while it exists, the handler's authentication of the request, the request filter and the trailer fields
+    that are read on this thread use that value, not the member again: code of the handler
+    (preprocessRequest(), for example) or of other threads that changes the member while the request is served
+    changes neither the authenticator that authenticates the request nor the one that is told that the request ended.
+    A dispatch that creates no scope (a host that does not use the capability) reads the member for each of them.
+*/
+class HttpRequestAuthScope {
+    private:internal {
+        #! the token of this scope
+        object token = new Mutex();
+
+        #! the key of the thread that serves the request
+        string tid = string(gettid());
+
+        #! the authenticator that the handler had when the request started; a deleted object is kept as the value
+        #! that it is (it is falsy, and fails closed where it authenticates)
+        auto configured;
+    }
+
+    #! Creates the scope on this thread: reads the handler's authenticator once
+    constructor(AbstractHttpRequestHandler handler) {
+        configured = handler.auth;
+        push http_request_auths, {"token": token, "handler": handler, "authenticator": configured};
+    }
+
+    #! Removes the scope; it ends on the thread that created it
+    destructor() {
+        if (tid != string(gettid())) {
+            return;
+        }
+        for (int i = elements http_request_auths - 1; i >= 0; --i) {
+            if (http_request_auths[i].token === token) {
+                splice http_request_auths, i, 1;
+                break;
+            }
+        }
+    }
+
+    #! Tells the authenticator that the request started with that the request ended
+    /** A deleted authenticator is not told
+    */
+    endRequest() {
+        if (configured) {
+            configured.endRequest();
+        }
+    }
+
+    #! Returns the authenticator of the request that this thread serves for the handler, if any
+    /** @return a hash with the key \c authenticator (which can be no value, or a deleted object), or no value if no
+        request of the handler has a scope on this thread
+    */
+    static *hash<auto> get(AbstractHttpRequestHandler handler) {
+        for (int i = elements http_request_auths - 1; i >= 0; --i) {
+            if (http_request_auths[i].handler === handler) {
+                return {"authenticator": http_request_auths[i].authenticator};
+            }
+        }
+    }
+}
+
 #! abstract class that all HTTP request handler objects must inherit from
 /** Reimplement handleRequest() in subclasses
 
@@ -6368,7 +6459,7 @@ public class AbstractHttpRequestHandler {
         (AbstractAuthenticator::getPlatformCredentialHeaders()) is then read at once, so that restricted code that
         assigns the member before the handler serves a request cannot make the handler forget it.  The declaration of
         an authenticator that was assigned to the member is recorded when the handler is registered with the server
-        or serves its first request; restricted code that assigns the member in between is not prevented from
+        or serves a request; restricted code that assigns the member in between is not prevented from
         dropping it.  A declaration that cannot be read now makes the handler refuse requests until it can be; the
         obligation is not cancelled by setting another authenticator (or none), so the handler refuses requests
         until the declaration of that authenticator can be read.
@@ -6832,7 +6923,10 @@ public class AbstractHttpRequestHandler {
 
         When authenticateRestrictedRequest() dispatches the request to the handler's authenticateRequest(), this
         method uses the authenticator that authenticateRestrictedRequest() decided for the request, or none if it
-        decided that there is none, not the current value of @ref auth; otherwise it reads @ref auth once
+        decided that there is none, not the current value of @ref auth; otherwise it uses the authenticator that the
+        request started with, which the server reads from @ref auth once, before any code of the handler runs for the
+        request; for a request that is dispatched without that (a host that does not start the request with its
+        dispatch capability: see claimHostDispatch()), it reads @ref auth once for each call
 
         @note A subclass that authenticates the request itself calls this method of the base class for the
         authenticator (@ref auth): a subclass that calls \c auth.authenticateRequest() itself gives an authenticator
@@ -6864,7 +6958,9 @@ public class AbstractHttpRequestHandler {
         # (!auth: also one whose authenticator was deleted, whether or not a decision is kept, which fails closed
         # there), is authenticated by authenticateUncheckedRequest() (qore#7856, qore#7903)
         *hash<HttpAuthenticatorTrustInfo> trust = auth_trust;
-        if (restricted_dispatches || !auth || !exists trust || trust.authenticator !== auth
+        # the member is read once: the authenticator that the request started with (see HttpRequestAuthScope)
+        auto request_auth = requestAuthenticator();
+        if (restricted_dispatches || !request_auth || !exists trust || trust.authenticator !== request_auth
                 || trust.epoch != SandboxManager::getRestrictionEpoch()) {
             return authenticateUncheckedRequest(listener, hdr, \cx);
         }
@@ -6895,7 +6991,7 @@ public class AbstractHttpRequestHandler {
         }
         # the authenticator is read once: the decision and the call are for the same object; it is read without a
         # class type first, as a deleted object is no value for one (it would be read as no authenticator)
-        auto configured = mark ? mark.authenticator : auth;
+        auto configured = mark ? mark.authenticator : requestAuthenticator();
         *AbstractAuthenticator authenticator = configured;
         if (!authenticator) {
             # a deleted object is falsy but exists: a handler whose authenticator was deleted fails closed
@@ -7544,7 +7640,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         # authenticated or served (by the code of the handler) does not change how it is authenticated or filtered; it
         # is read without a class type first, as a deleted object is no value for one (it would be read as no
         # authenticator)
-        auto configured = auth;
+        auto configured = requestAuthenticator();
         *AbstractAuthenticator authenticator = configured;
         bool trusted;
         if (authenticator) {
@@ -7895,7 +7991,19 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
     #! returns the options of the filter of this handler: its authenticator and setRequestCredentialHeaders()
     private:internal hash<HttpRequestFilterOptions> getRequestFilterOptions() {
-        return getRequestFilterOptionsFor(auth);
+        return getRequestFilterOptionsFor(requestAuthenticator());
+    }
+
+    #! returns the authenticator that the request served on this thread started with (see HttpRequestAuthScope), or
+    #! the member \c auth, read once, if no request of the handler has a scope on this thread
+    /** The result is not of a class type: a deleted authenticator is no value for one, and counts as an
+        authenticator where it is used (its credentials are withheld, and it fails closed when it authenticates)
+    */
+    private:internal auto requestAuthenticator() {
+        if (*hash<auto> scope = HttpRequestAuthScope::get(self)) {
+            return scope.authenticator;
+        }
+        return auth;
     }
 
     #! returns the options of the filter of this handler with the given authenticator, which is read once
@@ -8080,7 +8188,8 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     */
     private:internal *hash<string, bool> getTrailerKeep() {
         # the handler's authenticator consumed the credentials that it reads, unless it accepts every request
-        if ((exists auth && !(auth instanceof PermissiveAuthenticator)) || !request_credential_headers) {
+        auto configured = requestAuthenticator();
+        if ((exists configured && !(configured instanceof PermissiveAuthenticator)) || !request_credential_headers) {
             return;
         }
         hash<string, bool> rv;
@@ -8104,7 +8213,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
     #! returns the trailer fields that the code serving a filtered request of this handler never gets, whatever the
     #! options of the handler keep: the credential header fields that its trusted authenticator declares (qore#8946)
     private:internal *hash<string, bool> getTrailerWithheld() {
-        *list<string> names = platformHeaderNames(auth);
+        *list<string> names = platformHeaderNames(requestAuthenticator());
         if (!names) {
             return;
         }
@@ -8205,6 +8314,14 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         HTTP server is otherwise the socket of a connection.  The
         host keeps the capability in a \c private:internal member and never gives it to other code, as the capability
         lets its holder make a request of its own making current for the handlers that it calls (qore#6843).
+
+        A host also calls \c beginRequest(handler) of the capability when a request of a handler starts, before any
+        code of the handler runs for the request, and destroys the object that it returns, on the same thread, when
+        the request ends (with its \c endRequest(), the authenticator that the request started with is told that the
+        request ended): the handler's authentication of the request, the request filter and the trailer fields that
+        are read on that thread then use the authenticator that the handler had when the request started, whatever
+        the code of the handler or other threads do with the member \c auth meanwhile.  A host that does not call it
+        gets the authenticator of the member at each of those points.
 
         @return the capability, which is of a class that is not public
 
