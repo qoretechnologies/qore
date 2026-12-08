@@ -3205,8 +3205,10 @@ static bool SandboxManager::isProcessWideRegistrationAllowedFor(auto value) [fla
 
     @throw UNKNOWN-CLASS a class path cannot be resolved
     @throw SANDBOX-REGISTRATION-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
-    isolation domain governs it, or the value holds an object or callback that records a sandbox or runs the code of a
-    sandboxed %Program, or one that cannot be checked, or the check was stopped by a limit or a cancellation
+    isolation domain governs it, or the value holds an object or callback that records a sandbox, runs the code of a
+    sandboxed %Program or records the restrictions of the code that created it or declared its class (the description
+    names the cause and its remedy; see @ref sandbox_published_objects), or one that cannot be checked, or the check
+    was stopped by a limit or a cancellation
     @throw SANDBOX-REGISTRATION-BUSY a lock that another thread holds stopped the publication, which can be made
     again
 
@@ -3270,8 +3272,10 @@ static nothing SandboxManager::freezePublishedObjects(auto value, list<string> c
     publish
 
     @throw SANDBOX-REGISTRATION-ERROR the calling code is restricted or acts for restricted code, or a sandbox with an
-    isolation domain governs it, or the value holds an object or callback that records a sandbox or runs the code of a
-    sandboxed %Program, or one that cannot be checked, or the check was stopped by a limit or a cancellation
+    isolation domain governs it, or the value holds an object or callback that records a sandbox, runs the code of a
+    sandboxed %Program or records the restrictions of the code that created it or declared its class (the description
+    names the cause and its remedy; see @ref sandbox_published_objects), or one that cannot be checked, or the check
+    was stopped by a limit or a cancellation
     @throw SANDBOX-REGISTRATION-BUSY a lock that another thread holds stopped the check, which can be made again
 
     @par Example:

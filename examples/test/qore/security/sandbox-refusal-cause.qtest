@@ -1,0 +1,262 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRefusalCauseTest
+
+#! The refusal of a registration or publication names its cause and the remedy for it (qore#8245)
+/** A value is refused for its origin when it records the provenance of a sandbox, runs the code of a sandboxed
+    Program (or is of a class that sandboxed code declared), or records the restrictions of the code that created it or
+    declared its class; the message names the cause that applies, with the restrictions by the names of their parse
+    options, and the remedy for it, and gives no value of the object.  Code with a restricting parse option and no
+    sandbox may register values process-wide, but the values that it creates record its restrictions, so their
+    publication is refused for them, not for a sandbox.
+*/
+
+#! the code of a Program with restricting parse options and no sandbox, and of a sandboxed tenant
+const Source = "
+class Own {
+    public {
+        string marker = 'member-value-8245';
+    }
+}
+
+auto sub run(code c) {
+    try {
+        c();
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+public auto sub publish_object() { return run(sub () { SandboxManager::freezePublishedObjects(new Own(), ()); }); }
+public auto sub check_object() { return run(sub () { SandboxManager::checkPublication(new Own()); }); }
+public auto sub publish_nested() {
+    return run(sub () { SandboxManager::freezePublishedObjects({'a': (1, new Own())}, ()); });
+}
+public auto sub publish_closure() {
+    return run(sub () { SandboxManager::freezePublishedObjects({'c': sub () { return 1; }}, ()); });
+}
+public auto sub publish_call_ref() {
+    return run(sub () { SandboxManager::freezePublishedObjects({'c': \\publish_object()}, ()); });
+}
+public auto sub register_object() {
+    return run(sub () { SandboxManager::checkProcessWideRegistrationOf('register a test value', new Own()); });
+}
+public object sub make() { return new Own(); }
+public code sub make_closure() { return sub () { return 1; }; }
+public object sub make_detached() { return SandboxManager::callDetached(sub () { return new Own(); }); }
+public code sub make_detached_closure() { return SandboxManager::callDetached(sub () { return sub () { return 1; }; }); }
+";
+
+#! an object that a process-wide registration accepted
+class Holder {
+    public {
+        auto v;
+    }
+}
+
+our *Holder registered_holder;
+our *object registered_restricted;
+
+Holder sub get_holder() {
+    return registered_holder;
+}
+
+object sub get_registered_restricted() {
+    return registered_restricted;
+}
+
+class SandboxRefusalCauseTest inherits QUnit::Test {
+    public {
+        #! the cause of a value that records restrictions, up to the names of the restrictions
+        const RestrictedCause = "that records the restrictions of the code that created it or declared its class \\(";
+        #! the remedy for a value that records restrictions
+        const RestrictedRemedy = "; create the value, and declare its class, in code without these restrictions: a "
+            "module's classes are declared by the code that loads the module first, unless it is in a directory of "
+            "library code\\)";
+        #! the cause and remedy of a value that records the provenance of a sandbox
+        const ProvenanceCause = "that records the provenance of a sandbox \\(create the value in "
+            "SandboxManager::callDetached\\(\\)\\)";
+        #! the cause and remedy of a value that runs the code of a sandboxed Program
+        const SandboxedCodeCause = "that runs the code of a sandboxed Program or is of a class that sandboxed code "
+            "declared \\(create the value with code and classes that no sandbox governs\\)";
+        #! the end of the message of a refused publication
+        const PublicationEnd = ": a published value is shared by the code of every Program in the process; nothing was "
+            "marked as shared$";
+    }
+
+    constructor() : Test("SandboxRefusalCauseTest", "1.0", \ARGV) {
+        addTestCase("restricted code without a sandbox: publication", \restrictedPublicationTest());
+        addTestCase("restricted code without a sandbox: several restrictions", \severalRestrictionsTest());
+        addTestCase("restricted code without a sandbox: registration", \restrictedRegistrationTest());
+        addTestCase("a value that restricted code created, published by host code", \hostPublicationTest());
+        addTestCase("sandboxed code: provenance", \provenanceTest());
+        addTestCase("sandboxed code: values created detached", \sandboxedCodeTest());
+        addTestCase("sandboxed code: a registered object stored in a registered object", \registeredChangeTest());
+        set_return_value(main());
+    }
+
+    restrictedPublicationTest() {
+        Program p = restricted(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        string restricted = RestrictedCause + "PO_NO_TERMINAL_IO" + RestrictedRemedy;
+        hash<string, string> expected = {
+            "publish_object": "^SANDBOX-REGISTRATION-ERROR: cannot publish a value with an object of class 'Own' "
+                + restricted + PublicationEnd,
+            "check_object": "^SANDBOX-REGISTRATION-ERROR: cannot publish a value with an object of class 'Own' "
+                + restricted + PublicationEnd,
+            "publish_nested": "^SANDBOX-REGISTRATION-ERROR: cannot publish a value with an object of class 'Own' "
+                + restricted + PublicationEnd,
+            "publish_closure": "^SANDBOX-REGISTRATION-ERROR: cannot publish a value with a closure " + restricted
+                + PublicationEnd,
+            "publish_call_ref": "^SANDBOX-REGISTRATION-ERROR: cannot publish a value with a call reference "
+                + restricted + PublicationEnd,
+        };
+        foreach hash<auto> i in (expected.pairIterator()) {
+            string msg = p.callFunction(i.key);
+            assertRegex(i.value, msg, i.key);
+            checkNoOtherCause(msg, i.key, "restrictions");
+        }
+    }
+
+    severalRestrictionsTest() {
+        Program p = restricted(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK);
+        string msg = p.callFunction("publish_object");
+        # each restriction is named once, in the order of the bits of the options
+        assertRegex(RestrictedCause + "PO_NO_NETWORK\\|PO_NO_FILESYSTEM" + RestrictedRemedy, msg);
+        checkNoOtherCause(msg, "several", "restrictions");
+        # PO_NEW_STYLE restricts nothing, so it is not named
+        assertNRegex("PO_NEW_STYLE|PO_ALLOW_BARE_REFS|PO_ASSUME_LOCAL", msg);
+    }
+
+    restrictedRegistrationTest() {
+        # code with a restricting parse option and no sandbox may register a value that it created: it is not refused
+        # for its restrictions, only its publication is
+        Program p = restricted(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        assertEq("OK", p.callFunction("register_object"));
+    }
+
+    hostPublicationTest() {
+        Program p = restricted(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        string restricted = RestrictedCause + "PO_NO_TERMINAL_IO" + RestrictedRemedy;
+        foreach string f in ("make", "make_closure") {
+            auto v = p.callFunction(f);
+            string msg = getError(sub () { SandboxManager::freezePublishedObjects(v, ()); });
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot publish a value with "
+                + (f == "make" ? "an object of class 'Own' " : "a closure ") + restricted + PublicationEnd, msg, f);
+            checkNoOtherCause(msg, f, "restrictions");
+        }
+        # code without restrictions creates a value that records none: it is published
+        object o = new Mutex();
+        assertEq("OK", getError(sub () { SandboxManager::freezePublishedObjects({"m": o}, ()); }));
+    }
+
+    provenanceTest() {
+        Program p = tenant();
+        string msg = p.callFunction("publish_object");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot publish a value with an object of class 'Own' "
+            + ProvenanceCause + PublicationEnd, msg);
+        checkNoOtherCause(msg, "publish", "provenance");
+        # a registration that is not a publication
+        msg = p.callFunction("register_object");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot register a test value with an "
+            "object of class 'Own' " + ProvenanceCause + ": a process-wide registry is shared by the code of every "
+            "Program in the process$", msg);
+        checkNoOtherCause(msg, "register", "provenance");
+        msg = p.callFunction("publish_closure");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot publish a value with a closure " + ProvenanceCause
+            + PublicationEnd, msg);
+    }
+
+    sandboxedCodeTest() {
+        # values created detached record no provenance, but run the code of the sandboxed Program, whose classes it
+        # declared
+        Program p = tenant();
+        hash<string, string> kinds = {
+            "make_detached": "an object of class 'Own' ",
+            "make_detached_closure": "a closure ",
+        };
+        foreach hash<auto> i in (kinds.pairIterator()) {
+            auto v = p.callFunction(i.key);
+            string msg = getError(sub () { SandboxManager::freezePublishedObjects(v, ()); });
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot publish a value with " + i.value + SandboxedCodeCause
+                + PublicationEnd, msg, i.key);
+            checkNoOtherCause(msg, i.key, "sandboxed code");
+        }
+    }
+
+    registeredChangeTest() {
+        # host code registers an object that restricted code created, which the registration accepts, and an object
+        # whose members a sandboxed tenant changes: the change is refused for the restrictions that the stored object
+        # records
+        registered_holder = new Holder();
+        registered_restricted = restricted(PO_NEW_STYLE | PO_NO_TERMINAL_IO).callFunction("make");
+        SandboxManager::checkProcessWideRegistrationOf("register a test holder", registered_holder);
+        SandboxManager::checkProcessWideRegistrationOf("register a test value", registered_restricted);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.importClass("Holder");
+        p.importFunction("get_holder");
+        p.importFunction("get_registered_restricted");
+        p.setSandboxManager(sm);
+        p.parse("public auto sub store() { try { Holder h = get_holder(); h.v = get_registered_restricted(); "
+            "return 'OK'; } catch (hash<ExceptionInfo> ex) { return ex.err + ': ' + ex.desc; } }", "store");
+        string msg = p.callFunction("store");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot change member 'v' of an object of "
+            "class 'Holder' with a registered object that the registration check refuses: an object of class 'Own' "
+            + RestrictedCause + "PO_NO_TERMINAL_IO" + RestrictedRemedy + ": ", msg);
+        checkNoOtherCause(msg, "registered change", "restrictions");
+        assertEq(NOTHING, registered_holder.v);
+    }
+
+    #! asserts that the message names no cause but \a cause, and no value of the object
+    private checkNoOtherCause(string msg, string label, string cause) {
+        if (cause != "restrictions") {
+            assertNRegex("records the restrictions", msg, label + ": restrictions");
+        }
+        if (cause != "provenance") {
+            assertNRegex("provenance", msg, label + ": provenance");
+        }
+        if (cause != "sandboxed code") {
+            assertNRegex("sandboxed Program|sandboxed code", msg, label + ": sandboxed code");
+        }
+        assertNRegex("member-value-8245", msg, label + ": no member value");
+    }
+
+    #! returns the error of \a c as "err: desc", or "OK"
+    private static string getError(code c) {
+        try {
+            c();
+            return "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! returns a Program with the given parse options and no sandbox
+    private static Program restricted(int po) {
+        Program p(po);
+        p.parse(Source, "restricted");
+        return p;
+    }
+
+    #! returns a Program that a sandbox that allows uncontrolled APIs governs
+    private static Program tenant() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse(Source, "tenant");
+        return p;
+    }
+}

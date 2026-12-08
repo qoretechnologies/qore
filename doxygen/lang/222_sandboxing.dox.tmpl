@@ -1834,6 +1834,17 @@ authenticate();
     restrictions refuse the publication (\c SANDBOX-REGISTRATION-ERROR).  References, and weak references to lists
     and hashes, are not followed, as for a registration.
 
+    The description of the refusal names the cause that applies to the value, and the remedy for it:
+    - a value that records the provenance of a sandbox: create it in
+      @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()"
+    - a value that runs the code of a sandboxed %Program, or an object of a class that sandboxed code declared: create
+      it with code and classes that no sandbox governs
+    - a value that records the restrictions of the code that created it or that declared its class, named by their
+      parse options (ex: \c PO_NO_TERMINAL_IO): create it, and declare its class, in code without these restrictions.
+      Code with a restricting parse option and no sandbox may register values process-wide, but every value that it
+      creates records its restrictions, so it cannot publish them; and a module that is not in a directory of library
+      code takes the restrictions of the code that loads it first, which then declares its classes
+
     The publication never waits for a lock that other code can hold: it takes the lock of each object that it reads
     only if it is free, and a lock that another thread holds refuses it with \c SANDBOX-REGISTRATION-BUSY, which the
     registry can retry; it calls no method, gate or iterator of the value, and holds no lock while %Qore code runs.
