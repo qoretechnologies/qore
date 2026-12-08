@@ -82,6 +82,9 @@ string sub getScheme(string scheme) {
 string sub registerHandler() {
     return call(sub () { FileLocationHandler::registerHandler(\"tenant-loc\", FileLocationHandler::getHandler(\"data\")); });
 }
+bool sub hasConnectionFilter() {
+    return exists FileLocationHandler::getConnectionFilter();
+}
 string sub setConnectionFilter() {
     return call(sub () { FileLocationHandler::setConnectionFilter(bool sub (string a, bool b) { return False; }); });
 }
@@ -167,6 +170,8 @@ string sub setGlobalLogger() {
         addTestCase("connection schemes", \schemeTest());
         addTestCase("a pending scheme of trusted code is initialized for a sandboxed reader", \pendingSchemeTest());
         addTestCase("file location handlers", \fileLocationTest());
+        addTestCase("the connection filter is not handed to sandboxed or restricted code",
+            \connectionFilterGetterTest());
         addTestCase("DbDataProvider lookups", \dbLookupTest());
         addTestCase("SqlUtil configuration and table cache", \sqlUtilTest());
         addTestCase("REST schema codecs", \codecTest());
@@ -203,6 +208,27 @@ string sub setGlobalLogger() {
         assertFalse(inlist("tenant-loc", FileLocationHandler::getSupportedSchemes()));
         assertEq("FILE-LOCATION-REGISTRATION-DENIED", tenant.callFunction("setConnectionFilter"));
         assertEq(NOTHING, FileLocationHandler::getConnectionFilter());
+    }
+
+    #! qore#8802: the connection filter is host code that runs with its own Program's access
+    connectionFilterGetterTest() {
+        FileLocationHandler::setConnectionFilter(bool sub (string name, bool write) { return True; });
+        on_exit FileLocationHandler::setConnectionFilter();
+        assertTrue(exists FileLocationHandler::getConnectionFilter());
+        assertFalse(tenant.callFunction("hasConnectionFilter"), "restricting sandbox");
+        assertFalse(getTenant(True).callFunction("hasConnectionFilter"), "trusted governed caller");
+        # code that may not set the filter, with no sandbox manager
+        string src = "%requires FileLocationHandler\nbool sub hasConnectionFilter() { "
+            "return exists FileLocationHandler::getConnectionFilter(); }\n";
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_PROCESS_CONTROL);
+        p.parse(src, "no-process-control");
+        assertFalse(p.callFunction("hasConnectionFilter"), "restricted process control");
+        # code restricted only from other functional domains gets it
+        p = new Program(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_DATABASE);
+        p.parse(src, "no-database");
+        assertTrue(p.callFunction("hasConnectionFilter"), "restricted database access");
+        # the filter is unchanged
+        assertTrue(exists FileLocationHandler::getConnectionFilter());
     }
 
     dbLookupTest() {
@@ -266,13 +292,18 @@ string sub setGlobalLogger() {
     }
 
     #! Returns a tenant: a Program with a sandbox that denies the files in the denied directory
-    private Program getTenant() {
+    /** @param trusted a trusted (governed) sandbox, which allows the uncontrolled APIs
+    */
+    private Program getTenant(*bool trusted) {
         Program p(PO_NO_CHILD_PO_RESTRICTIONS);
         p.parse(TenantSource, "tenant");
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
         sm.addFilesystemDeniedPath(denied_dir);
         sm.setNetworkDefaultPolicy(True);
+        if (trusted) {
+            sm.setUncontrolledApiPolicy(True);
+        }
         p.setSandboxManager(sm);
         return p;
     }

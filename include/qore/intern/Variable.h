@@ -679,6 +679,13 @@ public:
         return pub;
     }
 
+    //! Returns true if the variable is exported when the Program it belongs to is imported as a module
+    /** Builtin global variables and references imported from another Program or module are not user-public exports.
+    */
+    DLLLOCAL bool isUserPublic() const {
+        return pub && !builtin && !is_ref;
+    }
+
     //! Returns the variable that this reference refers to directly
     DLLLOCAL Var* getRefTarget() const {
         assert(is_ref);

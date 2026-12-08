@@ -142,14 +142,17 @@ public class QuicHandlerPropagationTest inherits QUnit::Test {
 
         # 2. Verify the handler works via HTTP/2 (TCP/TLS)
         RestClientIo::RestClientIo h2_client({"url": https_url, "data": "auto",
-            "error_passthru": True, "allow_any_response": True, "protocol": "h2"});
+            "error_passthru": True, "allow_any_response": True, "protocol": "h2",
+            # the server's certificate is self-signed: the test is not about its verification (qore#8721)
+            "ssl_verify_cert": False});
         hash<auto> h2_resp = h2_client.restGet("/test-api");
         assertEq(200, h2_resp.status_code, "HTTP/2 handler responds with 200");
         assertEq("test-api-response", h2_resp.body, "HTTP/2 handler returns correct body");
 
         # 3. Verify the handler also works via HTTP/3 (QUIC)
         RestClientIo::RestClientIo h3_client({"url": https_url, "data": "auto",
-            "error_passthru": True, "allow_any_response": True, "protocol": "h3"});
+            "error_passthru": True, "allow_any_response": True, "protocol": "h3",
+            "ssl_verify_cert": False});
         hash<auto> h3_resp = h3_client.restGet("/test-api");
         assertEq(200, h3_resp.status_code, "HTTP/3 handler responds with 200");
         assertEq("test-api-response", h3_resp.body.typeCode() == NT_BINARY ? binary_to_string(h3_resp.body) : h3_resp.body,

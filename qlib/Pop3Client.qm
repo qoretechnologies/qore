@@ -98,6 +98,11 @@ if (!h) {
     @section pop3client_relnotes Pop3Client Module Release Notes
 
     @subsection pop3client_v2_1 Pop3Client 2.1
+    - the new \c ssl_verify_cert option sets the verification of the server in TLS connections; without it, the
+      process-wide TLS verification mode applies (see set_global_tls_verify_mode()), which verifies the server by
+      default (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>); it is also an option
+      of @ref Pop3Client::Pop3Connection "Pop3Connection"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
     - the constructors of the client are in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted
       from the network cannot create a client, and a UNIX domain socket is refused to code restricted from the file
       system (\c PERMISSION-DENIED; <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
@@ -253,6 +258,9 @@ public class Pop3Client inherits Logger::LoggerWrapper, ConnectionProvider::Opti
     private {
         Socket sock();
 
+        # the TLS verification setting; NOTHING = the process-wide TLS verification mode applies (qore#8721)
+        *bool ssl_verify_cert;
+
         # connect string
         string connect;
 
@@ -318,6 +326,10 @@ public class Pop3Client inherits Logger::LoggerWrapper, ConnectionProvider::Opti
           (@ref Qore::Socket::setMaxLineSize() "Socket::setMaxLineSize()")
         - \c password (string): the password for the connection
         - \c read_timeout (int): the read timeout in milliseconds
+        - \c ssl_verify_cert (bool): @ref True "True": verify the certificate chain and the host name of the server
+          in TLS connections; @ref False "False": do not verify the server; if not given, the process-wide TLS
+          verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default
+          (since %Pop3Client 2.1)
         - \c tls (bool): execute the \c STLS command after connecting with insecure connections
         - \c token (string): if set, then SASL XOAUTH2 will be used to send access tokens to the server for login
         - \c username (string): the username for the connection
@@ -335,7 +347,8 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
         @throw POP3-URL-ERROR the protocol given was unknown, no target, username or password in URL, or the
         username or password in the URL cannot be sent as it is (see @ref checkCredentials())
         @throw POP3-CONFIG-ERROR conflicting credentials were given, or the \c username, \c password or \c token
-        option cannot be sent as it is (see @ref checkCredentials())
+        option cannot be sent as it is (see @ref checkCredentials()), or the \c ssl_verify_cert option is not a
+        boolean
 
         @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
             the network cannot create the client; a client that the host created and lent connects for the code that
@@ -451,6 +464,15 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
             starttls = True;
         }
 
+        if (exists opts.ssl_verify_cert) {
+            if (opts.ssl_verify_cert.typeCode() != NT_BOOLEAN) {
+                throw "POP3-CONFIG-ERROR", sprintf("the ssl_verify_cert option must be a boolean; got type %y",
+                    opts.ssl_verify_cert.type());
+            }
+            ssl_verify_cert = opts.ssl_verify_cert;
+            applySslVerifyCert(sock);
+        }
+
         logDbg("user: %y server: %y (%s)", user, connect, token ? "SASL XOAUTH2" : "LOGIN");
     }
 
@@ -480,6 +502,9 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
         - \c user: the username for authentication
         - \c pass: the password for authentication (if using USER/PASS or APOP)
         - \c token: the OAuth2 token (if using SASL XOAUTH2)
+        - \c max_response_size: the maximum size of the data of a multi-line response
+        - \c ssl_verify_cert: the TLS verification setting, or @ref nothing if the process-wide TLS verification
+          mode applies
 
         @since %Pop3Client 2.1
     */
@@ -492,7 +517,33 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
             "pass": pass,
             "token": token,
             "max_response_size": max_response_size,
+            "ssl_verify_cert": ssl_verify_cert,
         };
+    }
+
+    #! Applies the TLS verification setting of the client to the given socket
+    /** If the client sets no verification (the \c ssl_verify_cert option was not given), the socket is not changed,
+        so that its own setting or the process-wide TLS verification mode applies (see set_global_tls_verify_mode())
+
+        @param sock the socket to configure before it connects
+
+        @since %Pop3Client 2.1
+    */
+    nothing applySslVerifyCert(Socket sock) {
+        if (exists ssl_verify_cert) {
+            sock.setSslVerifyMode(ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+        }
+    }
+
+    #! Returns a new unconnected socket with the TLS verification setting of the client
+    /** Used by the poll operations, which do not use the client's own socket
+
+        @since %Pop3Client 2.1
+    */
+    Socket createSocket() {
+        Socket rv();
+        applySslVerifyCert(rv);
+        return rv;
     }
 
     #! Raises an exception if a credential cannot be sent to the server as it is
@@ -1803,7 +1854,7 @@ public class Pop3PingPollOperation inherits Qore::PollPipeline {
 
         @since %Pop3Client 2.1
     */
-    constructor(Pop3Client pop3) : PollPipeline(new Socket()) {
+    constructor(Pop3Client pop3) : PollPipeline(pop3.createSocket()) {
         setup(pop3, True);
     }
 
@@ -1820,6 +1871,7 @@ public class Pop3PingPollOperation inherits Qore::PollPipeline {
         @since %Pop3Client 2.1
     */
     constructor(Pop3Client pop3, Socket sock, bool send_noop = True) : PollPipeline(sock) {
+        pop3.applySslVerifyCert(sock);
         setup(pop3, send_noop);
     }
 
@@ -1982,7 +2034,7 @@ public class Pop3CommandPollOperation inherits Qore::PollPipeline {
         LF character, which would end the command line and start another command (for example in a message ID)
         @throw POP3-CONFIG-ERROR a credential cannot be sent as it is; see @ref Pop3Client::checkCredentials()
     */
-    constructor(Pop3Client pop3, string command, bool multi = False) : PollPipeline(new Socket()) {
+    constructor(Pop3Client pop3, string command, bool multi = False) : PollPipeline(pop3.createSocket()) {
         check_line_text(command, "POP3 command", "POP3-SERVER-ERROR");
         data_encoding = get_default_encoding();
         hash<auto> info = pop3.getInfo();
@@ -2240,7 +2292,7 @@ public class Pop3StatPollOperation inherits Qore::PollPipeline {
 
         @throw POP3-CONFIG-ERROR a credential cannot be sent as it is; see @ref Pop3Client::checkCredentials()
     */
-    constructor(Pop3Client pop3) : PollPipeline(my_sock = Pop3StatPollOperation::makeSocket()) {
+    constructor(Pop3Client pop3) : PollPipeline(my_sock = pop3.createSocket()) {
         hash<auto> info = pop3.getInfo();
         setGoal("stat");
         stat_queue_id = addQueue();
@@ -2325,11 +2377,6 @@ public class Pop3StatPollOperation inherits Qore::PollPipeline {
     #! Returns the socket for hand-off to a RETR pipeline
     Socket getSocket() {
         return my_sock;
-    }
-
-    #! Helper to create a Socket for use in the constructor parent call
-    private static Socket makeSocket() {
-        return new Socket();
     }
 
     #! Returns the goal
@@ -2612,6 +2659,13 @@ public class Pop3FetchPollOperation {
     - \c "log": a closure accepting a single string for logging
     - \c "dbglog": a closure taking a single string for detailed technical connection logging
 
+    The \c ssl_verify_cert connection option sets the verification of the server in TLS connections:
+    @ref True "True": the certificate chain and the host name of the server are verified; @ref False "False": the
+    server is not verified; if it is not set, the process-wide TLS verification mode applies (see
+    @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server by default.
+    The option is given to the client only when it is set
+    (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+
     @since %Pop3Client 1.5
 */
 public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithInfo {
@@ -2654,6 +2708,8 @@ public class Pop3Connection inherits ConnectionProvider::AbstractConnectionWithI
                     "desc": "The password for authentication; conflicts with the `token` option",
                     "sensitive": True,
                 },
+                # no default value: without it, the process-wide TLS verification mode applies (qore#8744)
+                "ssl_verify_cert": ConnectionProvider::HttpConnection::ConnectionScheme.options.ssl_verify_cert,
                 "tls": <ConnectionOptionInfo>{
                     "display_name": "Secure?",
                     "short_desc": "Use the STLS command after connecting with insecure connections",

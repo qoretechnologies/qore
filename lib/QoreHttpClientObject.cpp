@@ -1750,11 +1750,12 @@ struct qore_httpclient_priv {
                         || opts.request_timeout_ms != timeout
                         || opts.max_response_body_size != max_response_body_size
                         || opts.assumed_encoding != getAssumedHttpEncoding()
-                        || opts.ssl_verify_mode != msock->socket->priv->ssl_verify_mode
+                        || opts.ssl_verify_mode != msock->socket->priv->getSslVerifyModeSetting()
                         || opts.accept_all_certs != msock->socket->priv->ssl_accept_all_certs
                         || opts.ssl_ca_file != msock->socket->priv->ssl_ca_file
                         || opts.ssl_ca_path != msock->socket->priv->ssl_ca_path
                         || opts.ssl_trust_store != msock->socket->priv->getEffectiveTrustStore()
+                        || opts.ssl_pinned_cert_der != msock->socket->priv->ssl_pinned_cert_der
                         || opts.client_cert != httpCertificate()
                         || opts.client_key != httpKey()) {
                     old_mgr = std::move(conn_mgr);
@@ -1776,11 +1777,14 @@ struct qore_httpclient_priv {
                 opts.max_response_body_size = max_response_body_size;
                 opts.assumed_encoding = getAssumedHttpEncoding();
                 // SSL settings from the HTTPClient
-                opts.ssl_verify_mode = msock->socket->priv->ssl_verify_mode;
+                // QORE_SSL_VERIFY_MODE_UNSET if not set: the connections follow the process-wide mode (qore#8721)
+                opts.ssl_verify_mode = msock->socket->priv->getSslVerifyModeSetting();
                 opts.accept_all_certs = msock->socket->priv->ssl_accept_all_certs;
                 opts.ssl_ca_file = msock->socket->priv->ssl_ca_file;
                 opts.ssl_ca_path = msock->socket->priv->ssl_ca_path;
                 opts.ssl_trust_store = msock->socket->priv->getEffectiveTrustStore();
+                // the certificate pinned for the server, if any (qore#8723)
+                opts.ssl_pinned_cert_der = msock->socket->priv->ssl_pinned_cert_der;
                 opts.client_cert = httpCertificate();
                 opts.client_key = httpKey();
                 // Proxy URL from the existing connection info
@@ -2044,8 +2048,10 @@ struct qore_httpclient_priv {
         if (priv.pk && !priv.opaque_key) {
             h->setKeyValueIntern("ssl_key_data", priv.pk->getDER(nullptr));
         }
-        if (sock.ssl_verify_mode == SSL_VERIFY_PEER) {
-            h->setKeyValueIntern("ssl_verify_cert", true);
+        // an explicit setting, also False, is kept; without it, the client follows the process-wide TLS
+        // verification mode (qore#8721)
+        if (sock.ssl_verify_mode_set) {
+            h->setKeyValueIntern("ssl_verify_cert", sock.ssl_verify_mode != SSL_VERIFY_NONE);
         }
         // the CA locations as set, also when they were read under a sandbox policy (qore#7518)
         if (!sock.getReportedCaFile().empty()) {
@@ -2053,6 +2059,19 @@ struct qore_httpclient_priv {
         }
         if (!sock.getReportedCaPath().empty()) {
             h->setKeyValueIntern("ssl_ca_path", new QoreStringNode(sock.getReportedCaPath()));
+        }
+        // the pinned certificate in PEM format, which can be serialized and given to a client in another process
+        // (qore#8723); the pin is never left out: if it cannot be encoded in PEM format, it is given in DER format,
+        // which the option also takes, so that a client made from the configuration cannot accept another
+        // certificate
+        if (sock.hasSslPinnedCert()) {
+            if (QoreStringNode* pem = q_ssl_get_cert_pem(sock.ssl_pinned_cert_der)) {
+                h->setKeyValueIntern("ssl_pinned_cert", pem);
+            } else {
+                SimpleRefHolder<BinaryNode> der(new BinaryNode);
+                der->append(sock.ssl_pinned_cert_der.data(), sock.ssl_pinned_cert_der.size());
+                h->setKeyValueIntern("ssl_pinned_cert", der.release());
+            }
         }
         // the trust store object, which cannot be serialized: a client that uses one is not serialized without it
         // (qoretechnologies/qore#7248)
@@ -2778,9 +2797,12 @@ struct qore_httpclient_priv {
             return -1;
         }
 
+        // the proxy URL is set only if it is valid: a URL that is refused leaves the proxy URL as it was (qore#8710)
+        con_info next;
         bool port_set = false;
-        if (proxy_connection.set_url(url, port_set, xsink))
+        if (next.set_url(url, port_set, xsink)) {
             return -1;
+        }
 
         const QoreString *tmp = url.getProtocol();
         if (tmp) {
@@ -2794,17 +2816,20 @@ struct qore_httpclient_priv {
             assert(i != prot_map.end());
 
             // set port only if it wasn't overridden in the URL
-            if (!port_set && !proxy_connection.is_unix)
-                proxy_connection.port = get_port(i->second);
+            if (!port_set && !next.is_unix) {
+                next.port = get_port(i->second);
+            }
 
             // set SSL setting from protocol default
-            proxy_connection.ssl = get_ssl(i->second);
+            next.ssl = get_ssl(i->second);
         } else {
-            proxy_connection.ssl = false;
-            if (!port_set)
-                proxy_connection.port = default_port;
+            next.ssl = false;
+            if (!port_set) {
+                next.port = default_port;
+            }
         }
 
+        proxy_connection = next;
         return 0;
     }
 
@@ -3542,9 +3567,9 @@ struct qore_httpclient_priv {
 
         // Normalize scheme to title case
         if (!result.scheme.empty()) {
-            result.scheme[0] = toupper(result.scheme[0]);
+            result.scheme[0] = qore_toupper(result.scheme[0]);
             for (size_t i = 1; i < result.scheme.size(); ++i) {
-                result.scheme[i] = tolower(result.scheme[i]);
+                result.scheme[i] = qore_tolower(result.scheme[i]);
             }
         }
 
@@ -3572,7 +3597,7 @@ struct qore_httpclient_priv {
 
             // Lowercase the key
             for (auto& c : key) {
-                c = tolower(c);
+                c = qore_tolower(c);
             }
 
             if (*p != '=') {
@@ -3928,7 +3953,19 @@ void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSL
         }
         con_info origin;
         bool has_port = false;
-        if (origin.set_url(url, has_port, xsink)) {
+        // an origin that set_url() refuses (ex: a port that is not from 1 to 65535; qore#8710) is an invalid
+        // credential origin; set_url() does not give the URL in its message
+        ExceptionSink url_xsink;
+        if (origin.set_url(url, has_port, &url_xsink)) {
+            // copied before the exception is cleared: the helper can refer to the exception's own string
+            std::string desc;
+            {
+                QoreStringValueHelper str(url_xsink.getExceptionDesc());
+                desc = str->c_str();
+            }
+            url_xsink.clear();
+            xsink->raiseException("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "invalid credential origin: %s",
+                desc.c_str());
             return;
         }
         if (origin.host != url.getHost()->c_str()) {
@@ -3988,6 +4025,47 @@ void QoreHttpClientObject::setEncoding(const QoreEncoding* qe) {
 
 const QoreEncoding* QoreHttpClientObject::getEncoding() const {
     return http_priv->getEncoding();
+}
+
+// gets the value of a boolean HTTPClient option, which must be a boolean value (qore#8875), as a bool location option
+// of the FileLocationHandler module (qore#8897): a bool, an int (0 is false, any other value true) or a string that
+// is a boolean value (see qore_string_parse_bool_strict()); any other string, including an empty one, and a value of
+// any other type raise an error instead of being taken as a boolean value, which, for ssl_verify_cert, set the TLS
+// verification of the server (an empty list or hash or 0.0 turned it off); the error names the option and, for a
+// value of another type, the type, but never the value, as it can be a credential
+static int qore_http_client_get_bool_option(QoreValue n, const char* key, bool& rv, ExceptionSink* xsink) {
+    assert(!n.isNothing());
+    switch (n.getType()) {
+        case NT_BOOLEAN:
+            rv = n.getAsBool();
+            return 0;
+
+        case NT_INT:
+            rv = n.getAsBigInt() != 0;
+            return 0;
+
+        case NT_STRING: {
+            // in UTF-8, which is ASCII-compatible, for the parser
+            QoreStringValueHelper str(n, QCS_UTF8, xsink);
+            if (*xsink) {
+                return -1;
+            }
+            if (qore_string_parse_bool_strict(str->c_str(), str->size(), rv)) {
+                xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "the \"%s\" option was passed a string that is "
+                    "not a boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or "
+                    "\"0\"", key);
+                return -1;
+            }
+            return 0;
+        }
+
+        default:
+            break;
+    }
+    xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "the \"%s\" option was passed a value of type \"%s\", which is "
+        "not a boolean value; expecting a bool, an int or a string such as \"true\", \"false\", \"yes\", \"no\", "
+        "\"1\" or \"0\"", key, n.getTypeName());
+    return -1;
 }
 
 int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xsink) {
@@ -4344,9 +4422,30 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         }
     }
 
+    // ssl_verify_cert: True = verify the server, False = do not verify it; without it, the connections follow the
+    // process-wide TLS verification mode (qore#8721)
+    // the value must be a boolean value: a bool, an int or a boolean string (qore#8875)
+    bool have_verify_cert = false;
+    bool verify_cert = false;
     n = opts->getKeyValue("ssl_verify_cert");
-    if (n.getAsBool()) {
-        priv->socket->setSslVerifyMode(SSL_VERIFY_PEER);
+    if (!n.isNothing()) {
+        if (qore_http_client_get_bool_option(n, "ssl_verify_cert", verify_cert, xsink)) {
+            return -1;
+        }
+        have_verify_cert = true;
+        priv->socket->setSslVerifyMode(verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+    }
+
+    // ssl_pinned_cert: the certificate pinned for the server, as an SSLCertificate object, in PEM format or as DER
+    // binary; it takes precedence over the verification settings (qore#8723)
+    n = opts->getKeyValue("ssl_pinned_cert");
+    if (!n.isNothing()) {
+        std::string der;
+        if (q_ssl_get_pinned_cert_der(n, der, "HTTP-CLIENT-OPTION-ERROR", "the \"ssl_pinned_cert\" option",
+                xsink)) {
+            return -1;
+        }
+        qore_socket_private::get(*priv->socket)->setSslPinnedCert(std::move(der));
     }
 
     // the CA certificates that the server certificate is verified against instead of the default CAs; under a sandbox
@@ -4431,8 +4530,7 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         ts->deref();
         // the trust store verifies the server's certificate: it implies verification unless ssl_verify_cert is given
         // as False, so that it is not ignored
-        QoreValue vc = opts->getKeyValue("ssl_verify_cert");
-        if (vc.isNothing() || vc.getAsBool()) {
+        if (!have_verify_cert || verify_cert) {
             priv->socket->setSslVerifyMode(SSL_VERIFY_PEER);
         }
     }
@@ -5728,7 +5826,7 @@ void qore_httpclient_priv::parseAltSvc(const char* value, const char* host, int 
     const char* p = value;
     while (*p) {
         // Skip whitespace
-        while (*p && isspace(*p)) {
+        while (*p && qore_isspace(*p)) {
             ++p;
         }
         if (!*p) {
@@ -5818,7 +5916,7 @@ void qore_httpclient_priv::parseAltSvc(const char* value, const char* host, int 
         int64 max_age = 86400; // default: 24 hours per RFC 7838
         while (*p && *p != ',') {
             // Skip whitespace and semicolons
-            while (*p && (*p == ';' || isspace(*p))) {
+            while (*p && (*p == ';' || qore_isspace(*p))) {
                 ++p;
             }
             if (!strncmp(p, "ma=", 3)) {
@@ -7870,11 +7968,13 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     opts.connect_timeout_ms = connect_timeout_ms;
     opts.request_timeout_ms = timeout;
     opts.idle_timeout_ms = 60000;
-    opts.ssl_verify_mode = msock->socket->priv->ssl_verify_mode;
+    opts.ssl_verify_mode = msock->socket->priv->getSslVerifyModeSetting();
     opts.accept_all_certs = msock->socket->priv->ssl_accept_all_certs;
     opts.ssl_ca_file = msock->socket->priv->ssl_ca_file;
     opts.ssl_ca_path = msock->socket->priv->ssl_ca_path;
     opts.ssl_trust_store = msock->socket->priv->getEffectiveTrustStore();
+    // the certificate pinned for the server, if any (qore#8723)
+    opts.ssl_pinned_cert_der = msock->socket->priv->ssl_pinned_cert_der;
     opts.client_cert = httpCertificate();
     opts.client_key = httpKey();
     opts.proxy_url = getConnMgrProxyUrl();

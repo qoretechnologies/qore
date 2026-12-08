@@ -411,6 +411,36 @@ public string sub run_ir_tier(string command) {
     return r.out;
 }
 
+#! runs a command on the IR tier like run_ir_tier(), and returns only its output on stdout
+/** For a test that compares what a fixture prints with the output that it expects, as run_stdout() does for the
+    execution modes: the output on stderr is not compared, as it can hold what the native libraries that the modules
+    load print on the host they run on (such as the notice of the JVM "Picked up JAVA_TOOL_OPTIONS: ..." when the
+    environment sets that variable, as the CI images do), which is no output of the fixture.  A fixture that fails
+    still fails the run: an exit status that is not 0, and the diagnostics of Qore on stderr (see
+    is_qore_diagnostic()) raise an exception with the output on stderr
+
+    @param command the shell command; it runs qore with <tt>--exec-mode=tiered</tt> and must not redirect stderr,
+    which holds the trace
+
+    @return the output on stdout
+
+    @throw EXEC-MODE-HARNESS-ERROR the command has no <tt>--exec-mode=tiered</tt> option, loaded the source of a
+    module whose AOT module is out of date (see check_loader_warnings()), exited with a status that is not 0, or
+    printed a diagnostic of Qore on stderr
+    @throw EXEC-MODE-NATIVE-ERROR, EXEC-MODE-IR-ERROR see check_ir_tier()
+*/
+public string sub run_ir_tier_stdout(string command) {
+    hash<ModeRunResult> r = run_command(command, NOTHING, IRTierEnv);
+    check_loader_warnings(r);
+    # a failed run is reported with its output before its tier is checked
+    if (r.rc || (select r.stderr.split("\n"), is_qore_diagnostic($1))) {
+        throw "EXEC-MODE-HARNESS-ERROR", sprintf("%s: exited with status %d; stdout: %s; stderr: %s", command, r.rc,
+            r.stdout, r.stderr);
+    }
+    check_ir_tier(r);
+    return r.stdout;
+}
+
 #! runs a command that runs qore with an execution mode, checks its native compilation, and returns its output
 /** @param command the shell command; it runs qore with \c --exec-mode and must not redirect stderr, which holds
     the trace

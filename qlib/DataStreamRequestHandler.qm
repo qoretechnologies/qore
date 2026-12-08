@@ -361,12 +361,16 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
         } else {
             # DataStream v1 mode
             # any YAML media type is accepted; peers before Qore 3.0 send "text/x-yaml"
-            if (!ds_is_yaml_type(http_get_field(cx.hdr, DataStreamAccept.lwr()))) {
+            # split each field line on its own so an unterminated quoted string in one line cannot swallow a valid
+            # media type on a subsequent field line (qore#8787)
+            list<string> ds_accept_elems = http_get_list_field_elements(cx.hdr, DataStreamAccept.lwr());
+            if (!ds_accept_elems || !(select ds_accept_elems, ds_is_yaml_type($1))) {
+                *string ds_accept = http_get_list_field(cx.hdr, DataStreamAccept.lwr());
                 return {
                     "code": (err = 406),
                     "body": sprintf("cannot accept DataStream request with header %s: %y; "
                         "expecting %y", DataStreamAccept,
-                        http_get_field(cx.hdr, DataStreamAccept.lwr()), DataStreamMimeTypeYaml),
+                        ds_accept, DataStreamMimeTypeYaml),
                     "hdr": {"Content-Type": MimeTypeText},
                 };
             }

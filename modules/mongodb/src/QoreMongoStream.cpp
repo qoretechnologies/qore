@@ -360,7 +360,8 @@ static mongoc_stream_t* qore_socket_stream_new(int fd) {
 /** @return the connected socket, or -1 with errno set (\c EINTR if the thread was cancelled or interrupted)
 */
 static int qore_mongo_connect(const struct sockaddr* sa, mongoc_socklen_t addrlen, int32_t timeout_msec) {
-    int fd = socket(sa->sa_family, SOCK_STREAM, IPPROTO_TCP);
+    // the module's own socket: never on a standard descriptor number (qore#8540)
+    int fd = q_move_from_standard_descriptor(socket(sa->sa_family, SOCK_STREAM, IPPROTO_TCP));
     if (fd < 0) {
         return -1;
     }

@@ -140,6 +140,17 @@ DLLEXPORT const QoreEncoding* q_get_bom_byte_order(const QoreEncoding* enc, cons
 DLLEXPORT int q_check_read_text(QoreString& str, qore_encoding_errors_t mode, const char* cls, const char* meth,
         const char* what, ExceptionSink* xsink, int64 line = 0, bool allow_cut_end = false);
 
+//! applies the \c encoding_errors option to text read, naming the given encoding in the exception
+/** As q_check_read_text() above, but the \c INVALID-ENCODING exception names \a name_enc if it is not nullptr: the
+    declared generic Unicode encoding (ex: \c "UTF-16") of text without a byte order mark that is read after its
+    start, and so tagged with the explicit big-endian encoding (ex: \c "UTF-16BE"; qore#8779)
+
+    @note exported, as the readers that call it are inline (StreamReader)
+*/
+DLLEXPORT int q_check_read_text(QoreString& str, const QoreEncoding* name_enc, qore_encoding_errors_t mode,
+        const char* cls, const char* meth, const char* what, ExceptionSink* xsink, int64 line = 0,
+        bool allow_cut_end = false);
+
 //! returns the byte order mark at the start of text in a Unicode encoding
 /** For the UTF-16 encodings and the Unicode encodings created on the fly (UTF-32, UCS-2, ...): the byte order mark of
     the encoding's byte order, and in an encoding without a byte order (ex: \c "UTF-16" or \c "UTF-32"), a byte order
@@ -185,7 +196,7 @@ DLLLOCAL QoreStringNode* q_remove_bom(QoreStringNode* str, const QoreEncoding*& 
  */
 DLLLOCAL QoreStringNode* q_read_string_all(ExceptionSink* xsink, const QoreEncoding* enc, f_read_t my_read,
         qore_encoding_errors_t mode, const char* cls, const char* meth, const QoreEncoding** text_enc = nullptr,
-        bool remove_bom = true);
+        bool remove_bom = true, const QoreEncoding* name_enc = nullptr);
 
 //! raises an exception if text in the given encoding cannot be read a number of characters at a time without state
 /** Text in a stateful encoding (ex: UTF-7, ISO-2022-JP) cannot be read a number of characters at a time by a reader
@@ -381,11 +392,15 @@ private:
     code unit for which an exception is raised, or after the start of a character that turned out to be invalid),
     which the caller gives back to the reader for its next read; if null, they stay with the text returned
 
+    @param name_enc if not null, the encoding that the \c INVALID-ENCODING exception names while the text is read in
+    \a enc: the declared generic Unicode encoding (ex: \c "UTF-16") of text without a byte order mark that is read
+    after its start in \a enc, its explicit big-endian encoding (ex: \c "UTF-16BE"; qore#8779)
+
     @return the string returned, note that if \a size = 0 (or a Qore-language exception occurs), nullptr is returned, oitherwise the caller owns the QoreStringNode reference returned
  */
 DLLLOCAL QoreStringNode* q_read_string(ExceptionSink* xsink, int64 size, const QoreEncoding* enc, f_read_t my_read,
         qore_encoding_errors_t mode, const char* cls, const char* meth, const QoreEncoding** text_enc = nullptr,
-        bool remove_bom = true, std::string* leftover = nullptr);
+        bool remove_bom = true, std::string* leftover = nullptr, const QoreEncoding* name_enc = nullptr);
 
 
 #endif

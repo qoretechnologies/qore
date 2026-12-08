@@ -39,6 +39,22 @@ class IdleFilePoller inherits FilePoller {
     }
 }
 
+#! a poller that posts the name of each file event to a queue and deletes the file
+class EventFilePoller inherits FilePoller {
+    private {
+        Queue events;
+    }
+
+    constructor(string dir, Queue events, *hash<auto> opts) : FilePoller(dir, ".*", opts) {
+        self.events = events;
+    }
+
+    singleFileEvent(hash<FilePollerFileEventInfo> event) {
+        unlink(event.filepath);
+        events.push(event.name);
+    }
+}
+
 #! the holder of a poller's only reference, which a poller's event can drop
 class PollerHolder {
     public {
@@ -103,6 +119,8 @@ public class FilePollerTest inherits QUnit::Test {
             \lastReferenceInPollThreadTest());
         addTestCase("an observer refusal keeps the file and polling", \observerRefusalTest());
         addTestCase("a file list error stops polling", \listErrorStopsTest());
+        addTestCase("start() after an inline run that ended with an error starts a new run",
+            \restartAfterInlineErrorTest());
 
         # Return for compatibility with test harness that checks return value
         set_return_value(main());
@@ -338,6 +356,46 @@ printf(\"stopped\\n\");
         assertRegex("^cannot get file list from ", msgs.waitForMatch("^cannot get file list from "));
         msgs.waitForMatch("^polling finished$");
         fp.waitStop();
+    }
+
+    # an inline run that ends with an error raised to its caller leaves the poller stopped: start() then starts a
+    # new polling thread, which delivers files (qore#8852)
+    private restartAfterInlineErrorTest() {
+        TmpDir tmp_dir("FilePollerInlineError-");
+        string dir = tmp_dir.path + DirSep + "polled";
+        mkdir(dir);
+
+        MessageCollector msgs();
+        # set while the inline run is expected to fail: its error message is then raised to the inline caller
+        bool fail_log = True;
+        Queue events();
+        EventFilePoller fp(dir, events, {
+            "poll_interval": 1,
+            "log_info": sub (string msg) {
+                msgs.add(msg);
+                if (fail_log && msg =~ /^cannot get file list from /) {
+                    throw "LOG-ERROR", msg;
+                }
+            },
+        });
+        on_exit fp.stopNoWait();
+
+        # the polled directory does not exist, so the first poll of the inline run fails, and its error escapes
+        rmdir(dir);
+        assertThrows("LOG-ERROR", "^cannot get file list from ", \fp.startInline());
+        fail_log = False;
+
+        mkdir(dir);
+        File f();
+        f.open2(dir + DirSep + "restart.txt", O_CREAT | O_TRUNC | O_WRONLY);
+        f.close();
+
+        int tid = fp.start();
+        assertTrue(tid != gettid(), "start() started a polling thread");
+        assertEq("restart.txt", events.get(30s));
+
+        fp.stop();
+        assertRegex("^polling finished$", msgs.waitForMatch("^polling finished$"));
     }
 
     private filePollerDataProviderTest() {

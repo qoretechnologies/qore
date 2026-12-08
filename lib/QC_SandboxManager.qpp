@@ -37,6 +37,7 @@
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QC_SandboxManager.h"
+#include "qore/intern/QC_HostAttestation.h"
 #include "qore/intern/CallReferenceNode.h"
 
 #include <atomic>
@@ -797,6 +798,17 @@ sm.setWallTimeLimit(5000);  # 5 seconds per call
     @ref Qore::Program::setSandboxManager() "Program::setSandboxManager()").  Trusted code may change any manager,
     also when a sandbox governs it because sandboxed code called it.
 
+    @anchor sandbox_live_rules
+    @par Changing the Rules of a Manager in Use
+    The file-system and network rules of a manager can be changed while the manager is in use, also while other threads
+    run code that it governs: a rule added to a manager in use (for example a denied path or address range) governs the
+    next check of every object and thread that the manager governs, including sockets, network clients and files
+    created before the change.  A check that is in progress completes against the rules that it began with, and every
+    check applies one consistent set of rules: a change made by one method, such as setFilesystemSandboxRoot() or
+    blockPrivateNetworks(), is seen entirely or not at all.  Use
+    @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
+    (\c %ifdef HAVE_SANDBOX_LIVE_RULE_UPDATE).
+
     @since Qore 3.0
 */
 qclass SandboxManager [arg=QoreSandboxManager* sm; ns=Qore];
@@ -1391,6 +1403,10 @@ sm.addFilesystemAllowedPath(path: "/data/uploads", access_modes: QSEC_READ | QSE
     @throw SANDBOX-PATH-ERROR the path cannot be canonicalized
     @throw SANDBOX-CONFIG-ERROR the path lies outside the sandbox root
     @throw SANDBOX-PATH-ERROR the path contains a NUL character; see @ref path_nul_characters
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
+    @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::addFilesystemAllowedPath(string path, int access_modes) [flags=NAMED_ARGS] {
     if (qore_sandbox_manager_check_change(sm, "SandboxManager::addFilesystemAllowedPath()", xsink)) {
@@ -1413,6 +1429,10 @@ nothing SandboxManager::addFilesystemAllowedPath(string path, int access_modes) 
 
     @throw SANDBOX-PATH-ERROR the path cannot be canonicalized
     @throw SANDBOX-PATH-ERROR the path contains a NUL character; see @ref path_nul_characters
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
+    @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::addFilesystemDeniedPath(string path) [flags=NAMED_ARGS] {
     // only adds restrictions: allowed for any caller (see qore_sandbox_manager_check_change())
@@ -1444,6 +1464,10 @@ sm.setFilesystemSandboxRoot(path: "/home/user/sandbox");
 
     @throw SANDBOX-PATH-ERROR the path cannot be canonicalized
     @throw SANDBOX-PATH-ERROR the path contains a NUL character; see @ref path_nul_characters
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
+    @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::setFilesystemSandboxRoot(string path) [flags=NAMED_ARGS] {
     if (qore_sandbox_manager_check_change(sm, "SandboxManager::setFilesystemSandboxRoot()", xsink)) {
@@ -1461,6 +1485,10 @@ nothing SandboxManager::setFilesystemSandboxRoot(string path) [flags=NAMED_ARGS]
     configuration is the one from before the root was set; allowed path rules that were added after the root remain.
     If an allowed path rule equal to the root's (the same path with \c QSEC_ALL) was added separately, one of the two
     remains.  Does nothing if no root is set
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
+    @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::clearFilesystemSandboxRoot() {
     if (qore_sandbox_manager_check_change(sm, "SandboxManager::clearFilesystemSandboxRoot()", xsink)) {
@@ -1493,6 +1521,10 @@ nothing SandboxManager::clearFilesystemSandboxRoot() {
 
     @note The default policy is "deny" for maximum security. Setting this
     to @ref Qore::True "True" means only explicitly denied paths will be blocked.
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
+    @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::setFilesystemDefaultPolicy(bool allow) [flags=NAMED_ARGS] {
     // denying by default only adds restrictions (see qore_sandbox_manager_check_change())
@@ -1715,6 +1747,10 @@ sm.addNetworkAllowedHost(host_pattern: "*.trusted-domain.org");
 
     @note A connection to a host name matching an allowed pattern is allowed unless an address that the name
     resolves to is in a denied IP range or the port is not allowed; see @ref sandbox_net_rules
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
+    @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::addNetworkAllowedHost(string host_pattern) [flags=NAMED_ARGS] {
     if (qore_sandbox_manager_check_change(sm, "SandboxManager::addNetworkAllowedHost()", xsink)) {
@@ -1731,6 +1767,10 @@ nothing SandboxManager::addNetworkAllowedHost(string host_pattern) [flags=NAMED_
 sm.addNetworkAllowedIPRange(cidr: "203.0.113.0/24");   # IPv4
 sm.addNetworkAllowedIPRange(cidr: "2001:db8::/32");    # IPv6
     @endcode
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
+    @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::addNetworkAllowedIPRange(string cidr) [flags=NAMED_ARGS] {
     if (qore_sandbox_manager_check_change(sm, "SandboxManager::addNetworkAllowedIPRange()", xsink)) {
@@ -1746,6 +1786,10 @@ nothing SandboxManager::addNetworkAllowedIPRange(string cidr) [flags=NAMED_ARGS]
     @code{.py}
 sm.addNetworkDeniedIPRange(cidr: "192.168.0.0/16");
     @endcode
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
+    @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::addNetworkDeniedIPRange(string cidr) [flags=NAMED_ARGS] {
     // only adds restrictions: allowed for any caller (see qore_sandbox_manager_check_change())
@@ -1761,6 +1805,10 @@ nothing SandboxManager::addNetworkDeniedIPRange(string cidr) [flags=NAMED_ARGS] 
 sm.addNetworkAllowedPort(port: 443, protocol: QSEC_NET_TCP);  # HTTPS only
 sm.addNetworkAllowedPort(port: 53, protocol: QSEC_NET_ALL);   # DNS on both TCP and UDP
     @endcode
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
+    @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::addNetworkAllowedPort(int port, int protocol = QSEC_NET_ALL) [flags=NAMED_ARGS] {
     if (qore_sandbox_manager_check_change(sm, "SandboxManager::addNetworkAllowedPort()", xsink)) {
@@ -1778,6 +1826,10 @@ nothing SandboxManager::addNetworkAllowedPort(int port, int protocol = QSEC_NET_
     @code{.py}
 sm.addNetworkAllowedPortRange(start_port: 80, end_port: 443, protocol: QSEC_NET_TCP);  # HTTP and HTTPS
     @endcode
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
+    @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::addNetworkAllowedPortRange(int start_port, int end_port, int protocol = QSEC_NET_ALL)
         [flags=NAMED_ARGS] {
@@ -1822,6 +1874,10 @@ nothing SandboxManager::addNetworkAllowedPortRange(int start_port, int end_port,
     @code{.py}
 sm.blockPrivateNetworks();
     @endcode
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
+    @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::blockPrivateNetworks() {
     // only adds restrictions: allowed for any caller (see qore_sandbox_manager_check_change())
@@ -1836,6 +1892,10 @@ nothing SandboxManager::blockPrivateNetworks() {
     @code{.py}
 sm.blockLocalhost();
     @endcode
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
+    @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::blockLocalhost() {
     // only adds restrictions: allowed for any caller (see qore_sandbox_manager_check_change())
@@ -1847,6 +1907,10 @@ nothing SandboxManager::blockLocalhost() {
     @code{.py}
 sm.allowHTTPSOnly();
     @endcode
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
+    @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::allowHTTPSOnly() {
     // it adds 443/TCP to the allowed ports: with no port rule every port is allowed already, so it only restricts
@@ -1869,6 +1933,10 @@ nothing SandboxManager::allowHTTPSOnly() {
     @code{.py}
 sm.setNetworkDefaultPolicy(allow: True);  # Allow by default, only deny listed
     @endcode
+
+    @note The change governs the next check of everything that the manager governs, also when the manager is in
+    use (see @ref sandbox_live_rules "Changing the Rules of a Manager in Use"); use
+    @ref Qore::Option::HAVE_SANDBOX_LIVE_RULE_UPDATE "HAVE_SANDBOX_LIVE_RULE_UPDATE" to check for this feature
 */
 nothing SandboxManager::setNetworkDefaultPolicy(bool allow) [flags=NAMED_ARGS] {
     // denying by default only adds restrictions (see qore_sandbox_manager_check_change())
@@ -3998,6 +4066,59 @@ static bool SandboxManager::isImmediateCallerModule(string module) [flags=RET_VA
         return QoreValue();
     }
     return *info.module_name == str->c_str();
+}
+
+//! Creates the attestation of the host, which its services use to tell that an operation runs for the host
+/** The calling code's %Program is the attestation's owner; it and the Programs in @p also_trusted form its allowed
+    set, which cannot be changed.  See @ref Qore::HostAttestation "HostAttestation" for the semantics.
+
+    The host must create its attestation first, on the main thread, before it starts any worker thread, pool, timer
+    or asynchronous operation and before it runs any tenant code: work captured before the first attestation existed in
+    the process is never attested, and neither is a closure or call reference that host code created before then on
+    any thread but the main thread.
+
+    A process can create at most 64 attestations in its lifetime.  Once one exists, only code that an existing
+    attestation attests (its owner, on a call chain that is clean for its allowed set) can create another, so that
+    tenants cannot use up the attestations of the process; a tenant that runs before the host created its first
+    attestation could create the first one itself, which is why the host creates its attestation first.
+
+    @param also_trusted the Programs whose code is allowed on an attested call chain besides the owner's (and library
+    module code); a sandboxed or restricted Program in it is never attested all the same
+
+    @return the attestation
+
+    @throw HOST-ATTESTATION-ERROR the calling code is the code of a module, of a sandboxed or restricted Program, or
+    the call chain is not known and free of untrusted code (only the main thread, or a thread or work item captured
+    from an attested chain, qualifies); an attestation exists and none attests the calling code; an element of
+    @p also_trusted is not a Program; or the process created the maximum number of attestations
+
+    @par Example:
+    @code{.py}
+const Attestation = SandboxManager::createHostAttestation();
+    @endcode
+
+    @since %Qore 3.0
+*/
+static HostAttestation SandboxManager::createHostAttestation(*softlist<auto> also_trusted) [dom=UNCONTROLLED_API] {
+    return qore_create_host_attestation_object(also_trusted, xsink);
+}
+
+//! Returns @ref True if the call chain of the calling code is known and free of restricted code
+/** The whole call chain is examined: every frame, through library modules, grants and capabilities, the closures,
+    call references and objects that were called with a recorded origin, the code that started the thread or
+    submitted the work that it runs (as captured once a host attestation exists), and the thread's root.  Anything
+    unknown gives @ref False.
+
+    This is not an authorization check and does not identify the host: an unrestricted Program of another
+    application passes it.  Host services use @ref Qore::HostAttestation "HostAttestation" for that.
+
+    @return @ref True if no sandboxed or restricted code supplied any code of the calling code's call chain and the
+    chain is known, @ref False otherwise
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isCallChainFreeOfRestrictedCode() [flags=RET_VALUE_ONLY] {
+    return !qore_check_call_chain_trusted();
 }
 
 //! Returns @ref True if the code that calls into the library is restricted from any of the given functional domains

@@ -331,6 +331,9 @@ message: "Hello, Hello, World!!"
 
 
     @section datastreamutil_v1_4 DataStreamUtil v1.4
+    - @ref DataStreamUtil::ds_get_content_decode() "ds_get_content_decode()" now matches content coding names
+      case-insensitively per RFC 9110 section 8.4.1
+      (<a href="https://github.com/qoretechnologies/qore/issues/8826">issue 8826</a>)
     - the DataStream response callback includes the HTTP response status in \c ex.arg.status_code when it
       rethrows a server-defined error (issue #8114)
     - added the @ref datastreamprotocolresponsetype "DataStream-Response-Type" header
@@ -529,10 +532,11 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
     #! returns a @ref call_reference "call reference" (or @ref nothing) based on an optional \c "Content-Encoding" header value for decoding HTTP encoded data
     /** @par Example:
         @code{.py}
-*code decode = ds_get_content_decode(http_get_field(hdr, "content-encoding"));
+# Content-Encoding is a list field: http_get_list_field() gives the values of several field lines joined
+*code decode = ds_get_content_decode(http_get_list_field(hdr, "content-encoding"));
         @endcode
 
-        The following \c "Content-Encoding" values are recognized:
+        The following \c "Content-Encoding" values are recognized (matched case-insensitively per RFC 9110 section 8.4.1):
         - \c "deflate", \c "x-deflate": returns a call reference to @ref Qore::uncompress_to_string() "uncompress_to_string()"
         - \c "gzip", \c "x-gzip": returns a call reference to @ref Qore::gunzip_to_string() "gunzip_to_string()"
         - \c "bzip2", \c "x-bzip2": returns a call reference to @ref Qore::bunzip2_to_string() "bunzip2_to_string()"
@@ -544,10 +548,11 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
 
         @throw DESERIALIZATION-ERROR this exception is thrown if the content encoding is not recognized
 
-        @note HTTP headers in requests are converted to lower-case only on receipt
+        @since DataStreamUtil 1.4 content coding names are matched case-insensitively
     */
     public *code sub ds_get_content_decode(*string ce) {
-        switch (ce) {
+        # RFC 9110 section 8.4.1: content coding names are case-insensitive (qore#8826)
+        switch (exists ce ? ce.lwr() : NOTHING) {
             case "deflate":
             case "x-deflate":
                 return \uncompress_to_string();
@@ -953,7 +958,9 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, 
                 # chunked transfer encoding, so the DataStream headers must be checked
                 # regardless of the transfer-encoding
                 ct = fields{DataStreamContentType.lwr()} ?? fields."content-type";
-                ce = fields{DataStreamContentEncoding.lwr()} ?? fields."content-encoding";
+                # list fields: the values of several field lines are joined
+                ce = http_get_list_field(fields, DataStreamContentEncoding.lwr())
+                    ?? http_get_list_field(fields, "content-encoding");
 
                 # remove any ";charset=utf-8" from the end of the content-type header
                 ct =~ s/; *charset=utf-?8$//i;
@@ -1522,7 +1529,9 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                             resp_status, ct);
                 }
                 # Parse content encoding for compressed frames
-                *string ce = fields{ConnectContentEncodingHdr} ?? fields."content-encoding";
+                # list fields: the values of several field lines are joined
+                *string ce = http_get_list_field(fields, ConnectContentEncodingHdr)
+                    ?? http_get_list_field(fields, "content-encoding");
                 dce = ds_get_content_decode(ce);
                 # Do NOT return here — for non-chunked HTTP/2 responses, the body data may
                 # be delivered in the same callback invocation as the headers. Fall through

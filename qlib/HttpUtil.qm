@@ -59,9 +59,10 @@ module HttpUtil {
     same way, and @ref HttpUtil::HttpAuthenticator "HttpAuthenticator", which answers Basic (RFC 7617) and Digest
     (RFC 7616) authentication challenges.
 
-    It also provides @ref HttpUtil::http_get_field() "http_get_field()", @ref HttpUtil::http_get_fields()
-    "http_get_fields()" and @ref HttpUtil::http_set_field() "http_set_field()", which read and write the fields of the
-    hash of an HTTP message (see @ref httputil_message_fields).
+    It also provides @ref HttpUtil::http_get_field() "http_get_field()", @ref HttpUtil::http_get_list_field()
+    "http_get_list_field()", @ref HttpUtil::http_split_list() "http_split_list()",
+    @ref HttpUtil::http_get_fields() "http_get_fields()" and @ref HttpUtil::http_set_field() "http_set_field()", which
+    read and write the fields of the hash of an HTTP message (see @ref httputil_message_fields).
 
     @section httputil_message_fields The Fields of an HTTP Message Hash
 
@@ -79,6 +80,23 @@ module HttpUtil {
 
     @code{.py}
 string ct = http_get_field(hdr, "content-type") ?? MimeTypeText;
+    @endcode
+
+    A field that a message has more than once is given as a list of its values, one for each field line.  The lines
+    of a field whose value is a comma-separated list (ex: \c Accept or \c Content-Encoding) mean the same as one line
+    with the values joined with commas (RFC 9110 section 5.3); code reads such a field with
+    @ref HttpUtil::http_get_list_field() "http_get_list_field()", which gives that value as one string whether the
+    message has one line or several:
+
+    @code{.py}
+*string accept = http_get_list_field(hdr, "accept");
+    @endcode
+
+    @ref HttpUtil::http_get_list_field_elements() "http_get_list_field_elements()" gives the elements of such a field,
+    splitting each field line on its own on the commas that are not in a quoted string:
+
+    @code{.py}
+list<string> types = http_get_list_field_elements(hdr, "accept");
     @endcode
 
     @section httputilrelnotes Release Notes
@@ -122,10 +140,144 @@ public const HttpReservedFieldNames = {
     @see @ref httputil_message_fields
 */
 public auto sub http_get_field(*hash<auto> msg, string name) {
-    if (msg.headers.typeCode() == NT_HASH) {
+    if (msg.headers instanceof hash) {
         return msg.headers{name};
     }
     return HttpReservedFieldNames{name} ? NOTHING : msg{name};
+}
+
+#! Returns the value of a field of an HTTP message whose value is a comma-separated list, as one string
+/** A field that a message has more than once is received as a list of values (one for each field line).  RFC 9110
+    section 5.3 makes the field lines of a field whose value is a comma-separated list (ex: \c Accept,
+    \c Accept-Encoding, \c Connection, \c Content-Encoding, \c Expect) equivalent to one line with their values
+    joined in order with commas: this returns that value, so that the field means the same whether its values are
+    sent in one field line or in several.  The value is given as its elements (see @ref http_split_list()) joined
+    with <tt>", "</tt>: the empty elements, which a recipient ignores (RFC 9110 section 5.6.1), are left out, also
+    from a value in one line (ex: <tt>"gzip, "</tt> gives <tt>"gzip"</tt>), and the whitespace around each element
+    is removed.
+
+    @param msg the hash of the message (see @ref http_get_field())
+    @param name the name of the field in lower case
+
+    @return the elements of the field's value, from each of its field lines in order, joined with <tt>", "</tt>,
+    without the values that are not strings and the empty elements; @ref nothing if the field is not present or has
+    no element
+
+    @par Example:
+    @code{.py}
+*string accept_encoding = http_get_list_field(hdr, "accept-encoding");
+    @endcode
+
+    @note do not use this for a field that is not a list (ex: \c Content-Length or \c Content-Type), which a valid
+    message has only once, nor for \c Cookie, whose HTTP/2 and HTTP/3 field lines are joined with <tt>"; "</tt>
+    (RFC 9113 section 8.2.3), or \c Set-Cookie, whose field lines cannot be joined (RFC 9110 section 5.3).
+    Each field line is split on its own before joining with <tt>", "</tt>, so an unterminated quoted string in one
+    line remains unclosed in the joined string; to get the list elements without an unterminated quote crossing a
+    line boundary, call @ref http_get_list_field_elements() instead of re-splitting the joined string.
+
+    @see @ref httputil_message_fields, @ref http_get_list_field_elements()
+*/
+public *string sub http_get_list_field(*hash<auto> msg, string name) {
+    list<string> parts = http_get_list_field_elements(msg, name);
+    return parts ? parts.join(", ") : NOTHING;
+}
+
+#! Returns the elements of an HTTP list field, splitting each field line independently
+/** Splits each field line on its own with @ref http_split_list(), so empty elements are dropped and an unterminated
+    quoted string on one field line never swallows elements on a subsequent field line (RFC 9110 sections 5.3 and
+    5.6.1).
+
+    @param msg a message hash (with \c "headers" or \c "hdr") or a header hash; see @ref http_get_field()
+    @param name the field name, in lower case
+
+    @return the elements of the list across all field lines; an empty list if the field is absent or has no elements
+
+    @par Example:
+    @code{.py}
+list<string> types = http_get_list_field_elements(hdr, "accept");
+    @endcode
+
+    @see @ref http_get_list_field(), @ref http_split_list()
+*/
+public list<string> sub http_get_list_field_elements(*hash<auto> msg, string name) {
+    auto value = http_get_field(msg, name);
+    list<string> parts = ();
+    switch (value.typeCode()) {
+        case NT_STRING:
+            parts = http_split_list(value);
+            break;
+        case NT_LIST:
+            foreach auto line in (value) {
+                if (line.typeCode() == NT_STRING) {
+                    parts += http_split_list(line);
+                }
+            }
+            break;
+    }
+    return parts;
+}
+
+#! Returns the elements of the value of an HTTP field that is a comma-separated list
+/** Splits the value on the commas that are not in a quoted string (RFC 9110 section 5.6.1; a quoted string, section
+    5.6.4, can hold commas and backslash escapes, ex: a parameter <tt>x="a, b"</tt>); each element is trimmed of
+    whitespace, and the empty elements are left out, as RFC 9110 section 5.6.1 requires of a recipient.  The elements
+    are returned as they are, with their parameters and quoted strings; an unterminated quoted string ends at the
+    end of the value.
+
+    @param value the value of the field, as @ref http_get_list_field() gives it
+
+    @return the elements of the list; an empty list if \a value is @ref nothing or has no element
+
+    @par Example:
+    @code{.py}
+list<string> types = http_split_list("text/html;level=1, text/plain;q=0.5");
+    @endcode
+
+    @note To split a message header that may arrive in several field lines without an unterminated quoted string
+    crossing a line boundary, use @ref http_get_list_field_elements().
+
+    @see @ref httputil_message_fields
+*/
+public list<string> sub http_split_list(*string value) {
+    list<string> rv = ();
+    if (!value.val()) {
+        return rv;
+    }
+    string elem = "";
+    bool quoted = False;
+    int len = value.length();
+    for (int i = 0; i < len; ++i) {
+        string c = value[i];
+        if (quoted) {
+            elem += c;
+            if (c == "\\") {
+                # a quoted pair: the next character is taken as it is
+                if (++i < len) {
+                    elem += value[i];
+                }
+            } else if (c == "\"") {
+                quoted = False;
+            }
+            continue;
+        }
+        if (c == ",") {
+            trim elem;
+            if (elem.val()) {
+                push rv, elem;
+            }
+            elem = "";
+            continue;
+        }
+        if (c == "\"") {
+            quoted = True;
+        }
+        elem += c;
+    }
+    trim elem;
+    if (elem.val()) {
+        push rv, elem;
+    }
+    return rv;
 }
 
 #! Returns the fields of the hash of an HTTP message
@@ -138,7 +290,7 @@ public auto sub http_get_field(*hash<auto> msg, string name) {
     @see @ref httputil_message_fields
 */
 public hash<auto> sub http_get_fields(*hash<auto> msg) {
-    if (msg.headers.typeCode() == NT_HASH) {
+    if (msg.headers instanceof hash) {
         return msg.headers;
     }
     return msg ? msg - keys HttpReservedFieldNames : {};

@@ -18,6 +18,7 @@
 %requires ../../TestCertificates.qm
 %requires ../../RawHttp2TestClient.qm
 %requires ../../TestCpuTime.qm
+%requires ../../TestFifoGuard.qm
 %requires FsUtil
 
 %exec-class HttpServerPumpBoundTest
@@ -36,6 +37,8 @@ class HeldBodyHandler inherits AbstractHttpRequestHandler {
         int body_size = 16 * 1024 * 1024;
         #! a file to send instead, if set
         *string file_path;
+        #! optional FIFO guard when file_path is a FIFO written by a background thread
+        *TestFifoGuard::FifoGuard fifo_guard;
         #! the body to send, if made in advance (making a large one is slow under valgrind)
         *binary body_data;
         #! the monotonic time in microseconds when the last response was returned
@@ -52,9 +55,12 @@ class HeldBodyHandler inherits AbstractHttpRequestHandler {
             }
         }
         # far more than the stream's send buffer
-        InputStream is = file_path
-            ? new FileInputStream(file_path)
-            : new BinaryInputStream(body_data ?? binary(strmul("x", body_size)));
+        InputStream is;
+        if (file_path) {
+            is = fifo_guard ? fifo_guard.openFileInputStream() : new FileInputStream(file_path);
+        } else {
+            is = new BinaryInputStream(body_data ?? binary(strmul("x", body_size)));
+        }
         response_us = clock_get_monotonic_us();
         held.push(True);
         return makeResponse(200, is, {"Content-Type": "application/octet-stream"});
@@ -184,11 +190,25 @@ class HttpServerPumpBoundTest inherits QUnit::Test {
         Counter done(1);
         Queue writer_errors();
         string path = h.file_path;
+        TestFifoGuard::FifoGuard reader_guard(path, False);
+        TestFifoGuard::FifoGuard writer_guard(path, True);
+        h.fifo_guard = reader_guard;
+        Mutex wm();
+        bool writer_exited = False;
         background sub () {
-            on_exit done.dec();
+            *string werr;
+            on_exit {
+                {
+                    AutoLock al(wm);
+                    writer_exited = True;
+                }
+                if (!writer_guard.isOpened()) {
+                    reader_guard.peerExited(werr ?? "writer exited before opening FIFO");
+                }
+                done.dec();
+            }
             try {
-                File f();
-                f.open2(path, O_WRONLY);
+                File f = writer_guard.openForWrite();
                 for (int i = 0; i < 3; ++i) {
                     if (i) {
                         usleep(2500ms);
@@ -197,22 +217,34 @@ class HttpServerPumpBoundTest inherits QUnit::Test {
                 }
                 f.close();
             } catch (hash<ExceptionInfo> ex) {
-                writer_errors.push(get_exception_string(ex));
+                werr = get_exception_string(ex);
+                writer_errors.push(werr);
             }
         }();
-        # if the request fails, the writer can wait for a reader or for room in the pipe: a reader of the test's own
-        # takes the rest of the data, so that the writer ends
+        # if the request fails, unblock a writer still waiting in openForWrite() or drain a writer blocked in write(),
+        # using the same lock-and-isDataAvailable drain as HttpServerPumpPipeBody.qtest (qore#8760)
         on_exit {
-            if (done.waitForZero(1ms)) {
-                try {
-                    File r();
-                    r.open2(path, O_RDONLY);
-                    while (r.readBinary(65536)) {
+            writer_guard.peerExited("request ended before writer opened FIFO");
+            try {
+                File r();
+                bool opened_drain = False;
+                {
+                    AutoLock al(wm);
+                    if (!writer_exited && writer_guard.isOpened()) {
+                        r.open2(path, O_RDONLY | O_NONBLOCK);
+                        opened_drain = True;
                     }
-                } catch (hash<ExceptionInfo> ex) {
                 }
-                done.waitForZero(30s);
+                if (opened_drain) {
+                    while (r.isDataAvailable(30s)) {
+                        if (!r.readBinary(65536)) {
+                            break;
+                        }
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
             }
+            done.waitForZero(30s);
         }
 
         hash<auto> r = get(setup.port, http3);

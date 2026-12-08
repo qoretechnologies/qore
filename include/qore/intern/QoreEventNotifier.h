@@ -52,7 +52,9 @@
     This class provides an efficient mechanism for cross-thread event
     notification, using the most efficient mechanism available on each platform:
     - eventfd on Linux (single fd, counter-based, very efficient)
-    - pipe on other platforms (BSD, macOS, etc.)
+    - a kqueue of its own with an EVFILT_USER event on macOS, which is never inherited by the programs that the process
+      starts (qore#8568), or the EVFILT_USER event on the kqueue of an event loop that it is bound to
+    - a close-on-exec pipe on other platforms (BSD, etc.)
 
     The notifier can be registered with an EventLoop for integration with
     event-driven I/O.
@@ -96,6 +98,8 @@ public:
     DLLLOCAL bool isValid() const {
 #ifdef __linux__
         return notify_fd.load(std::memory_order_acquire) >= 0;
+#elif defined(DARWIN)
+        return own_kq.load(std::memory_order_acquire) >= 0;
 #else
         return pipe_fd[0].load(std::memory_order_acquire) >= 0 && pipe_fd[1].load(std::memory_order_acquire) >= 0;
 #endif
@@ -109,6 +113,8 @@ public:
     DLLLOCAL int fd() const {
 #ifdef __linux__
         return notify_fd.load(std::memory_order_acquire);
+#elif defined(DARWIN)
+        return own_kq.load(std::memory_order_acquire);
 #else
         return pipe_fd[0].load(std::memory_order_acquire);  // read end
 #endif
@@ -168,12 +174,17 @@ public:
 
     //! Debug builds: called by closeFd() when it waits for calls that use the descriptor
     DLLLOCAL static std::atomic<void (*)(QoreEventNotifier* notifier)> dbg_close_wait_hook;
+
+    //! Debug builds: called by the constructor with the descriptor that it has just created, before it sets it up
+    /** Lets a test start a program in the window between the creation of the descriptor and its setup (qore#8568)
+    */
+    DLLLOCAL static std::atomic<void (*)(int fd)> dbg_create_hook;
 #endif
 
 #ifdef DARWIN
     //! Binds to a kqueue for optimized EVFILT_USER notification (macOS only)
     /** When bound, notify() uses the efficient EVFILT_USER mechanism instead
-        of a pipe. This should be called before registering with an EventLoop.
+        of the notifier's own kqueue. This should be called before registering with an EventLoop.
 
         @param kqueue_fd the kqueue file descriptor to bind to
         @param xsink exception sink for error reporting
@@ -231,7 +242,7 @@ private:
     std::atomic<int> kq_fd{-1};        //!< bound kqueue fd (when optimized)
     uintptr_t user_ident = 0;          //!< unique EVFILT_USER identifier
     std::atomic<bool> optimized{false}; //!< true when bound to kqueue
-    std::atomic<int> pipe_fd[2] = {-1, -1};  //!< fallback pipe [read, write]
+    std::atomic<int> own_kq{-1};       //!< the notifier's own kqueue, polled when not bound to a kqueue
 
     //! Global counter for generating unique EVFILT_USER identifiers
     static std::atomic<uintptr_t> next_ident;

@@ -1,0 +1,180 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# @file closure-class-context-outlives-program.qtest
+# A closure created in the code of a class can outlive the Program that defines the class (qore#8894)
+#
+# The closure kept a pointer to the class of the code that created it (its class context) without a reference, and its
+# dependency reference to its Program does not keep the Program's classes, which are released when the Program's code
+# is deleted.  When code that a sandbox governs created the closure, the release and every call of the closure after
+# the Program's deletion read the freed class (QoreClass::getSourceProgram() in qore_call_entered_program(), for the
+# Program that the call enters): the process crashed (seen with a callback that Java kept until the JVM was destroyed).
+# The closure now references its class context.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ClosureClassContextOutlivesProgramTest
+
+class ClosureClassContextOutlivesProgramTest inherits QUnit::Test {
+    public {
+        #! the code of the Program that creates the closures
+        const Source = "%modern
+class Holder {
+    public {
+        int id = 1;
+    }
+
+    static code make() {
+        return string sub () { return \"static\"; };
+    }
+
+    code makeFromMethod() {
+        return string sub () { return sprintf(\"method %d\", id); };
+    }
+
+    private static string secret() {
+        return \"private\";
+    }
+
+    static code makePrivateAccess() {
+        # the closure calls a private method, which only code of the class can call
+        return string sub () { return Holder::secret(); };
+    }
+}
+
+class Child inherits Holder {
+}
+
+# a closure kept in a static variable of the class of the code that created it: the class keeps the closure, which
+# references the class
+class Keeper {
+    public {
+        static *code kept;
+    }
+
+    static code keep() {
+        return Keeper::kept = string sub () { return \"kept\"; };
+    }
+}
+
+# the objects of the method closures, which the closures do not keep
+our *Holder holder;
+our *Child child;
+
+code sub make(string how) {
+    switch (how) {
+        case \"static\": return Holder::make();
+        case \"method\":
+            if (!holder) {
+                holder = new Holder();
+            }
+            return holder.makeFromMethod();
+        case \"child-method\":
+            if (!child) {
+                child = new Child();
+            }
+            return child.makeFromMethod();
+        case \"private\": return Holder::makePrivateAccess();
+        case \"kept\": return Keeper::keep();
+        case \"plain\": return string sub () { return \"plain\"; };
+    }
+    throw \"UNKNOWN-HOW\", how;
+}
+";
+
+        #! the ways in which the closures are created, with the result of a call while the Program exists
+        const Cases = {
+            "static": "static",
+            "method": "method 1",
+            "child-method": "method 1",
+            "private": "private",
+            "kept": "kept",
+            "plain": "plain",
+        };
+    }
+
+    constructor() : QUnit::Test("closure class context outlives its Program", "1.0") {
+        addTestCase("a closure released after its Program (sandboxed)", \releasedAfterProgram(), True);
+        addTestCase("a closure released after its Program (no sandbox)", \releasedAfterProgram(), False);
+        addTestCase("a closure called after its Program (sandboxed)", \calledAfterProgram(), True);
+        addTestCase("a closure called after its Program (no sandbox)", \calledAfterProgram(), False);
+        addTestCase("closures that outlive their Program are released in any order", \releaseOrder());
+        addTestCase("negative: an unknown case raises an exception in the Program", \unknownCase());
+        set_return_value(main());
+    }
+
+    #! each closure is released after the Program has been deleted
+    releasedAfterProgram(bool sandboxed) {
+        foreach hash<auto> i in (Cases.pairIterator()) {
+            code c;
+            {
+                Program p = getProgram(sandboxed);
+                c = p.callFunction("make", i.key);
+                # the closure works while the Program exists
+                assertEq(i.value, c(), i.key);
+            }
+            # releases the closure after its Program
+            remove c;
+            assertNothing(c, i.key);
+        }
+    }
+
+    #! each closure is called after the Program has been deleted, which raises an exception, then released
+    calledAfterProgram(bool sandboxed) {
+        foreach string how in (keys Cases) {
+            code c;
+            {
+                Program p = getProgram(sandboxed);
+                c = p.callFunction("make", how);
+            }
+            assertThrows("PROGRAM-ERROR", "has already been deleted", c, NOTHING, how);
+            # a second call fails the same way
+            assertThrows("PROGRAM-ERROR", "has already been deleted", c, NOTHING, how);
+        }
+    }
+
+    #! closures of the same class, and closures of two Programs, released in both orders after their Programs
+    releaseOrder() {
+        list<code> closures = ();
+        {
+            Program p1 = getProgram(True);
+            Program p2 = getProgram(True);
+            foreach string how in (keys Cases) {
+                push closures, p1.callFunction("make", how);
+                push closures, p2.callFunction("make", how);
+            }
+        }
+        assertEq(Cases.size() * 2, closures.size());
+        # releases them from the first and from the last
+        while (closures) {
+            code c = shift closures;
+            remove c;
+            if (closures) {
+                c = pop closures;
+            }
+        }
+        assertEq((), closures);
+    }
+
+    unknownCase() {
+        Program p = getProgram(True);
+        assertThrows("UNKNOWN-HOW", "other", \p.callFunction(), ("make", "other"));
+    }
+
+    #! returns a Program with the code, with a sandbox that refuses filesystem access, or without a sandbox
+    private static Program getProgram(bool sandboxed) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        if (sandboxed) {
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(False);
+            p.setSandboxManager(sm);
+        }
+        p.parse(Source, "closure-class-context");
+        return p;
+    }
+}

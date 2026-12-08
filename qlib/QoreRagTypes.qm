@@ -428,6 +428,7 @@ public class EmbedderRateLimiter {
         setLimitsIntern(requests_per_window, tokens_per_window);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the process-wide limiter for a key, creating it with the given limits when needed
     /** With \a replace, an existing limiter takes the given limits, so a changed configuration applies to every
         client sharing the key; a client without a configuration of its own passes default limits with
@@ -2262,6 +2263,7 @@ public class RagProviderRegistry {
         remove chunker_cache{type};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the embedder factory for the given backend, lazy-loading its module if needed
     static *AbstractEmbedderFactory getEmbedderFactory(string type) {
         if (embedder_cache{type}) {
@@ -2281,6 +2283,7 @@ public class RagProviderRegistry {
         return embedder_cache{type};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the reranker factory for the given backend, lazy-loading its module if needed
     static *AbstractRerankerFactory getRerankerFactory(string type) {
         if (reranker_cache{type}) {
@@ -2300,6 +2303,7 @@ public class RagProviderRegistry {
         return reranker_cache{type};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the vector-store factory for the given backend, lazy-loading its module if needed
     static *AbstractVectorStoreFactory getVectorStoreFactory(string type) {
         if (vector_store_cache{type}) {
@@ -2319,6 +2323,7 @@ public class RagProviderRegistry {
         return vector_store_cache{type};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the chunker factory for the given strategy, lazy-loading its module if needed
     static *AbstractChunkerFactory getChunkerFactory(string type) {
         if (chunker_cache{type}) {
@@ -2338,6 +2343,7 @@ public class RagProviderRegistry {
         return chunker_cache{type};
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the embedder factory or throws an exception
     static AbstractEmbedderFactory getEmbedderFactoryEx(string type) {
         *AbstractEmbedderFactory f = getEmbedderFactory(type);
@@ -2350,6 +2356,7 @@ public class RagProviderRegistry {
         return f;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the reranker factory or throws an exception
     static AbstractRerankerFactory getRerankerFactoryEx(string type) {
         *AbstractRerankerFactory f = getRerankerFactory(type);
@@ -2362,6 +2369,7 @@ public class RagProviderRegistry {
         return f;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the vector-store factory or throws an exception
     static AbstractVectorStoreFactory getVectorStoreFactoryEx(string type) {
         *AbstractVectorStoreFactory f = getVectorStoreFactory(type);
@@ -2373,6 +2381,7 @@ public class RagProviderRegistry {
         return f;
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the chunker factory or throws an exception
     static AbstractChunkerFactory getChunkerFactoryEx(string type) {
         *AbstractChunkerFactory f = getChunkerFactory(type);

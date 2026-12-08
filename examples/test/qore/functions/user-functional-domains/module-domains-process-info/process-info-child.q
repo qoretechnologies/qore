@@ -6,6 +6,7 @@
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
+# env: Q8766_MODULE_MASK: if set, a module parse option mask adds PO_NO_EXTERNAL_INFO to the modules (qore#8766)
 # args: <exec mode of the Programs> <order: restricted-first | unrestricted-first> <module: name or path>
 #       <namespace of the module>
 # prints one line per Program: what the module's code reads for it, then the Program's own ENV value
@@ -32,6 +33,11 @@ string sub run_program(string label, int po) {
     } catch (hash<ExceptionInfo> ex) {
         return sprintf("%s: %s: %s", label, ex.err, ex.desc);
     }
+}
+
+# the host's module parse option mask adds the restriction to every module loaded from now on (qore#8766)
+if (ENV.Q8766_MODULE_MASK) {
+    set_module_parse_option_mask(0, PO_NO_EXTERNAL_INFO);
 }
 
 list<string> out = ();

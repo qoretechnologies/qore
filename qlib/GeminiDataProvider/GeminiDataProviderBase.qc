@@ -191,6 +191,15 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
         @return the file info hash from the Gemini API
     */
     private hash<auto> uploadFile(string display_name, string mime_type, string base64_content) {
+        # secret URL path segments of the client are masked in every exception that leaves this method, which sends
+        # its request through the connection manager rather than through the request methods of the client
+        # (qore#8799)
+        on_error {
+            *hash<ExceptionInfo> mex = rest ? rest.maskDiagnosticException($1) : NOTHING;
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         binary file_bytes = parse_base64_string(base64_content);
         int num_bytes = file_bytes.size();
 

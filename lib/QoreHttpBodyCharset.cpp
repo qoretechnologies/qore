@@ -222,7 +222,7 @@ static std::string get_charset_param(const char* content_type) {
 static std::string to_lower(const unsigned char* p, size_t len) {
     std::string rv(reinterpret_cast<const char*>(p), len);
     for (char& c : rv) {
-        c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+        c = static_cast<char>(qore_tolower(c));
     }
     return rv;
 }
@@ -249,7 +249,7 @@ static bool get_next_attribute(const std::string& text, size_t& pos, markup_attr
     attr.value.clear();
     // the name: up to '=', whitespace or '/'
     while (pos < text.size() && text[pos] != '=' && !is_space(text[pos]) && text[pos] != '/') {
-        attr.name += static_cast<char>(tolower(static_cast<unsigned char>(text[pos])));
+        attr.name += static_cast<char>(qore_tolower(text[pos]));
         ++pos;
     }
     while (pos < text.size() && is_space(text[pos])) {
@@ -289,7 +289,7 @@ static bool get_next_attribute(const std::string& text, size_t& pos, markup_attr
 
 // returns the encoding of an XML declaration at the start of the body (XML 1.0 section 4.3.3)
 static std::string get_xml_declaration_encoding(const unsigned char* p, size_t len) {
-    if (len < 6 || memcmp(p, "<?xml", 5) || !isspace(p[5])) {
+    if (len < 6 || memcmp(p, "<?xml", 5) || !qore_isspace(p[5])) {
         return std::string();
     }
     std::string decl(reinterpret_cast<const char*>(p), len);
@@ -326,7 +326,7 @@ static std::string get_meta_content_charset(const std::string& content) {
     while ((pos = text.find("charset", pos)) != std::string::npos) {
         pos += 7;
         size_t i = pos;
-        while (i < text.size() && isspace(static_cast<unsigned char>(text[i]))) {
+        while (i < text.size() && qore_isspace(text[i])) {
             ++i;
         }
         if (i >= text.size() || text[i] != '=') {
@@ -334,7 +334,7 @@ static std::string get_meta_content_charset(const std::string& content) {
             continue;
         }
         ++i;
-        while (i < text.size() && isspace(static_cast<unsigned char>(text[i]))) {
+        while (i < text.size() && qore_isspace(text[i])) {
             ++i;
         }
         if (i >= text.size()) {
@@ -346,7 +346,7 @@ static std::string get_meta_content_charset(const std::string& content) {
             return close == std::string::npos ? std::string() : content.substr(i + 1, close - i - 1);
         }
         size_t end = i;
-        while (end < text.size() && !isspace(static_cast<unsigned char>(text[end])) && text[end] != ';') {
+        while (end < text.size() && !qore_isspace(text[end]) && text[end] != ';') {
             ++end;
         }
         return content.substr(i, end - i);
@@ -375,7 +375,7 @@ static const QoreEncoding* get_html_meta_encoding(const unsigned char* p, size_t
             break;
         }
         if (!lower.compare(pos, 5, "<meta") && pos + 5 < end
-                && (isspace(static_cast<unsigned char>(lower[pos + 5])) || lower[pos + 5] == '/')) {
+                && (qore_isspace(lower[pos + 5]) || lower[pos + 5] == '/')) {
             std::string tag = text.substr(pos + 5, end - pos - 5);
             size_t apos = 0;
             markup_attribute attr;
@@ -663,7 +663,7 @@ static int parse_http_qvalue(const char* p, const char* end) {
         return -1;
     }
     for (; p < end; ++p, scale /= 10) {
-        if (!isdigit(static_cast<unsigned char>(*p))) {
+        if (!qore_isdigit(*p)) {
             return -1;
         }
         rv += (*p - '0') * scale;

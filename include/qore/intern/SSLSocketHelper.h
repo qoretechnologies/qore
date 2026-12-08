@@ -113,6 +113,29 @@ class QoreStringNode;
 */
 DLLLOCAL QoreStringNode* q_ssl_get_verify_error_desc(X509_STORE_CTX* x509_ctx);
 
+//! The description of a TLS server refused because its certificate is not the pinned certificate (qore#8723)
+/** No contents of either certificate are given
+*/
+#define QORE_SSL_PINNED_CERT_MISMATCH "the certificate of the peer does not match the pinned certificate"
+
+//! Returns true if the DER encoding of the certificate is exactly the given bytes (qore#8723)
+/** @param cert the certificate; may be null, then false is returned
+    @param der the DER bytes of the pinned certificate
+*/
+DLLLOCAL bool q_ssl_cert_matches_der(X509* cert, const std::string& der);
+
+//! Checks the leaf certificate of a TLS peer against a pinned certificate; a certificate verification callback
+/** Used with SSL_CTX_set_cert_verify_callback() by the TLS client connections over TCP and QUIC that have a pinned
+    certificate (qore#8723): it replaces the verification of the certificate chain, so no chain and no host name is
+    verified; the peer is accepted if and only if its leaf certificate has the DER bytes of the pin.  A refused peer
+    gets the verification error \c X509_V_ERR_APPLICATION_VERIFICATION.
+
+    @param x509_ctx the store context of the certificate of the peer
+    @param der the DER bytes of the pinned certificate
+    @return 1 if the peer is accepted, 0 if it is refused
+*/
+DLLLOCAL int q_ssl_check_pinned_cert(X509_STORE_CTX* x509_ctx, const std::string& der);
+
 static inline const char* get_action_method(SslAction action) {
     switch (action) {
         case READ: return "SSL_read";
@@ -187,8 +210,12 @@ public:
 
     DLLLOCAL bool mustRetryRead() const { return retry_events && retry_action == READ; }
 
+    //! Sets up a client TLS connection
+    /** @param to_target false for a connection to an HTTPS proxy, to which a certificate pinned on the socket does
+        not apply (qore#8723)
+    */
     DLLLOCAL int setClient(ExceptionSink* xsink, const char* mname, const char* sni_target_host, int sd,
-            QoreSSLCertificate* cert = nullptr, QoreSSLPrivateKey* pkey = nullptr);
+            QoreSSLCertificate* cert = nullptr, QoreSSLPrivateKey* pkey = nullptr, bool to_target = true);
     DLLLOCAL int setServer(ExceptionSink* xsink, const char* mname, int sd, QoreSSLCertificate* cert = nullptr,
             QoreSSLPrivateKey* pkey = nullptr);
 
@@ -265,6 +292,17 @@ public:
     DLLLOCAL int applyVerifyMode(ExceptionSink* xsink, const char* mname, int mode, bool accept_all_certs,
             const std::string& target);
 
+    //! Re-applies the verification settings of the socket to this established session (qore#8721)
+    /** A client session applies the mode that a client connection of the socket would be set up with now (see
+        qore_socket_private::getClientSslVerifyMode()): a socket that sets no mode follows the process-wide TLS
+        verification mode; a server session applies the mode set on the socket, as the process-wide mode applies to
+        client connections only
+
+        @return 0 for success, -1 on failure (with the SSL session left fail-closed and an exception raised on
+        \a xsink, if non-null)
+    */
+    DLLLOCAL int reapplyVerifyMode(ExceptionSink* xsink, const char* mname);
+
 #ifdef DEBUG
     //! Debug-only: invokes the currently installed OpenSSL verify callback on this live SSL session (qore#8538)
     /** @param preverify_ok the preverify_ok flag passed to the verify callback (0 or 1)
@@ -274,6 +312,20 @@ public:
         @return callback return value (0 = reject, non-zero = accept), or -1 on error
     */
     DLLLOCAL int dbgInvokeVerifyCallback(int preverify_ok, bool& has_callback, int& out_error, ExceptionSink* xsink);
+
+    //! Debug-only: verifies the certificate chain that the peer gave in the handshake again (qore#8721)
+    /** The chain is verified with the verification parameters that the session has now (the host name or IP address
+        that the certificate must be valid for, and the trusted CA certificates), as OpenSSL verifies it in a
+        handshake, but without the verify callback, so that the result is the verification itself whatever the
+        verification mode; this shows what a re-application of the verification settings
+        (reapplyVerifyMode()) set on an established session
+
+        @param out_error set to the X509 verification result (X509_V_OK if the chain is valid)
+        @param xsink exception sink for allocation/initialization errors
+        @return 1 if the chain is valid, 0 if not, -1 if the peer gave no certificate or on error (with an exception
+        raised in \a xsink)
+    */
+    DLLLOCAL int dbgReverifyPeer(int& out_error, ExceptionSink* xsink);
 #endif
 
     DLLLOCAL bool captureRemoteCert() const;
@@ -387,8 +439,32 @@ private:
     //! ALPN protocols for server-side selection
     std::vector<std::string> server_alpn_protocols;
 
-    DLLLOCAL int setIntern(ExceptionSink* xsink, const char* meth, int sd, QoreSSLCertificate* cert = nullptr,
-            QoreSSLPrivateKey* pkey = nullptr);
+    //! Sets up the TLS connection
+    /** @param verify_mode the verification mode of the connection
+        @param verify_host the host name that the certificate of the peer is verified for
+    */
+    DLLLOCAL int setIntern(ExceptionSink* xsink, const char* meth, int sd, QoreSSLCertificate* cert,
+            QoreSSLPrivateKey* pkey, int verify_mode, const std::string& verify_host);
+
+    //! Returns the verification mode of a client connection, or -1 if the connection is refused
+    /** The process-wide TLS verification mode applies if the socket does not set verification itself (qore#8721);
+        a certificate pinned on the socket takes precedence (qore#8723)
+
+        @param xsink the exception is raised here when the connection is refused, if non-null
+        @param use_pin false for a connection that a pinned certificate does not apply to
+    */
+    DLLLOCAL int getClientVerifyMode(ExceptionSink* xsink, const char* mname, bool use_pin) const;
+
+    //! The DER bytes of the certificate pinned for this client connection; empty = no pin (qore#8723)
+    /** Set before the connection is set up and not changed afterwards; the certificate verification callback of the
+        connection's SSL_CTX (pinnedCertVerifyCallback()) reads it
+    */
+    std::string pinned_cert_der;
+
+    //! The certificate verification callback of a client connection with a pinned certificate (qore#8723)
+    /** @param arg the SSLSocketHelper of the connection
+    */
+    DLLLOCAL static int pinnedCertVerifyCallback(X509_STORE_CTX* x509_ctx, void* arg);
 
     //! Returns the BIO method that reads and writes through the outer connection of a layered connection
     DLLLOCAL static BIO_METHOD* getLayeredBioMethod();

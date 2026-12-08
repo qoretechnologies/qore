@@ -7,6 +7,7 @@
 #include <qore/QoreSandboxManager.h>
 #include <qore/QoreParseOptions.h>
 #include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,44 @@ public:
     /** Fails closed: true if the sandbox cannot be resolved for lack of memory while isolation domains are in use
     */
     DLLLOCAL static bool callerIsMixed();
+
+    //! what dbgHeldRuleRead() found (qore#8727)
+    struct HeldRuleReadInfo {
+        //! the denied paths of the held file-system rule set, before and after the call
+        size_t held_paths_before = 0;
+        size_t held_paths_after = 0;
+        //! the denied address ranges of the held network rule set, before and after the call
+        size_t held_ranges_before = 0;
+        size_t held_ranges_after = 0;
+        //! the denied paths and ranges that a new read sees after the call
+        size_t new_paths = 0;
+        size_t new_ranges = 0;
+        //! true if the held sets kept their contents during the call
+        bool held_intact = false;
+        //! the rule sets retired during the call
+        uint64_t retired = 0;
+        //! the retired rule sets not freed at the end of the call
+        uint64_t pending = 0;
+        //! the number of retired rule sets that starts a reclamation pass
+        uint64_t batch = 0;
+    };
+
+    //! for the tests: holds a read of the file-system and the network rules of @p sm while @p change runs (qore#8727)
+    /** @return 0 for OK, -1 if the rules could only be read under the lock of their changes (nothing is called)
+    */
+    DLLLOCAL static int dbgHeldRuleRead(QoreSandboxManager& sm, const std::function<void()>& change,
+        HeldRuleReadInfo& info);
+
+    //! the accesses of published rule sets by the checks (qore#8727; counted in debug builds only, else 0)
+    struct RuleReadStats {
+        //! the accesses
+        int64_t checked = 0;
+        //! the accesses made outside a read section of the rules: each one is an error
+        int64_t unprotected = 0;
+    };
+
+    //! for the tests: returns the accesses of published rule sets by the checks since the process started (qore#8727)
+    DLLLOCAL static RuleReadStats dbgRuleReadStats();
 
     //! The mixed isolation domain value: never a domain that can be set (see qore_isolation_domain_is_mixed())
     DLLLOCAL static const std::string& MixedIsolationDomain;
@@ -358,8 +397,16 @@ DLLLOCAL QoreParseOptions qore_creation_origin_for(const QoreProgram* code_pgm, 
 //! Records the functional-domain restrictions of the code that creates a call reference (qore_creation_origin_for())
 /** Called by the constructor of each run-time call reference class once the reference is complete (qore#6520,
     qore#6844); does nothing if they are empty
+
+    Also records what the host attestation's walk counts for a reference or closure to the code of a Program that is
+    not a module's (qore#8257): the tag (QoreSandboxContext::attest_untrusted) if untrusted code creates it, the
+    creating Program or the chain origin's mask if they lack bits of an attestation that the code's Program is in
+
+    @return true if the reference or closure is created on a thread whose chain origin is not clean: the caller keeps
+    it in the reference's flag, which qore_get_call_reference_provenance() turns into the tag once a host attestation
+    exists, so that it costs nothing until then
 */
-DLLLOCAL void qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, const QoreProgram* code_pgm);
+DLLLOCAL bool qore_capture_call_reference_origin(const ResolvedCallReferenceNode* ref, const QoreProgram* code_pgm);
 //! Records that the own Program of a closure is not the one that compiled its code, if it is not (qore#7202)
 /** The variant of the closure is then called through the call path, which holds the Program that compiled it before
     anything of the variant is read and runs the closure in it (UserVariantBase::FAST_CALL_BLOCK_RUNS_FOREIGN,
@@ -515,7 +562,16 @@ DLLLOCAL inline bool qore_thread_carries_program_creation() {
 DLLLOCAL void qore_capture_call_reference_provenance(const ResolvedCallReferenceNode* ref);
 DLLLOCAL void qore_release_call_reference_provenance(const ResolvedCallReferenceNode* ref);
 //! Returns a referenced context, or nullptr.
+/** Once a host attestation exists, a reference or closure created on a thread whose chain origin was not clean
+    (qore_capture_call_reference_origin()) gets a context with the attestation's tag: the context recorded for it, or
+    a shared context that carries nothing else (qore#8257)
+*/
 DLLLOCAL QoreSandboxContext* qore_get_call_reference_provenance(const ResolvedCallReferenceNode* ref);
+//! Makes qore_get_call_reference_provenance() count the flag of an unclean origin of references and closures; called
+//! when a host attestation is created, before any Program gets its bit (qore#8257)
+/** @return 0 for OK, -1 if no memory could be allocated (nothing is changed then)
+*/
+DLLLOCAL int qore_call_reference_provenance_note_attestation();
 //! Returns the tenant of a sandbox: \c "d:<domain>" for a sandbox with an isolation domain, \c "s:<serials>" for one
 //! without (a tenant of its own, identified by the serial numbers of its managers), a tenant that no other code has
 //! (\c "x:<n>") for code that the sandboxes of more than one tenant govern, or an empty string for none
@@ -538,6 +594,12 @@ DLLLOCAL bool qore_call_reference_created_detached(const ResolvedCallReferenceNo
 //! Returns true if sandbox provenance or origin restrictions are recorded for the call reference, as
 //! qore_get_call_reference_provenance() would return them; takes no reference
 DLLLOCAL bool qore_call_reference_has_provenance(const ResolvedCallReferenceNode* ref);
+
+#ifdef DEBUG
+//! Returns true if the registry records a context for the call reference (not the tag of an unclean origin, which a
+//! flagged reference gains when the first host attestation exists, qore#8257); takes no reference; for assertions
+DLLLOCAL bool qore_call_reference_has_recorded_provenance(const ResolvedCallReferenceNode* ref);
+#endif
 DLLLOCAL ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNode* callback, bool trusted,
     ExceptionSink* xsink);
 //! Creates a capability that runs a fixed callback as a trusted build (see SandboxManager::createTrustedBuildCall())

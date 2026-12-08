@@ -33,6 +33,7 @@
 #include <cstring>
 #include <ctime>
 #include <exception>
+#include <fcntl.h>
 #include <limits>
 #include <memory>
 #include <set>
@@ -40,9 +41,44 @@
 #include <string>
 #include <utility>
 
+#ifdef _WIN32
+#include <io.h>
+#else
 #include <unistd.h>
+#endif
 
 namespace QoreDataFrameNS {
+
+//! Opens a Parquet file for reading with O_CLOEXEC and moves the descriptor off 0-2 (qore#8639)
+static int openParquetReadFd(const std::string& path, ExceptionSink* xsink) {
+    int flags = O_RDONLY;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+#ifdef _WIN32
+    flags |= _O_BINARY;
+#endif
+    int fd;
+    do {
+#ifdef _WIN32
+        fd = ::_open(path.c_str(), flags, 0);
+#else
+        fd = ::open(path.c_str(), flags, 0);
+#endif
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        xsink->raiseException("DATAFRAME-IO-ERROR",
+            "cannot open Parquet file for reading '%s': %s", path.c_str(), std::strerror(errno));
+        return -1;
+    }
+    fd = q_move_from_standard_descriptor(fd);
+    if (fd < 0) {
+        xsink->raiseException("DATAFRAME-IO-ERROR",
+            "cannot open Parquet file for reading '%s': %s", path.c_str(), std::strerror(errno));
+        return -1;
+    }
+    return fd;
+}
 
 //! returns the Arrow memory pool that the module allocates every Arrow and Parquet buffer from
 /** This is Arrow's default memory pool, whose allocator libarrow chooses when it first uses the pool: the one that
@@ -202,7 +238,7 @@ struct QoreParquetWriteOptions {
 
 static std::string qoreParquetLower(std::string value) {
     std::transform(value.begin(), value.end(), value.begin(),
-        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        [](unsigned char c) { return static_cast<char>(qore_tolower(c)); });
     return value;
 }
 
@@ -3129,9 +3165,18 @@ QoreDataFrame* QoreDataFrame::readParquet(const std::string& path,
         return nullptr;
     }
 
-    // Open file
-    auto maybe_infile = arrow::io::ReadableFile::Open(path, pool);
+    // Open file with O_CLOEXEC and move off standard descriptors 0-2 before handing fd to Arrow (qore#8639)
+    int fd = openParquetReadFd(path, xsink);
+    if (fd < 0) {
+        return nullptr;
+    }
+    auto maybe_infile = arrow::io::ReadableFile::Open(fd, pool);
     if (!maybe_infile.ok()) {
+#ifdef _WIN32
+        ::_close(fd);
+#else
+        ::close(fd);
+#endif
         xsink->raiseException("DATAFRAME-IO-ERROR",
             "cannot open Parquet file '%s': %s", path.c_str(),
             maybe_infile.status().ToString().c_str());
@@ -3673,7 +3718,7 @@ void QoreDataFrame::writeParquet(const std::string& path, const QoreHashNode* op
     // the file is written to a temporary file that replaces the target only when it was written completely, so that
     // the target is left unchanged by any error (qore#8532)
     DataFrameAtomicFile out(".dataframe-parquet-tmp-");
-    if (out.open(path, smh.get(), xsink)) {
+    if (out.open(path, xsink)) {
         return;
     }
     if (writeParquetTable(*table, pool, out, row_group_size, properties_builder.build(),

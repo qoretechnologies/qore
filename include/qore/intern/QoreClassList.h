@@ -128,7 +128,9 @@ public:
     DLLLOCAL ~QoreClassList();
     DLLLOCAL QoreClassList(const QoreClassList& old, const QoreParseOptions& po, qore_ns_private* ns);
 
-    DLLLOCAL void mergeUserPublic(const QoreClassList& old, qore_ns_private* ns);
+    //! adds copies of the public user classes of \a old; with \a src, the namespace whose class list \a old is,
+    //! only those that it exports (see qore_ns_private::isExportedClass())
+    DLLLOCAL void mergeUserPublic(const QoreClassList& old, qore_ns_private* ns, const qore_ns_private* src = nullptr);
 
     DLLLOCAL size_t size() const {
         return hm.size();
@@ -206,7 +208,9 @@ public:
     // clears static class vars
     //! releases the static variable values of the classes; \a pgm is the Program owning the list, if any
     DLLLOCAL void clear(ExceptionSink* xsink, const QoreProgram* pgm);
-    DLLLOCAL void clearConstants(QoreListNode& l);
+    DLLLOCAL void clearConstants(ConstantReleaseList& l);
+    //! Appends references to the values of the constants of the classes whose constants clearConstants() would clear
+    DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l) const;
     DLLLOCAL void clearConstants(ExceptionSink* xsink);
     //! releases the class data held by the Program whose namespace is deleted; see qore_class_private::deleteClassData()
     DLLLOCAL void deleteClassData(const QoreProgram* pgm, ExceptionSink* xsink);

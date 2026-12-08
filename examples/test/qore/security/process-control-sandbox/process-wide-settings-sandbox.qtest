@@ -14,7 +14,8 @@
 %exec-class ProcessWideSettingsSandboxTest
 
 #! Tests that the builtins that change settings that every Program of the process shares refuse restricted code (qore#7872)
-/** setenv(), unsetenv(), umask(), chdir(), srand(), qore_set_library_options() and set_global_http2_mode() are refused
+/** setenv(), unsetenv(), umask(), chdir(), srand(), qore_set_library_options(), set_global_http2_mode() and
+    set_global_tls_verify_mode() (qore#8721) are refused
     with PROCESS-ACCESS-DENIED to code that a restricting sandbox governs, also when its Program was parsed with
     trusted parse options, for host code run with SandboxManager::callGoverned() for it and for the code of a Program
     restricted by its flag alone; trusted code that a trusting sandbox governs keeps them, as does a system-policy
@@ -28,7 +29,7 @@
 class ProcessWideSettingsSandboxTest inherits QUnit::Test {
     public {
         const Settings = ("setenv", "unsetenv", "umask", "chdir", "srand", "qore_set_library_options",
-            "set_global_http2_mode", "set_global_http2_mode_enum");
+            "set_global_http2_mode", "set_global_http2_mode_enum", "set_global_tls_verify_mode");
         #! the process-wide registries and the error that they raise for sandboxed code
         const Registries = {
             "set_signal_handler": "SANDBOX-REGISTRATION-ERROR",

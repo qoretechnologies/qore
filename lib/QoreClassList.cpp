@@ -237,12 +237,13 @@ const QoreClass* QoreClassList::find(const char* name) const {
     return i != hm.end() ? i->second.cls : nullptr;
 }
 
-void QoreClassList::mergeUserPublic(const QoreClassList& old, qore_ns_private* ns) {
+void QoreClassList::mergeUserPublic(const QoreClassList& old, qore_ns_private* ns, const qore_ns_private* src) {
     // the sink of the release of a copy whose entry cannot be inserted, made before any copy (qore#7841)
     QORE_CLASS_COPY_FAULT_POINT();
     ExceptionSink xsink;
     for (hm_qc_t::const_iterator i = old.hm.begin(), e = old.hm.end(); i != e; ++i) {
-        if (i->second.priv || !qore_class_private::isUserPublic(*i->second.cls)) {
+        if (i->second.priv || !qore_class_private::isUserPublic(*i->second.cls)
+                || (src && !src->isExportedClass(*i->second.cls))) {
             continue;
         }
 
@@ -447,8 +448,13 @@ void QoreClassList::runtimeAssimilate(QoreClassList& n, qore_ns_private& ns) {
         }
         // "move" data to new list
         releaseAdded(hm[i->first] = i->second);
-        // move class to new namespace
-        qore_class_private::get(*i->second.cls)->updateNamespace(&ns);
+        // move class to new namespace — only for the owning wrapper that declared the class; a copy shared with
+        // another namespace (e.g. from QoreNamespace::copy()) must not redirect the original class's decl_ns
+        // (qore#8708)
+        qore_class_private* qc = qore_class_private::get(*i->second.cls);
+        if (i->second.cls == qc->cls) {
+            qc->updateNamespace(&ns);
+        }
         i = n.hm.erase(i);
     }
 }
@@ -463,12 +469,20 @@ QoreHashNode* QoreClassList::getInfo() {
     return h.release();
 }
 
-void QoreClassList::clearConstants(QoreListNode& l) {
+void QoreClassList::clearConstants(ConstantReleaseList& l) {
     ns_const = true;
     for (auto& i : hm) {
         if (i.second.consts) {
             i.second.consts = false;
             qore_class_private::get(*i.second.cls)->clearConstants(l);
+        }
+    }
+}
+
+void QoreClassList::collectConstantValues(std::vector<QoreValue>& l) const {
+    for (auto& i : hm) {
+        if (i.second.consts) {
+            qore_class_private::get(*i.second.cls)->collectConstantValues(l);
         }
     }
 }

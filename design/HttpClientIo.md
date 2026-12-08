@@ -421,8 +421,14 @@ caller (`SOCKET-SYNC-ON-IO-THREAD-ERROR`, `THREAD-CANCELLED`, `PROGRAM-INTERRUPT
 Every state transition of a connection (`AbstractHttpPollConnectionPriv`: `onConnectionReady()`, `setDraining()`,
 `setClosed()`) stores the state and broadcasts `ready_cond` under the connection's lock, so
 `AbstractHttpPollConnection::waitForStateChange(from_state, timeout)` waits on that condition (interruptibly) until the
-state differs from `from_state`; it never misses a transition.  A connection drains when the I/O thread processes the
-server's GOAWAY (HTTP/2: `Http2ClientPollOperationPriv`; HTTP/3: the read cycle of `Http3ClientPollOperationPriv`).
+state differs from `from_state`; it never misses a transition.  `AbstractHttpPollConnection::waitForReady(timeout)`,
+which a request that joins a connection still connecting reaches through `HttpClientConnection::waitForReady()`, waits
+the same way for the connection to leave the connecting state, so it is a cancellation point as well: a cancellation
+of the thread (`cancel_thread()` or a `CancellationScope`) or an interrupt of its program ends it with
+`THREAD-CANCELLED` or `PROGRAM-INTERRUPTED` and leaves the connection connecting for its other users (qore#8883); the
+stream handle's submission is ended with the cancellation deferred, so the stream can be used again.  A connection
+drains when the I/O thread processes the server's GOAWAY (HTTP/2: `Http2ClientPollOperationPriv`; HTTP/3: the read
+cycle of `Http3ClientPollOperationPriv`).
 
 A draining connection takes no new request, but its streams in progress are completed (RFC 9113 section 6.8, RFC 9114
 section 5.2): `sendStreamData()` and `sendTrailers()` of the connections and `sendData()` of the stream handles accept a
@@ -526,6 +532,21 @@ winner is pooled; so a link slower than the request timeout still gets a connect
 the monotonic clock (`clock_get_monotonic_us()`), and waits are rounded up to milliseconds; whether a
 request may be sent again is decided by the stream's `requestDeadlineExpired()` flag, not by comparing
 clocks after a wait.
+
+The creation of a connection to a key is claimed (`creating`, under `create_mutex`) by one request at a time;
+the others wait on `create_cond` for its result.  Every release of a claim (`releaseCreation()`, the end of a
+background race, the teardown and removal of an asynchronous race), the handover of a race to the background and
+the closing of a race's candidates (`heCloseLegs()`) run with the cancellation of the thread deferred
+(`defer_thread_cancel()`): the lock of the release is a cancellation point,
+which raises a pending cancellation again, so a creation that a cancellation ended would otherwise keep its claim,
+and later requests would wait for a creation that nobody makes (qore#8891).  `getConnection()` sets up the release
+before it takes the claim, so no cancellation point lies between them.  An asynchronous race
+(`acquireConnectionAsync()`) holds its claim from one step to the next: a step that fails, also with a
+cancellation of its thread, tears the race down (an `on_error` of the step: its candidates are closed, except a
+winner that the step already pooled, which other callers can use), while a caller that stops driving the race
+between steps must abandon it (`abandonAsyncHEForUrl()`), or the race keeps its candidates and its claim.  The race
+is registered as soon as its HTTP/3 candidate is submitted, before it claims the creation, and a single connection
+(a protocol that is set) that a failure leaves outside the pool is closed, so no candidate is left without an owner.
 
 ## Module Registration
 

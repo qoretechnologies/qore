@@ -9,6 +9,7 @@
 %requires QUnit
 %requires Util
 %requires FsUtil
+%requires ../../TestFifoGuard.qm
 
 %exec-class IsWritableCloexecTest
 
@@ -73,10 +74,12 @@ class IsWritableCloexecTest inherits QUnit::Test {
         checkSkip();
         string path = dir + DirSep + "fifo";
         assertEq(0, mkfifo(path), "the named pipe is made");
-        File reader();
+        TestFifoGuard::FifoGuard fifo_guard(path, False);
+        *ReadOnlyFile reader;
         checkProbe(path, path, sub () {
             # is_writable() opens the pipe for writing, which waits for a reader: this open waits for is_writable()
-            reader.open2(path, O_RDONLY);
+            # (or fails promptly if is_writable() throws or returns without opening the pipe, qore#8760)
+            reader = fifo_guard.openForRead();
         }, sub (int pid, bool inherited) {
             # the end of the input: nothing is returned; a timeout (FILE-READ-TIMEOUT) means that the pipe has
             # another writer
@@ -84,7 +87,7 @@ class IsWritableCloexecTest inherits QUnit::Test {
             if (!inherited) {
                 assertTrue(running(pid), "the process started meanwhile still runs");
             }
-        });
+        }, fifo_guard);
     }
 
     #! skips the test case where the descriptor cannot be held
@@ -104,15 +107,23 @@ class IsWritableCloexecTest inherits QUnit::Test {
         @param released called after is_writable() was released, with the PID of the process started meanwhile and
         True if the process inherited the descriptor (it was ended then)
     */
-    private checkProbe(string path, string target, *code opened, *code released) {
+    private checkProbe(string path, string target, *code opened, *code released,
+            *TestFifoGuard::FifoGuard fifo_guard) {
         Counter held(1);
         Counter release(1);
         call_function("dbg_hold_is_writable_probe", held, release);
         Queue result();
         background sub () {
+            *string peer_err;
+            on_exit {
+                if (fifo_guard) {
+                    fifo_guard.peerExited(peer_err ?? "is_writable() returned without opening FIFO");
+                }
+            }
             try {
                 result.push(is_writable(path));
             } catch (hash<ExceptionInfo> ex) {
+                peer_err = sprintf("is_writable() threw %s: %s", ex.err, ex.desc);
                 result.push(ex);
             }
         }();

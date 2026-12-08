@@ -1,0 +1,33 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Q8766InitInfo.qm - test module: a library module that declares the EXTERNAL_INFO functional domain and reads its
+# environment when it is loaded, as a module that takes its configuration from the environment does (qore#8766)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module Q8766InitInfo {
+    version = "1.0";
+    desc = "test module reading the process-information variables of its own Program when it is loaded";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+    domains = "EXTERNAL_INFO";
+    init = sub () { Q8766InitInfo::Info::init_env = ENV.Q6954_PROCESS_INFO_VAR ?? "-"; };
+}
+
+#! The public definitions of the test module
+public namespace Q8766InitInfo {
+    #! holds what the module read when it was loaded
+    public class Info {
+        public {
+            #! the test's environment variable as the module's initialization read it
+            static string init_env = "not initialized";
+        }
+    }
+
+    #! returns the module's ENV (the test's variable) when it was loaded and now, ARGV and QORE_ARGV
+    public string sub get_info() {
+        return sprintf("init ENV=%s ENV=%s ARGV=%d QORE_ARGV=%d", Info::init_env,
+            ENV.Q6954_PROCESS_INFO_VAR ?? "-", ARGV.size(), QORE_ARGV.size());
+    }
+}

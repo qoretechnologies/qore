@@ -1287,7 +1287,16 @@ QoreHashNode::QoreHashNode(const TypedHashDecl* hd, ExceptionSink* xsink) : Qore
     if (hdp->enterSourceProgramsForApi(src_pgm_helper, nullptr, nullptr, xsink)) {
         return;
     }
-    hdp->initHash(this, nullptr, xsink);
+    try {
+        hdp->initHash(this, nullptr, xsink);
+    } catch (...) {
+        // memory that cannot be allocated for a member (std::bad_alloc) leaves the members created before it; the
+        // delegated constructor has completed, so the destructor runs when the exception leaves this constructor,
+        // and it frees no members: they are released here (qore#8743)
+        ExceptionSink local_xsink;
+        priv->clear(xsink ? xsink : &local_xsink);
+        throw;
+    }
 }
 
 QoreHashNode::QoreHashNode(const QoreTypeInfo* valueTypeInfo) : QoreHashNode() {

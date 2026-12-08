@@ -108,7 +108,10 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
         addTestCase("the configured trust is accepted", \configuredTrustTest());
         addTestCase("the system trust is accepted", \systemTrustTest());
         addTestCase("the explicit opt-out disables verification", \optOutTest());
-        addTestCase("the clients of fixed endpoints verify by default", \fixedEndpointTest());
+        addTestCase("the clients of fixed endpoints follow the process-wide TLS verification mode", \fixedEndpointTest());
+        addTestCase("a pinned certificate is not given to a client for another server", \pinnedOtherOriginTest());
+        addTestCase("a re-created Document AI client keeps the connection manager of the supplied client open",
+            \documentAiManagerLifetimeTest());
         set_return_value(main());
     }
 
@@ -332,44 +335,46 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
     }
 
     fixedEndpointTest() {
+        # the clients set no verification: they follow the process-wide TLS verification mode, which verifies by
+        # default (qore#8721); an opt-out of another source is not taken
         # the Vertex AI data provider's client of the regional endpoint
         VertexAiDataProvider vdp({"gcp_project_id": "p"});
-        assertEq(True, vdp.getRestClient().getConstructorOptions().ssl_verify_cert);
+        assertEq(NOTHING, vdp.getRestClient().getConstructorOptions().ssl_verify_cert);
 
         # the inference client of the Hugging Face inference provider
         HfInferenceProbe hf({"apikey": "k"});
-        assertEq(True, hf.inference().getConstructorOptions().ssl_verify_cert);
+        assertEq(NOTHING, hf.inference().getConstructorOptions().ssl_verify_cert);
         # ... with the trust options of the Hub client
         hf = new HfInferenceProbe({"apikey": "k", "restclient_options": {"ssl_ca_file": "/test/ca.pem"}});
         hash<auto> hf_opts = hf.inference().getConstructorOptions();
         assertEq("/test/ca.pem", hf_opts.ssl_ca_file);
-        assertEq(True, hf_opts.ssl_verify_cert);
+        assertEq(NOTHING, hf_opts.ssl_verify_cert);
 
         # the IAM client of the signed-URL provider takes the provider's trust options
         GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo gcs({});
         SignedUrlProbe su(gcs, <GcsAuthContext>{"project_id": "p", "tls_trust": {"ssl_ca_file": "/test/ca.pem"}});
         hash<auto> opts = su.iam().getConstructorOptions();
-        assertEq(True, opts.ssl_verify_cert);
+        assertEq(NOTHING, opts.ssl_verify_cert);
         assertEq("/test/ca.pem", opts.ssl_ca_file);
         # ... which the provider takes from its restclient_options (the trust options only, not an opt-out)
         SignedUrlProbe su2({"gcp_project_id": "p", "restclient_options": {"ssl_ca_path": "/test/ca",
             "ssl_verify_cert": False}});
         opts = su2.iam().getConstructorOptions();
-        assertEq(True, opts.ssl_verify_cert);
+        assertEq(NOTHING, opts.ssl_verify_cert);
         assertEq("/test/ca", opts.ssl_ca_path);
         # the storage client itself verifies by default
-        assertEq(True, gcs.getConstructorOptions().ssl_verify_cert);
+        assertEq(NOTHING, gcs.getConstructorOptions().ssl_verify_cert);
 
         # the Document AI client of a provider created from options verifies by default ...
         DocumentAiProbe dai({"gcp_project_id": "p"});
         opts = dai.client().getConstructorOptions();
-        assertEq(True, opts.ssl_verify_cert);
+        assertEq(NOTHING, opts.ssl_verify_cert);
         assertFalse(opts.hasKey("ssl_ca_file"));
         # ... and takes the options of the client, the trust options among them, from restclient_options
         dai = new DocumentAiProbe({"gcp_project_id": "p", "restclient_options": {"ssl_ca_file": "/test/ca.pem",
             "timeout": 12s}});
         opts = dai.client().getConstructorOptions();
-        assertEq(True, opts.ssl_verify_cert);
+        assertEq(NOTHING, opts.ssl_verify_cert);
         assertEq("/test/ca.pem", opts.ssl_ca_file);
         assertEq(12s, opts.timeout);
         # ... while the provider's own options take precedence over them
@@ -381,12 +386,160 @@ class CloudServiceTlsSitesTest inherits QUnit::Test {
         dai = new DocumentAiProbe({"gcp_project_id": "p", "restclient_options": {"ssl_ca_file": ""}});
         opts = dai.client().getConstructorOptions();
         assertFalse(opts.hasKey("ssl_ca_file"));
-        assertEq(True, opts.ssl_verify_cert);
+        assertEq(NOTHING, opts.ssl_verify_cert);
         # restclient_options does not apply to a client object given with the restclient option
         GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo given({});
         dai = new DocumentAiProbe({"gcp_project_id": "p", "restclient": given,
             "restclient_options": {"ssl_ca_file": "/test/ca.pem"}});
         assertTrue(given == dai.client(), "the given client is used");
         assertFalse(dai.client().getConstructorOptions().hasKey("ssl_ca_file"));
+    }
+
+    pinnedOtherOriginTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # the certificate pinned for the Hub server is not that of the inference server, which is another server: the
+        # inference client gets neither the pin nor the Hub client's opt-outs, which rely on the pin, but gets its trust
+        # options and its settings that turn verification on (qore#8723)
+        foreach hash<auto> i in ({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}, {}) {
+            HfInferenceProbe hf({"apikey": "k", "restclient_options": {"ssl_pinned_cert": pki.other_cert,
+                "ssl_ca_file": "/test/ca.pem"} + i});
+            hash<auto> hf_opts = hf.inference().getConstructorOptions();
+            string label = sprintf("pinned Hub client with %y", i);
+            assertEq(NOTHING, hf_opts.ssl_pinned_cert, label + ": no pin");
+            assertEq(NOTHING, hf_opts.ssl_verify_cert, label + ": no opt-out");
+            assertEq(NOTHING, hf_opts.accept_all_certs, label + ": no opt-out");
+            assertEq(NOTHING, hf_opts.ssl_verify_mode, label + ": no opt-out");
+            assertEq("/test/ca.pem", hf_opts.ssl_ca_file, label + ": the trust options");
+        }
+        HfInferenceProbe hf({"apikey": "k", "restclient_options": {"ssl_pinned_cert": pki.other_cert,
+            "ssl_verify_cert": True}});
+        assertTrue(hf.inference().getConstructorOptions().ssl_verify_cert, "pinned Hub client, ssl_verify_cert True");
+        hf = new HfInferenceProbe({"apikey": "k", "restclient_options": {"ssl_pinned_cert": pki.other_cert,
+            "ssl_verify_mode": SSL_VERIFY_PEER}});
+        assertEq(SSL_VERIFY_PEER, hf.inference().getConstructorOptions().ssl_verify_mode,
+            "pinned Hub client, ssl_verify_mode SSL_VERIFY_PEER");
+        # a Hub client without a pin of its own whose shared connection manager pins a certificate: its requests are
+        # checked with that pin, so its opt-outs are not given to the inference client either; its trust options are
+        {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_pinned_cert": pki.other_cert,
+            });
+            on_exit mgr.closeAll();
+            foreach hash<auto> i in ({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                    {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+                HuggingFaceRestClient::HuggingFaceRestClientIo hub({"apikey": "k", "ssl_ca_file": "/test/ca.pem"} + i,
+                    mgr);
+                hf = new HfInferenceProbe({"restclient": hub});
+                hash<auto> hf_opts = hf.inference().getConstructorOptions();
+                string label = sprintf("Hub client with %y and a pinned shared manager", i);
+                assertEq(NOTHING, hf_opts.ssl_pinned_cert, label + ": no pin");
+                assertEq(NOTHING, hf_opts.ssl_verify_cert, label + ": no opt-out");
+                assertEq(NOTHING, hf_opts.accept_all_certs, label + ": no opt-out");
+                assertEq(NOTHING, hf_opts.ssl_verify_mode, label + ": no opt-out");
+                assertEq("/test/ca.pem", hf_opts.ssl_ca_file, label + ": the trust options");
+                # for the Hub's own origin, the options have the manager's pin
+                assertEq(new SSLCertificate(pki.other_cert).getDER(),
+                    hub.getTlsOptionsForUrl(hub.getUrl() + "/x").ssl_pinned_cert.getDER(),
+                    label + ": the Hub's origin has the manager's pin");
+            }
+        }
+        # a Document AI provider that re-creates a supplied client with other credentials keeps the connection
+        # manager of the client, which checks the servers with its pin: a client without a pin of its own, whose
+        # manager pins the certificate of the "other" server, with ssl_verify_cert False, is not re-created with a
+        # manager of its own without the pin, which would not verify the server at all
+        {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_pinned_cert": pki.other_cert,
+            });
+            on_exit mgr.closeAll();
+            foreach hash<auto> i in ({"gcp_quota_project_id": "q"}, {"gcp_sa_json_path": sa_files.trusted},
+                    {"gcp_quota_project_id": "q", "gcp_sa_json_path": sa_files.trusted}) {
+                string label = sprintf("Document AI provider with %y", keys i);
+                # the token endpoint of the credential is verified with the client's trust options
+                GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo given({"url": ep.trusted.url,
+                    "gcp_region": "us", "ssl_verify_cert": False, "ssl_ca_file": pki.ca_file,
+                    "gcp_sa_json_path": sa_files.trusted}, mgr);
+                DocumentAiProbe dp({"restclient": given, "gcp_project_id": "p"} + i);
+                *string err;
+                try {
+                    dp.client().restPost("/v1/projects/p/locations/us/processors/x:process", {});
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err + ": " + ex.desc;
+                }
+                assertRegex("pinned certificate", err ?? "", label + ": the server whose certificate is not pinned "
+                    "is refused");
+                assertTrue(dp.client() != given, label + ": the client is re-created");
+                assertTrue(dp.client().getConnectionManager() == mgr, label + ": the manager is kept");
+            }
+            # a supplied client with the same pin of its own shares the manager too
+            GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo given({"url": ep.trusted.url,
+                "gcp_region": "us", "ssl_pinned_cert": pki.other_cert, "gcp_sa_json_path": sa_files.trusted,
+                "ssl_ca_file": pki.ca_file}, mgr);
+            DocumentAiProbe dp({"restclient": given, "gcp_project_id": "p", "gcp_quota_project_id": "q"});
+            assertTrue(dp.client().getConnectionManager() == mgr, "a pinned client: the manager is kept");
+        }
+        # an unpinned Hub client's opt-out is its choice, and is given as before
+        hf = new HfInferenceProbe({"apikey": "k", "restclient_options": {"ssl_verify_cert": False}});
+        assertEq(False, hf.inference().getConstructorOptions().ssl_verify_cert, "unpinned Hub client, opt-out");
+
+        # the inference client of a pinned Hub client verifies the inference server under Strict: here a server of a
+        # certificate that the system does not trust, which the pin of the Hub client would have accepted
+        string ep_url = ep.other.url;
+        hf = new HfInferenceProbe({"apikey": "k", "restclient_options": {"ssl_pinned_cert": pki.other_cert,
+            "ssl_verify_cert": False}});
+        RestClientIo::RestClientIo inf = cast<RestClientIo::RestClientIo>(hf.inference().copyWithUrl(ep_url));
+        try {
+            inf.restDoRequest("GET", "/");
+            assertTrue(False, "the inference server is verified");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("verif", ex.desc, "the inference server is verified");
+            assertFalse(ex.desc =~ /pinned certificate/, "not a pinned certificate mismatch");
+        }
+
+        # rest_tls_options_for_url()
+        hash<auto> opts = {"ssl_pinned_cert": pki.other_cert, "ssl_verify_cert": False, "ssl_ca_file": "/test/ca.pem",
+            "url": "https://a.example.com"};
+        assertEq(opts - "url", rest_tls_options_for_url(opts, "https://a.example.com/api",
+            "https://A.example.com:443/token"), "same origin: all the TLS options");
+        assertEq({"ssl_ca_file": "/test/ca.pem"}, rest_tls_options_for_url(opts, "https://a.example.com/api",
+            "https://b.example.com/token"), "another host");
+        assertEq({"ssl_ca_file": "/test/ca.pem"}, rest_tls_options_for_url(opts, "https://a.example.com/api",
+            "https://a.example.com:8443/token"), "another port");
+        assertEq({"ssl_ca_file": "/test/ca.pem", "ssl_verify_cert": False}, rest_tls_options_for_url(
+            opts - "ssl_pinned_cert", "https://a.example.com", "https://b.example.com"), "unpinned: the opt-out");
+        assertEq({"ssl_verify_mode": SSL_VERIFY_PEER}, rest_tls_options_for_url({"ssl_pinned_cert": pki.other_cert,
+            "ssl_verify_mode": SSL_VERIFY_PEER, "ssl_verify_cert": False}, "https://a.example.com",
+            "https://b.example.com"), "pinned, another host: the verification mode that verifies");
+        assertEq({}, rest_tls_options_for_url(NOTHING, "https://a.example.com", "https://b.example.com"), "none");
+    }
+
+    #! Returns a Document AI provider that re-creates a supplied client, which owns its connection manager and is
+    #! not referenced once this method returns
+    private DocumentAiProbe documentAiProvider() {
+        GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo given({"url": ep.trusted.url, "gcp_region": "us",
+            "gcp_sa_json_path": sa_files.trusted, "ssl_ca_file": pki.ca_file});
+        return new DocumentAiProbe({"restclient": given, "gcp_project_id": "p", "gcp_quota_project_id": "q"});
+    }
+
+    documentAiManagerLifetimeTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        # the re-created client shares the manager of the supplied client, which the provider keeps open: without
+        # the supplied client, its manager would be shut down when the client is released, and the requests of the
+        # provider's client would fail with HTTPCLIENT-SHUTDOWN (qore#8723)
+        DocumentAiProbe dp = documentAiProvider();
+        int hits = ep.trusted.getHits();
+        *string err;
+        try {
+            dp.client().restPost("/v1/projects/p/locations/us/processors/x:process", {});
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err + ": " + ex.desc;
+        }
+        assertNothing(err, "the request of the provider's client succeeds");
+        assertTrue(ep.trusted.getHits() > hits, "the request reached the server");
     }
 }

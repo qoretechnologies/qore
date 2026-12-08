@@ -36,6 +36,9 @@ PrependNormalizer::PrependNormalizer(const QoreHashNode* config, ExceptionSink* 
 }
 
 std::string PrependNormalizer::normalize(const std::string& input) const {
+    if (input.empty()) {
+        return input;
+    }
     return prepend + input;
 }
 

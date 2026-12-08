@@ -211,6 +211,18 @@ public:
 
     //! adds a namespace to the namespace tree
     /** the namespace must be unique, must also not clash with a class name in the same parent namespace
+
+        A namespace added to a namespace of a Program is at the path of that namespace followed by its name, also if
+        it was created with a short path (<tt>new QoreNamespace("X")</tt>).  The builtin classes of a copy (copy())
+        of a namespace that is not in a Program, as a binary module creates in its initialization and adds to each
+        Program in its namespace initialization, refer to that namespace, which takes the location of the first copy
+        added to a Program: the path of the classes and the class signatures that identify them across Programs are
+        those of that location (the signature of a class added to such a namespace before it has a location names
+        the namespace of the path that the class was created with, if that path ends in its name).  A copy of such a
+        namespace must therefore be added at the same location in every Program: in a module's namespace
+        initialization, a copy added at another location is not added and is an error of the initialization, and the
+        module cannot be loaded; outside of it, the copy is added and its classes keep the first location.
+
         @param ns the namespace to add, memory is now owned by parent namespace
     */
     DLLEXPORT void addNamespace(QoreNamespace* ns);

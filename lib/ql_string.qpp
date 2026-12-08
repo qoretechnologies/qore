@@ -106,7 +106,7 @@ static int check_strict_num(const char* text, const QoreString& tmp, const QoreS
         ++p;
     }
     const char* digits = p;
-    while (p < end && isdigit(static_cast<unsigned char>(*p))) {
+    while (p < end && qore_isdigit(*p)) {
         ++p;
     }
     bool have_digits = p > digits;
@@ -114,7 +114,7 @@ static int check_strict_num(const char* text, const QoreString& tmp, const QoreS
         if (p < end && *p == '.') {
             ++p;
             const char* fraction = p;
-            while (p < end && isdigit(static_cast<unsigned char>(*p))) {
+            while (p < end && qore_isdigit(*p)) {
                 ++p;
             }
             have_digits = have_digits || p > fraction;
@@ -126,7 +126,7 @@ static int check_strict_num(const char* text, const QoreString& tmp, const QoreS
                 ++e;
             }
             const char* exp_digits = e;
-            while (e < end && isdigit(static_cast<unsigned char>(*e))) {
+            while (e < end && qore_isdigit(*e)) {
                 ++e;
             }
             if (e > exp_digits) {
@@ -185,7 +185,7 @@ static QoreStringNode* qore_regex_escape_string(const QoreStringNode* str, Excep
             return nullptr;
         }
 
-        if (!(cp < 128 && isalnum(static_cast<unsigned char>(cp)))) {
+        if (!(cp < 128 && qore_isalnum(cp))) {
             (*result)->concat('\\');
         }
         if ((*result)->concatUnicode(cp, xsink)) {
@@ -237,6 +237,8 @@ static QoreStringNode* q_replace_string(const QoreStringNode* str, const QoreStr
 
         bool has_length = false;
         size_t length = 0;
+        const qore_string_private* sp = qore_string_private::get(*str);
+        size_t start_byte = 0;
 
         if (start) {
             if (start < 0) {
@@ -244,14 +246,15 @@ static QoreStringNode* q_replace_string(const QoreStringNode* str, const QoreStr
                 has_length = true;
                 start = length + start;
             }
-            const char* cn = cstr + str->size();
-            size_t i = ccs->getByteLen(cstr, cn, start, xsink);
+            // use qore_string_private::getByteLenFrom() so the ASCII-prefix cache is used (qore#8830)
+            size_t i = sp->getByteLenFrom(str->c_str(), 0, static_cast<size_t>(start), xsink);
             if (*xsink) {
                 return nullptr;
             }
             if (i == str->size()) {
                 return str->stringRefSelf();
             }
+            start_byte = i;
             // add skipped beginning bytes to target string
             nstr->concat(cstr, i);
             // reposition source ptr
@@ -271,9 +274,15 @@ static QoreStringNode* q_replace_string(const QoreStringNode* str, const QoreStr
             if (end < 0 || (start > 0 && end < start)) {
                 return str->stringRefSelf();
             }
-            const char* cn = str->c_str() + str->size();
-            // get the byte length to the character after the requested one
-            size_t i = ccs->getByteLen(str->c_str(), cn, end + 1, xsink);
+            // get the byte length to the character after the requested one, continuing from start_byte when
+            // start > 0 to avoid walking [0, start_byte) twice (qore#8830)
+            size_t i;
+            if (start > 0) {
+                i = start_byte + sp->getByteLenFrom(str->c_str(), start_byte,
+                    static_cast<size_t>(end - start) + 1, xsink);
+            } else {
+                i = sp->getByteLenFrom(str->c_str(), 0, static_cast<size_t>(end) + 1, xsink);
+            }
             if (*xsink) {
                 return nullptr;
             }
@@ -1900,7 +1909,13 @@ nothing get_encoding() [flags=RUNTIME_NOOP] {
     \c ENCODING-CONVERSION-ERROR for text that is not valid).  The text is checked as the text readers check it (see
     @ref encoding_errors) in US-ASCII, in the multi-byte encodings such as UTF-8 or Shift_JIS, in the Unicode
     encodings such as UTF-16LE, and in the stateful encodings such as UTF-7; in a single-byte encoding, every byte is
-    a character
+    a character.
+
+    A string in a generic Unicode encoding (\c "UTF-16" or \c "UTF-32") that starts with a byte order mark is
+    converted to its own encoding too, as from another encoding: the byte order mark gives the byte order of the
+    text and is removed, and the result is big-endian without a byte order mark, as text converted to the encoding
+    from another one is (see @ref utf16_byte_order); text in it that is not valid raises
+    \c ENCODING-CONVERSION-ERROR
 
     @par Example:
     @code{.py}
@@ -1915,7 +1930,10 @@ string enc = convert_encoding(str, "iso-8859-1");
  */
 string convert_encoding(string str, string encoding) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
    const QoreEncoding* enc = QEM.findCreate(encoding);
-   if (enc == str->getEncoding()) {
+   // a string in a generic Unicode encoding (ex: "UTF-16", "UTF-32") that starts with a byte order mark is converted
+   // to its own encoding too, which resolves the byte order mark (qore#8709)
+   if (enc == str->getEncoding() && (!qore_encoding_private::get(*enc)->isGenericUnicode()
+         || !qore_encoding_private::get(*enc)->startsWithBom(str->c_str(), str->size()))) {
       // the string is not converted, but it must be valid in its encoding as converted text is
       qore_offset_t off = q_string_invalid_offset(*str);
       if (off >= 0) {
@@ -2005,7 +2023,7 @@ nothing check_unicode_byte_order(binary sample, string encoding) {
     std::string code;
     for (const char* p = encoding->c_str(); *p; ++p) {
         if (*p != '-' && *p != '_') {
-            code += static_cast<char>(toupper(static_cast<unsigned char>(*p)));
+            code += static_cast<char>(qore_toupper(*p));
         }
     }
     if (code.size() < 5 || code.compare(0, 3, "UTF") || (code.compare(3, 2, "16") && code.compare(3, 2, "32"))) {

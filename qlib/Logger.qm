@@ -288,6 +288,9 @@ if (laq.isFull()) {
     @tableofcontents
 
     @section logger_v1_1 v1.1
+    - added @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper", a logger wrapper that masks everything that it
+      logs, including the exceptions logged with a message
+      (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
     - the constructors of the file appenders (@ref Logger::AbstractLoggerAppenderFileRotate
       "AbstractLoggerAppenderFileRotate", @ref Logger::LoggerAppenderFileRotate "LoggerAppenderFileRotate",
       @ref Logger::LoggerAppenderFileRing "LoggerAppenderFileRing" and
@@ -3487,6 +3490,400 @@ public class LoggerWrapper inherits LoggerInterface {
     */
     private *LoggerInterface getInternalLogger() {
         return getLogger();
+    }
+}
+
+#! A logger wrapper that applies text masks to everything that it logs
+/** Each mask is a callback that receives a text and returns it with the parts that must not be logged replaced (for
+    example secret URL path segments); the masks are applied in order.  The wrapper masks every logging method: the
+    formatted message of @ref log(), @ref logArgs(), the level methods (@ref trace() ... @ref fatal()),
+    @ref assertLog(), @ref logPreformatted() and @ref logEvent(), the formatted variable of @ref traceVar() and
+    @ref debugVar(), and the description, argument and chained exceptions of a throwable
+    (@ref Qore::ExceptionInfo "ExceptionInfo") logged with a message.  A message is formatted as @ref Logger
+    formats it (always as a format string, with @ref LoggerEventParameter arguments evaluated and the throwable kept
+    as a format argument) before it is masked, so a mask sees the values of its arguments.  In values, strings and
+    the text in binary values are masked.
+
+    A mask that raises an exception fails closed: the text is replaced by \c "<masked>".
+
+    Each method calls the same method of the logger (a call of @ref debug() calls the logger's \c debug(), for
+    example), so that a logger that overrides one of them receives the calls that it would receive without the
+    wrapper.  With no masks, the methods pass their arguments to the logger unchanged; with masks, a message is passed
+    on as the masked text with a \c "%s" format, followed by the masked throwable if there is one, an event as a new
+    @ref Qore::Logger::LoggerEvent "LoggerEvent" with the masked text and throwable and the class name, category,
+    level, location, thread and time of the event (not its logger object, and with a new unique ID),
+    and the variable of @ref traceVar() and @ref debugVar() with the logger's \c trace() and \c debug(), as the
+    logger would format the unmasked value.
+
+    @since Logger 1.1
+*/
+public class MaskingLoggerWrapper inherits LoggerWrapper {
+    private {
+        #! The masks; the list is replaced as a whole, so a logging thread uses one consistent set
+        transient list<code<string(string)>> masks = ();
+    }
+
+    #! Creates the object
+    /** @param logger the logger to log to, if any
+        @param masks the masks to apply, in order
+    */
+    constructor(*LoggerInterface logger, *list<code<string(string)>> masks) {
+        self.logger = logger;
+        if (masks) {
+            self.masks = masks;
+        }
+    }
+
+    #! Replaces the masks
+    /** Code that is sandboxed or acts for sandboxed code may change the masks only of an object that its sandbox
+        created (see @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()").
+
+        @param masks the masks to apply, in order; @ref nothing "NOTHING" removes all masks
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the masks
+        of an object that its sandbox did not create
+    */
+    setMasks(*list<code<string(string)>> masks) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the masks of");
+        self.masks = masks ?? ();
+    }
+
+    #! Returns @ref True if the object has at least one mask
+    bool hasMasks() {
+        return !masks.empty();
+    }
+
+    #! Applies masks to a text
+    /** @param text the text to mask
+        @param masks the masks to apply, in order
+
+        @return the masked text, or \c "<masked>" if a mask raised an exception
+    */
+    static string maskText(string text, *list<code<string(string)>> masks) {
+        foreach code<string(string)> mask in (masks) {
+            try {
+                text = mask(text);
+            } catch () {
+                return "<masked>";
+            }
+        }
+        return text;
+    }
+
+    #! Applies masks to the text in a binary value, such as a raw response body
+    /** The octets are masked as UTF-8 text if they are valid UTF-8, otherwise as ISO-8859-1 text, so that octets
+        that the masks do not change keep their values.
+
+        @param value the binary value to mask
+        @param masks the masks to apply, in order
+
+        @return the binary value unchanged if the masks change nothing, otherwise the masked text in the same
+        encoding, or \c "<masked>" if a mask raised an exception or the masked text cannot be encoded
+    */
+    static binary maskBinary(binary value, *list<code<string(string)>> masks) {
+        if (!masks || !value) {
+            return value;
+        }
+        string text;
+        try {
+            # the round trip raises an exception if the octets are not valid UTF-8
+            text = convert_encoding(convert_encoding(binary_to_string(value, "UTF-8"), "UTF-16LE"), "UTF-8");
+        } catch () {
+            text = binary_to_string(value, "ISO-8859-1");
+        }
+        string masked = MaskingLoggerWrapper::maskText(text, masks);
+        if (masked == text) {
+            return value;
+        }
+        try {
+            return binary(convert_encoding(masked, text.encoding()));
+        } catch () {
+            return binary("<masked>");
+        }
+    }
+
+    #! Applies masks to every string in a value
+    /** @param value the value to mask: strings are masked, and the elements of lists and the values of hashes are
+        masked recursively, keeping the types of the containers, binary values are masked with @ref maskBinary();
+        other values are returned unchanged
+        @param masks the masks to apply, in order
+
+        @return the masked value
+    */
+    static auto maskValue(auto value, *list<code<string(string)>> masks) {
+        if (!masks) {
+            return value;
+        }
+        switch (value.typeCode()) {
+            case NT_STRING:
+                return MaskingLoggerWrapper::maskText(value, masks);
+
+            case NT_BINARY:
+                return MaskingLoggerWrapper::maskBinary(value, masks);
+
+            case NT_LIST: {
+                for (int i = 0, int e = value.size(); i < e; ++i) {
+                    value[i] = MaskingLoggerWrapper::maskValue(value[i], masks);
+                }
+                return value;
+            }
+
+            case NT_HASH: {
+                if (value.fullType() == "hash<ExceptionInfo>") {
+                    return MaskingLoggerWrapper::maskException(value, masks);
+                }
+                foreach string key in (keys value) {
+                    value{key} = MaskingLoggerWrapper::maskValue(value{key}, masks);
+                }
+                return value;
+            }
+        }
+        return value;
+    }
+
+    #! Applies masks to the description and argument of an exception and of the exceptions chained to it
+    /** @param ex the exception
+        @param masks the masks to apply, in order
+
+        @return the exception with the strings in its description, argument and chained exceptions masked; the call
+        stack is unchanged
+    */
+    static hash<ExceptionInfo> maskException(hash<ExceptionInfo> ex, *list<code<string(string)>> masks) {
+        if (!masks) {
+            return ex;
+        }
+        # the description can be any value
+        ex.desc = MaskingLoggerWrapper::maskValue(ex.desc, masks);
+        ex.arg = MaskingLoggerWrapper::maskValue(ex.arg, masks);
+        if (ex.next) {
+            ex.next = MaskingLoggerWrapper::maskException(ex.next, masks);
+        }
+        return ex;
+    }
+
+    #! Logs a message using the provided logging level if a logger is set
+    log(Qore::Logger::LoggerLevel level, string message, ...) {
+        logMasked("log", level, message, argv);
+    }
+
+    #! Logs a message using the provided logging level if a logger is set
+    log(int level, string message, ...) {
+        logMasked("log", level, message, argv);
+    }
+
+    #! Logs a message using the provided logging level if a logger is set
+    log(string level, string message, ...) {
+        logMasked("log", level, message, argv);
+    }
+
+    #! Logs a message using the provided logging level if a logger is set
+    logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
+        logMasked("logArgs", level, message, args);
+    }
+
+    #! Logs a message using the provided logging level if a logger is set
+    logArgs(int level, string message, *softlist<auto> args) {
+        logMasked("logArgs", level, message, args);
+    }
+
+    #! Logs a message using the provided logging level if a logger is set
+    logArgs(string level, string message, *softlist<auto> args) {
+        logMasked("logArgs", level, message, args);
+    }
+
+    #! Logs a message as it is, with no formatting, if a logger is set
+    logPreformatted(Qore::Logger::LoggerLevel level, string message) {
+        logPreformattedMasked(level, message);
+    }
+
+    #! Logs a message as it is, with no formatting, if a logger is set
+    logPreformatted(int level, string message) {
+        logPreformattedMasked(level, message);
+    }
+
+    #! Logs a message as it is, with no formatting, if a logger is set
+    logPreformatted(string level, string message) {
+        logPreformattedMasked(level, message);
+    }
+
+    #! Logs an event if a logger is set
+    logEvent(Logger::LoggerEvent event) {
+        *LoggerInterface logger = getInternalLogger();
+        if (!logger) {
+            return;
+        }
+        list<code<string(string)>> m = masks;
+        if (!m) {
+            logger.logEvent(event);
+            return;
+        }
+        Logger::LoggerLevel level = event.getLevel();
+        if (!logger.isEnabledFor(level)) {
+            return;
+        }
+        # the event is passed on as a new event with the masked text, so that the logger receives it as an event
+        *hash<ExceptionInfo> ex = event.getThrowableInfo();
+        logger.logEvent(new Logger::LoggerEvent(event.getFullQualifiedClassname(), event.getCategoryName(), level,
+            "%s", (MaskingLoggerWrapper::maskText(event.getMessage(), m),), event.getLocationInfo(),
+            event.getThreadId(), event.getTimeStamp(), ex ? MaskingLoggerWrapper::maskException(ex, m) : NOTHING));
+    }
+
+    #! Logs a message at the TRACE level if a logger is set
+    trace(string message, ...) {
+        logMasked("trace", Qore::Logger::LoggerLevel::LevelTrace, message, argv);
+    }
+
+    #! Logs a message at the DEBUG level if a logger is set
+    debug(string message, ...) {
+        logMasked("debug", Qore::Logger::LoggerLevel::LevelDebug, message, argv);
+    }
+
+    #! Logs a message at the DETAIL level if a logger is set
+    detail(string message, ...) {
+        logMasked("detail", Qore::Logger::LoggerLevel::LevelDetail, message, argv);
+    }
+
+    #! Logs a message at the INFO level if a logger is set
+    info(string message, ...) {
+        logMasked("info", Qore::Logger::LoggerLevel::LevelInfo, message, argv);
+    }
+
+    #! Logs a message at the WARN level if a logger is set
+    warn(string message, ...) {
+        logMasked("warn", Qore::Logger::LoggerLevel::LevelWarn, message, argv);
+    }
+
+    #! Logs a message at the ERROR level if a logger is set
+    error(string message, ...) {
+        logMasked("error", Qore::Logger::LoggerLevel::LevelError, message, argv);
+    }
+
+    #! Logs a message at the FATAL level if a logger is set
+    fatal(string message, ...) {
+        logMasked("fatal", Qore::Logger::LoggerLevel::LevelFatal, message, argv);
+    }
+
+    #! Logs a message at the ERROR level if the assertion fails and a logger is set
+    assertLog(bool assertion, string message, ...) {
+        if (!assertion) {
+            logMasked("assertLog", Qore::Logger::LoggerLevel::LevelError, message, argv);
+        }
+    }
+
+    #! Logs the variable name and value at the TRACE level if a logger is set
+    traceVar(string var_name, auto value) {
+        logVarMasked(True, var_name, value);
+    }
+
+    #! Logs the variable name and value at the DEBUG level if a logger is set
+    debugVar(string var_name, auto value) {
+        logVarMasked(False, var_name, value);
+    }
+
+    #! Returns the value of a LoggerEventParameter argument as Logger renders it, or the argument itself
+    private static auto evalParameter(auto arg) {
+        if (arg.typeCode() != NT_OBJECT || arg.className() != "LoggerEventParameter") {
+            return arg;
+        }
+        try {
+            return cast<LoggerEventParameter>(arg).call();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! Formats, masks and logs a message with the method of the logger that was called on this object
+    /** The logger receives the call through the same method (\c log(), \c logArgs(), \c debug(), ...), so that a
+        logger that overrides one of them sees the calls that it would see without this object; with masks, the
+        message is the masked text as the only argument of a \c "%s" format, followed by the masked throwable if
+        there is one
+    */
+    private logMasked(string method, auto level, string message, *softlist<auto> args) {
+        *LoggerInterface logger = getInternalLogger();
+        if (!logger) {
+            return;
+        }
+        list<code<string(string)>> m = masks;
+        if (!m) {
+            MaskingLoggerWrapper::forward(logger, method, level, message, args);
+            return;
+        }
+        if (!logger.isEnabledFor(level)) {
+            return;
+        }
+        # as Logger: a last argument of type hash<ExceptionInfo> is the throwable; it also stays a format argument
+        *hash<ExceptionInfo> throwable;
+        if (args && args.last().fullType() == "hash<ExceptionInfo>") {
+            throwable = MaskingLoggerWrapper::maskException(args.last(), m);
+        }
+        # as Logger: the message is always a format string, and LoggerEventParameter arguments are evaluated first
+        *list<auto> fargs = map MaskingLoggerWrapper::evalParameter($1), args;
+        string text = MaskingLoggerWrapper::maskText(vsprintf(message, fargs), m);
+        MaskingLoggerWrapper::forward(logger, method, level, "%s", throwable ? (text, throwable) : (text,));
+    }
+
+    #! Calls @p method of @p logger with the message and its arguments
+    /** A call without arguments passes none (adding @ref nothing "NOTHING" to a list would add an element)
+    */
+    private static forward(LoggerInterface logger, string method, auto level, string message, *list<auto> args) {
+        switch (method) {
+            case "logArgs":
+                logger.logArgs(level, message, args);
+                break;
+            case "log":
+                call_object_method_args(logger, "log", (level, message) + (args ?? ()));
+                break;
+            case "assertLog":
+                call_object_method_args(logger, "assertLog", (False, message) + (args ?? ()));
+                break;
+            default:
+                # trace(), debug(), detail(), info(), warn(), error() or fatal()
+                call_object_method_args(logger, method, (message,) + (args ?? ()));
+                break;
+        }
+    }
+
+    #! Masks and logs a preformatted message
+    private logPreformattedMasked(auto level, string message) {
+        *LoggerInterface logger = getInternalLogger();
+        if (!logger) {
+            return;
+        }
+        list<code<string(string)>> m = masks;
+        if (!m) {
+            logger.logPreformatted(level, message);
+        } else if (logger.isEnabledFor(level)) {
+            logger.logPreformatted(level, MaskingLoggerWrapper::maskText(message, m));
+        }
+    }
+
+    #! Formats, masks and logs a variable as Logger::traceVar() and Logger::debugVar() do
+    private logVarMasked(bool trace, string var_name, auto value) {
+        *LoggerInterface logger = getInternalLogger();
+        if (!logger) {
+            return;
+        }
+        list<code<string(string)>> m = masks;
+        if (!m) {
+            if (trace) {
+                logger.traceVar(var_name, value);
+            } else {
+                logger.debugVar(var_name, value);
+            }
+            return;
+        }
+        Qore::Logger::LoggerLevel level = trace ? Qore::Logger::LoggerLevel::LevelTrace
+            : Qore::Logger::LoggerLevel::LevelDebug;
+        if (logger.isEnabledFor(level)) {
+            # the masked text is passed on through trace() or debug(): traceVar() and debugVar() would format the
+            # unmasked value
+            string text = MaskingLoggerWrapper::maskText(sprintf("%s: %y", var_name, value), m);
+            if (trace) {
+                logger.trace("%s", text);
+            } else {
+                logger.debug("%s", text);
+            }
+        }
     }
 }
 

@@ -617,8 +617,9 @@ void QoreAsciiCompatStringHelper::setupSlow(const qore_string_private& str) {
     enc = QCS_UTF8;
 }
 
-// skips a byte order mark at the start of text in a generic Unicode encoding created on the fly (ex: "UTF-32") and
-// sets the encoding to the one of the byte order found (ex: "UTF-32LE"); text without one is big-endian
+// skips a byte order mark at the start of text in a generic Unicode encoding (the built-in "UTF-16", and one created
+// on the fly, ex: "UTF-32") and sets the encoding to the one of the byte order found (ex: "UTF-32LE"); text without
+// one is big-endian
 static void q_skip_generic_bom(const char*& p, size_t& size, const QoreEncoding*& enc) {
     const qore_encoding_private* ep = qore_encoding_private::get(*enc);
     if (ep->iconv_source_code.empty()) {
@@ -676,24 +677,17 @@ void QoreAsciiCompatStringHelper::decodeToUtf8(const QoreEncoding* enc, const ch
     assert(!enc->isAsciiCompat());
     assert(out.getEncoding() == QCS_UTF8);
     {
+        // the built-in generic "UTF-16" encoding is decoded with its character functions, as the explicit UTF-16
+        // encodings are (qore#6604), in the byte order of a byte order mark at the start of the text
         const qore_encoding_private* ep = qore_encoding_private::get(*enc);
-        if (!ep->get_unicode || !ep->iconv_target_code.empty()) {
+        if (!ep->get_unicode || (!ep->iconv_target_code.empty() && enc != QCS_UTF16)) {
             decode_to_utf8_iconv(enc, p, size, out);
             return;
         }
     }
-    const char* end = p + size;
     // a byte order mark gives the byte order of a string in the generic "UTF-16" encoding (big-endian by default)
-    if (enc == QCS_UTF16 && size >= 2) {
-        unsigned char b0 = static_cast<unsigned char>(p[0]);
-        unsigned char b1 = static_cast<unsigned char>(p[1]);
-        if (b0 == 0xff && b1 == 0xfe) {
-            enc = QCS_UTF16LE;
-            p += 2;
-        } else if (b0 == 0xfe && b1 == 0xff) {
-            p += 2;
-        }
-    }
+    q_skip_generic_bom(p, size, enc);
+    const char* end = p + size;
     const qore_encoding_private* ep = qore_encoding_private::get(*enc);
     qore_string_private* op = qore_string_private::get(out);
     // most characters in a string to be parsed are ASCII and need one byte each
@@ -1071,8 +1065,9 @@ int qore_string_private::convert_encoding_intern(const char* src, size_t src_len
 
     //printd(5, "qore_string_private::convert_getEncoding()_intern() %s -> %s len: " QSD " src='%s'\n", from->getCode(), nccs->getCode(), src_len, src);
 
-    // text in a generic Unicode encoding (ex: "UTF-32") can start with a byte order mark in either byte order, which
-    // gives its byte order; iconv converts it with the explicit name of the byte order (see IconvHelper::getIconvCode())
+    // text in a generic Unicode encoding (ex: "UTF-16", "UTF-32") can start with a byte order mark in either byte
+    // order, which gives its byte order and is not converted; iconv converts the text with the explicit name of the
+    // byte order (see IconvHelper::getIconvCode())
     size_t bom_len = src_len;
     q_skip_generic_bom(src, src_len, from);
     // the offsets of the errors are those in the text given, with its byte order mark
@@ -1199,8 +1194,9 @@ int qore_string_private::convert_encoding_intern(const char* src, size_t src_len
         }
     }
 
-    // note: no byte order mark handling is needed here; IconvHelper requests "UTF-16BE" explicitly
-    // for QCS_UTF16, so iconv never emits a BOM and never emits native-endian code units
+    // note: no byte order mark is written to a generic Unicode encoding (ex: "UTF-16", "UTF-32"): IconvHelper
+    // requests its explicit big-endian name (ex: "UTF-16BE"), so iconv never writes a byte order mark or
+    // native-endian code units
     return 0;
 }
 
@@ -1954,23 +1950,49 @@ void qore_string_private::raiseStatefulByteOffsetError(ExceptionSink* xsink) con
 void qore_string_private::splice_complex(qore_offset_t offset, ExceptionSink* xsink, QoreString* extract) {
     mutableBuffer();
     assert(xsink);
-    // get length in chars
-    size_t clen = getLengthFrom(ownedBuffer(), 0, xsink);
-    if (*xsink)
-        return;
-
-    //printd(0, "splice_complex(offset=" QSD ") clen=" QSD "\n", offset, clen);
-    if (offset < 0) {
-        offset = clen + offset;
-        if (offset < 0)
+    char* b = ownedBuffer();
+    const bool is_utf8 = (getEncoding() == QCS_UTF8);
+    size_t n_offset;
+    if (is_utf8 && getAsciiPrefix(b, 0) == len) {
+        if (offset < 0) {
+            offset = static_cast<qore_offset_t>(len) + offset;
+            if (offset < 0) {
+                offset = 0;
+            }
+        } else if (static_cast<size_t>(offset) >= len) {
+            return;
+        }
+        n_offset = static_cast<size_t>(offset);
+    } else if (offset >= 0) {
+        // single prefix walk: walk [0, n_offset) then validate remaining tail [n_offset, len) once (qore#8830)
+        n_offset = offset ? getByteLenFrom(b, 0, static_cast<size_t>(offset), xsink) : 0;
+        if (*xsink) {
+            return;
+        }
+        if (n_offset >= len) {
+            return;
+        }
+        if (validateTail(b, n_offset, xsink)) {
+            return;
+        }
+    } else {
+        size_t clen = getLengthFrom(b, 0, xsink);
+        if (*xsink) {
+            return;
+        }
+        offset = static_cast<qore_offset_t>(clen) + offset;
+        if (offset < 0) {
             offset = 0;
-    } else if ((size_t)offset >= clen)
-        return;
-
-    // calculate byte offset
-    size_t n_offset = offset ? getByteLenFrom(ownedBuffer(), 0, offset, xsink) : 0;
-    if (*xsink)
-        return;
+        }
+        if (is_utf8 && clen == len) {
+            n_offset = static_cast<size_t>(offset);
+        } else {
+            n_offset = offset ? getByteLenFrom(b, 0, static_cast<size_t>(offset), xsink) : 0;
+            if (*xsink) {
+                return;
+            }
+        }
+    }
 
     // add to extract string if any
     if (extract && n_offset < len)
@@ -1986,59 +2008,95 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
         QoreString* extract) {
     mutableBuffer();
     assert(xsink);
-    //printd(5, "splice_complex(offset=" QSD ", num=" QSD ", len=" QSD ")\n", offset, num, len);
-
-    // get length in chars
-    size_t clen = getLengthFrom(ownedBuffer(), 0, xsink);
-    if (*xsink)
-        return;
-
-    if (offset < 0) {
-        offset = clen + offset;
-        if (offset < 0)
-            offset = 0;
-    } else if ((size_t)offset >= clen)
-        return;
-
-    if (num < 0) {
-        num = clen + num - offset;
-        if (num < 0)
-            num = 0;
+    char* b = ownedBuffer();
+    const bool is_utf8 = (getEncoding() == QCS_UTF8);
+    size_t byte_offset;
+    size_t byte_num;
+    if (is_utf8 && getAsciiPrefix(b, 0) == len) {
+        if (offset < 0) {
+            offset = static_cast<qore_offset_t>(len) + offset;
+            if (offset < 0) {
+                offset = 0;
+            }
+        } else if (static_cast<size_t>(offset) >= len) {
+            return;
+        }
+        if (num < 0) {
+            num = static_cast<qore_offset_t>(len) + num - offset;
+            if (num < 0) {
+                num = 0;
+            }
+        }
+        byte_offset = static_cast<size_t>(offset);
+        byte_num = static_cast<size_t>(num) > (len - byte_offset) ? (len - byte_offset) : static_cast<size_t>(num);
+    } else if (offset >= 0 && num >= 0) {
+        // single forward walk [0, byte_offset), [byte_offset, byte_end), then validate tail [byte_end, len) (qore#8830)
+        byte_offset = offset ? getByteLenFrom(b, 0, static_cast<size_t>(offset), xsink) : 0;
+        if (*xsink) {
+            return;
+        }
+        if (byte_offset >= len) {
+            return;
+        }
+        byte_num = num ? getByteLenFrom(b, byte_offset, static_cast<size_t>(num), xsink) : 0;
+        if (*xsink) {
+            return;
+        }
+        if (validateTail(b, byte_offset + byte_num, xsink)) {
+            return;
+        }
+    } else {
+        size_t clen = getLengthFrom(b, 0, xsink);
+        if (*xsink) {
+            return;
+        }
+        if (offset < 0) {
+            offset = static_cast<qore_offset_t>(clen) + offset;
+            if (offset < 0) {
+                offset = 0;
+            }
+        } else if (static_cast<size_t>(offset) >= clen) {
+            return;
+        }
+        if (num < 0) {
+            num = static_cast<qore_offset_t>(clen) + num - offset;
+            if (num < 0) {
+                num = 0;
+            }
+        }
+        if (static_cast<size_t>(num) > (clen - static_cast<size_t>(offset))) {
+            num = static_cast<qore_offset_t>(clen - static_cast<size_t>(offset));
+        }
+        if (is_utf8 && clen == len) {
+            byte_offset = static_cast<size_t>(offset);
+            byte_num = static_cast<size_t>(num);
+        } else {
+            byte_offset = offset ? getByteLenFrom(b, 0, static_cast<size_t>(offset), xsink) : 0;
+            if (*xsink) {
+                return;
+            }
+            byte_num = num ? getByteLenFrom(b, byte_offset, static_cast<size_t>(num), xsink) : 0;
+            if (*xsink) {
+                return;
+            }
+        }
     }
 
-    size_t end;
-    if ((size_t)num > (clen - offset)) {
-        end = clen;
-        num = clen - offset;
-    } else
-        end = offset + num;
-
-    // get character positions
-    offset = getByteLenFrom(ownedBuffer(), 0, offset, xsink);
-    if (*xsink)
-        return;
-
-    end = getByteLenFrom(ownedBuffer(), 0, end, xsink);
-    if (*xsink)
-        return;
-
-    num = getByteLenFrom(ownedBuffer(), offset, num, xsink);
-    if (*xsink)
-        return;
+    size_t byte_end = byte_offset + byte_num;
 
     // the bytes before the offset do not change
-    lowerOwnedAsciiPrefix(offset);
+    lowerOwnedAsciiPrefix(byte_offset);
 
     // add to extract string if any
-    if (extract && num)
-        extract->concat(ownedBuffer() + offset, num);
+    if (extract && byte_num)
+        extract->concat(ownedBuffer() + byte_offset, byte_num);
 
     // move down entries if necessary
-    if (end != len)
-        memmove(ownedBuffer() + offset, ownedBuffer() + end, sizeof(char) * (len - end));
+    if (byte_end != len)
+        memmove(ownedBuffer() + byte_offset, ownedBuffer() + byte_end, sizeof(char) * (len - byte_end));
 
     // calculate new length
-    len -= num;
+    len -= byte_num;
 
     // set last entry to NULL
     ownedBuffer()[len] = '\0';
@@ -2048,10 +2106,6 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
         ExceptionSink* xsink, QoreString* extract) {
     mutableBuffer();
     assert(xsink);
-    // get length in chars
-    size_t clen = getLengthFrom(ownedBuffer(), 0, xsink);
-    if (*xsink)
-        return;
 
     // a source that is part of the string is moved by the changes below: it is copied first, before anything is
     // changed
@@ -2067,73 +2121,110 @@ void qore_string_private::splice_complex(qore_offset_t offset, qore_offset_t num
         src = own_copy.get();
     }
 
-    //printd(5, "splice_complex(offset=" QSD ", num=" QSD ", str='%s', len=" QSD ") clen=" QSD
-    //    " ownedBuffer()='%s'\n", offset, num, str->c_str(), len, clen, ownedBuffer());
-
-    if (offset >= (qore_offset_t)clen)
-        offset = clen;
-    else if (offset < 0) {
-        offset = clen + offset;
-        if (offset < 0)
-            offset = 0;
+    char* b = ownedBuffer();
+    const bool is_utf8 = (getEncoding() == QCS_UTF8);
+    size_t byte_offset;
+    size_t byte_num;
+    if (is_utf8 && getAsciiPrefix(b, 0) == len) {
+        if (offset >= static_cast<qore_offset_t>(len)) {
+            offset = static_cast<qore_offset_t>(len);
+        } else if (offset < 0) {
+            offset = static_cast<qore_offset_t>(len) + offset;
+            if (offset < 0) {
+                offset = 0;
+            }
+        }
+        if (num < 0) {
+            num = static_cast<qore_offset_t>(len) + num - offset;
+            if (num < 0) {
+                num = 0;
+            }
+        }
+        byte_offset = static_cast<size_t>(offset);
+        byte_num = static_cast<size_t>(num) > (len - byte_offset) ? (len - byte_offset) : static_cast<size_t>(num);
+    } else if (offset >= 0 && num >= 0) {
+        // single forward walk [0, byte_offset), [byte_offset, byte_end), then validate tail [byte_end, len) (qore#8830)
+        byte_offset = offset ? getByteLenFrom(b, 0, static_cast<size_t>(offset), xsink) : 0;
+        if (*xsink) {
+            return;
+        }
+        if (byte_offset >= len) {
+            byte_offset = len;
+            byte_num = 0;
+        } else {
+            byte_num = num ? getByteLenFrom(b, byte_offset, static_cast<size_t>(num), xsink) : 0;
+            if (*xsink) {
+                return;
+            }
+            if (validateTail(b, byte_offset + byte_num, xsink)) {
+                return;
+            }
+        }
+    } else {
+        size_t clen = getLengthFrom(b, 0, xsink);
+        if (*xsink) {
+            return;
+        }
+        if (offset >= static_cast<qore_offset_t>(clen)) {
+            offset = static_cast<qore_offset_t>(clen);
+        } else if (offset < 0) {
+            offset = static_cast<qore_offset_t>(clen) + offset;
+            if (offset < 0) {
+                offset = 0;
+            }
+        }
+        if (num < 0) {
+            num = static_cast<qore_offset_t>(clen) + num - offset;
+            if (num < 0) {
+                num = 0;
+            }
+        }
+        if (static_cast<size_t>(num) > (clen - static_cast<size_t>(offset))) {
+            num = static_cast<qore_offset_t>(clen - static_cast<size_t>(offset));
+        }
+        if (is_utf8 && clen == len) {
+            byte_offset = static_cast<size_t>(offset);
+            byte_num = static_cast<size_t>(num);
+        } else {
+            byte_offset = offset ? getByteLenFrom(b, 0, static_cast<size_t>(offset), xsink) : 0;
+            if (*xsink) {
+                return;
+            }
+            byte_num = num ? getByteLenFrom(b, byte_offset, static_cast<size_t>(num), xsink) : 0;
+            if (*xsink) {
+                return;
+            }
+        }
     }
 
-    if (num < 0) {
-        num = clen + num - offset;
-        if (num < 0)
-            num = 0;
-    }
-
-    size_t end;
-    if ((size_t)num > (clen - offset)) {
-        end = clen;
-        num = clen - offset;
-    } else
-        end = offset + num;
-
-    // get character positions
-    offset = getByteLenFrom(ownedBuffer(), 0, offset, xsink);
-    if (*xsink)
-        return;
-
-    end = getByteLenFrom(ownedBuffer(), 0, end, xsink);
-    if (*xsink)
-        return;
-
-    num = getByteLenFrom(ownedBuffer(), offset, num, xsink);
-    if (*xsink)
-        return;
+    size_t byte_end = byte_offset + byte_num;
 
     // the bytes before the offset do not change
-    lowerOwnedAsciiPrefix(offset);
+    lowerOwnedAsciiPrefix(byte_offset);
 
     // add to extract string if any
-    if (extract && num)
-        extract->concat(ownedBuffer() + offset, num);
+    if (extract && byte_num)
+        extract->concat(ownedBuffer() + byte_offset, byte_num);
 
-    //printd(5, "offset=" QSD ", end=" QSD ", num=" QSD "\n", offset, end, num);
     // get number of entries to insert
-    if (src_len > (size_t)num) { // make bigger
+    if (src_len > byte_num) { // make bigger
         size_t ol = len;
-        check_char(len - num + src_len);
-        // move trailing entries forward if necessary
-        //printd(5, "priv->buf='%s'(" QSD "), str='%s'(" QSD "), end=" QSD ", num=" QSD ", newlen=" QSD "\n", ownedBuffer(), ol,
-        //    str->priv->ownedBuffer(), str->priv->len, end, num, len);
-        if (end != ol)
-            memmove(ownedBuffer() + (end - num + src_len), ownedBuffer() + end, ol - end);
-    } else if ((size_t)num > src_len) { // make string smaller
-        // move the trailing bytes down: only the len - end bytes after the removed range exist
-        if (end != len) {
-            memmove(ownedBuffer() + offset + src_len, ownedBuffer() + end, sizeof(char) * (len - end));
+        check_char(len - byte_num + src_len);
+        if (byte_end != ol)
+            memmove(ownedBuffer() + (byte_end - byte_num + src_len), ownedBuffer() + byte_end, ol - byte_end);
+    } else if (byte_num > src_len) { // make string smaller
+        // move the trailing bytes down: only the len - byte_end bytes after the removed range exist
+        if (byte_end != len) {
+            memmove(ownedBuffer() + byte_offset + src_len, ownedBuffer() + byte_end, sizeof(char) * (len - byte_end));
         }
     }
 
     if (src_len) {
-        memmove(ownedBuffer() + offset, src, src_len);
+        memmove(ownedBuffer() + byte_offset, src, src_len);
     }
 
     // calculate new length
-    len = len - num + src_len;
+    len = len - byte_num + src_len;
 
     // set last entry to NULL
     ownedBuffer()[len] = '\0';
@@ -3276,8 +3367,12 @@ size_t QoreString::chomp() {
 QoreString* QoreString::convertEncoding(const QoreEncoding* nccs, ExceptionSink* xsink) const {
     printd(5, "QoreString::convertEncoding() from \"%s\" to \"%s\"\n", priv->getEncoding()->getCode(), nccs->getCode());
 
-    if (nccs == priv->getEncoding())
+    // text in a generic Unicode encoding that starts with a byte order mark is converted to its own encoding too
+    // (qore#8709)
+    if (nccs == priv->getEncoding() && (!qore_encoding_private::get(*nccs)->isGenericUnicode()
+            || !qore_encoding_private::get(*nccs)->startsWithBom(priv->effective_buf(), priv->len))) {
         return copy();
+    }
 
     std::unique_ptr<QoreString> targ(new QoreString(nccs));
 
@@ -3534,7 +3629,8 @@ void QoreString::concatDecodeUrl(const char* url) {
         return;
 
     while (*url) {
-        if (*url == '%' && isxdigit(*(url + 1)) && isxdigit(*(url + 2))) {
+        if (*url == '%' && qore_isxdigit(*(url + 1))
+                && qore_isxdigit(*(url + 2))) {
             char x[3] = { *(url + 1), *(url + 2), '\0' };
             char code = strtol(x, 0, 16);
             concat(code);

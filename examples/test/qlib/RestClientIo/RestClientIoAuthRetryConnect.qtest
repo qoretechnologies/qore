@@ -278,6 +278,8 @@ public class RestClientIoAuthRetryConnectTest inherits QUnit::Test {
             "http_version": "1.1",
             "negotiate_auth": True,
             "negotiate_service_principal": "HTTP/localhost@EXAMPLE.COM",
+            # the server's certificate is self-signed: the test is not about its verification (qore#8721)
+            "ssl_verify_cert": False,
             "connect_timeout": 20s,
             "timeout": 20s,
         };
@@ -329,6 +331,8 @@ public class RestClientIoAuthRetryConnectTest inherits QUnit::Test {
             "http_version": "1.1",
             "username": "user",
             "password": "pass",
+            # the server's certificate is self-signed: the test is not about its verification (qore#8721)
+            "ssl_verify_cert": False,
             "connect_timeout": 20s,
             "timeout": 20s,
         });

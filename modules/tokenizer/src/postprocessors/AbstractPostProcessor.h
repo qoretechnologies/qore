@@ -82,6 +82,9 @@ public:
     //! Returns the number of special tokens added for single/pair encoding
     virtual int numAddedTokens(bool has_pair) const { return 0; }
 
+    //! Returns true if this post-processor is a no-op passthrough that does not alter sequences
+    virtual bool isPassthrough() const { return false; }
+
     //! Factory: creates a post-processor from a parsed tokenizer.json "post_processor" config hash
     /** Dispatches on config.type:
         - "TemplateProcessing" -> TemplateProcessor

@@ -61,7 +61,7 @@
 
 //! Reads up to size - 1 bytes of a file into buf and terminates them; returns the count, or -1
 static ssize_t qore_aot_mem_read_file(const char* path, char* buf, size_t size) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    int fd = qore_move_internal_descriptor(open(path, O_RDONLY | O_CLOEXEC));
     if (fd < 0) {
         return -1;
     }
@@ -590,7 +590,7 @@ QoreAOTBatchMemoryLedger::~QoreAOTBatchMemoryLedger() {
 int QoreAOTBatchMemoryLedger::openFile() const {
     // the file is in a shared directory: never follow a link, and use only a regular file of this user's that
     // nobody else can access
-    int f = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    int f = qore_move_internal_descriptor(open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
     if (f < 0) {
         return -1;
     }

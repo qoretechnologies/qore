@@ -122,12 +122,14 @@ static int q_epoll_pwait2(int epfd, struct epoll_event* events, int maxevents, c
 
 QoreEventLoop::QoreEventLoop(ExceptionSink* xsink) {
 #ifdef DARWIN
-    event_fd = kqueue();
+    // never on a standard descriptor number (qore#8540)
+    event_fd = qore_move_internal_descriptor(kqueue());
     if (event_fd < 0) {
         xsink->raiseErrnoException("EVENT-LOOP-ERROR", errno, "kqueue() failed");
     }
 #elif defined(__linux__)
-    event_fd = epoll_create1(EPOLL_CLOEXEC);
+    // never on a standard descriptor number (qore#8540)
+    event_fd = qore_move_internal_descriptor(epoll_create1(EPOLL_CLOEXEC));
     if (event_fd < 0) {
         xsink->raiseErrnoException("EVENT-LOOP-ERROR", errno, "epoll_create1() failed");
     }

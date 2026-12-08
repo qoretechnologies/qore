@@ -37,6 +37,9 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         #! The module that registers the fixture apps
         const FixtureModule = "ProviderIndexAppFailureFixture";
 
+        #! The description of the schema app's failure, as in ProviderIndexAppFailureFixture.qm
+        const SchemaDescription = "the test app's action schemas are not available:\n" + strmul("schema ", 30);
+
         #! The failures recorded for the fixture apps: app, action, kind, phase, error, module
         const ExpectedFailures = (
             {"kind": "app", "app": FailingApp, "action": NOTHING, "phase": "registration",
@@ -47,7 +50,7 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
                 "description": "the broken test action cannot be initialized", "module": FixtureModule},
             {"kind": "app", "app": SchemaApp, "action": NOTHING, "phase": "registration",
                 "error": "QORE-TEST-SCHEMAS-UNAVAILABLE",
-                "description": "the test app's action schemas are not available", "module": FixtureModule},
+                "description": SchemaDescription, "module": FixtureModule},
         );
     }
 
@@ -240,8 +243,19 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         list<string> warnings = log.getMessages("could not be initialized");
         assertEq(1, warnings.size());
         assertRegex("2 app\\(s\\) and 1 action\\(s\\)", warnings[0]);
-        assertRegex(FailingApp + " \\(QORE-TEST-APP-INIT-ERROR\\)", warnings[0]);
-        assertRegex(PartialApp + "/broken \\(QORE-TEST-ACTION-INIT-ERROR\\)", warnings[0]);
+        # each failure is named with its error and its description (#8871)
+        assertEq(-1, warnings[0].find("\n"), "the warning is one line");
+        assertNeq(-1, warnings[0].find(FailingApp + " (QORE-TEST-APP-INIT-ERROR: the failing test app cannot be "
+            "initialized)"));
+        assertNeq(-1, warnings[0].find(PartialApp + "/broken (QORE-TEST-ACTION-INIT-ERROR: the broken test action "
+            "cannot be initialized)"));
+        # a long description is truncated to its first 200 characters, and its line breaks are logged as spaces
+        assertGt(200, SchemaDescription.length());
+        assertNeq(-1, SchemaDescription.find("\n"));
+        string logged = replace(SchemaDescription, "\n", " ");
+        assertNeq(-1, warnings[0].find(SchemaApp + " (QORE-TEST-SCHEMAS-UNAVAILABLE: " + logged.substr(0, 200)
+            + "...)"));
+        assertEq(-1, warnings[0].find(logged.substr(0, 201)), "the description is truncated");
         assertEq(3, log.getMessages("^unavailable in the data provider index").size(),
             "each failure is logged in full");
 

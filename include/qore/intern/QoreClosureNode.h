@@ -201,10 +201,21 @@ public:
         return nullptr;
     }
 
+    //! returns true if the closure was created on a thread whose chain origin was not clean (qore#8257)
+    DLLLOCAL bool attestUncleanOrigin() const {
+        return attest_unclean_origin;
+    }
+
 protected:
     const QoreClosureParseNode* closure;
     mutable ThreadSafeLocalVarRuntimeEnvironment closure_env;
     cvv_vec_t* cvec;
+    //! the class of the code that created the closure, or nullptr; referenced while the closure lives (qore#8894)
+    /** The closure can outlive the Program that defines the class (ex: a callback that Java holds until the JVM is
+        destroyed): the Program's dependency reference that the closure holds does not keep its classes, which are
+        released when the Program's code is deleted, and the class is read when the closure is called or released
+        (ex: for the Program that a call of the closure enters, see qore_call_entered_program())
+    */
     const qore_class_private* class_ctx;
     //! the type arguments and the receiver type of the generic code that created the closure, if any (qore#5733)
     /** Allocated only for a closure in generic code that was created with either; deleted with the closure.  One
@@ -219,6 +230,9 @@ protected:
     //! true if the closure's own Program is not the one that compiled its code (qore#7202); set when the closure is
     //! created and never changed (see qore_closure_note_execution_program())
     bool runs_foreign = false;
+    //! true if the closure was created on a thread whose chain origin was not clean (qore#8257); set when the closure
+    //! is created and never changed (see qore_capture_call_reference_origin())
+    bool attest_unclean_origin = false;
     //! true once the closure has been run in an update scope of a shared object (see takeSharedUpdate())
     mutable std::atomic<bool> shared_update_used{false};
 
@@ -289,12 +303,21 @@ public:
                 }
             }
         }
+        // the class is referenced last, after everything that can throw, as a constructor that throws runs no
+        // destructor (qore#8894)
+        if (class_ctx) {
+            class_ctx->ref();
+        }
     }
 
     DLLLOCAL ~QoreClosureBase() {
         //printd(5, "QoreClosureBase::~QoreClosureBase() this: %p closure: %p\n", this, closure);
         delete type_context;
         const_cast<QoreClosureParseNode*>(closure)->deref();
+        // the class can be deleted here, when the closure outlived the Program that defined it (qore#8894)
+        if (class_ctx) {
+            const_cast<qore_class_private*>(class_ctx)->deref(false, false, false);
+        }
         assert(!cvec);
     }
 
@@ -403,7 +426,7 @@ public:
             pgm(::getProgram()) {
         pgm->depRef();
         // a closure of library module code records the restrictions of the code that creates it (qore#6520)
-        qore_capture_call_reference_origin(this, qore_closure_code_program(this));
+        attest_unclean_origin = qore_capture_call_reference_origin(this, qore_closure_code_program(this));
         runs_foreign = qore_closure_note_execution_program(this, pgm);
     }
 
@@ -463,7 +486,7 @@ public:
             captureObjectReceiver(obj);
         }
         // a closure of library module code records the restrictions of the code that creates it (qore#6520)
-        qore_capture_call_reference_origin(this, qore_closure_code_program(this));
+        attest_unclean_origin = qore_capture_call_reference_origin(this, qore_closure_code_program(this));
         runs_foreign = qore_closure_note_execution_program(this, obj->getProgram());
     }
 

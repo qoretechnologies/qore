@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpUtil
+
+%exec-class HttpUtilListFieldsTest
+
+#! The list fields of an HTTP message: http_get_list_field() joins the values of several field lines, and
+#! http_split_list() splits a value on the commas outside quoted strings (RFC 9110 sections 5.3, 5.6.1 and 5.6.4;
+#! qore#8720)
+class HttpUtilListFieldsTest inherits QUnit::Test {
+    constructor() : Test("HttpUtilListFieldsTest", "1.0", \ARGV) {
+        addTestCase("http_get_list_field()", \getListFieldTest());
+        addTestCase("http_get_list_field_elements()", \getListFieldElementsTest());
+        addTestCase("http_split_list(): plain elements", \splitPlainTest());
+        addTestCase("http_split_list(): quoted strings", \splitQuotedTest());
+        addTestCase("http_split_list(): empty and missing values", \splitEmptyTest());
+        set_return_value(main());
+    }
+
+    getListFieldTest() {
+        hash<auto> hdr = {"headers": {"accept-encoding": ("gzip", "", "deflate;q=0.5"), "accept": "text/plain"}};
+        assertEq("gzip, deflate;q=0.5", http_get_list_field(hdr, "accept-encoding"));
+        assertEq("text/plain", http_get_list_field(hdr, "accept"));
+        assertEq(NOTHING, http_get_list_field(hdr, "te"));
+        # the fields at the top level of a hash built by user code
+        assertEq("a, b", http_get_list_field({"x-list": ("a", "b")}, "x-list"));
+        # the empty elements are left out, also in one line, and the whitespace around the elements is removed (RFC
+        # 9110 section 5.6.1): one line and several lines give the same value
+        assertEq("gzip", http_get_list_field({"headers": {"content-encoding": "gzip, "}}, "content-encoding"));
+        assertEq("gzip", http_get_list_field({"headers": {"content-encoding": ("gzip", "")}}, "content-encoding"));
+        assertEq("a, b", http_get_list_field({"headers": {"x": " a ,, b , "}}, "x"));
+        assertEq("a, b, c", http_get_list_field({"headers": {"x": (" a ,", ",b", "c")}}, "x"));
+        assertEq(NOTHING, http_get_list_field({"headers": {"x": " , "}}, "x"));
+        assertEq(NOTHING, http_get_list_field({"headers": {"x": ("", " ,")}}, "x"));
+        # a quoted string keeps its commas, and does not continue in the next line
+        assertEq("a;x=\"1, 2\", b", http_get_list_field({"headers": {"x": ("a;x=\"1, 2\"", "b")}}, "x"));
+        assertEq("a;x=\"1, b", http_get_list_field({"headers": {"x": ("a;x=\"1", "b")}}, "x"));
+        # the joined value of several lines splits into the elements of the lines
+        assertEq(("gzip", "deflate;q=0.5"), http_split_list(http_get_list_field(hdr, "accept-encoding")));
+    }
+
+    getListFieldElementsTest() {
+        # single string, repeated lines, absent field, empty lines
+        assertEq(("a", "b"), http_get_list_field_elements({"headers": {"x": "a, b"}}, "x"));
+        assertEq(("a", "b"), http_get_list_field_elements({"headers": {"x": ("a", "", " , ", "b")}}, "x"));
+        assertEq((), http_get_list_field_elements({"headers": {}}, "x"));
+        assertEq((), http_get_list_field_elements({"headers": {"x": ("", " , ")}}, "x"));
+        # unterminated quoted string on line 1 does not swallow elements on line 2
+        assertEq(("a;x=\"unterminated", "b"),
+            http_get_list_field_elements({"headers": {"x": ("a;x=\"unterminated", "b")}}, "x"));
+    }
+
+    splitPlainTest() {
+        assertEq(("gzip",), http_split_list("gzip"));
+        assertEq(("gzip", "deflate"), http_split_list("gzip,deflate"));
+        assertEq(("gzip", "deflate", "br"), http_split_list(" gzip ,\tdeflate , br "));
+        assertEq(("text/html;level=1", "text/plain;q=0.5"), http_split_list("text/html;level=1, text/plain;q=0.5"));
+    }
+
+    splitQuotedTest() {
+        # a comma in a quoted string does not separate elements; the element keeps its quoted string as it is
+        assertEq(("text/plain;x=\"a, application/yaml;y=1\"",),
+            http_split_list("text/plain;x=\"a, application/yaml;y=1\""));
+        assertEq(("a;x=\"1,2\"", "b"), http_split_list("a;x=\"1,2\", b"));
+        # a quoted pair: an escaped quote does not end the quoted string, nor does an escaped backslash start one
+        assertEq(("a;x=\"q\\\", r\"", "b"), http_split_list("a;x=\"q\\\", r\", b"));
+        assertEq(("a;x=\"q\\\\\"", "b"), http_split_list("a;x=\"q\\\\\", b"));
+        # a backslash outside a quoted string is an ordinary character
+        assertEq(("a\\", "b"), http_split_list("a\\, b"));
+        # an unterminated quoted string ends at the end of the value
+        assertEq(("a", "b;x=\"c, d"), http_split_list("a, b;x=\"c, d"));
+        # several quoted strings in one element
+        assertEq(("e;x=\"1,2\";y=\"3,4\"", "f"), http_split_list("e;x=\"1,2\";y=\"3,4\",f"));
+    }
+
+    splitEmptyTest() {
+        assertEq((), http_split_list());
+        assertEq((), http_split_list(""));
+        assertEq((), http_split_list(" , ,, "));
+        # empty elements are left out (RFC 9110 section 5.6.1)
+        assertEq(("a", "b"), http_split_list(",a,, b ,"));
+        # an empty quoted string is an element
+        assertEq(("\"\"", "a"), http_split_list("\"\", a"));
+    }
+}

@@ -68,6 +68,9 @@ public:
     //! Reads the thread's CPU time in nanoseconds; returns -1 on error (for example after the thread has ended)
     DLLLOCAL int64 read() const;
 
+    //! Reads the calling thread's CPU time in nanoseconds; returns -1 if unsupported or on error
+    DLLLOCAL static int64 readCurrentThreadNs();
+
     //! Releases the resources of an initialized clock
     DLLLOCAL void release();
 
@@ -78,6 +81,10 @@ private:
     */
     uint64_t handle = 0;
 };
+
+//! Populates \a out with @ref Qore::ThreadCpuTimeInfo hashes for every OS thread in the current process
+//! Returns 0 on success, -1 on error (raising \c UNSUPPORTED-OPERATION-ERROR on unsupported platforms)
+DLLLOCAL int qore_get_process_thread_cpu_times(QoreListNode* out, ExceptionSink* xsink);
 
 //! Returns the static budget that marks a continuation of a call whose limits cannot be enforced
 /** @param kinds the limits that cannot be enforced (@ref QSB_LIMIT_WALL_TIME, @ref QSB_LIMIT_CPU_TIME,

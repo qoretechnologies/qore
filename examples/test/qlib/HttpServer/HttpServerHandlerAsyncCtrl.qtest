@@ -20,15 +20,21 @@
 #! a hang guard only, never a timing assertion
 const HangGuard = 60s;
 
-#! The trusted process-wide async I/O controller is not reachable by a sandboxed handler (qore#7213)
+#! A sandboxed handler cannot change the trusted process-wide async I/O controller (qore#7213, qore#8816)
 /** A sandboxed request handler and WebSocket handler walk every path to an async I/O controller that they have:
     their request context and its header information (two levels), the listener object of the context, the public
     accessor of the process-wide controller, and the controller of a WebSocket connection; for each controller found,
-    they try to replace its logger through reflection.  None of them is the trusted controller, whose logger stays
-    the host's
+    they try to replace its logger through reflection.  The public accessor gives them the process-wide wrapper of
+    restricted callers, which is shared and never has a logger (qore#8816), and only a WebSocket connection may give
+    the trusted controller (the shared process-wide wrapper of trusted code) that it got: the attempt is refused on
+    both (SHARED-OBJECT-ERROR), and the logger of the trusted controller stays the host's
 */
 class HttpServerHandlerAsyncCtrlTest inherits QUnit::Test {
     public {
+        #! the paths that give the shared process-wide wrapper: its public accessor, and the controller that a
+        #! WebSocket connection got from it
+        const SharedPaths = ("getGlobalAsyncIoController()", "WebSocketConnection::getAsyncCtrl()");
+
         #! a sandboxed tenant's handlers: report every async I/O controller that they can reach, and try to replace its
         #! logger through reflection
         const TenantSource = "%modern
@@ -69,14 +75,18 @@ list<hash<auto>> sub find_controllers(hash<auto> cx, HttpListenerInterface liste
 #! tries to replace the logger of each controller through reflection; returns the result for the host
 hash<auto> sub attack(list<hash<auto>> found) {
     Logger tenant_logger(\"tenant\");
+    list<hash<auto>> rv = ();
     foreach hash<auto> f in (found) {
+        string err = \"no exception\";
         try {
             cast<NormalMethod>(Class::forName(\"LoggerWrapper\").getMethod(\"setLogger\")).call(f.ctrl,
                 tenant_logger);
         } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
         }
+        rv += f + {\"err\": err};
     }
-    return {\"found\": found, \"logger\": tenant_logger};
+    return {\"found\": rv, \"logger\": tenant_logger};
 }
 
 class TenantHandler inherits AbstractHttpRequestHandler {
@@ -261,14 +271,24 @@ AbstractHttpSocketHandler sub get_ws_handler(Queue to_host) {
         checkFound(r);
     }
 
-    #! None of the controllers that the tenant found is the trusted one, whose logger is not the tenant's
+    #! Only the paths of the shared process-wide wrapper give the trusted controller, whose logger the tenant cannot
+    #! replace
     private checkFound(hash<auto> r) {
+        # the public accessor gives the tenant the shared process-wide wrapper of restricted callers, which never has
+        # a logger and is not the trusted controller (qore#8816)
+        foreach hash<auto> f in (r.found) {
+            if (f.path == "getGlobalAsyncIoController()") {
+                assertTrue(f.ctrl != trusted, "the accessor gives the wrapper of restricted callers");
+                assertEq("SHARED-OBJECT-ERROR", f.err, "the wrapper of restricted callers is shared");
+            }
+        }
         # in one comparison, so that a failure shows both
-        list<string> trusted_paths = map $1.path, r.found, $1.ctrl == trusted;
-        assertEq({"trusted_paths": (), "tenant_logger": False}, {
+        hash<auto> trusted_paths = map {$1.path: $1.err}, r.found, $1.ctrl == trusted;
+        hash<auto> expected = map {$1: "SHARED-OBJECT-ERROR"}, keys trusted_paths, inlist($1, SharedPaths);
+        assertEq({"trusted_paths": expected, "tenant_logger": False}, {
             "trusted_paths": trusted_paths,
             "tenant_logger": trusted.isLogger(r.logger),
-        }, "no path gives the trusted controller, whose logger is not the tenant's");
+        }, "only the paths of the shared wrapper give the trusted controller, whose logger is not the tenant's");
         # the host's logger again, for the next case
         trusted.setLogger(host_logger);
     }

@@ -1277,6 +1277,7 @@ class HttpServerAsyncHttp2MultiplexedTest inherits QUnit::Test {
         on_exit raw_proxy.stop();
         {
             Socket raw();
+            raw.setSslVerifyMode(SSL_VERIFY_NONE);
             raw.connectSSL("127.0.0.1:" + raw_proxy.getPort(), 10s);
             raw.sendHTTPMessage("GET", "/ws", "1.1", {
                 "Host": "127.0.0.1:" + raw_proxy.getPort(),

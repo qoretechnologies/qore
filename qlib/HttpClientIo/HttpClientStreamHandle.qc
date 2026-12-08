@@ -701,8 +701,19 @@ public class HttpClientStreamHandle {
         so that another request cannot take the stream before the submission has ended (qore#7309).  A stream
         cancelled during such a submission stays cancelled, and its reservation is released here, as @ref cancel() left
         it to the submitting thread.
+
+        This is the cleanup of the submission: it runs with a pending cancellation of the thread deferred, as a
+        submission that a cancellation ends (in its wait for the connection, qore#8883) must leave the stream usable
     */
     private endSubmission() {
+        defer_thread_cancel(\endSubmissionIntern());
+    }
+
+    #! Ends a submission started on this stream, see endSubmission()
+    /** Not visible to subclasses: defer_thread_cancel() calls it, and an override in a subclass in a restricted
+        Program could not be called there
+    */
+    private:internal endSubmissionIntern() {
         bool release;
         {
             AutoLock al(lock);
@@ -989,6 +1000,11 @@ public class HttpClientStreamHandle {
         @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE the response body exceeds the maximum response body size, as
         received or as decoded
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
+        request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
+        become ready; the wait is a cancellation point, and the stream keeps its reservation and can be used again
+        @throw PROGRAM-INTERRUPTED the program was interrupted while it waited for its connection to become ready, with
+        the same result for the stream
 
         @note Other requests can wait for the same connection while it connects (see
         @ref HttpClientConnectionManager::acquireStream()), each with its own timeout: a request whose time runs out
@@ -1117,8 +1133,8 @@ public class HttpClientStreamHandle {
             if (connection_reused && HttpClientIo::HttpClientConnectionManager::isUnsentRequestErrorStatic(ex)) {
                 rethrow;
             }
-            # a response body over the limit is reported with the same error as by the futures and HTTPClient
-            if (ex.err == "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE") {
+            # response body decoding errors are reported with the same error as by the futures and HttpBodyDecompressor
+            if (ex.err == "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE" || ex.err == "ENCODING-ERROR") {
                 rethrow;
             }
             # the argument of the error, such as the start of an invalid status line (qore#7485), is kept
@@ -1140,6 +1156,11 @@ public class HttpClientStreamHandle {
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
         @throw HTTPCLIENT-TIMEOUT if the connection establishment times out
+        @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
+        request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
+        become ready; the wait is a cancellation point, and the stream keeps its reservation and can be used again
+        @throw PROGRAM-INTERRUPTED the program was interrupted while it waited for its connection to become ready, with
+        the same result for the stream
 
         @note The caller must keep the returned Future alive (or call \c get())
         to receive the response. The stream handle is kept alive internally
@@ -1153,6 +1174,11 @@ public class HttpClientStreamHandle {
     #! Submits an async request and returns a Future for the response
     /** @return hash with "stream_id" (int) and "future" (Future)
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
+        request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
+        become ready; the wait is a cancellation point, and the stream keeps its reservation and can be used again
+        @throw PROGRAM-INTERRUPTED the program was interrupted while it waited for its connection to become ready, with
+        the same result for the stream
     */
     hash<auto> submitAsync(string method, string path, *hash<auto> headers, *data body) {
         conn.checkRequestBody(method, headers, body);
@@ -1355,6 +1381,11 @@ public class HttpClientStreamHandle {
         @throw HTTPCLIENT-CANCELLED if the stream was cancelled during connection setup
         @throw QUIC-DATAGRAM-NOT-SUPPORTED if the protocol does not support datagrams
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
+        request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
+        become ready; the wait is a cancellation point, and the stream keeps its reservation and can be used again
+        @throw PROGRAM-INTERRUPTED the program was interrupted while it waited for its connection to become ready, with
+        the same result for the stream
     */
     hash<auto> submitAsyncWithDatagram(string method, string path, *hash<auto> headers, *data body,
             binary datagram) {
@@ -1536,12 +1567,18 @@ public class HttpClientStreamHandle {
         return result;
     }
 
-    #! Decodes the content encoding of a response body and converts it to a string for text types
-    /** A body with a \c Content-Encoding is decoded first, like
-        @ref Qore::HTTPClient "HTTPClient" does: the first coding of the header is decoded (\c gzip,
-        \c deflate, \c bzip2, \c br, or \c zstd, and the \c x- aliases); \c identity, a charset given as a
-        coding, and an unknown coding leave the body as it is.  The decoded body is limited to \a max_size; the
-        \c Content-Encoding header is left in the response.
+    public {
+        #! Maximum number of stacked content codings decoded for a single response body (matches curl's limit of 5)
+        const MaxContentCodings = 5;
+    }
+
+    #! Decodes the content encodings of a response body and converts it to a string for text types
+    /** A body with a \c Content-Encoding header is decoded first per RFC 9110 section 8.4: all listed compression
+        codings (\c gzip, \c deflate, \c bzip2, \c br, or \c zstd, and the \c x- aliases, whether in one field line
+        or in repeated field lines) are decoded in reverse order.  \c identity and a charset given as a coding are
+        skipped during decompression; any unknown or non-token coding, or a chain of more than
+        @ref MaxContentCodings codings, raises \c ENCODING-ERROR unless \a decode_content is @ref False.  Each
+        decompression stage is limited to \a max_size; the \c Content-Encoding header is left in the response.
 
         Then, unless \a decode_text is @ref False, the body is decoded by @ref decodeResponseText(): a text body
         becomes a string in its character encoding and any other body stays binary.  The connections of this module
@@ -1556,14 +1593,20 @@ public class HttpClientStreamHandle {
         and its text is not decoded
 
         @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE the decoded body exceeds \a max_size
+        @throw ENCODING-ERROR the \c Content-Encoding header names an unsupported or malformed content coding, or
+        stacks more than @ref MaxContentCodings codings
         @throw INVALID-ENCODING the body is text of a structured type (JSON, YAML, XML, ...) that is not valid in its
         encoding (see @ref decodeResponseText())
     */
     static hash<auto> normalizeResponseBody(hash<auto> resp, int max_size = 0,
             string assumed_encoding = "ISO-8859-1", bool decode_text = True, bool decode_content = True) {
         if (resp.body) {
-            *string coding = getContentCoding(resp.headers."content-encoding");
-            if (coding && !decode_content) {
+            bool has_unsupported = False;
+            *string unsupported_coding;
+            bool too_many = False;
+            list<string> codings = parseContentCodings(resp.headers."content-encoding", \has_unsupported,
+                \unsupported_coding, \too_many);
+            if ((codings || has_unsupported || too_many) && !decode_content) {
                 # the body is returned as received
                 *string ct = getResponseContentType(resp);
                 resp.content_type = ct ? mime_get_base_type(ct) : NOTHING;
@@ -1572,17 +1615,27 @@ public class HttpClientStreamHandle {
                 }
                 return resp;
             }
-            if (coding) {
+            if (too_many) {
+                throw "ENCODING-ERROR", sprintf("Content-Encoding exceeds maximum of %d codings", MaxContentCodings);
+            }
+            if (has_unsupported) {
+                throw "ENCODING-ERROR", sprintf("unsupported Content-Encoding: %y", unsupported_coding);
+            }
+            if (codings) {
                 binary body = resp.body.typeCode() == NT_BINARY ? resp.body : binary(resp.body);
                 int limit = max_size > 0 ? max_size : 0;
                 try {
-                    switch (coding) {
-                        case "gzip": resp.body = gunzip_to_binary(body, limit); break;
-                        case "deflate": resp.body = uncompress_to_binary(body, limit); break;
-                        case "bzip2": resp.body = bunzip2_to_binary(body, limit); break;
-                        case "br": resp.body = unbrotli_to_binary(body, limit); break;
-                        case "zstd": resp.body = unzstd_to_binary(body, limit); break;
+                    # RFC 9110 section 8.4: codings are listed in the order applied, so decode in reverse order
+                    for (int i = codings.size() - 1; i >= 0; --i) {
+                        switch (codings[i]) {
+                            case "gzip": body = gunzip_to_binary(body, limit); break;
+                            case "deflate": body = uncompress_to_binary(body, limit); break;
+                            case "bzip2": body = bunzip2_to_binary(body, limit); break;
+                            case "br": body = unbrotli_to_binary(body, limit); break;
+                            case "zstd": body = unzstd_to_binary(body, limit); break;
+                        }
                     }
+                    resp.body = body;
                 } catch (hash<ExceptionInfo> ex) {
                     if (ex.err == "DECOMPRESSION-LIMIT-EXCEEDED") {
                         throw "HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", sprintf("the decoded response body exceeds "
@@ -1652,24 +1705,104 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         return ct.typeCode() == NT_STRING ? ct : NOTHING;
     }
 
-    #! Internal: returns a character encoding sent as the first coding of a Content-Encoding value, if any
+    #! Internal: returns a character encoding sent as a coding of a Content-Encoding value, if any
     /** Some servers send the character encoding of the body in the \c Content-Encoding header; a value starting
         with \c "iso" or \c "utf-" is a character encoding, as with @ref Qore::HTTPClient "HTTPClient"
     */
     private static *string getCharsetContentCoding(auto content_encoding) {
-        if (content_encoding.typeCode() == NT_LIST) {
-            content_encoding = content_encoding[0];
-        }
-        if (content_encoding.typeCode() != NT_STRING) {
-            return;
-        }
-        *string coding = (content_encoding =~ x/^[ \t]*([^ \t,;]+)/)[0];
-        if (coding =~ /^(iso|utf-)/i) {
-            return coding;
+        foreach string elem in (http_get_list_field_elements({"content-encoding": content_encoding},
+                "content-encoding")) {
+            if (elem =~ /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/ && elem =~ /^(iso|utf-)/i) {
+                return elem;
+            }
         }
     }
 
-    #! Returns the first coding of a \c Content-Encoding value if the body is to be decoded
+    #! Internal: parses all content codings from a \c Content-Encoding header value (single string or list of lines)
+    /** Each field line is split independently via @ref HttpUtil::http_get_list_field_elements() so an unterminated
+        quoted string on one line cannot swallow codings on a later line. Per RFC 9110 section 8.4, a content-coding
+        is an HTTP token (no parameters or quotes); any non-token element is reported as unsupported.
+    */
+    private static list<string> parseContentCodings(auto content_encoding, reference<bool> has_unsupported,
+            reference<*string> unsupported_coding, reference<bool> too_many) {
+        list<string> codings = ();
+        foreach string elem in (http_get_list_field_elements({"content-encoding": content_encoding},
+                "content-encoding")) {
+            # RFC 9110 section 8.4: content-coding = token (no parameters, quotes, or whitespace)
+            if (elem !~ /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/) {
+                has_unsupported = True;
+                unsupported_coding = elem;
+                return codings;
+            }
+            string lwr = elem.lwr();
+            switch (lwr) {
+                case "gzip":
+                case "x-gzip":
+                    push codings, "gzip";
+                    break;
+                case "deflate":
+                case "x-deflate":
+                    push codings, "deflate";
+                    break;
+                case "bzip2":
+                case "x-bzip2":
+                    push codings, "bzip2";
+                    break;
+                case "br":
+                    push codings, "br";
+                    break;
+                case "zstd":
+                    push codings, "zstd";
+                    break;
+                case "identity":
+                    break;
+                default:
+                    if (elem =~ /^(iso|utf-)/i) {
+                        break;
+                    }
+                    has_unsupported = True;
+                    unsupported_coding = elem;
+                    return codings;
+            }
+            if (codings.size() > MaxContentCodings) {
+                too_many = True;
+                return codings;
+            }
+        }
+        return codings;
+    }
+
+    #! Returns all compression codings of a \c Content-Encoding header in header order (order applied)
+    /** @param content_encoding the value of the \c Content-Encoding header; a list if the header was sent more than
+        once
+        @param allow_unsupported if @ref True, return any supported codings parsed so far without throwing on
+        unsupported codings or chain-length limits (used for pass-through / truthiness checks)
+
+        @return a list of normalized compression codings (\c gzip, \c deflate, \c bzip2, \c br, \c zstd) in the order
+        applied; callers must decode in reverse order (RFC 9110 section 8.4)
+
+        @throw ENCODING-ERROR an unsupported or malformed content coding was listed, or more than
+        @ref MaxContentCodings codings were stacked (when \a allow_unsupported is @ref False)
+
+        @since HttpClientIo 1.0
+    */
+    static list<string> getContentCodings(auto content_encoding, bool allow_unsupported = False) {
+        bool has_unsupported = False;
+        *string unsupported_coding;
+        bool too_many = False;
+        list<string> codings = parseContentCodings(content_encoding, \has_unsupported, \unsupported_coding, \too_many);
+        if (!allow_unsupported) {
+            if (too_many) {
+                throw "ENCODING-ERROR", sprintf("Content-Encoding exceeds maximum of %d codings", MaxContentCodings);
+            }
+            if (has_unsupported) {
+                throw "ENCODING-ERROR", sprintf("unsupported Content-Encoding: %y", unsupported_coding);
+            }
+        }
+        return codings;
+    }
+
+    #! Returns the first supported compression coding of a \c Content-Encoding value, if any
     /** @param content_encoding the value of the \c Content-Encoding header; a list if the header was sent more than
         once
 
@@ -1680,32 +1813,8 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         @since HttpClientIo 1.0
     */
     static *string getContentCoding(auto content_encoding) {
-        # a header sent more than once arrives as a list; the first value gives the first coding
-        if (content_encoding.typeCode() == NT_LIST) {
-            content_encoding = content_encoding[0];
-        }
-        if (content_encoding.typeCode() != NT_STRING) {
-            return;
-        }
-        *string coding = (content_encoding =~ x/^[ \t]*([^ \t,;]+)/)[0];
-        if (!coding) {
-            return;
-        }
-        switch (coding.lwr()) {
-            case "gzip":
-            case "x-gzip":
-                return "gzip";
-            case "deflate":
-            case "x-deflate":
-                return "deflate";
-            case "bzip2":
-            case "x-bzip2":
-                return "bzip2";
-            case "br":
-                return "br";
-            case "zstd":
-                return "zstd";
-        }
+        list<string> codings = getContentCodings(content_encoding, True);
+        return codings ? codings[0] : NOTHING;
     }
 
     #! Starts a streaming request on this stream handle
@@ -1743,7 +1852,11 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         @throw HTTPCLIENT-TIMEOUT if connection establishment times out
         @throw HTTPCLIENT-NOT-READY if \c notifier is provided and the connection is not ready for
         request submission
-
+        @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
+        request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
+        become ready; the wait is a cancellation point, and the stream is not started and can be used again
+        @throw PROGRAM-INTERRUPTED the program was interrupted while it waited for its connection to become ready, with
+        the same result for the stream
 
         @see readData(), sendData(), writesDone()
     */
@@ -2040,7 +2153,11 @@ while (exists (auto item = q.get())) {
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
         @throw HTTPCLIENT-TIMEOUT if connection establishment times out
-
+        @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
+        request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
+        become ready; the wait is a cancellation point, and the stream is not started and can be used again
+        @throw PROGRAM-INTERRUPTED the program was interrupted while it waited for its connection to become ready, with
+        the same result for the stream
     */
     Queue startSseStreaming(string method, string path, *hash<auto> headers, *data body,
             *EventNotifier notifier) {

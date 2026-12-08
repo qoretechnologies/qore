@@ -537,6 +537,7 @@ static bool isFastMethodCallEligible(
 #include "qore/intern/QoreCastOperatorNode.h"
 #include "qore/intern/QoreInstanceOfOperatorNode.h"
 #include "qore/intern/QoreValueEncoding.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 #include <qore/QoreStringNode.h>
 #include <atomic>
 #include <cerrno>
@@ -1244,7 +1245,7 @@ bool QoreIRToLLVM::lowerCleanupFrames(llvm::Module& module, std::string& error) 
         if (stats) {
             // static: it lowers the module that compiles, after the optimization; a module of the size reference
             // mode (setSizeReferenceMode()) is discarded before, so its lines always have the prefix of that code
-            fprintf(stderr, "IR-OPT-LLVM: cleanup-frame-lowered function=%s slots=%llu untailed=%zu\n",
+            qore_stderr_printf("IR-OPT-LLVM: cleanup-frame-lowered function=%s slots=%llu untailed=%zu\n",
                 fn.getName().str().c_str(),
                 static_cast<unsigned long long>(llvm::cast<llvm::ConstantInt>(size)->getZExtValue()), untailed);
         }
@@ -2663,11 +2664,12 @@ llvm::Value* QoreIRToLLVM::getVal(uint32_t id, std::string& error) {
         error = "missing LLVM value for IR value %" + std::to_string(id);
         // Debug: show available values when lookup fails
         if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
-            fprintf(stderr, "LLVM-DEBUG: getVal(%%%u) failed; available values:", id);
+            QoreDiagnosticLine line;
+            line.printf("LLVM-DEBUG: getVal(%%%u) failed; available values:", id);
             for (auto& kv : values) {
-                fprintf(stderr, " %%%u", kv.first);
+                line.printf(" %%%u", kv.first);
             }
-            fprintf(stderr, "\n");
+            line.write();
         }
         return nullptr;
     }
@@ -5549,7 +5551,7 @@ bool QoreIRToLLVM::prepareIteratorCleanupArray(llvm::Function* llvm_func, size_t
         ++size_reductions.table_exits;
     }
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr, "%s: array-iterator-cleanup iterators=%zu exits=%zu\n", llvmStatsPrefix(),
+        qore_stderr_printf("%s: array-iterator-cleanup iterators=%zu exits=%zu\n", llvmStatsPrefix(),
             count, exits);
     }
     return true;
@@ -5908,7 +5910,7 @@ bool QoreIRToLLVM::prepareBoxedExitCleanupArray(llvm::Function* llvm_func,
         ++size_reductions.table_exits;
     }
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr, "%s: array-exit-cleanup slots=%zu exit-edges=%zu function=%s\n", llvmStatsPrefix(),
+        qore_stderr_printf("%s: array-exit-cleanup slots=%zu exit-edges=%zu function=%s\n", llvmStatsPrefix(),
             count, exit_edges, llvm_func->getName().str().c_str());
     }
     return true;
@@ -6733,7 +6735,7 @@ size_t QoreIRToLLVM::finalizeExitFrameSlots(llvm::Function* llvm_func, const std
         // frame=intrinsic: the users are those of the call of qore.frame.new, and the optimizer sees no alloca of the
         // frame (qore#8380); frame=alloca: they are those of the alloca; exit-edges: the edges of the merged exit;
         // exit-slots: the allocas that it reads made slots of the frame (qore#8382)
-        fprintf(stderr, "%s: cleanup-frame function=%s slots=%zu frame-users=%zu slot-uses=%zu frame=%s "
+        qore_stderr_printf("%s: cleanup-frame function=%s slots=%zu frame-users=%zu slot-uses=%zu frame=%s "
             "exit-edges=%zu exit-slots=%zu\n", llvmStatsPrefix(), fn_name.c_str(), made.slots, made.frame_users,
             made.slot_uses,
             llvm::isa<llvm::AllocaInst>(made.base) ? "alloca" : "intrinsic", edges, moved.size());
@@ -8812,7 +8814,7 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
     if (calls.empty()) {
         // the exits release every temporary inline (split is the number of temporaries)
         if (!invoke_result_allocas.empty() && stats) {
-            fprintf(stderr, "%s: temp-exit-cleanup function=%s temps=%zu calls=0 releases=0 table=0 "
+            qore_stderr_printf("%s: temp-exit-cleanup function=%s temps=%zu calls=0 releases=0 table=0 "
                 "gated=0 removed=0 flagged=0 narrowed=0 frame-writes=0 inline=0 split=%zu seq-inline=%zu "
                 "seq-table=%zu\n", llvmStatsPrefix(), llvm_func->getName().str().c_str(), invoke_result_allocas.size(),
                 invoke_result_allocas.size(), temp_release_inline_releases, temp_release_table_releases);
@@ -9160,7 +9162,7 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
         // removed and flagged: the calls that gateExitCleanupCalls() removed and guarded; inline: the releases put
         // in the place of the calls; split: the temporaries (in registration order) released inline; seq-inline and
         // seq-table: the releases of the release sequences of the statements and exception edges, inline and by tables
-        fprintf(stderr, "%s: temp-exit-cleanup function=%s temps=%zu calls=%zu releases=%zu table=%d "
+        qore_stderr_printf("%s: temp-exit-cleanup function=%s temps=%zu calls=%zu releases=%zu table=%d "
             "gated=%d removed=%zu flagged=%zu narrowed=%zu frame-writes=%zu inline=%zu split=%zu seq-inline=%zu "
             "seq-table=%zu%s%s%s%s\n",
             llvmStatsPrefix(), llvm_func->getName().str().c_str(), invoke_result_allocas.size(), calls.size(), releases,
@@ -9171,7 +9173,7 @@ void QoreIRToLLVM::inlineExitCleanupCalls(llvm::Module& module, llvm::Function* 
         // fan-in: the most edges into the exit of a call (0 if the cap leaves no temporary inline); cut: the
         // temporaries that the PHI operand budget left to the calls; phi-inputs: the PHI operands of the inline
         // releases
-        fprintf(stderr, "%s: temp-exit-phi function=%s fan-in=%zu phi-budget=%zu cut=%zu phi-inputs=%zu\n",
+        qore_stderr_printf("%s: temp-exit-phi function=%s fan-in=%zu phi-budget=%zu cut=%zu phi-inputs=%zu\n",
             llvmStatsPrefix(), llvm_func->getName().str().c_str(), max_fan_in,
             phi_budget, cap_split - split, kept ? size_t(0) : phi_inputs);
     }
@@ -9885,7 +9887,7 @@ size_t QoreIRToLLVM::removeEmptySlotReleases(llvm::Function* llvm_func) {
         for (char u : unsafe) {
             nunsafe += u;
         }
-        fprintf(stderr, "%s: empty-slot-release function=%s releases=%zu removed=%zu slots=%zu unsafe=%zu\n",
+        qore_stderr_printf("%s: empty-slot-release function=%s releases=%zu removed=%zu slots=%zu unsafe=%zu\n",
             llvmStatsPrefix(), llvm_func->getName().str().c_str(), releases.size(), removable.size(), slots.size(),
             nunsafe);
     }
@@ -10906,7 +10908,7 @@ size_t QoreIRToLLVM::simplifyLocalSlots(llvm::Function* llvm_func) {
                 ++promotable;
             }
         }
-        fprintf(stderr, "%s: slot-simplify function=%s slots=%zu stored-slots=%zu stores=%zu entry-stores=%zu "
+        qore_stderr_printf("%s: slot-simplify function=%s slots=%zu stored-slots=%zu stores=%zu entry-stores=%zu "
             "removed-loads=%zu removed-stores=%zu removed-entry-stores=%zu removed-calls=%zu over-budget=%zu "
             "blocks=%zu walked=%zu%s\n",
             llvmStatsPrefix(), llvm_func->getName().str().c_str(), slots.size(), promotable, stores, entry_stores,
@@ -15355,7 +15357,7 @@ bool QoreIRToLLVM::fastEntryArgumentNeedsNothingGuard(const BatchCalleeInfo& cal
         // for each argument value
         if (aot_mode && current_ir_func && QORE_ENV_IS_SET("QORE_AOT_DEBUG")
                 && reported_native_fast_entry_args.insert(value_id).second) {
-            fprintf(stderr, "AOT: native fast-entry argument %u needs no NOTHING guard for SSA value %u in '%s'\n",
+            qore_stderr_printf("AOT: native fast-entry argument %u needs no NOTHING guard for SSA value %u in '%s'\n",
                 index, value_id, current_ir_func->getDisplayName().c_str());
         }
         return false;
@@ -15465,7 +15467,7 @@ bool QoreIRToLLVM::fastEntryArgumentKnownNotNothing(uint32_t value_id) const {
         && facts->assigned_state == QoreIRAssignedState::Assigned
         && facts->never_nothing;
     if (known && aot_mode && QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-        fprintf(stderr,
+        qore_stderr_printf(
             "AOT: eliding fast-entry argument NOTHING guard for SSA value %u"
             " in '%s'\n",
             value_id, current_ir_func->getDisplayName().c_str());
@@ -18656,7 +18658,7 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
             can_use_fast_entry = builder->CreateAnd(can_use_fast_entry,
                 emitValueIsLiveTest(module, llvm_func, boxed_args[i]));
             if (aot_mode && current_ir_func && QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                fprintf(stderr, "AOT: native fast-entry argument %u has a live-value guard for SSA value %u in "
+                qore_stderr_printf("AOT: native fast-entry argument %u has a live-value guard for SSA value %u in "
                     "'%s'\n", i, raw_arg_ids[i], current_ir_func->getDisplayName().c_str());
             }
         }
@@ -19465,7 +19467,7 @@ llvm::Value* QoreIRToLLVM::emitFastEntryLiveGuards(llvm::Module& module, llvm::V
         if (current_ir_func
                 && (aot_mode ? QORE_ENV_IS_SET("QORE_AOT_DEBUG") : QORE_ENV_IS_SET("QORE_JIT_DEBUG_LIVE_GUARDS"))) {
             // AOT: a context-independent call guarded by the checks (qore#7850)
-            fprintf(stderr, "%s: fast-entry argument %u has a live-value guard for SSA value %u in '%s'\n",
+            qore_stderr_printf("%s: fast-entry argument %u has a live-value guard for SSA value %u in '%s'\n",
                 aot_mode ? "AOT" : "JIT", i, raw_arg_ids[i], current_ir_func->getDisplayName().c_str());
         }
     }
@@ -22346,7 +22348,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             llvm_func->addFnAttr(llvm::Attribute::OptimizeNone);
             llvm_func->addFnAttr(llvm::Attribute::NoInline);
             if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                fprintf(stderr, "AOT: OptimizeNone for '%s' (IR %zu blocks >= threshold %zu)\n",
+                qore_stderr_printf("AOT: OptimizeNone for '%s' (IR %zu blocks >= threshold %zu)\n",
                         fn_name.c_str(), func.blocks.size(), big_fn_threshold);
             }
         }
@@ -22842,7 +22844,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     for (const auto& block : func.blocks) {
         block_map[block.get()] = llvm::BasicBlock::Create(ctx, block->name, llvm_func);
         if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
-            fprintf(stderr, "LLVM-BLOCK-CREATE: %s (IR=%p LLVM=%p)\n",
+            qore_stderr_printf("LLVM-BLOCK-CREATE: %s (IR=%p LLVM=%p)\n",
                     block->name.c_str(), (void*)block.get(), (void*)block_map[block.get()]);
             fflush(stderr);
         }
@@ -24746,7 +24748,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                         if (aot_mode
                                 && QORE_ENV_IS_SET(
                                     "QORE_AOT_DEBUG_NATIVE_CLOSURES")) {
-                            fprintf(stderr,
+                            qore_stderr_printf(
                                 "AOT: promoted %zu stable immediate closure capture(s) in '%s'\n",
                                 summary_info->capture_locals.size(),
                                 func.name.c_str());
@@ -25148,7 +25150,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             return false;
         }
         if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
-            fprintf(stderr, "LLVM-BLOCK-PROCESS: %s (IR=%p LLVM=%p) instructions=%zu\n",
+            qore_stderr_printf("LLVM-BLOCK-PROCESS: %s (IR=%p LLVM=%p) instructions=%zu\n",
                     block->name.c_str(), (void*)block.get(), (void*)llvm_block, block->instructions.size());
             fflush(stderr);
         }
@@ -25304,7 +25306,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             // created a conditional branch), skip remaining instructions in this block.
             if (qoreGetTerminator(builder->GetInsertBlock())) {
                 if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
-                    fprintf(stderr, "LLVM-SKIP: block %s already has terminator\n",
+                    qore_stderr_printf("LLVM-SKIP: block %s already has terminator\n",
                             builder->GetInsertBlock()->getName().str().c_str());
                     fflush(stderr);
                 }
@@ -25322,7 +25324,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 emitRuntimeLocationUpdate(inst, module);
             }
             if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
-                fprintf(stderr, "LLVM-INST: opcode=%d in block=%s\n",
+                qore_stderr_printf("LLVM-INST: opcode=%d in block=%s\n",
                         static_cast<int>(inst->opcode), builder->GetInsertBlock()->getName().str().c_str());
                 fflush(stderr);
             }
@@ -25427,15 +25429,16 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             if (!lowerInstruction(inst, llvm_func, module, error, next)) {
                 appendQoreIRInstructionDiagnostic(error, inst);
                 if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
-                    fprintf(stderr, "LLVM-FAIL: opcode=%d result=%%%u operands=[",
+                    QoreDiagnosticLine line;
+                    line.printf("LLVM-FAIL: opcode=%d result=%%%u operands=[",
                             static_cast<int>(inst->opcode), inst->result.id);
                     for (size_t oi = 0; oi < inst->operands.size(); ++oi) {
-                        fprintf(stderr, "%s%%%u", oi ? "," : "", inst->operands[oi].id);
+                        line.printf("%s%%%u", oi ? "," : "", inst->operands[oi].id);
                     }
-                    fprintf(stderr, "] in block=%s error=%s\n",
+                    line.printf("] in block=%s error=%s",
                             builder->GetInsertBlock()->getName().str().c_str(),
                             error.c_str());
-                    fflush(stderr);
+                    line.write();
                 }
                 return false;
             }
@@ -25574,7 +25577,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             // The builder may have moved to a guard continuation block; check that too
             if (!qoreGetTerminator(builder->GetInsertBlock())) {
                 if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
-                    fprintf(stderr, "LLVM-NO-TERM: block %s and insert block %s both have no terminator\n",
+                    qore_stderr_printf("LLVM-NO-TERM: block %s and insert block %s both have no terminator\n",
                             block->name.c_str(), builder->GetInsertBlock()->getName().str().c_str());
                     fflush(stderr);
                 }
@@ -25640,15 +25643,16 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     for (auto& [phi_node, phi_inst, phi_ir_block, phi_value_kind, phi_temp_cleanup] : pending_phis) {
         llvm::BasicBlock* phi_bb = phi_node->getParent();
         if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
-            fprintf(stderr, "PHI-FIXUP-START: PHI in block=%s predecessors=[",
+            QoreDiagnosticLine line;
+            line.printf("PHI-FIXUP-START: PHI in block=%s predecessors=[",
                     phi_bb->getName().str().c_str());
             bool first = true;
             for (auto it = llvm::pred_begin(phi_bb), et = llvm::pred_end(phi_bb); it != et; ++it) {
-                fprintf(stderr, "%s%s", first ? "" : ",", (*it)->getName().str().c_str());
+                line.printf("%s%s", first ? "" : ",", (*it)->getName().str().c_str());
                 first = false;
             }
-            fprintf(stderr, "] incoming_count=%zu\n", phi_inst->incoming.size());
-            fflush(stderr);
+            line.printf("] incoming_count=%zu", phi_inst->incoming.size());
+            line.write();
         }
         for (const auto& inc : phi_inst->incoming) {
             // native code has no paths of the debugger's flow requests (see above)
@@ -25736,7 +25740,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             // block the builder was left pointing at (which may already have a terminator)
             if (QORE_ENV_IS_SET("QORE_LLVM_DEBUG")) {
                 llvm::BasicBlock* bm_bb = block_map[inc.block];
-                fprintf(stderr, "PHI-FIXUP: incoming IR=%s block_map=%s final_block_map=%s used=%s "
+                qore_stderr_printf("PHI-FIXUP: incoming IR=%s block_map=%s final_block_map=%s used=%s "
                         "insert_before_term=%s\n",
                         inc.block ? inc.block->name.c_str() : "NULL",
                         bm_bb ? bm_bb->getName().str().c_str() : "NULL",
@@ -26177,7 +26181,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
 
     if (aot_hash_string_extraction_reuses
             && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr,
+        qore_stderr_printf(
             "IR-OPT-AOT-LOWERING: %s:"
             " hash-string-extraction-reuses=%zu"
             " hash-string-extraction-overlap-reuses=%zu"
@@ -26188,7 +26192,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     }
     if (fused_fresh_container_inits
             && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr,
+        qore_stderr_printf(
             "IR-OPT-%s-LOWERING: %s:"
             " fused-fresh-container-inits=%zu\n",
             aot_mode ? "AOT" : (size_reference_mode ? "JIT-REFERENCE" : "JIT"), fn_name.c_str(),
@@ -26196,7 +26200,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     }
     if (assigned_hash_guard_elisions
             && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr,
+        qore_stderr_printf(
             "IR-OPT-%s-LOWERING: %s:"
             " assigned-hash-guards-elided=%zu\n",
             aot_mode ? "AOT" : (size_reference_mode ? "JIT-REFERENCE" : "JIT"), fn_name.c_str(),
@@ -26230,7 +26234,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             llvm_func->addFnAttr(llvm::Attribute::OptimizeNone);
             llvm_func->addFnAttr(llvm::Attribute::NoInline);
             if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                fprintf(stderr,
+                qore_stderr_printf(
                     "AOT: OptimizeNone for '%s' (LLVM %zu blocks >= threshold %zu, IR was %zu blocks)\n",
                     fn_name.c_str(),
                     (size_t)llvm_func->size(),
@@ -33350,19 +33354,19 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 }
                 if (aot_mode && keys_prechecked
                         && QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                    fprintf(stderr,
+                    qore_stderr_printf(
                         "AOT: hashdecl initializer key scan elided in '%s'\n",
                         current_ir_func->getDisplayName().c_str());
                 }
                 if (aot_mode && values_prechecked
                         && QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                    fprintf(stderr,
+                    qore_stderr_printf(
                         "AOT: hashdecl initializer value checks elided in '%s'\n",
                         current_ir_func->getDisplayName().c_str());
                 }
                 if (aot_mode && layout_prechecked
                         && QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                    fprintf(stderr,
+                    qore_stderr_printf(
                         "AOT: hashdecl initializer layout normalization elided in '%s'\n",
                         current_ir_func->getDisplayName().c_str());
                 }
@@ -33696,7 +33700,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // the release of the object kept for the call can raise (endWeakReceiverCall())
             if (result_proven_nothrow && !weak_receiver_holds.count(qore_ir_call_receiver_id(inst))) {
                 if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                    fprintf(stderr,
+                    qore_stderr_printf(
                         "AOT: eliding exception edge for imported pure"
                         " summary in '%s'\n",
                         current_ir_func ? current_ir_func->name.c_str()
@@ -36111,7 +36115,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (call_may_throw) {
                 emitExceptionCheck(module, llvm_func, inst);
             } else if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                fprintf(stderr,
+                qore_stderr_printf(
                     "AOT: eliding exception check for imported pure"
                     " summary in '%s'\n",
                     current_ir_func ? current_ir_func->name.c_str()
@@ -36234,7 +36238,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 call_may_modify_runtime_locals = false;
                 call_effect_info = aot_self_getter;
                 if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                    fprintf(stderr,
+                    qore_stderr_printf(
                         "AOT: inlined implicit-self getter '%s' in '%s'\n",
                         aot_self_getter->object_getter_member.c_str(),
                         current_ir_func ? current_ir_func->name.c_str()
@@ -36544,7 +36548,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 call_may_modify_runtime_locals = false;
                 call_effect_info = aot_self_getter;
                 if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                    fprintf(stderr,
+                    qore_stderr_printf(
                         "AOT: inlined implicit-self getter '%s' in '%s'\n",
                         aot_self_getter->object_getter_member.c_str(),
                         current_ir_func ? current_ir_func->name.c_str()
@@ -37154,7 +37158,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (call_may_throw) {
                 emitExceptionCheck(module, llvm_func, inst);
             } else if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                fprintf(stderr,
+                qore_stderr_printf(
                     "AOT: eliding exception check for imported pure"
                     " summary in '%s'\n",
                     current_ir_func ? current_ir_func->name.c_str()
@@ -37974,7 +37978,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             aot_object_summary_callee->return_kind;
                         result_needs_cleanup = false;
                         if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                            fprintf(stderr,
+                            qore_stderr_printf(
                                 "AOT: imported exact object-method expression"
                                 " summary '%s::%s' in '%s'\n",
                                 direct_inst->qc->getName(),
@@ -42825,7 +42829,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             *current_ir_func, inst, assigned_values);
                 }
                 if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                    fprintf(stderr,
+                    qore_stderr_printf(
                         "AOT: hashdecl member slot in '%s': key='%s' "
                         "base='%s' hashdecl=%d slot=%d assigned=%d\n",
                         current_ir_func->getDisplayName().c_str(),
@@ -44362,19 +44366,19 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             }
             if (aot_mode && keys_prechecked
                     && QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                fprintf(stderr,
+                qore_stderr_printf(
                     "AOT: hashdecl initializer key scan elided in '%s'\n",
                     current_ir_func->getDisplayName().c_str());
             }
             if (aot_mode && values_prechecked
                     && QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                fprintf(stderr,
+                qore_stderr_printf(
                     "AOT: hashdecl initializer value checks elided in '%s'\n",
                     current_ir_func->getDisplayName().c_str());
             }
             if (aot_mode && layout_prechecked
                     && QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                fprintf(stderr,
+                qore_stderr_printf(
                     "AOT: hashdecl initializer layout normalization elided in '%s'\n",
                     current_ir_func->getDisplayName().c_str());
             }
@@ -45210,7 +45214,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     }
                 }
                 if (aot_mode && QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                    fprintf(stderr,
+                    qore_stderr_printf(
                         "AOT: fixed hash literal in '%s': first='%s' "
                         "second='%s' common='%s' known_auto=%d\n",
                         current_ir_func->getDisplayName().c_str(),
@@ -49121,7 +49125,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     || inst->opcode == QoreIROpcode::LValuePathCompound
                     || direct_self_update);
             if (direct_self_mutation && QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                fprintf(stderr,
+                qore_stderr_printf(
                     "AOT: direct self member mutation lowered in '%s'\n",
                     current_ir_func->getDisplayName().c_str());
             }

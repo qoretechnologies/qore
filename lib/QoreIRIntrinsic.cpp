@@ -11,6 +11,7 @@
 
 #include <qore/intern/QoreJITIncludes.h>
 #include <qore/intern/QoreIRIntrinsic.h>
+#include <qore/intern/QoreDiagnosticOutput.h>
 
 #include <atomic>
 #include <cstdio>
@@ -21,7 +22,7 @@
 static std::atomic<uint64_t> qore_ir_pseudo_intrinsic_resolutions{0};
 
 static void qore_ir_report_pseudo_intrinsic_resolutions() {
-    fprintf(stderr, "IR-OPT: pseudo-intrinsic-resolutions=%llu\n",
+    qore_stderr_printf("IR-OPT: pseudo-intrinsic-resolutions=%llu\n",
         static_cast<unsigned long long>(qore_ir_pseudo_intrinsic_resolutions.load(std::memory_order_relaxed)));
 }
 

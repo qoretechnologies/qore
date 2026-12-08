@@ -78,6 +78,10 @@ public class Http2ClientPollOperation inherits Http2ClientPollOperationBase, Htt
         @param offer_http11 if @ref True, ALPN offers \c http/1.1 after \c h2, so that a TLS server without HTTP/2
         selects it (the connection then fails with \c HTTP2-ALPN-ERROR, which an automatic protocol selection falls
         back to HTTP/1.1 on) instead of refusing the handshake
+        @param ssl_pinned_cert the certificate pinned for the server (since %HttpClientIo 1.0, qore#8723): the
+            connection accepts the server if and only if its leaf certificate is this certificate, without verifying
+            the certificate chain and the host name; see
+            @ref Qore::Socket::setSslPinnedCertificate(*SSLCertificate) "Socket::setSslPinnedCertificate()"
         @throw PERMISSION-DENIED the calling code is restricted from the \c NETWORK functional domain, or from
         \c FILESYSTEM and CA certificate locations are given; checked at run time, when the object is created (see
         @ref httpclientio_caller_domains)
@@ -118,10 +122,11 @@ public class Http2ClientPollOperation inherits Http2ClientPollOperationBase, Htt
             *hash<auto> proxy_info, HttpClientConnection connection,
             *SSLCertificate client_cert, *SSLPrivateKey client_pk, *string ssl_ca_file, *string ssl_ca_path,
             *SSLTrustStore ssl_trust_store,
-            bool offer_http11 = False) :
+            bool offer_http11 = False, *SSLCertificate ssl_pinned_cert) :
             Http2ClientPollOperationBase(
                 Http2ClientPollOperation::createAndConfigureSocket(url_info, ssl_verify_mode,
-                    accept_all_certs, client_cert, client_pk, ssl_ca_file, ssl_ca_path, ssl_trust_store, offer_http11),
+                    accept_all_certs, client_cert, client_pk, ssl_ca_file, ssl_ca_path, ssl_trust_store, offer_http11,
+                    proxy_info.ssl ? True : False, ssl_pinned_cert),
                 Http2ClientPollOperation::computeConnectTarget(url_info, proxy_info),
                 url_info.host, url_info.port,
                 url_info.protocol == "https",
@@ -224,14 +229,18 @@ public class Http2ClientPollOperation inherits Http2ClientPollOperationBase, Htt
     }
 
     #! Internal: creates and configures a TCP socket for HTTP/2
+    /** The verification and trust settings apply to every TLS connection of the socket: to the target server, and to
+        an HTTPS proxy (qore#8721)
+    */
     private static Socket createAndConfigureSocket(hash<auto> url_info, *int ssl_verify_mode,
             bool accept_all_certs, *SSLCertificate client_cert, *SSLPrivateKey client_pk, *string ssl_ca_file,
-            *string ssl_ca_path, *SSLTrustStore ssl_trust_store, bool offer_http11) {
+            *string ssl_ca_path, *SSLTrustStore ssl_trust_store, bool offer_http11, bool proxy_ssl = False,
+            *SSLCertificate ssl_pinned_cert) {
         # the caller check of the operation, which this method runs first (qore#6981)
         HttpClientCallerExemption::check(ssl_ca_file, ssl_ca_path);
         bool ssl_required = url_info.protocol == "https";
         Socket sock = ssl_required ? http_client_tls_socket(url_info, client_cert, client_pk) : new Socket();
-        if (ssl_required) {
+        if (ssl_required || proxy_ssl) {
             if (exists ssl_verify_mode) {
                 sock.setSslVerifyMode(ssl_verify_mode);
             }
@@ -247,8 +256,15 @@ public class Http2ClientPollOperation inherits Http2ClientPollOperationBase, Htt
             }
             # with an automatic protocol selection, a server without HTTP/2 can select http/1.1; offered h2 alone, a
             # strict server refuses the TLS handshake (no_application_protocol), which gave no HTTP/1.1 fallback
-            # (issue #5671)
-            sock.setAlpnProtocols(offer_http11 ? ("h2", "http/1.1") : ("h2",));
+            # (issue #5671); the protocols are offered to the target server only
+            if (ssl_required) {
+                sock.setAlpnProtocols(offer_http11 ? ("h2", "http/1.1") : ("h2",));
+            }
+        }
+        # the certificate pinned for the target server; the TLS connection to an HTTPS proxy does not check it
+        # (qore#8723)
+        if (ssl_required && ssl_pinned_cert) {
+            sock.setSslPinnedCertificate(ssl_pinned_cert);
         }
         return sock;
     }

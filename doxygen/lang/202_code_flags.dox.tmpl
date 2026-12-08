@@ -61,6 +61,7 @@
     @ref Qore::usleep() "usleep()", @ref Qore::thread_yield() "thread_yield()",
     @ref Qore::channel_select() "channel_select()") or reads the thread's own state
     (@ref Qore::active_exception() "active_exception()",
+    @ref Qore::active_exception_count() "active_exception_count()",
     @ref Qore::Program::getCallerCapabilityMask() "Program::getCallerCapabilityMask()").  A caller that runs module
     code gives it its thread for the duration of the call, so module code running for a sandboxed caller checks such a
     variant against the module's own restrictions only.  Called directly by restricted code, the variant is checked

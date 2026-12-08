@@ -1,0 +1,220 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - %include and Program::parseFile() file descriptor O_CLOEXEC and standard descriptor avoidance
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires cppapiuser
+%requires ../../TestInterpreter.qm
+
+%exec-class ScannerIncludeCloexecStdDescriptorTest
+
+#! Verifies that parse-time %include and Program::parseFile() opens set O_CLOEXEC and never acquire fd 0-2 (qore#8652)
+/** During parsing of an included file (or parsed file), a %requires directive inside that file loads a tiny probe
+    module whose init closure runs synchronously while the scanner's FILE* descriptor for the outer file is still open.
+    This lets the test deterministically inspect both:
+    - whether a child process spawned during the parse inherits the open source descriptor (O_CLOEXEC check), and
+    - whether the open source descriptor landed on closed standard descriptor 0 (stdin) or 1 (stdout).
+*/
+class ScannerIncludeCloexecStdDescriptorTest inherits QUnit::Test {
+    private {
+        string tmp_dir;
+        bool has_python3 = False;
+    }
+
+    constructor() : Test("ScannerIncludeCloexecStdDescriptorTest", "1.0") {
+        addTestCase("%include descriptor is close-on-exec (not inherited by child processes)", \includeCloexecTest());
+        addTestCase("%include does not acquire closed stdin (fd 0) or stdout (fd 1)", \includeClosedStdioTest());
+        addTestCase("Program::parseFile() descriptor is close-on-exec and avoids closed fd 0/1", \parseFileTest());
+        set_return_value(main());
+    }
+
+    private static string shQuote(string s) {
+        return "'" + replace(s, "'", "'\"'\"'") + "'";
+    }
+
+    globalSetUp() {
+        tmp_dir = make_tmp_dir("qore-8652-");
+        int rc;
+        backquote("command -v python3 >/dev/null 2>&1", \rc);
+        has_python3 = (rc == 0);
+    }
+
+    private requirePython3() {
+        if (!has_python3) {
+            testSkip("python3 is not available in PATH");
+        }
+    }
+
+    globalTearDown() {
+        if (exists tmp_dir && is_dir(tmp_dir)) {
+            remove_tree(tmp_dir);
+        }
+    }
+
+    #! Writes a probe user module whose init closure checks child fd inheritance and /dev/fd/{0,1}
+    private string writeProbeModule(string mod_name, string target_file, string report_file, *int check_closed_fd) {
+        hash<StatInfo> st = hstat(target_file);
+        string mod_path = tmp_dir + "/" + mod_name + ".qm";
+        string check_fd_code = exists check_closed_fd
+            ? sprintf("    *hash<StatInfo> fst = hstat(\"/dev/fd/%d\");\n"
+                "    if (exists fst && fst.inode == %d && fst.dev == %d) {\n"
+                "        status = \"STD_FD_TAKEN:%d\";\n"
+                "    }\n",
+                check_closed_fd, st.inode, st.dev, check_closed_fd)
+            : "";
+
+        string code = sprintf("%%modern\n"
+            "module %s {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"probe module for qore#8652\";\n"
+            "    author = \"Qore Technologies\";\n"
+            "    init = \\probe_init();\n"
+            "}\n"
+            "sub probe_init() {\n"
+            "    string status = \"CLEAN\";\n"
+            "%s"
+            "    if (status == \"CLEAN\") {\n"
+            "        string py = sprintf(\"import os, sys\\n\"\n"
+            "            \"dev, ino = %%d, %%d\\n\"\n"
+            "            \"leaked = []\\n\"\n"
+            "            \"for fd in range(0, 128):\\n\"\n"
+            "            \"    try:\\n\"\n"
+            "            \"        st = os.fstat(fd)\\n\"\n"
+            "            \"        if st.st_dev == dev and st.st_ino == ino:\\n\"\n"
+            "            \"            leaked.append(str(fd))\\n\"\n"
+            "            \"    except OSError:\\n\"\n"
+            "            \"        pass\\n\"\n"
+            "            \"sys.stdout.write(('LEAKED:' + ','.join(leaked)) if leaked else 'CLEAN')\\n\",\n"
+            "            %d, %d);\n"
+            "        string out = trim(backquote(sprintf(\"python3 -c '%%s'\", replace(py, \"'\", \"'\\\"'\\\"'\"))));\n"
+            "        if (out != \"CLEAN\") {\n"
+            "            status = out;\n"
+            "        }\n"
+            "    }\n"
+            "    File f();\n"
+            "    f.open2(%y, O_CREAT | O_WRONLY | O_TRUNC);\n"
+            "    f.write(status);\n"
+            "    f.close();\n"
+            "}\n",
+            mod_name, check_fd_code, st.dev, st.inode, report_file);
+        File f();
+        f.open2(mod_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(code);
+        f.close();
+        return mod_path;
+    }
+
+    #! Writes a source file that loads mod_name before trailing declarations so yyin stays open during init
+    private string writeSourceWithProbe(string rel_name, string mod_name) {
+        string path = tmp_dir + "/" + rel_name;
+        string padding = strmul("# padding line to ensure the scanner has not reached EOF yet\n", 400);
+        string src = sprintf("%%requires %s\n%sint sub probe_sentinel_%s() { return 42; }\n",
+            mod_name, padding, mod_name);
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(src);
+        f.close();
+        return path;
+    }
+
+    #! Runs a child qore process that closes OS fd 0 or fd 1 via cppapiuser, then parses via %include or load_module()
+    private string runClosedStdioChild(int closed_fd, string mode, string target_path, string report_path) {
+        string child_script = tmp_dir + sprintf("/child_%s_%d.q", mode, closed_fd);
+        string parse_stmt = mode == "include"
+            ? sprintf("Program p(PO_NEW_STYLE);\np.parse(sprintf(\"%%%%modern\\n%%%%prepend-module-path %%y\\n%%%%include %%y\\n\", %y, %y), \"inc_host\");",
+                tmp_dir, target_path)
+            : sprintf("load_module(%y);", target_path);
+        string child_code = sprintf("%%modern\n"
+            "%%no-child-restrictions\n"
+            "%%prepend-module-path %y\n"
+            "%%requires cppapiuser\n"
+            "hash<auto> c = cpp_api_fd_write_and_close(%d, \"/dev/null\", \"\");\n"
+            "if (!c.same_file || c.close_rc) {\n"
+            "    exit(2);\n"
+            "}\n"
+            "if (exists hstat(\"/dev/fd/%d\")) {\n"
+            "    exit(3);\n"
+            "}\n"
+            "%s\n",
+            tmp_dir, closed_fd, closed_fd, parse_stmt);
+        File f();
+        f.open2(child_script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(child_code);
+        f.close();
+
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string err_file = tmp_dir + sprintf("/child_%s_%d.err", mode, closed_fd);
+        string cmd = sprintf("%s -b %s </dev/null >/dev/null 2>%s",
+            shQuote(qore_bin), shQuote(child_script), shQuote(err_file));
+        int rc;
+        backquote(cmd, \rc);
+        string err_out = is_file(err_file) ? ReadOnlyFile::readTextFile(err_file) : "";
+        assertEq(0, rc, sprintf("child (%s, closed fd %d) exited cleanly: %s", mode, closed_fd, err_out));
+        assertTrue(is_file(report_path), sprintf("probe report created for %s (closed fd %d)", mode, closed_fd));
+        return ReadOnlyFile::readTextFile(report_path);
+    }
+
+    includeCloexecTest() {
+        requirePython3();
+        string mod_name = "ProbeIncCloexec";
+        string inc_path = writeSourceWithProbe("inc_cloexec.q", mod_name);
+        string report_path = tmp_dir + "/report_inc_cloexec.txt";
+        writeProbeModule(mod_name, inc_path, report_path);
+
+        Program p(PO_NEW_STYLE);
+        p.parse(sprintf("%%modern\n%%prepend-module-path %y\n%%include %y\n", tmp_dir, inc_path),
+            "inc_cloexec_host");
+        assertEq(42, p.callFunction("probe_sentinel_" + mod_name),
+            "premise: included file parsed and executed");
+        assertTrue(is_file(report_path), "premise: probe module init ran while %include file was open");
+        assertEq("CLEAN", ReadOnlyFile::readTextFile(report_path),
+            "%include file descriptor must have O_CLOEXEC and not be inherited by child processes");
+    }
+
+    includeClosedStdioTest() {
+        requirePython3();
+        foreach int fd in (0, 1) {
+            string mod_name = sprintf("ProbeIncStd%d", fd);
+            string inc_path = writeSourceWithProbe(sprintf("inc_std_%d.q", fd), mod_name);
+            string report_path = tmp_dir + sprintf("/report_inc_std_%d.txt", fd);
+            writeProbeModule(mod_name, inc_path, report_path, fd);
+
+            string status = runClosedStdioChild(fd, "include", inc_path, report_path);
+            assertEq("CLEAN", status,
+                sprintf("%%include with fd %d closed must neither take fd %d nor leak to child", fd, fd));
+        }
+    }
+
+    parseFileTest() {
+        requirePython3();
+        foreach int fd in (0, 1) {
+            string mod_name = sprintf("ProbeParseFileStd%d", fd);
+            string outer_mod = sprintf("OuterParseFile%d", fd);
+            string outer_path = tmp_dir + "/" + outer_mod + ".qm";
+            string padding = strmul("# padding line to ensure the scanner has not reached EOF yet\n", 400);
+            File f();
+            f.open2(outer_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(sprintf("%%modern\n%%prepend-module-path %y\n%%requires %s\n"
+                "module %s {\n    version = \"1.0\";\n    desc = \"outer\";\n    author = \"Qore\";\n}\n"
+                "%spublic int sub outer_sentinel_%d() { return 42; }\n",
+                tmp_dir, mod_name, outer_mod, padding, fd));
+            f.close();
+
+            string report_path = tmp_dir + sprintf("/report_parsefile_std_%d.txt", fd);
+            writeProbeModule(mod_name, outer_path, report_path, fd);
+
+            string status = runClosedStdioChild(fd, "parseFile", outer_path, report_path);
+            assertEq("CLEAN", status,
+                sprintf("parseFile() via load_module() with fd %d closed must neither take fd %d nor leak to child",
+                    fd, fd));
+        }
+    }
+}

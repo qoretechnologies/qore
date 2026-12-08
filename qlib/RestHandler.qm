@@ -476,6 +476,12 @@ Content-Length: 16
 /** @page resthandler_relnotes RestHandler Release Notes
 
     @section rh_1_6_8 RestHandler v1.6.8
+    - chunked requests with an unsupported \c Content-Encoding (\c HTTP-UNSUPPORTED-CONTENT-ENCODING) are now answered
+      with HTTP 415 (Unsupported Media Type) and an \c Accept-Encoding header listing
+      @ref HttpServer::AbstractHttpRequestHandler::SupportedRequestContentEncodings
+      "AbstractHttpRequestHandler::SupportedRequestContentEncodings", preserving handler error response headers, while
+      a REST method's own \c UNSUPPORTED-CONTENT-ENCODING error continues to be returned as a REST exception
+      (<a href="https://github.com/qoretechnologies/qore/issues/8745">issue 8745</a>)
     - the REST classes of restricted code, and all of them with the handler's
       @ref HttpServer::AbstractHttpRequestHandler::setFilterRequests() "setFilterRequests()", get the request without
       the objects of the server and the credentials of the request: the
@@ -1685,7 +1691,8 @@ public namespace RestHandler {
 
         #! Returns @ref True if the given content encoding header of the request names an encoding other than identity
         private:internal static bool encodedBody(hash<auto> hdr, string field) {
-            *string ce = http_get_field(hdr, field);
+            # a list field: the values of several field lines are joined
+            *string ce = http_get_list_field(hdr, field);
             return ce.val() && ce.lwr() != "identity";
         }
 
@@ -2074,10 +2081,16 @@ public namespace RestHandler {
                     : get_exception_string(ex);
 
                 logError("RestHandler: %s", maskData(desc));
-                # a chunked request body read when the method is called that is not valid text in its encoding or
-                # that is too large once decompressed is an error of the client, answered as the server answers it
-                # for a body read before dispatching (qore#6604)
+                # a chunked request body read when the method is called that has an unsupported content encoding, is
+                # not valid text in its encoding, or is too large once decompressed is an error of the client,
+                # answered as the server answers it for a body read before dispatching (qore#6604, qore#8745)
                 switch (ex.err) {
+                    case "HTTP-UNSUPPORTED-CONTENT-ENCODING":
+                        rv = cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(415,
+                            sprintf("%s: %s", ex.err, ex.desc), (errorResponseHeaders(cx) ?? {}) + {
+                                "Accept-Encoding": AbstractHttpRequestHandler::SupportedRequestContentEncodings,
+                            }));
+                        break;
                     case "HTTP-BODY-ENCODING-ERROR":
                         rv = cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(400,
                             sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx)));

@@ -365,6 +365,7 @@ class HttpServerHttp3MigrationTest inherits Test {
     testMigrateAll() {
         HttpClientIo::HttpClientConnectionManager mgr(
             <HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_verify_mode": SSL_VERIFY_NONE,
                 "protocol": "h3",
                 "logger": mLogger,
                 "request_timeout": 15s,
@@ -565,6 +566,7 @@ class HttpServerHttp3MigrationTest inherits Test {
                 "to": 30s,
             }),
             "url": sprintf("https://127.0.0.1:%d", sock.getSocketInfo().port),
+            "ssl_verify_cert": False,
             "url_info": {
                 "host": "127.0.0.1",
                 "port": sock.getSocketInfo().port,

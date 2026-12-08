@@ -597,6 +597,9 @@ struct qore_ftp_private {
         timeout_ms = 30000,  // 30-second timeout by default
         family = AF_UNSPEC;
 
+    //! The TLS verification mode of the connections; QORE_SSL_VERIFY_MODE_UNSET = the process-wide mode (qore#8721)
+    std::atomic<int> ssl_verify_mode{QORE_SSL_VERIFY_MODE_UNSET};
+
     bool control_connected = false,
         loggedin = false,
         secure = false,
@@ -728,6 +731,20 @@ struct qore_ftp_private {
     DLLLOCAL int applyDataSocketQueues(QoreSocketObject* sock, ExceptionSink* xsink) {
         return applyEventQueue(sock, data_event_queue, data_event_arg, data_event_with_data, xsink)
             || applyWarningQueue(sock, xsink) ? -1 : 0;
+    }
+
+    //! Applies the TLS verification settings to a socket of the client before it is used (qore#8721)
+    /** @param sock the socket
+        @param data true for a data connection, which is verified for the host of the control connection, as a
+        data connection goes to the address given by the server (or, in active mode, comes from the server)
+    */
+    DLLLOCAL void applySslVerifySettings(QoreSocketObject* sock, bool data) {
+        qore_socket_private* sp = qore_socket_private::get(*my_socket_priv::getPriv(*sock)->socket);
+        // the socket is not yet used by any other thread
+        sp->setSslVerifyMode(ssl_verify_mode.load(std::memory_order_relaxed));
+        if (data && host) {
+            sp->ssl_verify_host = host;
+        }
     }
 
     //! Clean up async control op (must be called with ExceptionSink before destructor)
@@ -1002,6 +1019,7 @@ struct qore_ftp_private {
             sock_priv->deref(xsink);
             return -1;
         }
+        applySslVerifySettings(sock_priv, false);
 
         QoreStringMaker target("%s:%d", host, port);
         sock_priv->ref();  // ref for connect op
@@ -1145,6 +1163,7 @@ struct qore_ftp_private {
             dsock->deref(xsink);
             return nullptr;
         }
+        applySslVerifySettings(dsock, true);
 
         QoreStringMaker dtarget("%s:%d", data_host, data_port);
         dsock->ref();  // for connect op
@@ -1349,6 +1368,8 @@ struct qore_ftp_private {
             listen_sock->deref(xsink);
             return -1;
         }
+        // the accepted data connection takes the TLS verification settings of the listening socket
+        applySslVerifySettings(listen_sock, true);
         // Bind on the control connection's local IPv4 interface, ephemeral port
         if (listen_sock->bindINET(ifname_buf, "0", true, Q_AF_INET, Q_SOCK_STREAM, 0, xsink)) {
             listen_sock->deref(xsink);
@@ -1671,7 +1692,7 @@ struct qore_ftp_private {
         if (const char* nl = strrchr(p, '\n')) {
             p = nl + 1;
         }
-        if (strlen(p) >= 4 && isdigit(p[0]) && isdigit(p[1]) && isdigit(p[2]) && p[3] == ' ') {
+        if (strlen(p) >= 4 && qore_isdigit(p[0]) && qore_isdigit(p[1]) && qore_isdigit(p[2]) && p[3] == ' ') {
             p += 4;
         }
         while (*p == ' ') {
@@ -1679,8 +1700,8 @@ struct qore_ftp_private {
         }
         char* end = nullptr;
         errno = 0;
-        long long size = ((code / 100) == 2 && isdigit(*p)) ? strtoll(p, &end, 10) : -1;
-        if (size < 0 || errno || (end && *end && !isspace(*end))) {
+        long long size = ((code / 100) == 2 && qore_isdigit(*p)) ? strtoll(p, &end, 10) : -1;
+        if (size < 0 || errno || (end && *end && !qore_isspace(*end))) {
             xsink->raiseException("FTP-SIZE-ERROR", "cannot get the size of '%s': %s", remotepath,
                 resp ? resp->c_str() : "no response");
             return -1;
@@ -2779,6 +2800,15 @@ int QoreFtpClient::setInsecureData() {
         return -1;
     priv->secure_data = false;
     return 0;
+}
+
+void QoreFtpClient::setSslVerifyMode(int mode) {
+    assert(mode >= QORE_SSL_VERIFY_MODE_UNSET);
+    priv->ssl_verify_mode.store(mode, std::memory_order_relaxed);
+}
+
+int QoreFtpClient::getSslVerifyMode() const {
+    return priv->ssl_verify_mode.load(std::memory_order_relaxed);
 }
 
 // returns true if the control connection can only be established with a secure connection

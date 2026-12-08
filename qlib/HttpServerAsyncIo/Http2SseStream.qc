@@ -78,8 +78,8 @@ public class Http2SseStream inherits AbstractSseConnection {
         #! Heartbeat interval in milliseconds; 0 disables the heartbeat
         int heartbeat_ms = DefaultSseHeartbeatIntervalMs;
 
-        #! Heartbeat payload sent when the interval expires with no outbound traffic
-        string heartbeat_msg = DefaultSseHeartbeatMsg;
+        #! The UTF-8 bytes of the heartbeat payload sent when the interval expires with no outbound traffic
+        binary heartbeat_msg = binary(DefaultSseHeartbeatMsg);
 
         #! Async I/O controller timer ID for the next heartbeat
         *int heartbeat_timer_id;
@@ -154,13 +154,18 @@ public class Http2SseStream inherits AbstractSseConnection {
         any thread; never waits for the client, and wakes the I/O controller
         after every submission.
 
-        @param data the pre-formatted SSE frame text
+        @param data the pre-formatted SSE frame text; it is sent in UTF-8, the encoding of an event stream (see
+        @ref SseEventFormat::toUtf8())
 
+        @throw SSE-EVENT-ERROR the frame cannot be converted to UTF-8; nothing is sent, and the stream stays open
         @throw SSE-CLOSED the stream is closed
         @throw SSE-CLIENT-OVERFLOW the frame would take the data buffered for the client over its bound (see
         @ref setMaxBufferSize()); the frame is not queued, and the client has been dropped
     */
-    queueRawString(string data) {
+    queueRawString(string str) {
+        # an event stream is always UTF-8: the bytes of the frame in UTF-8 are sent as they are (qore#8793); a UTF-8
+        # string, the usual case, is not given to SseEventFormat::toUtf8(), whose call costs more than the copy
+        binary data = str.encoding() == "UTF-8" ? binary(str) : SseEventFormat::toUtf8(str);
         if (!isStreamOpen()) {
             throw "SSE-CLOSED", "SSE stream is closed";
         }
@@ -184,22 +189,25 @@ public class Http2SseStream inherits AbstractSseConnection {
         so queued DATA frames are flushed promptly.
 
         @param interval_ms heartbeat interval in milliseconds; 0 disables the heartbeat
-        @param msg raw bytes to send (must already be SSE-framed, e.g. \c ":hb\\n\\n")
+        @param msg raw bytes to send (must already be SSE-framed, e.g. \c ":hb\\n\\n"); sent in UTF-8
+
+        @throw SSE-EVENT-ERROR the message cannot be converted to UTF-8; see @ref SseEventFormat::toUtf8()
     */
     setHeartbeat(int interval_ms, string msg = DefaultSseHeartbeatMsg) {
+        binary bytes = SseEventFormat::toUtf8(msg);
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex hbm_pin = heartbeat_mutex;
         AutoLock al(heartbeat_mutex);
         heartbeat_ms = interval_ms;
-        heartbeat_msg = msg;
+        heartbeat_msg = bytes;
         last_send_us = clock_get_monotonic_us();
         rescheduleHeartbeatTimerLocked();
     }
 
     #! Hands data to the stream; returns @ref False if it would take the buffered data over the stream's bound
-    private bool sendRawStringIntern(string data) {
+    private bool sendRawStringIntern(binary data) {
         try {
-            sock.sendHttp2StreamData(stream_id, binary(data), False);
+            sock.sendHttp2StreamData(stream_id, data, False);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "HTTP2-FLOW-CONTROL") {
                 return False;
@@ -393,7 +401,7 @@ public class Http2SseStream inherits AbstractSseConnection {
     private handleHeartbeatTimer(int generation) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex hbm_pin = heartbeat_mutex;
-        string msg;
+        binary msg;
         {
             AutoLock al(heartbeat_mutex);
             if (!stream_open || !headers_sent || heartbeat_ms <= 0

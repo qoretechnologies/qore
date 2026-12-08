@@ -878,8 +878,11 @@ const QoreNamespace* qore_program_find_namespace(const QoreProgram& pgm, const Q
     if (top == root) {
         return &ns;
     }
-    // otherwise the namespace with the same path in the Program's tree, if any
-    if (!ns.getParent()) {
+    // otherwise the namespace with the same path in the Program's tree, if any: the namespace that a module created
+    // and that the builtin classes of its copies in Programs refer to has the path of the location of the copies
+    // once one is added to a Program; another namespace without a parent is the root namespace of another Program
+    const qore_ns_private* nsp = qore_ns_private::get(ns);
+    if (!ns.getParent() && (nsp->root || !nsp->hasLocation())) {
         return root;
     }
     QoreString path(ns.getPath());

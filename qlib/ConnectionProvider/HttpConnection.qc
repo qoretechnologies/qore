@@ -58,7 +58,14 @@ public namespace ConnectionProvider {
     - \c "ssl_cert_path": a path to an X.509 client certificate file in PEM format
     - \c "ssl_key_path": a path to a private key file in PEM format for the X.509 client certificate
     - \c "ssl_key_password": the password to the private key given with \c "ssl_key_path"
-    - \c "ssl_verify_cert": if @ref True "True" then the server's certificate will only be accepted if it's verified
+    - \c "ssl_pinned_cert": the certificate pinned for the server, in PEM format (string) or DER format (binary): the
+      server is accepted if and only if its certificate is this certificate (the same DER bytes), without verifying
+      the certificate chain and the host name; the pin takes precedence over \c "ssl_verify_cert" and the
+      process-wide TLS verification mode, and a value that is not a certificate is refused when a client is created
+      (since %ConnectionProvider 3.1; see @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient::constructor()")
+    - \c "ssl_verify_cert": if @ref True "True" then the server's certificate and host name will be verified; if
+      @ref False "False", the server will not be verified; if not set, the process-wide TLS verification mode applies
+      (see set_global_tls_verify_mode()), which verifies the server by default
     - \c "timeout": transfer timeout to use in milliseconds (default: 45 seconds)
     - \c "username": The username for HTTP basic authentication; only used if no username or password is set in the
       URL and if the \c password option is also used
@@ -166,6 +173,7 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
             "ssl_key_data",
             "ssl_key_password",
             "ssl_key_path",
+            "ssl_pinned_cert",
             "ssl_verify_cert",
             "timeout",
         );
@@ -372,12 +380,23 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
                     "subst_env_vars": True,
                     "freeform": True,
                 },
+                "ssl_pinned_cert": <ConnectionOptionInfo>{
+                    "display_name": "Pinned server certificate",
+                    "short_desc": "The certificate pinned for the server",
+                    "type": "data",
+                    "desc": "The X.509 certificate pinned for the server in PEM format (string) or in DER format "
+                        "(binary); if set, the server is accepted if and only if its certificate is this "
+                        "certificate, without verifying the certificate chain and the host name; the pin takes "
+                        "precedence over `ssl_verify_cert`",
+                },
                 "ssl_verify_cert": <ConnectionOptionInfo>{
                     "display_name": "SSL verify certificate",
                     "short_desc": "If true then server certificates will be verified",
                     "type": "bool",
-                    "desc": "if `True` then the server's certificate will only be accepted if it's verified",
-                    "default_value": False,
+                    # the connection schemes of the protocol clients reuse this option (qore#8744)
+                    "desc": "If `True`, the certificate chain and the host name of the server are verified; if "
+                        "`False`, the server is not verified; if not set, the process-wide TLS verification mode "
+                        "applies, which verifies the server by default",
                 },
                 "timeout": <ConnectionOptionInfo>{
                     "display_name": "I/O timeout",
@@ -675,7 +694,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
     #! Returns an async HTTP connection manager for the given HTTP connection options
     /** HTTPClient options that have HttpClientIo equivalents are used, including protocol selection
         (\c http_version), connect and request timeouts (\c connect_timeout and \c timeout), proxy and redirect
-        handling (\c proxy, \c max_redirects, and \c redirect_passthru), TLS verification (\c ssl_verify_cert),
+        handling (\c proxy, \c max_redirects, and \c redirect_passthru), TLS verification (\c ssl_verify_cert and
+        \c ssl_pinned_cert),
         mutual TLS credentials (\c ssl_cert_data, \c ssl_cert_path, \c ssl_key_data, \c ssl_key_path, and
         \c ssl_key_password), \c max_response_body_size, and \c assume_encoding.  The request options
         \c headers, \c username, \c password, \c error_passthru, and \c pre_encoded_urls apply to requests and
@@ -693,7 +713,8 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         @return a new @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager"; connections are
         established on demand
 
-        @throw HTTPCLIENT-OPTION-ERROR an invalid \c http_version value was given
+        @throw HTTPCLIENT-OPTION-ERROR an invalid \c http_version value was given; \c ssl_verify_cert is not a boolean
+        value (see @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
 
         @since ConnectionProvider 3.1
     */
@@ -707,12 +728,21 @@ public class HttpConnection inherits AbstractConnectionWithInfo {
         hash<HttpClientIo::HttpClientConnectionManagerOptions> async_opts =
             <HttpClientIo::HttpClientConnectionManagerOptions>{
                 "protocol": protocol,
-                # the connection's ssl_verify_cert option selects verification, as for HTTPClient; without it,
-                # the server is not verified
-                "ssl_verify_mode": opts.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE,
                 "redirect_passthru": opts.redirect_passthru.toBool(),
                 "logger": logger,
             };
+        # the connection's ssl_verify_cert option selects verification, as for HTTPClient; without it, the
+        # process-wide TLS verification mode applies (qore#8721)
+        # the value must be a boolean value (qore#8875)
+        if (exists opts.ssl_verify_cert) {
+            async_opts.ssl_verify_mode = HttpClientIo::http_client_bool_option("ssl_verify_cert", opts.ssl_verify_cert)
+                ? SSL_VERIFY_PEER
+                : SSL_VERIFY_NONE;
+        }
+        # the certificate pinned for the server, in PEM or DER format (qore#8723)
+        if (exists opts.ssl_pinned_cert) {
+            async_opts.ssl_pinned_cert = opts.ssl_pinned_cert;
+        }
         # timeout options may be given as relative dates or as integer numbers of milliseconds
         if (opts.connect_timeout) {
             timeout connect_timeout = opts.connect_timeout;

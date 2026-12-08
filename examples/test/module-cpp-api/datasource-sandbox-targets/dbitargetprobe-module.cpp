@@ -212,8 +212,53 @@ int probe_pin_open(Datasource* ds, ExceptionSink* xsink) {
 #ifdef QORE_HAS_DBI_PIN_CONNECT_PATH
     const char* db = ds->getDBName();
     if (db && db[0] == '/') {
-        // a database name ending with ".new" is created
         size_t len = strlen(db);
+#ifndef _Q_WINDOWS
+        if (len > 7 && !strcmp(db + len - 7, ".dbireg")) {
+            // the rules of the DBI form of a pinned path, which the module API for pinned paths does not share
+            // (qore#8548): a path pinned without read access is opened for reading, the files that belong to the file
+            // are named by suffixes, one is removed with write access only, and a link is not followed
+            QoreDbiPinnedPath* pin = qore_dbi_pin_connect_path(ds, db, QSEC_WRITE | QSEC_CREATE, xsink);
+            if (!pin) {
+                return -1;
+            }
+            std::string res;
+            int fd = qore_dbi_pinned_path_open(pin, nullptr, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            res += fd >= 0 ? "created" : "CREATED!";
+            if (fd >= 0) {
+                close(fd);
+            }
+            fd = qore_dbi_pinned_path_open(pin, nullptr, O_RDONLY, 0);
+            res += fd >= 0 ? "|rdonly" : "|RDONLY!";
+            if (fd >= 0) {
+                close(fd);
+            }
+            fd = qore_dbi_pinned_path_open(pin, "-wal", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            res += fd >= 0 ? "|suffix" : "|SUFFIX!";
+            if (fd >= 0) {
+                close(fd);
+            }
+            res += !qore_dbi_pinned_path_unlink(pin, "-wal") ? "|unlink" : "|UNLINK!";
+            std::string lnk = std::string(qore_dbi_pinned_path_leaf(pin)) + "-lnk";
+            if (qore_dbi_pinned_path_dirfd(pin) != AT_FDCWD
+                    && !symlinkat(qore_dbi_pinned_path_leaf(pin), qore_dbi_pinned_path_dirfd(pin), lnk.c_str())) {
+                fd = qore_dbi_pinned_path_open(pin, "-lnk", O_RDONLY, 0);
+                res += (fd < 0 && errno == ELOOP) ? "|link" : "|LINK!";
+                if (fd >= 0) {
+                    close(fd);
+                }
+                unlinkat(qore_dbi_pinned_path_dirfd(pin), lnk.c_str(), 0);
+            }
+            res += !qore_dbi_pinned_path_access(pin, nullptr, F_OK) ? "|access" : "|ACCESS!";
+            qore_dbi_pinned_path_free(pin);
+            if (probe_open(ds, xsink)) {
+                return -1;
+            }
+            ds->getPrivateData<ProbeConnection>()->content = res;
+            return 0;
+        }
+#endif
+        // a database name ending with ".new" is created
         bool create = len > 4 && !strcmp(db + len - 4, ".new");
         QoreDbiPinnedPath* pin = qore_dbi_pin_connect_path(ds, db, create ? (QSEC_READ | QSEC_WRITE | QSEC_CREATE)
             : QSEC_READ, xsink);

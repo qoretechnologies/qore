@@ -1,0 +1,28 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# declares ONLY empty public subnamespaces inside builtin Qore:: and ExpProbe::BuiltinSub:
+# exercises AOT deserializeNamespaces() -> addNamespace() -> runtimeAdd() -> markMayHaveUserExports() (qore#8708)
+
+%modern
+%requires exportprobe
+
+module BnsEmptySub {
+    version = "1.0";
+    desc = "declares empty public subnamespaces in builtin namespaces";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace Qore {
+    public namespace EmptySub {
+    }
+}
+
+public namespace ExpProbe {
+    public namespace BuiltinSub {
+        public namespace EmptyNestedSub {
+        }
+    }
+}

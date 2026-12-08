@@ -7,6 +7,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires Util
+%requires ../../TestFifoGuard.qm
 
 %exec-class BackquoteTest
 
@@ -35,6 +36,7 @@ class BackquoteTest inherits QUnit::Test {
         addTestCase("Backquote interrupt kills process group", \testInterruptKillsProcessGroup());
         addTestCase("Backquote restricted access", \testRestrictedAccess());
         addTestCase("Backquote cancellation after the command closes its output", \testCancelAfterOutput());
+        addTestCase("Backquote pipe not inherited", \testPipeNotInherited());
         set_return_value(main());
     }
 
@@ -258,21 +260,28 @@ string sub run_backquote_op() {
 
         Counter done(1);
         *string err;
+        *string err_desc;
         *string output;
+        TestFifoGuard::FifoGuard fifo_guard(fifo);
         int tid = background sub () {
-            on_exit done.dec();
+            on_exit {
+                fifo_guard.peerExited(err ? sprintf("%s: %s", err, err_desc)
+                    : "backquote() exited before opening FIFO");
+                done.dec();
+            }
             try {
                 # the command reports its PID through the FIFO after closing its output and then sleeps
                 output = backquote(sprintf("exec >&-; echo $$ > %s; exec sleep 60", fifo));
             } catch (hash<ExceptionInfo> ex) {
                 err = ex.err;
+                err_desc = ex.desc;
             }
         }();
 
-        # blocks until the command has closed its output and written its PID
+        # blocks until the command has closed its output and written its PID (or fails promptly if writer fails)
         int pid;
         {
-            ReadOnlyFile f(fifo);
+            ReadOnlyFile f = fifo_guard.openForRead();
             pid = f.readLine().toInt();
         }
         assertGt(0, pid);
@@ -291,5 +300,66 @@ string sub run_backquote_op() {
         assertEq(NOTHING, output);
         # the process has been killed and reaped before backquote() returned
         assertEq(-1, kill(pid, 0), "the process is gone");
+    }
+
+    #! the pipe that backquote() reads a command's output from is not inherited by a program that another thread starts
+    #! while the command runs (qore#8567)
+    /** A program that inherited the write end would hold the output of the command open, and backquote() would wait
+        for that program to end as well.  The command blocks reading a FIFO, which the test opens for writing: the open
+        returns once the command has opened the FIFO, when backquote() holds its pipe; the descriptors of a second
+        command started then are compared with those of the same command started before.
+    */
+    testPipeNotInherited() {
+        if (PlatformOS == "Windows") {
+            testSkip("skipping because the test is being run on Windows");
+        }
+
+        string fifo = sprintf("%s/backquote_inherit_fifo_%d_%d", tmp_location(), getpid(), gettid());
+        assertEq(0, mkfifo(fifo));
+        on_exit unlink(fifo);
+
+        # the descriptors that a command started by backquote() has: its standard descriptors and the one with which
+        # it lists the directory
+        list<string> before = listFds();
+
+        Queue result();
+        Queue written();
+        # the reader thread is released whatever happens in this thread, so that it never waits at the exit
+        on_exit written.push(True);
+        background sub () {
+            auto rv;
+            try {
+                rv = backquote(sprintf("read x < %s; echo $x", fifo));
+            } catch (hash<ExceptionInfo> ex) {
+                rv = ex.err;
+            }
+            # a reader opens the FIFO whatever happened, so that the test's open for writing never waits for a
+            # command that did not open it (a failed backquote()); it is kept until the test has written
+            try {
+                File r();
+                r.open2(fifo, O_RDONLY | O_NONBLOCK);
+                result.push(rv);
+                written.get();
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+
+        list<string> during;
+        {
+            # returns once the command, or the thread after a failed backquote(), has opened the FIFO
+            File f();
+            f.open2(fifo, O_WRONLY);
+            during = listFds();
+            f.write("done\n");
+            written.push(True);
+        }
+        assertEq("done\n", result.get(), "the command ended");
+        assertEq(before, during, "the second command inherited no descriptor of the first one");
+    }
+
+    #! returns the descriptors that a command started with backquote() has
+    private list<string> listFds() {
+        return sort(select backquote("ls /dev/fd").split("\n"), $1);
     }
 }

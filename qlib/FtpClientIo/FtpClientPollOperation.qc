@@ -86,6 +86,9 @@ public class FtpClientPollOperation {
         bool secure;
         bool secure_data;
 
+        #! The TLS verification setting; NOTHING = the process-wide TLS verification mode applies (qore#8721)
+        *bool ssl_verify_cert;
+
         #! Current high-level operation state
         string op_type = FTP_OP_LOGIN;
         int op_phase = 0;
@@ -134,16 +137,21 @@ public class FtpClientPollOperation {
         @param user FTP username
         @param pass FTP password
         @param initial_path optional directory to select after login
+        @param ssl_verify_cert @ref True "True": verify the certificate chain and the host name of the server in the
+        TLS connections; @ref False "False": do not verify the server; @ref nothing (the default): the process-wide
+        TLS verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default; the
+        data connections are verified for \a host, as they go to the address given by the server
     */
     constructor(string host, int port = 21, bool secure = False, bool secure_data = False,
-            *string user, *string pass, *string initial_path) {
+            *string user, *string pass, *string initial_path, *bool ssl_verify_cert) {
         self.host = host;
         self.port = port;
         self.secure = secure;
         self.secure_data = secure_data;
         self.initial_path = initial_path;
+        self.ssl_verify_cert = ssl_verify_cert;
         ctrl = new FtpControlPollOperation(host: host, port: port, secure: secure, secure_data: secure_data,
-            username: user, password: pass);
+            username: user, password: pass, ssl_verify_cert: ssl_verify_cert);
         current_poll_op = ctrl;
     }
 
@@ -583,7 +591,9 @@ public class FtpClientPollOperation {
         transfer command -- while the control channel is still the operation being driven.
     */
     private createDataReceiveOp() {
-        data_op = new FtpDataPollOperation(host: data_host, port: data_port, secure_data: secure_data);
+        # the data connection is verified for the host of the control connection (qore#8721)
+        data_op = new FtpDataPollOperation(host: data_host, port: data_port, secure_data: secure_data,
+            ssl_verify_cert: ssl_verify_cert, ssl_verify_host: host);
     }
 
     private startDataReceive() {
@@ -592,7 +602,8 @@ public class FtpClientPollOperation {
     }
 
     private startDataSend() {
-        data_op = new FtpDataPollOperation(data_host, data_port, op_send_data, secure_data);
+        # the data connection is verified for the host of the control connection (qore#8721)
+        data_op = new FtpDataPollOperation(data_host, data_port, op_send_data, secure_data, ssl_verify_cert, host);
         current_poll_op = data_op;
     }
 

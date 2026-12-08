@@ -294,18 +294,30 @@ QoreValue ConstantEntry::getParseValue(const QoreProgramLocation* consumer_loc) 
     return runtime_ref ? QoreValue(static_cast<AbstractQoreNode*>(runtime_ref)) : val;
 }
 
+// the runtime parse options of the running code, without the domains that its module declares for the module's own
+// code, as for its calls of builtin code (qore#8712)
+static QoreParseOptions constant_runtime_options() {
+    ThreadData* td = qore_get_thread_data();
+    return qore_relieve_running_module_code_declared_domains(runtime_get_parse_options(), td,
+        runtime_get_program(td));
+}
+
 bool ConstantEntry::runtimeAllowsDomain() const {
-    return !domain || qore_parse_options_allow_domain(runtime_get_parse_options(), domain);
+    return !domain || qore_parse_options_allow_domain(constant_runtime_options(), domain);
 }
 
 bool ConstantEntry::checkRuntimeDomain(ExceptionSink* xsink) const {
-    if (runtimeAllowsDomain()) {
+    if (!domain) {
+        return true;
+    }
+    QoreParseOptions po = constant_runtime_options();
+    if (qore_parse_options_allow_domain(po, domain)) {
         return true;
     }
     if (xsink) {
         xsink->raiseException("INVALID-CONSTANT-ACCESS", "parse options do not allow access to constant '%s' "
             "(functional domain: %s)", getName(),
-            qore_describe_source_domains(qore_parse_options_denied_domains(runtime_get_parse_options(), domain)).c_str());
+            qore_describe_source_domains(qore_parse_options_denied_domains(po, domain)).c_str());
     }
     return false;
 }
@@ -339,6 +351,10 @@ void ConstantEntry::del(QoreListNode& l) {
     delRuntimeRef();
     //printd(5, "ConstantEntry::del(l) this: %p '%s' node: %p (%d) %s %d (saved_val: %s)\n", this, name.c_str(),
     //  node, get_node_type(node), get_type_name(node), node->reference_count(), saved_val.getTypeName());
+    // the entry is deleted only after the values are released, which can run destructors that read it: it has no
+    // value from now on, and no initializer runs for it (qore#8590)
+    released = true;
+    delayed_eval = false;
     if (rt_retired) {
         for (QoreValue& v : *rt_retired) {
             l.push(v, nullptr);
@@ -346,34 +362,35 @@ void ConstantEntry::del(QoreListNode& l) {
         rt_retired.reset();
     }
     aot_init_expr.discard(nullptr);
+    aot_init_expr.clear();
+    aot_parse_shell_value_set = false;
     if (aot_parse_shell_value.needsRef()) {
         l.push(aot_parse_shell_value, nullptr);
-    } else {
-        aot_parse_shell_value.clear();
     }
-#ifdef DEBUG
-    aot_init_expr.clear();
     aot_parse_shell_value.clear();
-#endif
     if (saved_val_set) {
+        saved_val_set = false;
         val.discard(nullptr);
         if (saved_val.needsRef()) {
             l.push(saved_val, nullptr);
-        } else {
-            saved_val.clear();
         }
-#ifdef DEBUG
-        val.clear();
         saved_val.clear();
-#endif
-    } else {
-        if (val.needsRef()) {
-            l.push(val, nullptr);
-            val.clear();
-        }
-#ifdef DEBUG
-        val.clear();
-#endif
+    } else if (val.needsRef()) {
+        l.push(val, nullptr);
+    }
+    val.clear();
+}
+
+void ConstantEntry::collectValue(std::vector<QoreValue>& l) {
+    // an entry that another Program shares is not deleted by the teardown of this one (see deref()), so the objects
+    // of its value are not its to delete
+    if (reference_count() != 1) {
+        return;
+    }
+    std::lock_guard<std::mutex> vl(runtimeValueLock());
+    QoreValue v = saved_val_set ? saved_val : val;
+    if (v.needsRef()) {
+        l.push_back(v);
     }
 }
 
@@ -1065,15 +1082,101 @@ void ConstantList::clearIntern(ExceptionSink* xsink) {
     cnemap.clear();
 }
 
+ConstantReleaseList::ConstantReleaseList(ExceptionSink* xsink, ConstantReleaseList** active) : xsink(xsink),
+        values(new QoreListNode(autoTypeInfo)), active(active) {
+    if (active) {
+        assert(!*active);
+        *active = this;
+    }
+}
+
+ConstantReleaseList::~ConstantReleaseList() {
+    // the values first: their destructors can read the constants, whose entries are deleted afterwards
+    values->deref(xsink);
+    released.clear();
+    if (active) {
+        assert(*active == this);
+        *active = nullptr;
+    }
+    // the references to the entries that other lists held too; if another list released one meanwhile, this is the
+    // last reference, which releases its values and deletes it now
+    for (ConstantEntry* ce : shared) {
+        ce->deref(xsink);
+    }
+    for (ConstantEntry* ce : entries) {
+        delete ce;
+    }
+}
+
+void ConstantReleaseList::index(const ConstantList* cl, ConstantEntry* ce) {
+    try {
+        released.push_back(std::make_pair(cl, ce));
+    } catch (std::bad_alloc&) {
+        // the constant is then not found by name while the values are released: a reference to it that is first
+        // resolved then raises an exception, which is the behavior before qore#8590
+    }
+}
+
+bool ConstantReleaseList::holdShared(ConstantEntry* ce) {
+    try {
+        shared.push_back(ce);
+    } catch (std::bad_alloc&) {
+        return false;
+    }
+    ce->ref();
+    return true;
+}
+
+ConstantEntry* ConstantReleaseList::findReleased(const ConstantList* cl, const char* name) const {
+    // only references that are first resolved while the values are released search here
+    for (auto& i : released) {
+        if (i.first == cl && !strcmp(i.second->getName(), name)) {
+            return i.second;
+        }
+    }
+    return nullptr;
+}
+
+void ConstantReleaseList::retire(ConstantEntry* ce) {
+    try {
+        entries.push_back(ce);
+    } catch (std::bad_alloc&) {
+        // the entry has no values any more; deleting it now only exposes it to a destructor run by the release of
+        // the values, which is the order before qore#8590; it is not found by name any more (no allocation)
+        released.erase(std::remove_if(released.begin(), released.end(),
+            [ce](const std::pair<const ConstantList*, ConstantEntry*>& i) { return i.second == ce; }),
+            released.end());
+        delete ce;
+    }
+}
+
 // called at runtime
-void ConstantList::clear(QoreListNode& l) {
+void ConstantList::clear(ConstantReleaseList& l) {
     for (auto& i : cnemap) {
-        if (i.second) {
-            i.second->deref(l);
+        if (ConstantEntry* ce = i.second) {
+            // an entry that another list holds too (of a Program sharing the namespace) can be released by that
+            // list at any time: the release list takes a reference of its own to it, so that it stays valid while
+            // it can be found by name (see ConstantReleaseList::index()); an entry that only this list holds
+            // cannot gain a reference, and the release list deletes it after its index
+            if (ce->reference_count() > 1 && !l.holdShared(ce)) {
+                // not found by name then, as before qore#8590
+                ce->deref(l);
+                continue;
+            }
+            l.index(this, ce);
+            ce->deref(l);
         }
     }
 
     cnemap.clear();
+}
+
+void ConstantList::collectValues(std::vector<QoreValue>& l) const {
+    for (auto& i : cnemap) {
+        if (i.second) {
+            i.second->collectValue(l);
+        }
+    }
 }
 
 // called at runtime

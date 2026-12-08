@@ -1327,7 +1327,8 @@ protected:
     //! the effective runtime parse options of the caller
     QoreParseOptions caller_runtime_po;
     //! the Program of the code making the call: the domains that its module declares are allowed in the check of
-    //! the functional domains declared on the called user variant (see qore_relieve_module_declared_domains())
+    //! the functional domains declared on the called user variant (see qore_relieve_module_declared_domains()); nullptr
+    //! for code that is not the module's own running in the Program of a module that declares domains (qore#8634)
     const QoreProgram* caller_code_pgm = nullptr;
     //! the creator's parse options if the call is made through a call reference (see QoreCallReferenceCallHelper)
     const QoreParseOptions* call_ref_po = nullptr;
@@ -1770,7 +1771,10 @@ DLLLOCAL bool qore_program_is_module(const QoreProgram* pgm);
 /** Module code that declares a domain may use the functionality of that domain for any caller: at parse time, its
     Program does not have the restriction, and at run time, the restrictions of a sandboxed caller that its code runs
     with do not apply to the domains declared on the user code that it calls (directly, through a call resolved at
-    run time, or through a call reference that it creates)
+    run time, or through a call reference that it creates).  \a code_pgm must be the Program of the module's own
+    code: callers pass the Program that runtime_take_call_caller_parse_options() or
+    runtime_get_call_caller_parse_options() return, which is nullptr for code that is not the module's own, as decided
+    before the call changes the thread's state (qore#8634)
 */
 DLLLOCAL QoreParseOptions qore_relieve_module_declared_domains(const QoreParseOptions& po, const QoreProgram* code_pgm);
 
@@ -3202,6 +3206,7 @@ public:
         has_user(false),
         has_builtin(false),
         has_pub(false),
+        has_user_pub(false),
         inject(false),
         check_parse(false),
         has_priv(false),
@@ -3216,7 +3221,7 @@ public:
     }
 
     // copy constructor (used by method functions when copied)
-    DLLLOCAL QoreFunction(const QoreFunction& old, const QoreParseOptions& po = QoreParseOptions(), bool copy_all = false, bool n_inject = false)
+    DLLLOCAL QoreFunction(const QoreFunction& old, const QoreParseOptions& po = QoreParseOptions(), bool copy_all = false, bool n_inject = false, bool preserve_pub = false)
         : name(old.name),
             nn_count(old.nn_count),
             same_return_type(old.same_return_type),
@@ -3226,7 +3231,8 @@ public:
             parse_init_in_progress(false),
             has_user(old.has_user),
             has_builtin(old.has_builtin),
-            has_pub(false),
+            has_pub(preserve_pub ? old.has_pub : false),
+            has_user_pub(preserve_pub ? old.has_user_pub : false),
             inject(n_inject),
             check_parse(false),
             has_priv(old.has_priv),
@@ -3235,6 +3241,7 @@ public:
             from_module(old.from_module) {
         bool no_user = static_cast<bool>(po & PO_NO_INHERIT_USER_FUNC_VARIANTS);
         bool no_builtin = static_cast<bool>(po & PO_NO_SYSTEM_FUNC_VARIANTS);
+        assert(!preserve_pub || (copy_all && !no_user && !no_builtin));
 
         // copy variants by reference
         for (vlist_t::const_iterator i = old.vlist.begin(), e = old.vlist.end(); i != e; ++i) {
@@ -3961,7 +3968,7 @@ public:
     }
 
     DLLLOCAL bool hasUserPublic() const {
-        return has_pub && has_user;
+        return has_user_pub;
     }
 
     DLLLOCAL bool injected() const {
@@ -4015,7 +4022,8 @@ protected:
     bool parse_init_in_progress : 1;
     bool has_user : 1;                   // has at least 1 committed user variant
     bool has_builtin : 1;                // has at least 1 committed builtin variant
-    bool has_pub : 1;                    // has at least 1 committed user variant with public visibility
+    bool has_pub : 1;                    // has at least 1 committed public (user or builtin) variant
+    bool has_user_pub : 1;               // has at least 1 committed user variant with public visibility (qore#8708)
     bool inject : 1;
     bool check_parse : 1;
     bool has_priv : 1;                   // has at least 1 private variant

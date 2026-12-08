@@ -1,0 +1,103 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads adding namespaces to Programs while others read the paths of their classes
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "aotspnprobe" test module (aotspnprobe-module.cpp) is built into the build tree by
+# examples/test/module-cpp-api/CMakeLists.txt and is not installed, so QORE_MODULE_DIR must include the build tree
+# (run_tests.sh does this)
+
+%modern
+%no-child-restrictions
+
+%requires aotspnprobe
+%requires QUnit
+
+%exec-class ShortPathNsLocationStressTest
+
+#! Tests threads that add copies of a namespace to Programs while other threads read the paths of its classes
+/** A namespace that a binary module creates and does not add to a Program takes the location of its first copy that
+    is added to one (qore#8665); the builtin classes of the copies refer to that namespace.  In each round, a new such
+    namespace \c SpnStress<n> (made by the module, with a namespace \c X created with a short path and a class \c Cls)
+    is added below the \c Qore namespace of several Programs at once by as many threads, while as many other threads
+    read the path of the class.  Each read is the path of the namespace as it was created or its location, never
+    anything else, and once the copies are added it is the location.  Run under ThreadSanitizer or helgrind, the test
+    shows that the location is set once and read without a data race.
+*/
+class ShortPathNsLocationStressTest inherits QUnit::Test {
+    private {
+        #! the number of threads adding copies and the number of threads reading paths
+        const Threads = 8;
+        #! the number of rounds
+        const Rounds = 40;
+        #! the number of reads of each reader in a round
+        const Reads = 200;
+    }
+
+    constructor() : QUnit::Test("ShortPathNsLocationStressTest", "1.0", \ARGV) {
+        addTestCase("namespace locations set by concurrent attachers and read by concurrent readers", \stressTest());
+        set_return_value(main());
+    }
+
+    stressTest() {
+        # the Programs that the copies are added to, one for each attacher
+        list<Program> pgms = map new Program(PO_NEW_STYLE), xrange(Threads);
+
+        int bad = 0;
+        Mutex bad_lock();
+        list<string> bad_paths;
+        list<int> ids;
+
+        for (int round = 0; round < Rounds; ++round) {
+            int n = SpnOuter::spn_stress_new();
+            ids += n;
+            string created = sprintf("::SpnStress%d::X::Cls", n);
+            string located = sprintf("::Qore::SpnStress%d::X::Cls", n);
+            assertEq(created, SpnOuter::spn_stress_path(n), sprintf("round %d: before any copy is added", round));
+
+            # every thread waits until all are started, so that they run together
+            Counter start(Threads * 2);
+            Counter done();
+            for (int i = 0; i < Threads; ++i) {
+                # the Program of this attacher, bound by the closure (the loop variable changes)
+                Program pgm = pgms[i];
+                done.inc();
+                background sub () {
+                    on_exit done.dec();
+                    start.dec();
+                    start.waitForZero();
+                    SpnOuter::spn_stress_attach(pgm, n);
+                }();
+                done.inc();
+                background sub () {
+                    on_exit done.dec();
+                    start.dec();
+                    start.waitForZero();
+                    for (int j = 0; j < Reads; ++j) {
+                        string path = SpnOuter::spn_stress_path(n);
+                        if (path != created && path != located) {
+                            bad_lock.lock();
+                            on_exit bad_lock.unlock();
+                            ++bad;
+                            bad_paths += path;
+                        }
+                    }
+                }();
+            }
+            done.waitForZero();
+            assertEq(located, SpnOuter::spn_stress_path(n), sprintf("round %d: after the copies are added", round));
+        }
+        assertEq(0, bad, sprintf("paths read that are neither the created path nor the location: %y", bad_paths));
+
+        # each Program has the copies of the namespaces at their location, and their classes: the tag that t() returns
+        # (500 + the number of the namespace) shows that the class is that of the right namespace
+        foreach Program p in (pgms) {
+            p.parse(sprintf("%%new-style\nstring sub get() { return sprintf(\"%%d %%d\", "
+                "(new Qore::SpnStress%d::X::Cls()).t(), (new Qore::SpnStress%d::X::Cls()).t()); }\n", ids[0],
+                ids.last()), "probe");
+            assertEq(sprintf("%d %d", 500 + ids[0], 500 + ids.last()), p.callFunction("get"),
+                sprintf("Program %d", $#));
+        }
+    }
+}

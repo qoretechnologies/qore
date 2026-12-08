@@ -1,0 +1,14 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# empty user module used to test scanExportedThreadLocals() on Qore:: via loadUserModuleWithProgram() (qore#8708)
+
+%modern
+
+module BnsEmptyTlMod {
+    version = "1.0";
+    desc = "empty module for testing scanExportedThreadLocals on Qore";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}

@@ -167,12 +167,20 @@ public class HttpClientDataProvider inherits HttpClientDataProviderBase {
                 "desc": "The password to the private key given with `ssl_key_path` (text PEM format only)",
                 "sensitive": True,
             },
+            "ssl_pinned_cert": <DataProviderOptionInfo>{
+                "display_name": "Pinned server certificate",
+                "short_desc": "The certificate pinned for the server",
+                "type": AbstractDataProviderTypeMap."data",
+                "desc": "The X.509 certificate pinned for the server in PEM format (string) or in DER format "
+                    "(binary); if set, the server is accepted if and only if its certificate is this "
+                    "certificate, without verifying the certificate chain and the host name; the pin takes "
+                    "precedence over `ssl_verify_cert`",
+            },
             "ssl_verify_cert": <DataProviderOptionInfo>{
                 "display_name": "SSL verify certificate",
                 "short_desc": "If true then server certificates will be verified",
                 "type": AbstractDataProviderTypeMap."bool",
                 "desc": "if `True` then the server's certificate will only be accepted if it's verified",
-                "default_value": False,
             },
             "timeout": <DataProviderOptionInfo>{
                 "display_name": "I/O timeout",

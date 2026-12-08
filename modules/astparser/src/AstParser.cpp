@@ -28,11 +28,12 @@
 #include "AstParser.h"
 #include "CSTWalk.h"
 
+#include <qore/QoreFdStreambuf.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cstring>
 #include <cstdio>
-#include <fstream>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -65,8 +66,8 @@ AstParseResult* AstParser::parseFile(const char* filename, CSTCancelCheck& cance
         return nullptr;
     }
 
-    // Read file into string
-    std::ifstream file(filename, std::ios::binary);
+    // Read file into string without taking a closed standard descriptor (qore#8639)
+    QoreFdIStream file(filename);
     if (!file.is_open()) {
         return nullptr;
     }
@@ -182,7 +183,7 @@ bool AstParser::evaluateCondition(const std::string& expr,
         }
     };
     auto isIdentStart = [&]() {
-        return pos < len && (std::isalpha(static_cast<unsigned char>(expr[pos])) || expr[pos] == '_');
+        return pos < len && (qore_isalpha(expr[pos]) || expr[pos] == '_');
     };
 
     // an expression: the whole condition or a parenthesized expression
@@ -244,7 +245,7 @@ bool AstParser::evaluateCondition(const std::string& expr,
         } else if (isIdentStart()) {
             // Identifier (treat as defined check)
             size_t nameStart = pos;
-            while (pos < len && (std::isalnum(static_cast<unsigned char>(expr[pos])) || expr[pos] == '_')) {
+            while (pos < len && (qore_isalnum(expr[pos]) || expr[pos] == '_')) {
                 ++pos;
             }
             value = isDefinedFn(expr.substr(nameStart, pos - nameStart));

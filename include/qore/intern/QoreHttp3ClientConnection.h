@@ -76,24 +76,28 @@ public:
         @param xsink exception sink
         @param mgr optional owning manager — registered before I/O submission
         @param ssl_verify_mode OpenSSL verify mode bitmask; default
-            SSL_VERIFY_NONE — applied to the fresh H3 UDP socket before the
+            QORE_SSL_VERIFY_MODE_UNSET: the connection follows the process-wide TLS verification mode (qore#8721);
+            applied to the fresh H3 UDP socket before the
             QUIC handshake so `QuicSession::createClient` picks it up.
         @param ssl_accept_all_certs pass through to the socket (matches H1/H2)
         @param client_cert optional mTLS client certificate (ref'd by ctor)
         @param client_key optional mTLS client private key (ref'd by ctor)
         @param ssl_ca_file a PEM file with the CA certificates to verify the server with instead of the default CAs
         @param ssl_ca_path a directory with the CA certificates to verify the server with instead of the default CAs
+        @param ssl_trust_store an in-memory trust store to verify the server with, if any (ref'd by ctor)
+        @param ssl_pinned_cert_der the DER bytes of the certificate pinned for the server, if any (qore#8723)
     */
     DLLLOCAL Http3ClientConnection(const char* target_host, int target_port,
         int max_concurrent_streams, ExceptionSink* xsink,
         HttpClientConnectionManagerBase* mgr = nullptr,
-        int ssl_verify_mode = 0,
+        int ssl_verify_mode = QORE_SSL_VERIFY_MODE_UNSET,
         bool ssl_accept_all_certs = false,
         QoreSSLCertificate* client_cert = nullptr,
         QoreSSLPrivateKey* client_key = nullptr,
         const std::string& ssl_ca_file = std::string(),
         const std::string& ssl_ca_path = std::string(),
-        QoreSSLTrustStore* ssl_trust_store = nullptr);
+        QoreSSLTrustStore* ssl_trust_store = nullptr,
+        const std::string& ssl_pinned_cert_der = std::string());
 
     DLLLOCAL virtual ~Http3ClientConnection();
 
@@ -217,12 +221,14 @@ private:
         msock; without this plumbing the handshake always ran with
         SSL_VERIFY_NONE.
     */
-    int ssl_verify_mode_ = 0;
+    int ssl_verify_mode_ = QORE_SSL_VERIFY_MODE_UNSET;
     bool ssl_accept_all_certs_ = false;
     std::string ssl_ca_file_;
     std::string ssl_ca_path_;
     //! An in-memory trust store, if set; the connection holds a reference
     QoreSSLTrustStore* ssl_trust_store_ = nullptr;
+    //! The DER bytes of the certificate pinned for the server; empty = no pin (qore#8723)
+    std::string ssl_pinned_cert_der_;
     QoreSSLCertificate* client_cert_ = nullptr;
     QoreSSLPrivateKey* client_key_ = nullptr;
 

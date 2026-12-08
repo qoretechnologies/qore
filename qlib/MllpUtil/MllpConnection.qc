@@ -24,6 +24,14 @@
 
 public namespace MllpUtil {
     #! ConnectionProvider connection object for MLLP endpoints
+    /**
+        The \c ssl_verify_cert connection option sets the verification of the server in TLS connections:
+        @ref True "True": the certificate chain and the host name of the server are verified; @ref False "False": the
+        server is not verified; if it is not set, the process-wide TLS verification mode applies (see
+        @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies the server by default.
+        The option is given to the client only when it is set
+        (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+    */
     public class MllpConnection inherits ConnectionProvider::AbstractConnectionWithInfo {
         #! The connection's clients connect to a network host (qore#6981)
         private final int getConnectionDomainsImpl() {
@@ -71,6 +79,8 @@ public namespace MllpUtil {
                         "desc": "The character encoding used to decode and encode HL7 payloads",
                         "default_value": "UTF-8",
                     },
+                    # no default value: without it, the process-wide TLS verification mode applies (qore#8744)
+                    "ssl_verify_cert": ConnectionProvider::HttpConnection::ConnectionScheme.options.ssl_verify_cert,
                 },
             });
         }

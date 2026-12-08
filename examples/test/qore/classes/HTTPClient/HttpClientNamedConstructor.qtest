@@ -45,5 +45,17 @@ class HttpClientNamedConstructorTest inherits QUnit::Test {
         });
         assertEq(341, new HTTPClient({"timeout": 341}, NOTHING, NOTHING,
             ("https://example.invalid",)).getTimeout());
+        # an origin with a port that is not from 1 to 65535 is an invalid origin (issue #8710)
+        foreach string origin in ("https://example.invalid:0", "https://70000", "http://-1", "https://[::1]:0") {
+            try {
+                new HTTPClient({}, NOTHING, NOTHING, (origin,));
+                assertTrue(False, "accepted " + origin);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", ex.err, origin);
+                assertRegex("1 to 65535", ex.desc, origin);
+            }
+        }
+        assertEq(342, new HTTPClient({"timeout": 342}, NOTHING, NOTHING,
+            ("https://example.invalid:65535", "http://example.invalid:1")).getTimeout());
     }
 }

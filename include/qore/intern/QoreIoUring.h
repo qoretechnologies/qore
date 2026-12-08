@@ -101,6 +101,9 @@ public:
     */
     DLLLOCAL int getEventFd() const { return event_fd; }
 
+    //! Returns the descriptor of the ring (tests; qore#8540)
+    DLLLOCAL int getRingFd() const { return ring.ring_fd; }
+
     //! Submit an async read operation
     /** @param fd file descriptor to read from
         @param offset file offset to read at
@@ -150,6 +153,11 @@ public:
         debug_submit_count.store(0, std::memory_order_relaxed);
         debug_completion_count.store(0, std::memory_order_relaxed);
     }
+
+    //! test hook (qore#8540): a descriptor that the next io_uring created by this thread closes after creating its
+    //! eventfd and before setting up its ring, as another thread can; -1: none; only libqore sets it (ql_debug.cpp),
+    //! so it is not exported (examples/test/runner/test_libqore_exports.py)
+    DLLLOCAL static thread_local constinit int dbg_close_after_eventfd;
 #endif
 
 private:

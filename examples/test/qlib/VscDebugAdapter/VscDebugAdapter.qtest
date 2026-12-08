@@ -28,6 +28,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires ../../TestInterpreter.qm
+%requires ../../TestFifoGuard.qm
 %requires json
 %requires FsUtil
 %requires Util
@@ -2440,18 +2441,43 @@ string sub gate() {
                 "QORE_MODULE_DIR": qlib_dir + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : ""),
             },
         });
+        TestFifoGuard::FifoGuard started_guard(started);
+        TestFifoGuard::FifoGuard gate_guard(gate, True);
+        Counter watcher_done(1);
+        background sub () {
+            on_exit {
+                *string stderr_text;
+                try {
+                    stderr_text = server.readStderr(4096, 0);
+                } catch () {
+                }
+                string msg = sprintf("debug server exited with code %y before opening FIFO: %s",
+                    server.exitCode(), stderr_text ?? "");
+                started_guard.peerExited(msg);
+                gate_guard.peerExited(msg);
+                watcher_done.dec();
+            }
+            try {
+                server.wait();
+            } catch () {
+            }
+        }();
+        on_exit watcher_done.waitForZero(30s);
         on_exit if (server.running()) {
             server.terminate();
         }
-        # the program is being created: opening the FIFO waits for the program to open it
-        assertEq("started", ReadOnlyFile::readTextFile(started), "the program is being created");
+        # the program is being created: opening the FIFO waits for the program to open it (or fails promptly if server
+        # exits)
+        {
+            ReadOnlyFile sf = started_guard.openForRead();
+            assertEq("started", sf.read(-1), "the program is being created");
+        }
         # the server writes nothing before the program has been created
         *string early = server.readStdout(1024, 0);
         assertEq(NOTHING, early, "the port is not written while the program is being created");
         # the program's parse goes on
         {
-            File f();
-            f.open2(gate, O_WRONLY);
+            File f = gate_guard.openForWrite();
             f.write("go");
         }
         string line = early ?? readServerOutput(server, "\n");

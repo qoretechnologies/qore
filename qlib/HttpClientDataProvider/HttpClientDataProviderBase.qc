@@ -294,11 +294,13 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
     #! Returns a connection manager created from data provider constructor options
     /** @param options data provider constructor options; see @ref HttpClientDataProvider::ConstructorOptions;
         the transport options are used: \c connect_timeout, \c timeout, \c http_version, \c max_redirects,
-        \c redirect_passthru, \c proxy, \c ssl_verify_cert, and the client certificate and key options
+        \c redirect_passthru, \c proxy, \c ssl_verify_cert, \c ssl_pinned_cert, and the client certificate and key
+        options
 
         @return a new connection manager
 
-        @throw CONSTRUCTOR-ERROR invalid \c http_version value
+        @throw CONSTRUCTOR-ERROR invalid \c http_version value; \c ssl_verify_cert is not a boolean value (see
+        @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
         @note The client creates its @ref HttpClientIo::HttpClientConnectionManager "connection manager" when this
         function is called, so the code that calls this function must be allowed to create one: code restricted from
         the \c NETWORK functional domain is refused.  The client is caller-scoped: it has no @ref
@@ -316,10 +318,18 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
         }
         hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts({
             "protocol": protocol,
-            # HTTPClient does not verify server certificates by default, whereas HttpClientIo does
-            "ssl_verify_mode": options.ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE,
             "redirect_passthru": options.redirect_passthru.toBool(),
         });
+        # without ssl_verify_cert, the process-wide TLS verification mode applies, as with HTTPClient (qore#8721)
+        # the value must be a boolean value (qore#8875)
+        if (exists options.ssl_verify_cert) {
+            mgr_opts.ssl_verify_mode = HttpClientIo::http_client_bool_option("ssl_verify_cert",
+                options.ssl_verify_cert, "CONSTRUCTOR-ERROR") ? SSL_VERIFY_PEER : SSL_VERIFY_NONE;
+        }
+        # the certificate pinned for the server takes precedence over ssl_verify_cert (qore#8723)
+        if (exists options.ssl_pinned_cert) {
+            mgr_opts.ssl_pinned_cert = options.ssl_pinned_cert;
+        }
         if (options.connect_timeout) {
             mgr_opts.connect_timeout = options.connect_timeout;
         }
@@ -351,8 +361,8 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
     /** @param http the synchronous HTTP client
 
         @return data provider constructor options with the client's URL (including user information), timeouts,
-        protocol version, redirect handling, proxy, TLS settings and client certificate, default headers, and
-        response handling options
+        protocol version, redirect handling, proxy, TLS settings (including any pinned server certificate) and client
+        certificate, default headers, and response handling options
     */
     static hash<auto> getOptionsFromClient(HTTPClient http) {
         hash<auto> config = http.getHttpConfig();
@@ -367,8 +377,15 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
             "error_passthru": http.getErrorPassthru(),
             "pre_encoded_urls": http.getPreEncodedUrls(),
             "assume_encoding": http.getAssumedEncoding(),
-            "ssl_verify_cert": config.ssl_verify_cert.toBool(),
         };
+        # an unset option stays unset: the process-wide TLS verification mode applies (qore#8721)
+        if (exists config.ssl_verify_cert) {
+            rv.ssl_verify_cert = config.ssl_verify_cert.toBool();
+        }
+        # the certificate pinned for the server, which takes precedence over ssl_verify_cert (qore#8723)
+        if (exists config.ssl_pinned_cert) {
+            rv.ssl_pinned_cert = config.ssl_pinned_cert;
+        }
         if (config.username.val()) {
             rv.username = config.username;
             rv.password = config.password;

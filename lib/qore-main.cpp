@@ -101,6 +101,8 @@ int qore_trace = 0;
 int debug = 0;
 int qore_library_options = QLO_NONE;
 std::atomic<int> qore_global_http2_mode{1};  // HTTP2_MODE_AUTO by default
+// the TLS verification mode of client connections that do not set it themselves (qore#8721)
+std::atomic<int> qore_global_tls_verify_mode{QORE_TLS_VERIFY_STRICT};
 
 // issue #3818: qore SSL app-specific data index
 int qore_ssl_data_index = -1;

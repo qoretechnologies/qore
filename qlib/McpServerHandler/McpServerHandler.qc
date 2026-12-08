@@ -1868,7 +1868,8 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
     }
 
     private static bool clientAcceptsSse(hash<auto> hdr) {
-        *string astr = http_get_field(hdr, "accept");
+        # a list field: the values of several field lines are joined
+        *string astr = http_get_list_field(hdr, "accept");
         hash<auto> aih;
         if (!astr.val()) {
             # http://www.w3.org/Protocols/rfc2616/rfc2616-sec14.html: If no Accept header field is present, then

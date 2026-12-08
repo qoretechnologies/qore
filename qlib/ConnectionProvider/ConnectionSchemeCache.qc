@@ -697,6 +697,7 @@ public class ConnectionSchemeCache {
         return publisher();
     }
 
+    # process-wide registry getter (qore#8245)
     #! Loads all possible schemes and returns the entire cache
     static hash<string, hash<ConnectionSchemeInfo>> getLoadAll() {
         # Drain pending initializers outside the lock. A pending registration resets load_all, and the final locked
@@ -743,6 +744,7 @@ public class ConnectionSchemeCache {
         }
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns the entire cache
     static hash<string, hash<ConnectionSchemeInfo>> get() {
         bool needs_lock = !lck.lockOwner();
@@ -811,6 +813,7 @@ public class ConnectionSchemeCache {
         return sort(keys schemes);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns info for the given connection scheme or @ref nothing if not present
     /** @param scheme the scheme for the connection
 
@@ -821,6 +824,7 @@ public class ConnectionSchemeCache {
         return getSchemeImpl(scheme, False);
     }
 
+    # process-wide registry getter (qore#8245)
     #! Returns info for the given connection scheme or throws an exception if not present
     /** @param scheme the scheme for the connection provider
 
@@ -996,6 +1000,10 @@ public class ConnectionSchemeCache {
 
         @return Options after validation
 
+        An option of type \c bool given as a string must be one of the spellings of a boolean value listed in
+        @ref connectionprovider_bool_options; any other string, including an empty or whitespace-only string, raises
+        \c CONNECTION-OPTION-ERROR
+
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option; the exception names the options but
         never contains their values, which can be credentials; the value of an option that is not marked
         \c sensitive is given only where it is needed to explain the error (a value that is not one of the
@@ -1044,7 +1052,19 @@ public class ConnectionSchemeCache {
                         continue;
                     }
                     if (type == "bool" && vtype == "string") {
-                        options{i.key} = parse_boolean(i.value);
+                        # only the spellings of a boolean value are accepted (see connectionprovider_bool_options);
+                        # any other string, including an empty one, raises an error: taking it as False would, for
+                        # example, turn off the TLS verification of an ssl_verify_cert option (qore#8857)
+                        *bool b = parse_boolean_strict(i.value);
+                        if (!exists b) {
+                            # the value of a sensitive option is never given
+                            throw "CONNECTION-OPTION-ERROR",
+                                sprintf("Connection %y (type %y) option %y was passed with %s, which is not a "
+                                    "boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" "
+                                    "or \"0\"", conn_name, scheme_info.display_name, i.key,
+                                    info.sensitive ? "a string" : sprintf("string %y", i.value));
+                        }
+                        options{i.key} = b;
                         continue;
                     }
                     if (type == "date" && vtype == "string") {

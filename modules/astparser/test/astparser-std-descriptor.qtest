@@ -1,0 +1,120 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - astparser file I/O standard descriptor guard
+# test-exec-mode: children - the checks run in child processes that set their own --exec-mode
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../../../examples/test/TestSocketDir.qm
+%requires ../../../examples/test/TestInterpreter.qm
+%requires astparser
+%requires cppapiuser
+
+%exec-class AstParserStdDescriptorTest
+
+class AstParserStdDescriptorTest inherits QUnit::Test {
+    public {
+        const Modes = ("ast", "ir", "jit", "tiered");
+    }
+
+    constructor() : QUnit::Test("AstParserStdDescriptorTest", "1.0") {
+        addTestCase("AstParser::parseFile moves descriptor off closed fd 1", \parseFileTest());
+        addTestCase("AstTree::printTree moves descriptor off closed fd 1", \printTreeTest());
+        addTestCase("AstParser file I/O round-trip with closed fd 1 without sandbox", \stdoutTargetTest());
+        addTestCase("AstParser error paths report open failures", \errorPathsTest());
+        set_return_value(main());
+    }
+
+    private hash<string, string> runChild(string run_case, string mode) {
+        TestSocketDir dir();
+        string out = dir.path + "/result.txt";
+        string args = sprintf("'%s/astparser-std-descriptor-child.q' '%s' %s '%s'",
+            get_script_dir(), out, run_case, dir.path);
+        string cmd = sprintf("'%s' -b --exec-mode=%s %s </dev/null >/dev/null 2>&1",
+            TestInterpreter::qore_interpreter(), mode, args);
+        string label = sprintf("%s/%s", run_case, mode);
+        assertEq(0, system(cmd), label + ": child exited cleanly");
+        hash<string, string> rv = {};
+        if (is_file(out)) {
+            foreach string line in (ReadOnlyFile::readTextFile(out).split("\n")) {
+                if (line) {
+                    *list<auto> w = regex_extract(line, "^([^ ]+) (.*)$");
+                    assertTrue(exists w, sprintf("%s: result line format: %y", label, line));
+                    if (w) {
+                        rv{w[0]} = w[1];
+                    }
+                }
+            }
+        }
+        assertGt(0, rv.size(), label + ": child wrote results");
+        assertFalse(rv.hasKey("error"), sprintf("%s: no error: %y", label, rv.error));
+        return rv;
+    }
+
+    parseFileTest() {
+        foreach string mode in (Modes) {
+            hash<string, string> r1 = runChild("parse-no-sandbox", mode);
+            assertEq("1", r1.parsed, "parse-no-sandbox/" + mode + ": parsed");
+            assertTrue(r1.fd1_during == "closed" || r1.fd1_during == "transient",
+                "parse-no-sandbox/" + mode + ": fd 1 does not hold FIFO while parseFile is open (got " + r1.fd1_during + ")");
+            assertEq("closed", r1.stdout_after, "parse-no-sandbox/" + mode + ": fd 1 stays closed");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r1.moves_delta.toInt(), "parse-no-sandbox/" + mode + ": moved off fd 1");
+            }
+
+            hash<string, string> r2 = runChild("parse-sandbox", mode);
+            assertEq("1", r2.parsed, "parse-sandbox/" + mode + ": parsed");
+            assertEq("null", r2.stdout_after, "parse-sandbox/" + mode + ": fd 1 healed to /dev/null");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r2.moves_delta.toInt(), "parse-sandbox/" + mode + ": moved off fd 1");
+            }
+        }
+    }
+
+    printTreeTest() {
+        foreach string mode in (Modes) {
+            hash<string, string> r1 = runChild("print-no-sandbox", mode);
+            assertEq("1", r1.tree_nonempty, "print-no-sandbox/" + mode + ": tree written");
+            assertTrue(r1.fd1_during == "closed" || r1.fd1_during == "transient",
+                "print-no-sandbox/" + mode + ": fd 1 does not hold FIFO while printTree is open (got " + r1.fd1_during + ")");
+            assertEq("closed", r1.stdout_after, "print-no-sandbox/" + mode + ": fd 1 stays closed");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r1.moves_delta.toInt(), "print-no-sandbox/" + mode + ": moved off fd 1");
+            }
+
+            hash<string, string> r2 = runChild("print-sandbox", mode);
+            assertEq("1", r2.tree_nonempty, "print-sandbox/" + mode + ": tree written");
+            assertEq("null", r2.stdout_after, "print-sandbox/" + mode + ": fd 1 healed to /dev/null");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, r2.moves_delta.toInt(), "print-sandbox/" + mode + ": moved off fd 1");
+            }
+        }
+    }
+
+    # Note: parseFile() and printTree() open and close their descriptors before returning, so stdout_after is "closed"
+    # even without the move guard. In Debug builds, moves_delta >= 2 verifies the moves; in Release builds, this case
+    # is a round-trip smoke check and Release-observable fd-1 protection is verified by the FIFO cases in parseFileTest()
+    # and printTreeTest() (which probe fd1_during while the descriptor is held open).
+    stdoutTargetTest() {
+        foreach string mode in (Modes) {
+            hash<string, string> r = runChild("stdout-target", mode);
+            assertEq("1", r.parsed, "stdout-target/" + mode + ": parsed");
+            assertEq("1", r.tree_nonempty, "stdout-target/" + mode + ": tree written");
+            assertEq("closed", r.stdout_after, "stdout-target/" + mode + ": fd 1 stays closed");
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(2, r.moves_delta.toInt(), "stdout-target/" + mode + ": both opens moved off fd 1");
+            }
+        }
+    }
+
+    errorPathsTest() {
+        hash<string, string> r = runChild("error-paths", "ir");
+        assertEq("1", r.missing_null, "missing source file returns NOTHING");
+        assertEq("FILE-OPEN-ERROR", r.print_err, "printTree to non-existent dir raises FILE-OPEN-ERROR");
+    }
+}

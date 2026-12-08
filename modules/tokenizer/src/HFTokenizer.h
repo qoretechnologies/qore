@@ -120,6 +120,14 @@ public:
         return bos_token_id;
     }
 
+    //! Returns the number of special tokens added by the post-processor
+    /** @param is_pair if true, returns the count for a sequence pair; otherwise for a single sequence
+        @return number of added special tokens (0 if no post-processor is configured)
+    */
+    int numAddedTokens(bool is_pair = false) const {
+        return post_processor ? post_processor->numAddedTokens(is_pair) : 0;
+    }
+
     //! Returns the CLS token ID (or -1 if not found)
     int getClsTokenId() const {
         // loadConfig() sets it under the exclusive lock

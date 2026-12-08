@@ -35,6 +35,31 @@
 #include <unordered_map>
 #include <vector>
 
+#include <cerrno>
+#include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+//! Opens a directory stream whose descriptor never takes a standard descriptor number (qore#8540)
+/** As \c opendir(); the descriptor is close-on-exec and moved above the standard descriptors with
+    q_move_from_standard_descriptor() before the stream is created
+
+    @return the stream, or nullptr with errno set
+*/
+static inline DIR* i18n_opendir(const char* path) {
+    int fd = q_move_from_standard_descriptor(::open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (fd < 0) {
+        return nullptr;
+    }
+    DIR* d = fdopendir(fd);
+    if (!d) {
+        int err = errno;
+        ::close(fd);
+        errno = err;
+    }
+    return d;
+}
+
 //! Snapshot of the catalog directories consulted by native catalog discovery
 /** Discovering catalog files for one domain and locale probes a small number of candidate paths and scans one
     fragment directory for every search root and locale-fallback entry.  Building catalogs for many domains and

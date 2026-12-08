@@ -109,6 +109,19 @@ class QoreSandboxMemoryAccount;
     fsm.addDeniedPath("/home/sandbox/secrets", xsink);
     @endcode
 
+    @section fsm_live_rules Changing the Rules of a Policy in Use
+
+    The rules can be changed while the policy is in use, also while other threads check access against it: a rule
+    added to a policy in use governs the next check of every object and thread that the policy governs, including
+    objects created before the change; a check that is in progress completes against the rules that it began with.
+    Each check applies one consistent set of rules: a change, such as setSandboxRoot(), which replaces the root and
+    its rule together, is seen entirely or not at all.  Checks read the rules without taking a lock (see
+    @ref QORE_HAVE_SANDBOX_LIVE_RULE_UPDATE).
+
+    A change copies the rule set and publishes the copy, so every method that changes the rules, including
+    setDefaultPolicy(), clearSandboxRoot(), reset() and copyFrom(), can throw \c std::bad_alloc if the copy cannot be
+    allocated; the rules are then left unchanged.
+
     @since Qore 3.0
 */
 class QoreFilesystemSecurityManager : public AbstractPrivateData {
@@ -254,6 +267,9 @@ public:
 
     //! Copies configuration from another security manager
     /** @param other The security manager to copy from
+
+        @note The rules are replaced in one change, but the composition of a manager is copied as well, which may
+        only be set before the manager is shared: call this only on a manager that no other thread uses yet
     */
     DLLEXPORT void copyFrom(const QoreFilesystemSecurityManager& other);
 
@@ -292,6 +308,19 @@ private:
     nsm.addAllowedHost("api.example.com", xsink);
     nsm.addAllowedPort(443, QSEC_NET_TCP);
     @endcode
+
+    @section nsm_live_rules Changing the Rules of a Policy in Use
+
+    The rules can be changed while the policy is in use, also while other threads check connections and binds against
+    it: a rule added to a policy in use governs the next check of every socket, network client and other object that
+    the policy governs, including objects created before the change; a check that is in progress completes against the
+    rules that it began with.  Each check applies one consistent set of rules: the ranges that blockPrivateNetworks()
+    or blockLocalhost() add are seen all together or not at all.  Checks read the rules without taking a lock (see
+    @ref QORE_HAVE_SANDBOX_LIVE_RULE_UPDATE).
+
+    A change copies the rule set and publishes the copy, so every method that changes the rules, including
+    setDefaultPolicy(), addAllowedPort(), addAllowedPortRange(), the presets, reset() and copyFrom(), can throw
+    \c std::bad_alloc if the copy cannot be allocated; the rules are then left unchanged.
 
     @since Qore 3.0
 */
@@ -494,6 +523,9 @@ public:
 
     //! Copies configuration from another security manager
     /** @param other The security manager to copy from
+
+        @note The rules are replaced in one change, but the composition of a manager is copied as well, which may
+        only be set before the manager is shared: call this only on a manager that no other thread uses yet
     */
     DLLEXPORT void copyFrom(const QoreNetworkSecurityManager& other);
 
@@ -1804,6 +1836,15 @@ DLLEXPORT int qore_transfer_object_to_caller(QoreObject& obj, ExceptionSink* xsi
 //! defined if SandboxManager::callGoverned() is available (qore#7052)
 #define _QORE_HAS_SANDBOX_CALL_GOVERNED 1
 
+//! defined if the file-system and network rules of a sandbox manager can be changed while the manager is in use
+/** A rule added to a manager in use governs the next check of every object and thread that recorded the manager; a
+    check in progress completes against the rules that it began with, and every check applies one consistent set of
+    rules (see @ref fsm_live_rules and @ref nsm_live_rules)
+
+    @since %Qore 3.0
+*/
+#define QORE_HAVE_SANDBOX_LIVE_RULE_UPDATE 1
+
 
 //! RAII barrier that stops a sandboxed CALLER's policy from being inherited
 /** Sandbox policy normally propagates across program boundaries: code in a Qore-language
@@ -2097,5 +2138,355 @@ DLLEXPORT void* q_sb_realloc(void* ptr, size_t size, ExceptionSink* xsink);
 /** @since Qore 3.0
 */
 DLLEXPORT void q_sb_free(void* ptr);
+
+//! defined if qore_pin_path() and the qore_pinned_path_*() functions are available (qore#8548)
+#define _QORE_HAS_PINNED_PATH 1
+
+//! a path checked with the filesystem policy of the calling code and pinned with qore_pin_path(); opaque
+struct QorePinnedPath;
+struct stat;
+
+//! a flag of qore_pin_path(): an existing link at the path is resolved when the path is pinned
+/** The chain of links is followed once, and the directory that holds the file at its end (also a file that does not
+    exist yet, at the end of a dangling link) and the name of the file in it are pinned and checked, as an open of
+    the path that follows a link does; a link that replaces the file afterwards is not followed
+*/
+#define QORE_PIN_RESOLVE_LEAF_LINK (1 << 0)
+
+//! checks a path with the filesystem policy of the calling code and pins the directory that holds the file
+/** A binary module that creates, writes, renames or removes files at a path given to it uses the pinned path for
+    each of these operations instead of the name, so that a change of the filesystem after the check (a directory of
+    the path replaced by a link, or the file replaced by one) cannot make it act on a file that the policy does not
+    allow: the directory is opened along the canonical path without following any link, the policy is checked for
+    the canonical path of the file in it, and each operation acts relative to the directory held, on a single name,
+    without following a link.
+
+    The path is checked with the policy of the code that calls the function (as
+    <tt>QoreSandboxManagerHelper(QoreSandboxManagerHelper::Policy)</tt> gives it, so that a policy barrier is
+    honored and governed code with no policy is denied), first by its name and then by the canonical path pinned.
+    The path is pinned also when no policy governs the code, so that the operations behave the same way with and
+    without a sandbox.  The exception is a path that reaches a descriptor whose file has no path (a pipe or a socket,
+    as \c /proc/self/fd/1 does when the output of the process is a pipe), which a directory cannot hold: with no
+    policy, it is not pinned but used by its name, following links, as on Windows, so that a module writes to it as it
+    does without a sandbox; with a policy, which cannot judge such a file, it is denied
+    (\c FILESYSTEM-ACCESS-DENIED).  A link at the path, such as \c /dev/stdout, is followed only with
+    @ref QORE_PIN_RESOLVE_LEAF_LINK, whatever it reaches: a module that replaces an open of a path by its name, which
+    follows links, passes the flag, so that it writes to \c /dev/stdout whether the output is a pipe, a file or a
+    terminal.
+
+    A pinned path is made on the thread of the call whose policy applies: a module that does the work of a call on a
+    thread of its own pins the path before it hands the work over (a pinned path is not made on a thread that only
+    restored a captured sandbox, see QoreSandboxCapture, as such a thread is not governed by the captured policy
+    alone).  The operations on the file of the path itself can then be made on any thread; the operations on another
+    file of the directory (see qore_pinned_path_open()) check that file with the policy, and are made in the work that
+    pinned the path: on its thread, or on a thread that runs a work item of the same code (a task of a thread pool
+    that it started), but not on a pooled or reused thread that runs the work of other code, nor on a thread that
+    %Qore does not know.
+
+    @param path the path of the file (not of a directory: a path that ends with \c '/', \c "." or \c "..", or the
+    root directory, is refused with \c EISDIR)
+    @param mode the access that the operations need (a combination of \c QSEC_READ, \c QSEC_WRITE,
+    \c QSEC_CREATE and \c QSEC_DELETE; 0 fails with \c EINVAL); an operation on the file of the path is refused if it
+    needs an access not given here (the other files of the directory are checked with the policy for each
+    operation)
+    @param flags 0 or @ref QORE_PIN_RESOLVE_LEAF_LINK; without it, an existing link at the path is not followed by
+    any operation (an open of it fails with \c ELOOP)
+    @param xsink a denial of the policy is raised here (\c FILESYSTEM-ACCESS-DENIED), as is an error resolving the
+    path that the policy checks (\c SANDBOX-PATH-ERROR, ex: a loop of links), as every check of the policy raises it;
+    any other error of the operating system raises nothing and sets \c errno, so that the module raises its own
+    error
+
+    @return the pinned path, which the caller frees with qore_pinned_path_free() (or holds in a
+    QorePinnedPathHolder), or nullptr if an exception was raised or \c errno is set (\c EINVAL for an invalid
+    argument)
+
+    @note on POSIX, neither the directory descriptor that the pinned path holds (see qore_pinned_path_dirfd()) nor a
+    descriptor that qore_pinned_path_open() returns is ever 0, 1 or 2, so that the files of a module never become
+    standard streams of the process while a standard descriptor is closed
+
+    @note on Windows the path is checked but not pinned: the operations use it by its name, and another file of the
+    directory is checked with the policy by its name (the directory part of the path as given, split at \c '/' and
+    \c '\\', or after the drive of a drive-relative path such as \c "C:x.csv", and the name)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT QorePinnedPath* qore_pin_path(const char* path, int mode, int flags, ExceptionSink* xsink);
+
+//! checks an access to the file of a pinned path, or to another file in the directory pinned, without using it
+/** For the file of the path, the access must be one that the path was pinned for; another file (see
+    qore_pinned_path_open()) is checked with the policy for the access.  A module checks the accesses of a file that it
+    makes before it makes it, for example the deletion of a temporary file that it removes or renames afterwards.
+
+    @param mode the access (\c QSEC_READ, \c QSEC_WRITE, \c QSEC_CREATE, \c QSEC_DELETE)
+
+    @return 0 for OK, -1 for an error (an exception is raised, or \c errno is set; see qore_pinned_path_open())
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_pinned_path_check(const QorePinnedPath* pin, const char* name, int mode, ExceptionSink* xsink);
+
+//! opens the file of a pinned path, or another file in the directory pinned, without following a link (except for a
+//! path used by its name, see qore_pin_path())
+/** @param pin the pinned path
+    @param name nullptr for the file of the path, or the name of another file in the directory pinned (a single
+    component: not empty, not \c "." or \c "..", without \c '/'; otherwise \c EINVAL), which is checked with the
+    policy that the path was checked with for the access of the open (as a file in the canonical directory pinned)
+    @param flags the flags of open(2): the access mode with \c O_CREAT, \c O_EXCL, \c O_TRUNC, \c O_APPEND,
+    \c O_NONBLOCK, \c O_NOCTTY, \c O_CLOEXEC, \c O_NOFOLLOW, \c O_SYNC, \c O_DSYNC; any other flag fails with
+    \c EINVAL; \c O_NOFOLLOW (except for a path used by its name, see qore_pin_path(), which follows links unless
+    the caller passes \c O_NOFOLLOW), \c O_CLOEXEC and \c O_NOCTTY are always added.  A read (\c O_RDONLY or \c O_RDWR)
+    needs \c QSEC_READ, a write, \c O_TRUNC or \c O_APPEND \c QSEC_WRITE, and \c O_CREAT \c QSEC_CREATE: for the
+    file of the path, the path must have been pinned for the access; another file is checked with the policy for it
+    @param mode the mode of a file created
+    @param xsink if not nullptr, a denial is raised here (\c FILESYSTEM-ACCESS-DENIED: an access that the path was
+    not pinned for or that the policy denies, or a file that is a link, such as one that replaced the file after it
+    was checked); otherwise a denial sets \c errno to \c EACCES (\c ELOOP for a link)
+
+    @return the descriptor, or -1 for an error (an exception is raised, or \c errno is set); on POSIX the descriptor is
+    never 0, 1 or 2: one created on a closed standard descriptor number is moved above 2 with
+    q_move_from_standard_descriptor(), so that the file never becomes a standard stream of the process
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_pinned_path_open(const QorePinnedPath* pin, const char* name, int flags, int mode,
+        ExceptionSink* xsink);
+
+//! removes the file of a pinned path, or another file in the directory pinned (see qore_pinned_path_open())
+/** Needs \c QSEC_DELETE; a link is removed itself
+
+    @return 0 for OK, -1 for an error (an exception is raised, or \c errno is set; see qore_pinned_path_open())
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_pinned_path_unlink(const QorePinnedPath* pin, const char* name, ExceptionSink* xsink);
+
+//! renames a file in the directory pinned (see qore_pinned_path_open() for the names; nullptr is the file of the path)
+/** The file renamed (\a from) needs \c QSEC_DELETE; the name that it gets (\a to) needs \c QSEC_WRITE and
+    \c QSEC_CREATE, and \c QSEC_DELETE too if a file has it, which the rename replaces (a link with the name is
+    replaced itself, not the file that it reaches).  When no file had the new name at the check, the rename does not
+    replace a file that got it since (with the call of the system that refuses to replace a file, where the system
+    and the file system have one) unless the policy allows its deletion too.  For an atomic write, a module writes a
+    new file under a temporary name and renames it to the file of the path.
+
+    @return 0 for OK, -1 for an error (an exception is raised, or \c errno is set; see qore_pinned_path_open())
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_pinned_path_rename(const QorePinnedPath* pin, const char* from, const char* to,
+        ExceptionSink* xsink);
+
+//! checks the access of the file of a pinned path, or of another file in the directory pinned, without following a link
+//! (except for a path used by its name, see qore_pin_path())
+/** The file is not opened, so that a check has no side effect on a device or a FIFO (\c W_OK on a FIFO with no
+    reader succeeds without blocking; an open of it for writing with \c O_NONBLOCK then fails with \c ENXIO, as
+    open(2) does); a system without a check of access that does not follow a link opens the file with
+    \c O_NONBLOCK instead, where \c W_OK fails with \c ENXIO for such a FIFO.
+
+    @param amode \c F_OK, or a combination of \c R_OK (which needs \c QSEC_READ) and \c W_OK (which needs
+    \c QSEC_WRITE), as for access(2)
+
+    @return 0 for access, -1 otherwise (an exception is raised, or \c errno is set; see qore_pinned_path_open())
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_pinned_path_access(const QorePinnedPath* pin, const char* name, int amode, ExceptionSink* xsink);
+
+//! gets the status of the file of a pinned path, or of another file in the directory pinned, without following a link
+//! (except for a path used by its name, see qore_pin_path())
+/** The status of the file of the path needs no access; that of another file is checked with the policy for
+    \c QSEC_READ (see qore_pinned_path_open())
+
+    @return 0 for OK, -1 for an error (an exception is raised, or \c errno is set; see qore_pinned_path_open())
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_pinned_path_stat(const QorePinnedPath* pin, const char* name, struct stat* buf,
+        ExceptionSink* xsink);
+
+//! returns the descriptor of the directory pinned, or -1 for a path used by its name (always on Windows)
+/** For a library that opens a file itself relative to a directory: it uses the name that qore_pinned_path_leaf()
+    returns with \c openat() and \c O_NOFOLLOW; with -1, it uses that name, which is then the path as given, by
+    itself (see qore_pin_path()).  The descriptor belongs to the pinned path; on Linux it is an
+    \c O_PATH descriptor, which cannot be synchronized itself (open \c "." relative to it to synchronize the
+    directory)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_pinned_path_dirfd(const QorePinnedPath* pin);
+
+//! returns the name of the file of a pinned path in the directory pinned
+/** A single component if qore_pinned_path_dirfd() returns a descriptor; otherwise the path as given, which is used by
+    its name (always on Windows; see qore_pin_path())
+
+    @since %Qore 3.0
+*/
+DLLEXPORT const char* qore_pinned_path_leaf(const QorePinnedPath* pin);
+
+//! frees a pinned path; nullptr is accepted, and \c errno is kept
+/** @since %Qore 3.0
+*/
+DLLEXPORT void qore_pinned_path_free(QorePinnedPath* pin);
+
+//! holds a pinned path and frees it when it goes out of scope
+/** @since %Qore 3.0
+*/
+class QorePinnedPathHolder {
+public:
+    //! holds the pinned path given, or nothing
+    explicit QorePinnedPathHolder(QorePinnedPath* pin = nullptr) : pin(pin) {
+    }
+
+    //! takes the pinned path of another holder, which then holds nothing
+    QorePinnedPathHolder(QorePinnedPathHolder&& old) noexcept : pin(old.pin) {
+        old.pin = nullptr;
+    }
+
+    //! frees the pinned path held
+    ~QorePinnedPathHolder() noexcept {
+        qore_pinned_path_free(pin);
+    }
+
+    //! frees the pinned path held and takes the one of another holder, which then holds nothing
+    QorePinnedPathHolder& operator=(QorePinnedPathHolder&& old) noexcept {
+        if (this != &old) {
+            qore_pinned_path_free(pin);
+            pin = old.pin;
+            old.pin = nullptr;
+        }
+        return *this;
+    }
+
+    QorePinnedPathHolder(const QorePinnedPathHolder&) = delete;
+    QorePinnedPathHolder& operator=(const QorePinnedPathHolder&) = delete;
+
+    //! returns the pinned path held, or nullptr
+    QorePinnedPath* get() const {
+        return pin;
+    }
+
+    //! returns true if a pinned path is held
+    explicit operator bool() const {
+        return pin != nullptr;
+    }
+
+    //! releases the pinned path held to the caller, which then frees it
+    QorePinnedPath* release() {
+        QorePinnedPath* rv = pin;
+        pin = nullptr;
+        return rv;
+    }
+
+private:
+    QorePinnedPath* pin;
+};
+
+//! defined if the host attestation API is available: QoreAttestationReason, qore_check_call_chain_trusted(),
+//! qore_check_host_attestation(), qore_get_host_attestation() and QoreForeignRuntimeFrameHelper (qore#8257)
+#define _QORE_HAS_HOST_ATTESTATION 1
+
+//! @defgroup host_attestation_reasons Host Attestation Reason Codes
+/** The reasons that qore_check_host_attestation() and qore_check_call_chain_trusted() give for a result (qore#8257);
+    for the logs of the host only: a reason names no Program
+    @{
+*/
+enum QoreAttestationReason : int {
+    //! the chain is attested (or, for qore_check_call_chain_trusted(), free of untrusted code)
+    QAR_OK = 0,
+    //! code of a sandboxed or restricted Program (or a module whose Program has a restriction) is on the chain
+    QAR_UNTRUSTED_FRAME = 1,
+    //! code of a Program that is not in the attestation's allowed set (nor a library module's) is on the chain
+    QAR_DISALLOWED_FRAME = 2,
+    //! a call reference, closure or object that untrusted code created, or that has the provenance of a sandbox, was
+    //! called on the chain
+    QAR_TAINTED_PROVENANCE = 3,
+    //! code compiled in an untrusted Program runs in another Program on the chain, or foreign-language code is on it
+    QAR_FOREIGN_CODE = 4,
+    //! the thread runs in a sandbox context inherited from or continued for other code, or with the restrictions of
+    //! the code that started it
+    QAR_INHERITED_CONTEXT = 5,
+    //! the code that started the thread or submitted the work was not attested (the captured origin)
+    QAR_STARTER_CHAIN = 6,
+    //! the thread's root is not known to be clean (a thread or work item captured before the first attestation, a
+    //! worker outside of a work item, a foreign thread, a thread that does not inherit its starter's context)
+    QAR_UNKNOWN_ROOT = 7,
+    //! a module initialization or trusted build barrier is active
+    QAR_BARRIER = 8,
+    //! the code that asks is not the code of the attestation's owner Program
+    QAR_NOT_OWNER = 9,
+    //! the thread's records of its Program switches are not consistent, or a record was lost
+    QAR_BROKEN_NESTING = 10,
+};
+/** @} */
+
+class QoreHostAttestation;
+
+//! Returns 0 if the call chain of the current thread is known and free of untrusted code, -1 if not (qore#8257)
+/** The C++ equivalent of @ref Qore::SandboxManager::isCallChainFreeOfRestrictedCode()
+    "SandboxManager::isCallChainFreeOfRestrictedCode()".  It is not an authorization check: it tells only that no
+    restricted or sandboxed code supplied any code that the chain runs, and it fails closed for any unknown context
+
+    @param reason if not nullptr, set to the reason (see @ref host_attestation_reasons)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_check_call_chain_trusted(QoreAttestationReason* reason = nullptr);
+
+//! Returns 0 if the code that calls it is attested by the given host attestation, -1 if not (qore#8257)
+/** The C++ equivalent of @ref Qore::HostAttestation::check() "HostAttestation::check()": the code of the current
+    Program must be the owner's, and the chain must be clean for the attestation's allowed set
+
+    @param a the attestation, the private data of a @ref Qore::HostAttestation "HostAttestation" object
+    @param reason if not nullptr, set to the reason (see @ref host_attestation_reasons)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_check_host_attestation(const QoreHostAttestation* a, QoreAttestationReason* reason = nullptr);
+
+//! Returns the private data of a @ref Qore::HostAttestation "HostAttestation" object, or nullptr if it is not one
+/** The data is not referenced: it is valid while the object is
+
+    @since %Qore 3.0
+*/
+DLLEXPORT const QoreHostAttestation* qore_get_host_attestation(const QoreObject* obj);
+
+//! Marks foreign-language code (Python, Java, JavaScript) on the current thread's stack while the object exists
+//! (qore#8257)
+/** A binary module that runs code of another language creates one on the thread's stack before it runs such code
+    and destroys it when that code returns.  While one is on the stack, the host attestation counts the code as the
+    code of \a defining_pgm, the Program that defined (imported) it, or fails closed if \a defining_pgm is nullptr.
+
+    The library also fails closed while a stack location of an external module
+    (@ref QoreExternalStackLocation) is on the thread's call stack, which the language modules push when their code
+    calls Qore code.
+
+    @since %Qore 3.0
+*/
+class DLLEXPORT QoreForeignRuntimeFrameHelper {
+public:
+    //! marks the foreign code of \a defining_pgm on the stack; nullptr: the defining Program is not known
+    DLLEXPORT QoreForeignRuntimeFrameHelper(const QoreProgram* defining_pgm = nullptr);
+
+    //! removes the mark
+    DLLEXPORT ~QoreForeignRuntimeFrameHelper();
+
+    //! returns the Program that defined the code, or nullptr
+    DLLEXPORT const QoreProgram* getDefiningProgram() const {
+        return pgm;
+    }
+
+    //! returns the next outer frame, or nullptr
+    DLLEXPORT const QoreForeignRuntimeFrameHelper* getPrevious() const {
+        return prev;
+    }
+
+private:
+    const QoreProgram* pgm;
+    const QoreForeignRuntimeFrameHelper* prev = nullptr;
+    void* td = nullptr;
+    void* reserved = nullptr;
+
+    QoreForeignRuntimeFrameHelper(const QoreForeignRuntimeFrameHelper&) = delete;
+    QoreForeignRuntimeFrameHelper& operator=(const QoreForeignRuntimeFrameHelper&) = delete;
+};
 
 #endif // _QORE_QORE_SANDBOX_MANAGER_H

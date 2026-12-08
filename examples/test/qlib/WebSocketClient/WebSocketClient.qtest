@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires FsUtil
 %requires QUnit
 %requires DataProvider
 %requires ConnectionProvider
@@ -124,25 +125,13 @@ class HealthHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-class TempFile {
-    private {
-        string path;
-    }
-
-    constructor(string name, data content) {
-        path = sprintf("%s%s%s", tmp_location(), DirSep, name);
-        File f();
-        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
-        f.write(content);
-    }
-
-    destructor() {
-        unlink(path);
-    }
-
-    string getPath() {
-        return path;
-    }
+#! writes a file in a directory; returns its path
+string sub write_tmp_file(string dir, string name, data content) {
+    string path = dir + DirSep + name;
+    File f();
+    f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+    f.write(content);
+    return path;
 }
 
 class WebSocketClientTest inherits QUnit::Test {
@@ -175,16 +164,16 @@ class WebSocketClientTest inherits QUnit::Test {
 
     private {
         *hash<auto> ext_h2info;
-        *TempFile ext_cert;
-        *TempFile ext_key;
+        #! the directory of the external server's certificate, key, log and PID files; removed when it stops
+        *FsUtil::TmpDir ext_dir;
         *string ext_pidfile;
         *string ext_log;
         int ext_pid = 0;
 
         # H1-fallback (nginx-like) external server state
         *hash<auto> fb_info;
-        *TempFile fb_cert;
-        *TempFile fb_key;
+        #! the directory of the external server's certificate, key, log and PID files; removed when it stops
+        *FsUtil::TmpDir fb_dir;
         *string fb_pidfile;
         *string fb_log;
         int fb_pid = 0;
@@ -360,14 +349,15 @@ class WebSocketClientTest inherits QUnit::Test {
         int port = s.getPort();
         s.close();
 
-        ext_cert = new TempFile("http2-ws-cert-" + getpid() + ".pem", CertPem);
-        ext_key = new TempFile("http2-ws-key-" + getpid() + ".pem", KeyPem);
+        ext_dir = new FsUtil::TmpDir("http2-ws-server-");
+        string ext_cert = write_tmp_file(ext_dir.path, "cert.pem", CertPem);
+        string ext_key = write_tmp_file(ext_dir.path, "key.pem", KeyPem);
 
-        ext_log = tmp_location() + DirSep + "http2-ws-server-" + getpid() + ".log";
-        ext_pidfile = tmp_location() + DirSep + "http2-ws-server-" + getpid() + ".pid";
+        ext_log = ext_dir.path + DirSep + "server.log";
+        ext_pidfile = ext_dir.path + DirSep + "server.pid";
 
         string cmd = sprintf("%s %s %d %s %s > %s 2>&1 & echo $! > %s",
-            node_bin, script, port, ext_cert.getPath(), ext_key.getPath(), ext_log, ext_pidfile);
+            node_bin, script, port, ext_cert, ext_key, ext_log, ext_pidfile);
         if (m_options.verbose > 2) {
             @debug {
                 date now = now_us();
@@ -408,20 +398,10 @@ class WebSocketClientTest inherits QUnit::Test {
             remove ext_pid;
         }
 
-        if (ext_pidfile && is_file(ext_pidfile)) {
-            unlink(ext_pidfile);
-        }
         remove ext_pidfile;
         remove ext_log;
-
-        if (ext_cert) {
-            delete ext_cert;
-        }
-        if (ext_key) {
-            delete ext_key;
-        }
-        remove ext_cert;
-        remove ext_key;
+        # removes the server's files
+        remove ext_dir;
         remove ext_h2info;
     }
 
@@ -444,14 +424,15 @@ class WebSocketClientTest inherits QUnit::Test {
         int port = s.getPort();
         s.close();
 
-        fb_cert = new TempFile("h1fb-ws-cert-" + getpid() + ".pem", CertPem);
-        fb_key = new TempFile("h1fb-ws-key-" + getpid() + ".pem", KeyPem);
+        fb_dir = new FsUtil::TmpDir("h1fb-ws-server-");
+        string fb_cert = write_tmp_file(fb_dir.path, "cert.pem", CertPem);
+        string fb_key = write_tmp_file(fb_dir.path, "key.pem", KeyPem);
 
-        fb_log = tmp_location() + DirSep + "h1fb-ws-server-" + getpid() + ".log";
-        fb_pidfile = tmp_location() + DirSep + "h1fb-ws-server-" + getpid() + ".pid";
+        fb_log = fb_dir.path + DirSep + "server.log";
+        fb_pidfile = fb_dir.path + DirSep + "server.pid";
 
         string cmd = sprintf("%s %s %d %s %s > %s 2>&1 & echo $! > %s",
-            node_bin, script, port, fb_cert.getPath(), fb_key.getPath(), fb_log, fb_pidfile);
+            node_bin, script, port, fb_cert, fb_key, fb_log, fb_pidfile);
         if (system(cmd) != 0) {
             stopExternalH1FallbackWsServer();
             return NOTHING;
@@ -477,19 +458,10 @@ class WebSocketClientTest inherits QUnit::Test {
             system("kill " + fb_pid + " > /dev/null 2>&1");
             remove fb_pid;
         }
-        if (fb_pidfile && is_file(fb_pidfile)) {
-            unlink(fb_pidfile);
-        }
         remove fb_pidfile;
         remove fb_log;
-        if (fb_cert) {
-            delete fb_cert;
-        }
-        if (fb_key) {
-            delete fb_key;
-        }
-        remove fb_cert;
-        remove fb_key;
+        # removes the server's files
+        remove fb_dir;
         remove fb_info;
     }
 

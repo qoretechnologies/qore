@@ -62,6 +62,28 @@ class OnTheFlyEncodingTest inherits QUnit::Test {
         return !exists ebcdicUnavailable();
     }
 
+    #! returns the encoding of text read without a byte order mark in the given encoding
+    /** a generic Unicode encoding takes the byte order of its text from a byte order mark in either byte order, and
+        text in it without one is read in its big-endian form (qore#8686): "UTF-32" on every platform, and "UCS-4"
+        where the platform's iconv reads a byte order mark in either byte order in it (musl), but not where it does not
+        (glibc, whose "UCS-4" is big-endian only); the encoding is generic if text in it with a byte order mark in
+        either byte order is decoded
+    */
+    private string getReadEncoding(string enc) {
+        if (convert_encoding("A", enc).size() != 4) {
+            return enc;
+        }
+        try {
+            if (convert_encoding(binary_to_string(<fffe000041000000>, enc), "UTF-8") == "A"
+                && convert_encoding(binary_to_string(<0000feff00000041>, enc), "UTF-8") == "A") {
+                return "UTF-32BE";
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the bytes are not a byte order mark and a character in this encoding in one of the byte orders
+        }
+        return enc;
+    }
+
     #! checks character operations on a string in the given encoding against the same text in UTF-8
     private checkCharacters(string enc, string text) {
         string s = convert_encoding(text, enc);
@@ -217,8 +239,10 @@ class OnTheFlyEncodingTest inherits QUnit::Test {
             StreamReader sr(new BinaryInputStream(data), enc);
             list<string> got = ();
             *string l;
+            # text in a generic Unicode encoding without a byte order mark is read in its big-endian form (qore#8686)
+            string line_enc = getReadEncoding(enc);
             while (exists (l = sr.readLine())) {
-                assertEq(enc, l.encoding(), enc + " line encoding");
+                assertEq(line_enc, l.encoding(), enc + " line encoding");
                 got += convert_encoding(l, "UTF-8");
             }
             assertEq(lines, got, enc + " readLine()");

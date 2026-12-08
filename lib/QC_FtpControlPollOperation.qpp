@@ -432,7 +432,7 @@ QoreHashNode* FtpControlPollOperationPriv::handleRecvLine(ExceptionSink* xsink) 
     }
 
     // RFC 959: final response line = 3 digits + space; continuation = 3 digits + dash
-    if (llen >= 4 && isdigit(lstr[0]) && isdigit(lstr[1]) && isdigit(lstr[2])
+    if (llen >= 4 && qore_isdigit(lstr[0]) && qore_isdigit(lstr[1]) && qore_isdigit(lstr[2])
             && lstr[3] == ' ') {
         // Final line — extract response code
         last_code = (lstr[0] - '0') * 100 + (lstr[1] - '0') * 10 + (lstr[2] - '0');
@@ -739,12 +739,15 @@ qclass FtpControlPollOperation [
     @param secure_data if True, use encrypted data channel (PBSZ 0 + PROT P)
     @param username FTP username (default: "anonymous")
     @param password FTP password (default: "qore@nohost.com")
+    @param ssl_verify_cert @ref True "True": verify the certificate chain and the host name of the server in the TLS
+    connection; @ref False "False": do not verify the server; @ref nothing (the default): the process-wide TLS
+    verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default
     @throw SOCKET-CONNECT-ERROR error connecting to the FTP server, or the hostname contains a NUL character
     @throw FTP-LOGIN-ERROR the user name or password contains a NUL, CR or LF character; the password is not shown in the
     exception
 */
 FtpControlPollOperation::constructor(string host, int port = 21, bool secure = False,
-        bool secure_data = False, *string username, *string password) [flags=NAMED_ARGS] {
+        bool secure_data = False, *string username, *string password, *bool ssl_verify_cert) [flags=NAMED_ARGS] {
     // the hostname, user name and password are used as C strings, which would be cut at a NUL character, and a CR or
     // LF in the user name or password would end the USER or PASS command and start another one; the password is not
     // shown in the exception
@@ -758,6 +761,11 @@ FtpControlPollOperation::constructor(string host, int port = 21, bool secure = F
     // Create control socket — the QoreObject owns the initial ref and the
     // connect op owns the only extra ref; the FTP priv keeps a raw pointer.
     QoreSocketObject* sock_priv = new QoreSocketObject;
+    // the TLS verification setting; without one, the process-wide TLS verification mode applies (qore#8721); the
+    // generated bool is False also for NOTHING
+    qore_socket_private::get(*my_socket_priv::getPriv(*sock_priv)->socket)->setClientSslVerify(
+        get_param_value(args, 6).isNothing() ? QORE_SSL_VERIFY_MODE_UNSET
+            : (ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE), nullptr);
 
     // Build target string for connect
     QoreStringMaker target("%s:%lld", host->c_str(), port);

@@ -664,8 +664,8 @@ QoreHashNode* QoreHFTokenizer::encodeAdvancedIntern(const QoreStringNode* text,
 
     // Apply truncation BEFORE post-processing
     if (max_length > 0 && !truncation.empty()) {
-        if (post_processor && add_special) {
-            num_special = post_processor->numAddedTokens(has_pair);
+        if (add_special) {
+            num_special = numAddedTokens(has_pair);
         }
         available = max_length - num_special;
         if (available < 0) {
@@ -1072,7 +1072,7 @@ int QoreHFTokenizer::encodeForModelIntern(const QoreStringNode* text, const Qore
     }
 
     if (max_length > 0 && !truncation.empty()) {
-        int num_special = (post_processor && add_special) ? post_processor->numAddedTokens(has_pair) : 0;
+        int num_special = add_special ? numAddedTokens(has_pair) : 0;
         int available = max_length - num_special;
         if (available < 0) {
             available = 0;

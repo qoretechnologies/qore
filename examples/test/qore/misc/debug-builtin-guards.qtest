@@ -185,7 +185,9 @@ class DebugBuiltinSources {
     }
 
     private readFile(string file) {
-        string text = regex_subst(ReadOnlyFile::readTextFile(root + "/" + file), "[^\\x00-\\x7f]", "?", RE_Global);
+        string text = force_encoding(
+            regex_subst(ReadOnlyFile::readTextFile(root + "/" + file), "[^\\x00-\\x7f]", "?", RE_Global),
+            "ISO-8859-1");
         list<int> starts = (0,) + (map $1.offset + 1, regex_extract_detailed(text, "\n", RE_Global) ?? ());
         # the DEBUG-only regions: [start, end]
         list<list<int>> regions = ();
@@ -417,9 +419,14 @@ class DebugBuiltinScanner {
         @param dirs the directories scanned, relative to the root
     */
     constructor(string root, list<string> names, list<string> dirs, hash<string, bool> exempt = {}) {
+        list<string> clean = select names, $1.val();
+        if (!clean) {
+            throw "DEBUG-BUILTIN-SCANNER-ERROR",
+                "cannot construct DebugBuiltinScanner with an empty builtin name list";
+        }
         self.root = root;
         self.exempt = exempt;
-        names_re = "\\b(" + (map regex_escape($1), sort(names, int sub (string a, string b) {
+        names_re = "\\b(" + (map regex_escape($1), sort(clean, int sub (string a, string b) {
             return b.size() <=> a.size();
         })).join("|") + ")\\b";
         foreach string dir in (dirs) {
@@ -649,10 +656,16 @@ class DebugBuiltinFile {
     }
 
     constructor(string file, string text, string names_re, hash<string, bool> guard_fns = {}) {
+        if (!names_re.val() || names_re == "\\b()\\b") {
+            throw "DEBUG-BUILTIN-SCANNER-ERROR",
+                "cannot construct DebugBuiltinFile with an empty builtin name pattern";
+        }
         self.file = file;
         self.guard_fns = guard_fns;
         self.names_re = names_re;
-        self.text = regex_subst(text, "[^\\x00-\\x7f]", "?", RE_Global);
+        # Scanned text is pure ASCII after replacing non-ASCII bytes; mark single-byte so rfind()/substr()
+        # operate in O(1) byte offsets without UTF-8 character walks (qore#8756)
+        self.text = force_encoding(regex_subst(text, "[^\\x00-\\x7f]", "?", RE_Global), "ISO-8859-1");
         lex();
         findParseGuarded();
         findBlocks();
@@ -925,6 +938,11 @@ class DebugBuiltinFile {
         return pos <= o + strings{o}.size() ? o : NOTHING;
     }
 
+    #! Returns the encoding of the scanned code buffer (for tests)
+    string getCodeEncoding() {
+        return code.encoding();
+    }
+
     private lex() {
         list<string> parts = ();
         int last = 0;
@@ -947,7 +965,7 @@ class DebugBuiltinFile {
             last = m.offset + m.length;
         }
         parts += text.substr(last);
-        code = parts.join("");
+        code = force_encoding(parts.join(""), "ISO-8859-1");
         line_starts = (0,) + (map $1.offset + 1, regex_extract_detailed(text, "\n", RE_Global) ?? ());
     }
 
@@ -1580,6 +1598,8 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
         addTestCase("The registrations of a debug build are found in sample sources", \sampleSources());
         addTestCase("A call without a guard is reported; each guard is accepted", \sampleTests());
         addTestCase("The guards of methods, classes, modules, fixtures and source code", \sampleScopes());
+        addTestCase("Empty name set fails fast and scanned buffers use single-byte encoding",
+            \emptyNameSetAndSingleByteScan());
         addTestCase("No test calls a debug-only builtin without a guard", \repoTests());
         set_return_value(main());
     }
@@ -1590,7 +1610,11 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
     }
 
     derivedNames() {
-        hash<string, hash<DebugBuiltinInfo>> names = new DebugBuiltinSources(root()).get();
+        string r = root();
+        if (!is_dir(r + "/lib")) {
+            testSkip(sprintf("library sources not present under %y; cannot derive debug-only builtin names", r));
+        }
+        hash<string, hash<DebugBuiltinInfo>> names = new DebugBuiltinSources(r).get();
         # the hooks that the lazy-shared-values fixture called in a release build (BM's macOS job), and others
         foreach string name in ("dbg_trusted_build_hides_nothing", "dbg_lazy_shared_wait_waiting", "dbg_node_info",
                 "dbg_call_with_sandboxed_caller_record", "run_debug_unit_tests") {
@@ -1974,9 +1998,38 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
         }));
     }
 
+    emptyNameSetAndSingleByteScan() {
+        # Empty or blank name lists must fail fast instead of building \b()\b and scanning every word boundary
+        assertThrows("DEBUG-BUILTIN-SCANNER-ERROR", "empty builtin name list", sub () {
+            new DebugBuiltinScanner(root(), (), ("examples/test/qore/misc",));
+        });
+        assertThrows("DEBUG-BUILTIN-SCANNER-ERROR", "empty builtin name list", sub () {
+            new DebugBuiltinScanner(root(), ("",), ("examples/test/qore/misc",));
+        });
+        assertThrows("DEBUG-BUILTIN-SCANNER-ERROR", "empty builtin name pattern", sub () {
+            new DebugBuiltinFile("t.q", "int x = 1;\n", "\\b()\\b");
+        });
+        assertThrows("DEBUG-BUILTIN-SCANNER-ERROR", "empty builtin name pattern", sub () {
+            new DebugBuiltinFile("t.q", "int x = 1;\n", "");
+        });
+
+        # Scanned buffers are marked single-byte (ISO-8859-1) even when input contains multi-byte UTF-8
+        string utf8_src = "%modern\n# café 😀 résumé\nstring s = \"héllo 🌍\";\ncall_function(\"dbg_x\");\n";
+        DebugBuiltinFile f("utf8.q", utf8_src, "\\b(dbg_x)\\b");
+        assertEq("ISO-8859-1", f.getCodeEncoding(), "scanned code buffer uses single-byte encoding");
+        list<hash<DebugBuiltinCallInfo>> unguarded = f.unguarded();
+        assertEq(1, unguarded.size(), "unguarded call after multi-byte UTF-8 content is detected");
+        assertEq("dbg_x", unguarded[0].name);
+        assertEq(4, unguarded[0].line);
+    }
+
     repoTests() {
         string r = root();
+        if (!is_dir(r + "/lib")) {
+            testSkip(sprintf("library sources not present under %y; cannot derive debug-only builtin names", r));
+        }
         list<string> names = keys new DebugBuiltinSources(r).get();
+        assertTrue(names.size() > 0, sprintf("derived at least one debug-only builtin name from %y", r));
         DebugBuiltinScanner s(r, names, ScanDirs, Exempt);
         list<string> found = map sprintf("%s:%d: %s() %s", $1.file, $1.line, $1.name, $1.runtime_guard
             ? "is a direct call under a runtime guard: a release build cannot parse it; use call_function() or "

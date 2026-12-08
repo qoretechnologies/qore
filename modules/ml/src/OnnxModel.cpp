@@ -210,7 +210,7 @@ const char* deviceKindToOrtMemoryName(QoreBufferDeviceKind kind) {
 //! Maps a device-kind name (e.g. "cuda") to a QoreBufferDeviceKind.
 QoreBufferDeviceKind deviceKindFromName(const std::string& name) {
     std::string n = name;
-    std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return std::tolower(c); });
+    std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return qore_tolower(c); });
     if (n == "cuda" || n == "cudaexecutionprovider") return QoreBufferDeviceKind::Cuda;
     if (n == "rocm" || n == "hip" || n == "rocmexecutionprovider") return QoreBufferDeviceKind::Rocm;
     if (n == "opencl") return QoreBufferDeviceKind::OpenCL;
@@ -237,7 +237,7 @@ QoreBufferDeviceKind ortDeviceTypeToKind(OrtMemoryInfoDeviceType dt, const std::
     if (dt == OrtMemoryInfoDeviceType_GPU) {
         std::string n = alloc_name;
         std::transform(n.begin(), n.end(), n.begin(),
-            [](unsigned char c) { return std::tolower(c); });
+            [](unsigned char c) { return qore_tolower(c); });
         if (n.find("hip") != std::string::npos || n.find("rocm") != std::string::npos) {
             return QoreBufferDeviceKind::Rocm;
         }
@@ -926,7 +926,7 @@ static const std::unordered_map<std::string, std::unordered_set<std::string>> on
 //! Returns true if an ONNX Runtime flag value turns the flag off
 static bool onnxFlagIsOff(const std::string& value) {
     std::string v = value;
-    std::transform(v.begin(), v.end(), v.begin(), [](unsigned char c) { return std::tolower(c); });
+    std::transform(v.begin(), v.end(), v.begin(), [](unsigned char c) { return qore_tolower(c); });
     return v == "0" || v == "false";
 }
 
@@ -1634,7 +1634,7 @@ std::string QoreOnnxModel::normalizeProviderName(const std::string& name) {
     // the canonical "CUDAExecutionProvider"
     std::string lname = name;
     std::transform(lname.begin(), lname.end(), lname.begin(),
-        [](unsigned char c) { return std::tolower(c); });
+        [](unsigned char c) { return qore_tolower(c); });
 
     if (lname == "cpu" || lname == "cpuexecutionprovider") {
         return "CPUExecutionProvider";
@@ -1823,7 +1823,7 @@ void QoreOnnxModel::configureDeviceBinding(const QoreHashNode* config, Exception
 
         std::string lname = name;
         std::transform(lname.begin(), lname.end(), lname.begin(),
-            [](unsigned char c) { return std::tolower(c); });
+            [](unsigned char c) { return qore_tolower(c); });
 
         if (lname == "cpu") {
             device_binding.default_output_device = OnnxOutputDevice::Cpu;

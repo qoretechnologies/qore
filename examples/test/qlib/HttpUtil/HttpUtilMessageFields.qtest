@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpUtil
+
+%exec-class HttpUtilMessageFieldsTest
+
+hashdecl HttpUtilMessageFieldsHeaders {
+    string host = "example.com";
+}
+
+class HttpUtilMessageFieldsObject {
+    public {
+        string host = "member";
+    }
+}
+
+#! The fields of an HTTP message are read from its "headers" key when that is a hash, else from its top level
+/** http_get_field() and http_get_fields() test the "headers" key of the message with <tt>instanceof hash</tt> (#7936),
+    which is true for the same values as <tt>typeCode() == NT_HASH</tt>: any hash, typed, hashdecl or untyped
+*/
+class HttpUtilMessageFieldsTest inherits QUnit::Test {
+    constructor() : Test("HttpUtilMessageFieldsTest", "1.0", \ARGV) {
+        addTestCase("headers given as a hash", \headersHash());
+        addTestCase("headers not given as a hash", \headersNotHash());
+        addTestCase("no message", \noMessage());
+        set_return_value(main());
+    }
+
+    #! Returns its argument as an untyped value
+    static auto mk(auto v) {
+        return v;
+    }
+
+    headersHash() {
+        list<auto> headers = (
+            {"host": "example.com"},
+            mk({"host": "example.com"}),
+            cast<hash<string, string>>({"host": "example.com"}),
+            new hash<HttpUtilMessageFieldsHeaders>(),
+        );
+        foreach auto h in (headers) {
+            string type = h.fullType();
+            assertEq(NT_HASH, h.typeCode(), type);
+            # untyped messages and typed ones read the "headers" key in the same way
+            foreach auto msg in (({"headers": h, "host": "top"}, mk({"headers": h, "host": "top"}))) {
+                assertEq("example.com", http_get_field(msg, "host"), type);
+                if (h.fullType() =~ /^hash<HttpUtilMessageFieldsHeaders>/) {
+                    # a hashdecl has no field that it does not declare
+                    assertThrows("INVALID-MEMBER", \http_get_field(), (msg, "x"), type);
+                } else {
+                    assertNothing(http_get_field(msg, "x"), type);
+                }
+                assertEq({"host": "example.com"}, http_get_fields(msg), type);
+            }
+        }
+        # an empty hash of fields is still the hash of fields
+        hash<auto> msg = {"headers": {}, "host": "top"};
+        assertNothing(http_get_field(msg, "host"));
+        assertEq({}, http_get_fields(msg));
+    }
+
+    headersNotHash() {
+        list<auto> headers = (NOTHING, NULL, 1, "headers", ("a", "b"), binary(), 1.5, True, now(),
+            new HttpUtilMessageFieldsObject());
+        foreach auto h in (headers) {
+            string type = h.fullType();
+            assertNeq(NT_HASH, h.typeCode(), type);
+            hash<auto> msg = {"headers": h, "host": "top", "body": "b"};
+            # the fields are at the top level of the message, without the keys of the message
+            assertEq("top", http_get_field(msg, "host"), type);
+            assertNothing(http_get_field(msg, "body"), type);
+            assertNothing(http_get_field(msg, "headers"), type);
+            assertEq({"host": "top"}, http_get_fields(msg), type);
+            assertEq("top", http_get_field(mk(msg), "host"), type);
+            assertEq({"host": "top"}, http_get_fields(mk(msg)), type);
+        }
+    }
+
+    noMessage() {
+        assertNothing(http_get_field(NOTHING, "host"));
+        assertEq({}, http_get_fields(NOTHING));
+        assertEq("top", http_get_field({"host": "top"}, "host"));
+        assertEq({"host": "top"}, http_get_fields({"host": "top"}));
+    }
+}

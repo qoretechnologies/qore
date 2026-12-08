@@ -1,0 +1,142 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - pipe creation with pipe2() where the running system has it (macOS 27 and later) and with pipe() and fcntl() before, the close-on-exec and non-blocking flags of the ends, and the inheritance of a backquote pipe by a program started meanwhile
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class PipeCloexecTest
+
+#! The pipes that the library creates for itself are close-on-exec with and without pipe2() (qore#8540, qore#8567)
+/** The configure check finds pipe2() in the C library of the build host; the library calls it only where the running
+    system has it (macOS has it from 27), and otherwise creates the pipe with pipe() and sets the flags of its ends
+    with fcntl().  A debug switch (dbg_pipe2_fallback()) makes the library take that path on any system, so that both
+    paths are checked on every platform (debug builds).
+*/
+class PipeCloexecTest inherits QUnit::Test {
+    private {
+        #! numbers the FIFOs of the test
+        int fifo_count;
+    }
+
+    constructor() : QUnit::Test("PipeCloexecTest", "1.0") {
+        addTestCase("the flags of the ends of a pipe", \flagsTest());
+        addTestCase("backquote() with and without pipe2()", \backquoteTest());
+        addTestCase("a program started while a pipe is in its close-on-exec window", \windowTest());
+        set_return_value(main());
+    }
+
+    #! the ends are close-on-exec, non-blocking if asked for, and above the standard descriptors, on both paths
+    flagsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug switch of the pipe creation");
+        }
+        foreach bool fallback in ((False, True)) {
+            bool old = call_function("dbg_pipe2_fallback", fallback);
+            on_exit call_function("dbg_pipe2_fallback", old);
+            foreach bool nonblock in ((False, True)) {
+                string label = sprintf("%s, %s", fallback ? "pipe() and fcntl()" : "as the system allows",
+                    nonblock ? "non-blocking" : "blocking");
+                hash<auto> h = call_function("dbg_pipe_cloexec", nonblock);
+                assertGt(2, h.read, label + ": the read end is not a standard descriptor");
+                assertGt(2, h.write, label + ": the write end is not a standard descriptor");
+                assertTrue(h.read_cloexec, label + ": the read end is close-on-exec");
+                assertTrue(h.write_cloexec, label + ": the write end is close-on-exec");
+                assertEq(nonblock, h.read_nonblock, label + ": the read end's blocking mode");
+                assertEq(nonblock, h.write_nonblock, label + ": the write end's blocking mode");
+            }
+        }
+    }
+
+    #! backquote() reads a command's output on both paths, and a program started while the command runs inherits no
+    #! end of its pipe
+    backquoteTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug switch of the pipe creation");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("POSIX only");
+        }
+        foreach bool fallback in ((False, True)) {
+            bool old = call_function("dbg_pipe2_fallback", fallback);
+            on_exit call_function("dbg_pipe2_fallback", old);
+            string label = fallback ? "pipe() and fcntl()" : "as the system allows";
+            assertEq("x\n", backquote("echo x"), label + ": the output is read");
+
+            string fifo = sprintf("%s/pipe_cloexec_fifo_%d_%d_%d", tmp_location(), getpid(), gettid(), ++fifo_count);
+            assertEq(0, mkfifo(fifo));
+            on_exit unlink(fifo);
+            list<string> before = listFds();
+            Queue result();
+            Queue written();
+            # the reader thread is released whatever happens in this thread, so that it never waits at the exit
+            on_exit written.push(True);
+            background sub () {
+                auto rv;
+                try {
+                    rv = backquote(sprintf("read x < %s; echo $x", fifo));
+                } catch (hash<ExceptionInfo> ex) {
+                    rv = ex.err;
+                }
+                # a reader opens the FIFO whatever happened, so that the test's open for writing never waits for a
+                # command that did not open it (a failed backquote()); it is kept until the test has written
+                try {
+                    File r();
+                    r.open2(fifo, O_RDONLY | O_NONBLOCK);
+                    result.push(rv);
+                    written.get();
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err);
+                }
+            }();
+            list<string> during;
+            {
+                # returns once the command, or the thread after a failed backquote(), has opened the FIFO
+                File f();
+                f.open2(fifo, O_WRONLY);
+                during = listFds();
+                f.write("done\n");
+                written.push(True);
+            }
+            assertEq("done\n", result.get(), label + ": the command ended");
+            assertEq(before, during, label + ": the second command inherited no descriptor of the first one");
+        }
+    }
+
+    #! a program that another thread starts while a pipe is between pipe() and the fcntl() calls (a system without
+    #! pipe2(), as macOS before 27) inherits no end of it: fork() (its fork handler) and the library's program starts
+    #! wait until the ends are close-on-exec (qore#8595)
+    /** A debug hook holds the pipe in its window; the other thread starts a shell that lists its descriptors, with
+        fork() and execl() (as code outside the library does) or as the library starts programs, and the pipe is
+        released once that thread waits; the thread that holds the pipe waits for nothing that the starting thread
+        holds, so the start cannot deadlock
+    */
+    windowTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug hook of the close-on-exec window");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("POSIX only");
+        }
+        foreach string method in (("fork", "spawn")) {
+            TmpDir dir();
+            hash<auto> h = call_function("dbg_cloexec_window_check", dir.path, method);
+            assertTrue(h.entered, method + ": the pipe was held in its close-on-exec window");
+            list<string> before = sort(ReadOnlyFile::readTextFile(dir.path + "/before").split("\n"));
+            list<string> during = sort(ReadOnlyFile::readTextFile(dir.path + "/during").split("\n"));
+            assertEq(before, during, method + ": the program inherited no end of the pipe");
+            assertTrue(h.waited, method + ": the program start waited for the window");
+        }
+    }
+
+    #! returns the descriptors that a command started with backquote() has
+    private list<string> listFds() {
+        return sort(select backquote("ls /dev/fd").split("\n"), $1);
+    }
+}

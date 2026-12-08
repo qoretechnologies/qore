@@ -1,0 +1,376 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - cancellation of waits for TLS connections held in the backlog of a listener that never accepts
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that the wait of AbstractHttpPollConnection::waitForReady() for a connection that is still connecting is a
+    cancellation point (qore#8883): the wait of a request that joins such a connection, and of a direct call, ends
+    with THREAD-CANCELLED when the thread is cancelled with cancel_thread() or by the request of a CancellationScope,
+    and with PROGRAM-INTERRUPTED when the Program that makes the request is interrupted
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+
+%exec-class HttpClientConnectionWaitCancelTest
+
+#! A listener that completes TCP connections into its backlog but never accepts them, so a TLS client connection
+#! stays connecting: its client hello is never answered
+class SilentListener {
+    private {
+        Socket sock();
+    }
+
+    constructor() {
+        sock.bind("127.0.0.1:0");
+        sock.listen();
+    }
+
+    string getUrl() {
+        return sprintf("https://127.0.0.1:%d", sock.getSocketInfo().port);
+    }
+
+    close() {
+        sock.close();
+    }
+}
+
+class HttpClientConnectionWaitCancelTest inherits QUnit::Test {
+    public {
+        #! the time a waiting thread is given to block, and the bound of every wait, so that a wait that is not
+        #! cancellable fails the test instead of hanging it
+        const GuardMs = 20000;
+    }
+
+    constructor() : Test("HttpClientConnectionWaitCancelTest", "1.0") {
+        addTestCase("waitForReady() of a connection that is not connected returns its state",
+            \testWaitStates());
+        addTestCase("cancel_thread() ends a direct waitForReady() of a connecting connection",
+            \testDirectWaitThreadCancel());
+        addTestCase("a CancellationScope request ends a direct waitForReady() of a connecting connection",
+            \testDirectWaitScopeCancel());
+        addTestCase("cancel_thread() ends the wait of a request that joins a connecting connection",
+            \testJoinedRequestThreadCancel());
+        addTestCase("a CancellationScope request ends the wait of a request that joins a connecting connection",
+            \testJoinedRequestScopeCancel());
+        addTestCase("cancel_thread() ends HttpClientConnection::waitForReady() of a joined connecting connection",
+            \testJoinedConnectionWaitThreadCancel());
+        addTestCase("cancel_thread() ends startStreaming() on a joined connecting connection and resets the stream",
+            \testJoinedStreamingThreadCancel());
+        addTestCase("cancel_thread() ends startStreaming() on a connecting HTTP/1.1 connection and resets the stream",
+            \testHttp1StreamingThreadCancel());
+        addTestCase("cancel_thread() ends startSseStreaming() on a joined connecting connection and resets the stream",
+            \testJoinedSseStreamingThreadCancel());
+        addTestCase("cancel_thread() ends startSseStreaming() on a connecting HTTP/1.1 connection and resets the "
+            "stream", \testHttp1SseStreamingThreadCancel());
+        addTestCase("a Program interrupt ends the wait of a request that joins a connecting connection",
+            \testJoinedRequestInterrupt());
+        set_return_value(main());
+    }
+
+    #! the non-blocking and state results of the wait, which do not depend on cancellation
+    testWaitStates() {
+        AbstractHttpPollConnection conn();
+        assertFalse(conn.waitForReady(0), "a timeout of 0 does not wait for a connecting connection");
+        assertFalse(conn.waitForReady(1ms), "a short timeout expires for a connecting connection");
+        assertEq(0, conn.getConnectionState(), "the connection is still connecting");
+
+        conn.onConnectionReady();
+        assertTrue(conn.waitForReady(0), "a ready connection is reported at once with a timeout of 0");
+        assertTrue(conn.waitForReady(-1), "a ready connection is reported at once without a timeout");
+
+        conn.setClosed();
+        assertFalse(conn.waitForReady(-1), "a closed connection is not ready");
+
+        # a waiter is woken by the transition to ready
+        AbstractHttpPollConnection conn2();
+        Counter done(1);
+        *bool ready;
+        int tid = background sub () {
+            on_exit done.dec();
+            ready = conn2.waitForReady(GuardMs);
+        }();
+        on_exit {
+            conn2.setClosed();
+            done.waitForZero();
+        }
+        waitBlocked(tid);
+        conn2.onConnectionReady();
+        assertEq(0, done.waitForZero(GuardMs), "the waiter ends");
+        assertTrue(ready, "the waiter sees the connection ready");
+    }
+
+    testDirectWaitThreadCancel() {
+        checkDebugging();
+        AbstractHttpPollConnection conn();
+        runCancelledWait(conn, sub () { conn.waitForReady(GuardMs); }, False);
+        assertEq(0, conn.getConnectionState(), "the connection is still connecting");
+        conn.setClosed();
+    }
+
+    testDirectWaitScopeCancel() {
+        checkDebugging();
+        AbstractHttpPollConnection conn();
+        runCancelledWait(conn, sub () { conn.waitForReady(-1); }, True);
+        assertEq(0, conn.getConnectionState(), "the connection is still connecting");
+        conn.setClosed();
+    }
+
+    testJoinedRequestThreadCancel() {
+        joinedTest(False, sub (HttpClientStreamHandle s) {
+            s.request("GET", "/", NOTHING, NOTHING, GuardMs);
+        }, \checkRequestUsable());
+    }
+
+    testJoinedRequestScopeCancel() {
+        joinedTest(True, sub (HttpClientStreamHandle s) {
+            s.request("GET", "/", NOTHING, NOTHING, GuardMs);
+        }, \checkRequestUsable());
+    }
+
+    testJoinedConnectionWaitThreadCancel() {
+        joinedTest(False, sub (HttpClientStreamHandle s) {
+            s.getConnection().waitForReady(GuardMs);
+        });
+    }
+
+    testJoinedStreamingThreadCancel() {
+        joinedTest(False, \startStreaming(), \checkStreamingReset());
+    }
+
+    testHttp1StreamingThreadCancel() {
+        joinedTest(False, \startStreaming(), \checkStreamingReset(), "h1");
+    }
+
+    testJoinedSseStreamingThreadCancel() {
+        joinedTest(False, \startSseStreaming(), \checkStreamingReset());
+    }
+
+    testHttp1SseStreamingThreadCancel() {
+        joinedTest(False, \startSseStreaming(), \checkStreamingReset(), "h1");
+    }
+
+    #! the request is made by code of a sandboxed Program, whose SandboxManager requests an interrupt while it waits
+    testJoinedRequestInterrupt() {
+        checkDebugging();
+        joinedTestIntern(sub (HttpClientConnection conn, HttpClientStreamHandle s) {
+            runInterruptedWait(conn, "nothing sub run(object s) { s.request(\"GET\", \"/\", NOTHING, NOTHING, "
+                + GuardMs + "); }", s);
+        }, \checkRequestUsable());
+    }
+
+    private startStreaming(HttpClientStreamHandle s) {
+        s.startStreaming("GET", "/");
+    }
+
+    private startSseStreaming(HttpClientStreamHandle s) {
+        s.startSseStreaming("GET", "/", {"Accept": "text/event-stream"});
+    }
+
+    #! checks that the streaming state of a start that a cancellation ended is reset
+    private checkStreamingReset(HttpClientStreamHandle s) {
+        assertThrows("HTTPCLIENT-STATE-ERROR", "not in streaming mode", \s.readData(), 1ms);
+        checkRequestUsable(s);
+    }
+
+    #! checks that a stream whose request a cancellation ended is pending and can be used again
+    private checkRequestUsable(HttpClientStreamHandle s) {
+        assertEq(HttpClientStreamState::Pending, s.getState(), "the stream can be used again");
+        # the connection is still connecting, so the request times out
+        assertThrows("HTTPCLIENT-TIMEOUT", \s.request(), ("GET", "/", NOTHING, NOTHING, 1ms));
+    }
+
+    #! two streams are reserved on one HTTP/2 connection that never becomes ready; the second one waits for it
+    /** With HTTP/1.1, which has one stream per connection, the stream of the connection waits for it
+    */
+    private joinedTest(bool scope, code wait, *code check, string protocol = "h2") {
+        checkDebugging();
+        joinedTestIntern(sub (HttpClientConnection conn, HttpClientStreamHandle s) {
+            runCancelledWait(conn, sub () { wait(s); }, scope);
+        }, check, protocol);
+    }
+
+    #! sets up the streams of joinedTest() and calls \a run with the connection and the stream that waits for it
+    private joinedTestIntern(code run, *code check, string protocol = "h2") {
+        SilentListener listener();
+        on_exit listener.close();
+        string url = listener.getUrl();
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "connect_timeout": 60s,
+            "request_timeout": 60s,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle s1 = mgr.acquireStream(url);
+        HttpClientConnection conn = s1.getConnection();
+        HttpClientStreamHandle s2;
+        if (protocol == "h1") {
+            s2 = s1;
+        } else {
+            s2 = mgr.acquireStream(url);
+            assertTrue(conn == s2.getConnection(), "the second stream joins the pending connection");
+        }
+        assertEq(protocol, conn.getProtocol(), "the connection has the expected protocol");
+        assertEq(HttpClientConnectionState::Connecting, conn.getConnectionState(), "the connection is connecting");
+
+        run(conn, s2);
+        assertEq(HttpClientConnectionState::Connecting, conn.getConnectionState(),
+            "the cancelled wait leaves the connection connecting for its other users");
+        assertEq(protocol == "h1" ? 1 : 2, conn.getPendingStreamCount(), "the streams keep their reservations");
+        if (check) {
+            check(s2);
+        }
+    }
+
+    #! runs a wait in a thread of its own, cancels it while it is blocked, and checks that it ends cancelled
+    /** If the wait is not cancelled, the connection is closed after the guard time, so the thread always ends.
+
+        @param conn the connection whose wait is cancelled; closed to end a wait that was not cancelled
+        @param wait the wait
+        @param scope True to cancel the wait with the request of a CancellationScope, False with cancel_thread()
+    */
+    private runCancelledWait(AbstractHttpPollConnection conn, code wait, bool scope) {
+        Counter done(1);
+        Queue scope_q();
+        *hash<ExceptionInfo> err;
+        bool returned = False;
+        bool own = False;
+        int tid = background sub () {
+            on_exit done.dec();
+            *CancellationScope cs;
+            if (scope) {
+                cs = new CancellationScope(NOTHING, "test wait");
+                scope_q.push(cs);
+            }
+            try {
+                wait();
+                returned = True;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+                if (cs) {
+                    own = cs.isOwn(ex);
+                    cs.release();
+                } else {
+                    clear_thread_cancel();
+                }
+            }
+        }();
+        on_exit endWait(conn, done);
+
+        if (scope) {
+            CancellationScope cs = scope_q.get(GuardMs);
+            waitBlocked(tid);
+            assertTrue(cs.cancel("test cancel"), "the scope is requested");
+        } else {
+            cancelBlocked(tid);
+        }
+        assertEq(0, done.waitForZero(GuardMs), "the cancelled wait ends");
+        assertFalse(returned, "the wait does not return");
+        assertEq("THREAD-CANCELLED", err.err, sprintf("the wait ends with THREAD-CANCELLED; got: %y", err));
+        if (scope) {
+            assertTrue(own, "the exception is the request of the scope");
+        }
+    }
+
+    #! runs a wait in a sandboxed Program in a thread of its own and interrupts the Program while it waits
+    /** Checks that the wait ends with PROGRAM-INTERRUPTED
+
+        @param conn the connection whose wait is interrupted; closed to end a wait that was not interrupted
+        @param src the source of the Program, which defines \c run(object), the wait
+        @param arg the argument of \c run()
+    */
+    private runInterruptedWait(AbstractHttpPollConnection conn, string src, object arg) {
+        SandboxManager sm();
+        # the network is allowed, so that a denial cannot end the request before it waits: only the interrupt ends it
+        sm.setNetworkDefaultPolicy(True);
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+        p.setSandboxManager(sm);
+        p.parse(src, "interrupted-wait");
+
+        Counter done(1);
+        *hash<ExceptionInfo> err;
+        bool returned = False;
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                p.callFunction("run", arg);
+                returned = True;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+        }();
+        on_exit endWait(conn, done);
+
+        waitBlocked(tid);
+        sm.requestInterrupt();
+        assertEq(0, done.waitForZero(GuardMs), "the interrupted wait ends");
+        assertFalse(returned, "the wait does not return");
+        assertEq("PROGRAM-INTERRUPTED", err.err, sprintf("the wait ends with PROGRAM-INTERRUPTED; got: %y", err));
+    }
+
+    #! ends a wait that a request did not end by closing its connection, and waits for its thread
+    private endWait(AbstractHttpPollConnection conn, Counter done) {
+        if (done.waitForZero(GuardMs)) {
+            if (conn instanceof HttpClientConnection) {
+                cast<HttpClientConnection>(conn).close();
+            } else {
+                conn.setClosed();
+            }
+            done.waitForZero();
+        }
+    }
+
+    #! the cancellation cases need a debug build of the library, which reports when a thread waits
+    /** A cancellation request made before the thread waits would be raised at an earlier cancellation point (a
+        lock), and so would not test the wait
+    */
+    private checkDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for dbg_wait_for_cancellable_wait()");
+        }
+    }
+
+    #! waits until the thread is blocked in a cancellable wait in a debug build of the library
+    /** A wait that is not a cancellation point never registers, and the test fails after the guard time
+    */
+    private waitBlocked(int tid) {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertTrue(call_function("dbg_wait_for_cancellable_wait", tid, GuardMs),
+                "the thread blocks in a cancellable wait");
+        }
+    }
+
+    #! cancels the thread with cancel_thread() as soon as it is blocked in a cancellable wait
+    /** The request is made by the library when the wait registers, so that it reaches the wait however long the
+        wait is; a wait that is not a cancellation point never registers, and the test fails after the guard time
+    */
+    private cancelBlocked(int tid) {
+        assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "test cancel", GuardMs),
+            "the thread is cancelled in a cancellable wait");
+    }
+}

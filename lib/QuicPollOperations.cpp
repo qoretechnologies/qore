@@ -1054,10 +1054,23 @@ std::shared_ptr<QuicSession> SocketQuicClientPollOperation::createSessionLocked(
     // The session reads the trust configuration of the socket only here; it marks data received on the socket
     // (qore_socket_private::markDataReceived()) while it lives, which a session of a connection attempt of the
     // race does too, as the operation keeps the socket while the attempts live
+    // The verification mode is that set on the socket, or the process-wide TLS verification mode if the socket does
+    // not set one (qore#8721); it is also part of the key of the session tickets, so that a session that was not
+    // verified is never resumed by a connection that verifies the peer; a certificate pinned on the socket gives
+    // SSL_VERIFY_PEER, needs no host name, and its digest is part of the key as well (qore#8723)
+    bool from_global;
+    int verify_mode = sock->priv->socket->priv->getClientSslVerifyMode(from_global);
+    if (from_global && host.empty()) {
+        xsink->raiseException("SOCKET-SSL-ERROR", "the QUIC client connection has no target host name, so the "
+            "certificate of the peer cannot be verified for its host as the process-wide TLS verification mode "
+            "TlsVerifyMode::Strict requires; set the verification of the connection explicitly, or see "
+            "set_global_tls_verify_mode()");
+        return nullptr;
+    }
     std::shared_ptr<QuicSession> session = QuicSession::createClient(sock->priv->socket->priv, xsink, host.c_str(),
         port_, reinterpret_cast<const struct sockaddr*>(&local), local_len,
         reinterpret_cast<const struct sockaddr*>(&remote), remote_len,
-        sock->priv->socket->priv->ssl_verify_mode,
+        verify_mode,
         enable_0rtt,
         client_cert ? *client_cert : sock->priv->cert, client_pk ? *client_pk : sock->priv->pk);
     if (*xsink || !session) {
@@ -2143,8 +2156,9 @@ int SocketQuicClientPollOperation::migrateConnection(ExceptionSink* xsink, bool*
 #else
     int new_fd = ::socket(remote_addr_.ss_family, SOCK_DGRAM, 0);
 #endif
-    // never on a standard descriptor number (qore#8533)
-    new_fd = qore_move_from_standard_descriptor(new_fd);
+    // never on a standard descriptor number, whether a sandbox was activated or not: the library creates it for the
+    // connection, which no code asked for (qore#8533, qore#8540)
+    new_fd = qore_move_internal_descriptor(new_fd);
     if (new_fd < 0) {
         xsink->raiseErrnoException("QUIC-MIGRATION-ERROR", errno,
             "failed to create new UDP socket for migration");

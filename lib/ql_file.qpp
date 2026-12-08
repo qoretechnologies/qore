@@ -129,7 +129,7 @@ static bool check_lstat(unsigned code, const QoreString& path, ExceptionSink* xs
 #ifndef _Q_WINDOWS
 // renames an entry without replacing the target with the atomic call of the system (qore#8069); returns -1 with
 // errno ENOSYS if the system has none
-static int q_renameat_no_replace(int odirfd, const char* oname, int ndirfd, const char* nname) {
+int q_renameat_no_replace(int odirfd, const char* oname, int ndirfd, const char* nname) {
 #if defined(HAVE_RENAMEAT2)
    return renameat2(odirfd, oname, ndirfd, nname, RENAME_NOREPLACE);
 #elif defined(__linux__) && defined(SYS_renameat2)
@@ -157,7 +157,7 @@ static bool q_rename_no_replace_unsupported(int err) {
 
 // true if the error of the atomic call of q_renameat_no_replace() means that the system or file system does not
 // support it
-static bool q_rename_no_replace_call_unsupported(int odirfd, const char* oname, int err) {
+bool q_rename_no_replace_call_unsupported(int odirfd, const char* oname, int err) {
    if (err == EINVAL) {
 #if !defined(HAVE_RENAMEAT2) && !(defined(__linux__) && defined(SYS_renameat2)) && defined(HAVE_RENAMEATX_NP) \
       && defined(RENAME_EXCL)
@@ -493,8 +493,9 @@ static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink)
          }
          // a new file only: an existing entry of that name is neither opened nor removed, and makes the directory
          // count as writable, as a file could be created there
-         rc = openat(pin.dirfd, pin.leaf.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-            S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
+         rc = qore_move_internal_descriptor(openat(pin.dirfd, pin.leaf.c_str(),
+            O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+            S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH));
          if (rc != -1) {
             q_dbg_is_writable_probe(rc);
             close(rc);
@@ -504,8 +505,8 @@ static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink)
          // an existing entry of that name: a file could be created if the directory can be written to
          return errno == EEXIST && !faccessat(pin.dirfd, ".", W_OK | X_OK, AT_EACCESS);
       }
-      // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641)
-      rc = open(tfn.getBuffer(), O_WRONLY | O_CREAT | O_CLOEXEC, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
+      rc = qore_move_internal_descriptor(open(tfn.getBuffer(), O_WRONLY | O_CREAT | O_CLOEXEC,
+         S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH));
       if (rc != -1) {
          q_dbg_is_writable_probe(rc);
          close(rc);
@@ -522,8 +523,7 @@ static bool is_writable_intern(const QoreStringNode* path, ExceptionSink* xsink)
       // the access of the file checked, pinned against a concurrent change, without opening it (qore#7518)
       return !q_sandbox_pinned_access(*smh.get(), path->c_str(), QSEC_WRITE, W_OK, xsink);
    }
-   // close-on-exec: a program that another thread starts meanwhile does not inherit the probe (qore#8641)
-   rc = open(path->getBuffer(), O_WRONLY | O_CLOEXEC);
+   rc = qore_move_internal_descriptor(open(path->getBuffer(), O_WRONLY | O_CLOEXEC));
    if (rc != -1) {
       q_dbg_is_writable_probe(rc);
       close(rc);

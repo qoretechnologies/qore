@@ -96,6 +96,8 @@ bool qore_poll_needs_select(const struct pollfd* fds, nfds_t nfds) {
 #ifdef DARWIN
 #include "qore/intern/QoreForkHandlers.h"
 
+#include <sys/event.h>
+
 namespace {
 //! a named pipe whose end a read of its File has returned (see qore_fifo_end_read_set())
 struct QoreFifoEndRead {
@@ -134,20 +136,24 @@ struct QoreFifoWaiter {
     QoreFifoId id;
     //! the descriptor waited for
     int fd;
-    //! the write end of the thread's notification pipe
+    //! the thread's notification kqueue
     int notify_fd;
 };
 
-//! signals a thread's notification pipe; a full pipe has been signalled already
+//! the identifier of the EVFILT_USER event in each thread's notification kqueue
+static constexpr uintptr_t QORE_FIFO_NOTIFY_IDENT = 1;
+
+//! signals a thread's notification kqueue
 void qore_fifo_notify(int notify_fd) {
-    char c = 0;
-    while (::write(notify_fd, &c, 1) < 0 && errno == EINTR) {
+    struct kevent ev;
+    EV_SET(&ev, QORE_FIFO_NOTIFY_IDENT, EVFILT_USER, 0, NOTE_TRIGGER, 0, nullptr);
+    while (kevent(notify_fd, &ev, 1, nullptr, 0, nullptr) < 0 && errno == EINTR) {
     }
 }
 
 // the lock and the registries are allocated at their first use and never freed: there is no order of static
-// initialization to depend on, and the destructor of a thread's notification pipe (QoreFifoNotifyPipe), which takes
-// the lock, can run during the destruction of static objects at the exit of the process
+// initialization to depend on, and they can be used during the destruction of static objects at the exit of the
+// process
 
 //! the lock of the registries below
 std::mutex& fifo_end_read_lock() {
@@ -174,128 +180,95 @@ std::vector<QoreFifoWaiter>& fifo_waiters() {
     static std::vector<QoreFifoWaiter>* p = new std::vector<QoreFifoWaiter>;
     return *p;
 }
-//! the notification pipes of the threads (read end, write end), under the lock, so that a child created with fork()
-//! closes those of the threads that it does not have (see QoreFifoForkHandler)
-std::vector<std::pair<int, int>>& fifo_notify_pipes() {
-    static std::vector<std::pair<int, int>>* p = new std::vector<std::pair<int, int>>;
-    return *p;
-}
 //! the sequence of the ends recorded and of the descriptors set: an end whose number, noted right after its read
 //! returned, is not lower than a descriptor's number was noted after the descriptor was set
 std::atomic<uint64_t> fifo_seq{0};
-//! the notification pipe of the thread, made at its first wait on a named pipe and closed when the thread ends
-struct QoreFifoNotifyPipe {
-    int read_fd = -1;
-    int write_fd = -1;
-    //! the fork generation of the process that made the pipe (see qore_fork_get_generation()): in a child created
-    //! with fork(), the fork handler has closed the pipe without touching this thread-local object (a first access
-    //! to it could allocate there), so a pipe of an earlier generation is not used or closed again
+//! the notification kqueue of the thread, made at its first wait on a named pipe and closed when the thread ends
+/** A kqueue with an EVFILT_USER event, which other threads trigger, and which the thread polls together with the named
+    pipe: unlike a pipe, which macOS before 27 can only make close-on-exec after it has created it, a kqueue is never
+    inherited by the programs that the process starts, nor by a child created with fork() (qore#8595)
+*/
+struct QoreFifoNotifyQueue {
+    int fd = -1;
+    //! the fork generation of the process that made the kqueue (see qore_fork_get_generation()): a child created with
+    //! fork() does not have it, and its number can belong to another file there, so a kqueue of an earlier generation
+    //! is neither used nor closed
     unsigned generation = 0;
 
-    //! returns true if the pipe was made in this process
+    //! returns true if the kqueue was made in this process
     bool isOwn() const {
-        return read_fd >= 0 && generation == qore_fork_get_generation();
+        return fd >= 0 && generation == qore_fork_get_generation();
     }
 
-    ~QoreFifoNotifyPipe() {
-        reset(true);
-    }
-
-    //! closes the pipe; @p forget also removes it from fifo_notify_pipes(), which takes the lock
-    void reset(bool forget) noexcept {
-        if (!isOwn()) {
-            // none, or one that a child's fork handler has closed: its numbers can belong to other files now
-            read_fd = -1;
-            write_fd = -1;
-            return;
+    ~QoreFifoNotifyQueue() {
+        if (isOwn()) {
+            ::close(fd);
         }
-        if (forget) {
-            std::lock_guard<std::mutex> lock(fifo_end_read_lock());
-            std::vector<std::pair<int, int>>& pipes = fifo_notify_pipes();
-            auto i = std::find(pipes.begin(), pipes.end(), std::make_pair(read_fd, write_fd));
-            if (i != pipes.end()) {
-                pipes.erase(i);
-            }
-        }
-        ::close(read_fd);
-        ::close(write_fd);
-        read_fd = -1;
-        write_fd = -1;
+        fd = -1;
     }
 
-    //! returns true if the pipe is there, making it if needed
+    //! returns true if the kqueue is there, making it if needed
     bool get() {
         if (isOwn()) {
             return true;
         }
-        // none, or one that a child's fork handler has closed (see generation)
-        read_fd = -1;
-        write_fd = -1;
-        int fds[2];
-        // close-on-exec atomically where the system has pipe2() (q_pipe_cloexec(), qore#8641)
-        if (q_pipe_cloexec(fds)) {
+        // none, or one of the parent process (see generation)
+        fd = -1;
+        // never on a standard descriptor number (qore#8540)
+        int kq = qore_move_internal_descriptor(kqueue());
+        if (kq < 0) {
             return false;
         }
-        for (int i = 0; i < 2; ++i) {
-            int fl = fcntl(fds[i], F_GETFL);
-            if (fl == -1 || fcntl(fds[i], F_SETFL, fl | O_NONBLOCK) == -1 || fcntl(fds[i], F_SETFD, FD_CLOEXEC) == -1) {
-                ::close(fds[0]);
-                ::close(fds[1]);
-                return false;
-            }
+        struct kevent ev;
+        EV_SET(&ev, QORE_FIFO_NOTIFY_IDENT, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, nullptr);
+        struct timespec ts = {0, 0};
+        // close-on-exec for an exec() of the whole process
+        if (fcntl(kq, F_SETFD, FD_CLOEXEC) < 0 || kevent(kq, &ev, 1, nullptr, 0, &ts) < 0) {
+            ::close(kq);
+            return false;
         }
-        {
-            std::lock_guard<std::mutex> lock(fifo_end_read_lock());
-            try {
-                fifo_notify_pipes().emplace_back(fds[0], fds[1]);
-            } catch (std::bad_alloc&) {
-                ::close(fds[0]);
-                ::close(fds[1]);
-                return false;
-            }
-        }
-        read_fd = fds[0];
-        write_fd = fds[1];
+        fd = kq;
         generation = qore_fork_get_generation();
         return true;
     }
 
-    //! empties the pipe
+    //! clears a notification that has not been received (EV_CLEAR resets the event when it is received)
     void drain() {
-        char buf[64];
-        while (::read(read_fd, buf, sizeof buf) > 0) {
+        struct kevent ev[4];
+        struct timespec ts = {0, 0};
+        while (true) {
+            int rc = kevent(fd, nullptr, 0, ev, 4, &ts);
+            if (rc < 0 && errno == EINTR) {
+                continue;
+            }
+            if (rc < 4) {
+                break;
+            }
         }
     }
 };
 
-thread_local QoreFifoNotifyPipe fifo_notify_pipe;
+thread_local QoreFifoNotifyQueue fifo_notify_queue;
 
 //! the fork handler of the lock, which also cleans up the waits in a child created with fork()
-/** The child has only the thread that called fork(): the waiters and the notification pipes of the other threads
-    are gone, and the forking thread's pipe is shared with the parent's thread, whose signal it could take.  So the
-    child forgets the waiters and closes every notification pipe, and the forking thread makes a new one at its next
-    wait (its pipe is from an earlier fork generation then; see QoreFifoNotifyPipe).
+/** The child has only the thread that called fork(): the waiters of the other threads are gone, so the child forgets
+    the waiters; the notification kqueues are not inherited, and the forking thread makes a new one at its next wait
+    (its kqueue is from an earlier fork generation then; see QoreFifoNotifyQueue).
     A leaf lock: its holders only update the registries and call fstat()
 */
 class QoreFifoForkHandler : public QoreForkStdMutex {
 public:
     QoreFifoForkHandler() : QoreForkStdMutex(fifo_end_read_lock(), QFLR_LEAF, "fifo_end_read") {
-        // the registries that child() uses are made here, so that child() allocates nothing
+        // the registry that child() uses is made here, so that child() allocates nothing
         fifo_waiters();
-        fifo_notify_pipes();
     }
 
     void child() noexcept override {
         QoreForkStdMutex::child();
         // the child has a single thread: the registries are used without the lock; nothing is allocated
         fifo_waiters().clear();
-        for (const std::pair<int, int>& p : fifo_notify_pipes()) {
-            ::close(p.first);
-            ::close(p.second);
-        }
-        fifo_notify_pipes().clear();
-        // the forking thread's own pipe is among those closed; its thread-local object is not touched here, as a
-        // first access to it could allocate: its fork generation makes it make a new one (see QoreFifoNotifyPipe)
+        // the forking thread's thread-local object is not touched here, as a first access to it could allocate: its
+        // fork generation makes it make a new kqueue (see QoreFifoNotifyQueue)
     }
 };
 
@@ -505,7 +478,7 @@ int qore_fifo_wait_register(int fd, uint64_t since, int& notify_fd) {
     if (!qore_stat_poll_misses_hangup(st)) {
         return QORE_FIFO_WAIT_PLAIN;
     }
-    if (!fifo_notify_pipe.get()) {
+    if (!fifo_notify_queue.get()) {
         return QORE_FIFO_WAIT_PLAIN;
     }
     QoreFifoId id(st);
@@ -515,26 +488,26 @@ int qore_fifo_wait_register(int fd, uint64_t since, int& notify_fd) {
         return QORE_FIFO_WAIT_END;
     }
     try {
-        fifo_waiters().push_back(QoreFifoWaiter{id, fd, fifo_notify_pipe.write_fd});
+        fifo_waiters().push_back(QoreFifoWaiter{id, fd, fifo_notify_queue.fd});
     } catch (std::bad_alloc&) {
         return QORE_FIFO_WAIT_PLAIN;
     }
-    notify_fd = fifo_notify_pipe.read_fd;
+    notify_fd = fifo_notify_queue.fd;
     return QORE_FIFO_WAIT_REGISTERED;
 }
 
 void qore_fifo_wait_unregister() {
     {
         std::lock_guard<std::mutex> lock(fifo_end_read_lock());
-        int wfd = fifo_notify_pipe.write_fd;
+        int wfd = fifo_notify_queue.fd;
         auto i = std::find_if(fifo_waiters().begin(), fifo_waiters().end(),
             [wfd] (const QoreFifoWaiter& w) { return w.notify_fd == wfd; });
         if (i != fifo_waiters().end()) {
             fifo_waiters().erase(i);
         }
     }
-    // nothing signals the pipe any more: it is empty for the next wait
-    fifo_notify_pipe.drain();
+    // nothing signals the kqueue any more: it has no event for the next wait
+    fifo_notify_queue.drain();
 }
 
 //! marks the descriptors to be read whose end a read has returned; returns their number
