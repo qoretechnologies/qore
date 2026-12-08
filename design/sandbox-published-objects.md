@@ -159,6 +159,12 @@ The freeze applies to the value given. Trusted code that attaches a child to a p
 attach marks the child registered (existing #7882 marking), not shared. An automatic freeze would need the selected
 classes stored on the parent.
 
+The class code of a published object changes it afterwards only in an update scope
+(`SandboxManager::updateSharedObject()`, `qore_update_shared_object()`), whose update computes the new state from the
+object itself, never from data that a caller gives; every scope of the library and the standard modules is listed
+with the class of what it writes and checked by `examples/test/runner/test_shared_update_scopes.py` (see
+`design/shared-update-scopes.md`).
+
 ## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
 
 - `dbg_publication_busy_next(int n)`: the n-th try-lock of the next publication of the thread reports busy (counted in
