@@ -24312,6 +24312,32 @@ void future_wait_hook() {
     t->waiting = true;
     t->cond.broadcast();
 }
+
+//! Installs future_wait_hook for the lifetime of a test
+struct FutureWaitHookGuard {
+    explicit FutureWaitHookGuard(FutureWaitTest* t) {
+        future_wait_test = t;
+        qore_cond_wait_window_hook = future_wait_hook;
+    }
+    ~FutureWaitHookGuard() {
+        qore_cond_wait_window_hook = nullptr;
+        future_wait_test = nullptr;
+    }
+};
+
+//! Waits until the waiter thread enters the Future's wait (or the hang-guard budget expires)
+bool wait_for_future_waiter(FutureWaitTest& t, int64 budget_us = 30000000) {
+    AutoLocker al(t.lck);
+    int64 deadline_us = q_get_monotonic_us() + budget_us;
+    while (!t.waiting) {
+        int64 remaining_us = deadline_us - q_get_monotonic_us();
+        if (remaining_us <= 0) {
+            break;
+        }
+        t.cond.wait2(&t.lck, (remaining_us + 999) / 1000);
+    }
+    return t.waiting;
+}
 }
 #endif
 
@@ -24333,34 +24359,13 @@ static void ut_future_get_blocking_resolved(UnitTestCounters& c) {
 #ifdef DEBUG
     FutureWaitTest t;
     t.waiter_tid = q_gettid();
-    // installs the hook for the lifetime of the test; the resolver has finished when the test returns
-    struct HookHelper {
-        HookHelper(FutureWaitTest* t) {
-            future_wait_test = t;
-            qore_cond_wait_window_hook = future_wait_hook;
-        }
-        ~HookHelper() {
-            qore_cond_wait_window_hook = nullptr;
-            future_wait_test = nullptr;
-        }
-    } hook_helper(&t);
+    FutureWaitHookGuard hook_helper(&t);
     bool waiter_blocked = false;
 #endif
 
     std::thread resolver([&]() {
 #ifdef DEBUG
-        {
-            AutoLocker al(t.lck);
-            int64 deadline_us = q_get_monotonic_us() + 30000000;
-            while (!t.waiting) {
-                int64 remaining_us = deadline_us - q_get_monotonic_us();
-                if (remaining_us <= 0) {
-                    break;
-                }
-                t.cond.wait2(&t.lck, (remaining_us + 999) / 1000);
-            }
-            waiter_blocked = t.waiting;
-        }
+        waiter_blocked = wait_for_future_waiter(t);
 #endif
         ExceptionSink tx;
         promise->set(QoreValue((int64)42), &tx);
@@ -24549,7 +24554,10 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
 
     // Simulate an I/O-thread completion from a background thread.
     // The action holds a ref to the Promise; we pass a copy of the
-    // result value through its execute() entry point.
+    // result value through its execute() entry point once the waiter is
+    // blocked in the Future's wait (same deterministic hook as
+    // ut_future_get_blocking_resolved(), avoiding wall-clock races under
+    // valgrind or heavy host load).
     QoreHashNode* result_hash = new QoreHashNode(autoTypeInfo);
     {
         ExceptionSink setup_xsink;
@@ -24557,8 +24565,16 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
         result_hash->setKeyValue("body", new QoreStringNode("hello"), &setup_xsink);
         setup_xsink.clear();
     }
-    std::thread completer([action, result_hash]() {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+#ifdef DEBUG
+    FutureWaitTest t;
+    t.waiter_tid = q_gettid();
+    FutureWaitHookGuard hook_helper(&t);
+    bool waiter_blocked = false;
+#endif
+    std::thread completer([&]() {
+#ifdef DEBUG
+        waiter_blocked = wait_for_future_waiter(t);
+#endif
         ExceptionSink tx;
         action->execute(QoreValue(result_hash), &tx);
         action->cleanup(&tx);
@@ -24566,15 +24582,8 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
         delete action;
     });
 
-    // Sync caller awaits the Future with a 5s budget — should return
-    // the result within ~50ms.
-    int us_tick;
-    int64 start_s = q_epoch_us(us_tick);
-    int64 start_us = start_s * 1000000LL + us_tick;
+    // Sync caller awaits the Future; the 5s budget only guards against a hang.
     QoreValue result = q_future_get_blocking(future_obj, 5000, &xsink);
-    int end_us_tick;
-    int64 end_s = q_epoch_us(end_us_tick);
-    int64 elapsed_us = (end_s * 1000000LL + end_us_tick) - start_us;
 
     completer.join();
     UT_ASSERT(c, !xsink, "q_future_get_blocking succeeds");
@@ -24592,8 +24601,10 @@ static void ut_promise_action_execute_then_get(UnitTestCounters& c) {
                 "result body is 'hello'");
         }
     }
-    UT_ASSERT(c, elapsed_us >= 40000 && elapsed_us < 500000,
-        "await elapsed ~50ms (before background completion)");
+#ifdef DEBUG
+    UT_ASSERT(c, waiter_blocked,
+        "q_future_get_blocking waits until PromiseAction completion");
+#endif
 
     result.discard(&xsink);
     future_obj->deref(&xsink);
