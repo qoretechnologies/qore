@@ -12,6 +12,20 @@
 
 %exec-class ReinjectedModuleExportsTest
 
+# declared by this Program's own code, not by a module: a Program created here inherits it without a module
+public namespace ReinjectedNoOriginNs {
+    public class Api {
+        public {
+            const Value = 1;
+        }
+    }
+    public const Answer = 42;
+    public enum Level : int {
+        Low = 1,
+        High = 2,
+    }
+}
+
 #! A module loaded into a Program that inherited its declarations from its parent exports them (qore#8948)
 /** A Program created by code that has loaded a module inherits the module's public classes, constants and enums from
     its parent.  When the module is reinjected into it with Program::loadApplyToUserModule(), the module's source
@@ -19,8 +33,9 @@
     the module exports none of them, and every module that requires the reinjected module afterwards cannot find its
     classes and constants.
 
-    Only a declaration of the same module is kept: one of another module, or of code that is not in a module, with the
-    same name is a duplicate, and the parse fails.
+    A declaration that the parent Program's own code made (not in a module) is kept as well, but not exported, as the
+    Program inherited it.  A declaration of another module, or a module's declaration that code outside a module makes
+    again, is a duplicate, and the parse fails.
 
     Every case uses modules of its own, and the cases do not depend on their order.
 */
@@ -31,7 +46,11 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("ReinjectedModuleExportsTest", "1.0") {
         addTestCase("a reinjected module exports the declarations that its Program inherited", \reinjectedExports());
-        addTestCase("a failed reinjection leaves no exports behind", \failedReinjection());
+        addTestCase("a failed reinjection does not keep a later one from exporting", \failedReinjection());
+        addTestCase("a parse that fails does not export the inherited class it declared again",
+            \rolledBackRedeclaration());
+        addTestCase("declarations that the parent Program's own code made are kept and not exported",
+            \noOriginRedeclaration());
         addTestCase("another module that declares an inherited class is refused", sub () {
             otherModuleDuplicate("Class", "public class C {\n    public {\n        const Origin = \"%s\";\n    }\n}\n",
                 "class 'C' has already been defined");
@@ -66,8 +85,8 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
     /** @param broken adds a function whose call cannot be resolved, which makes the parse fail after the declarations
         have been added to the Program's namespace
     */
-    private static string apiSource(string name, *bool broken) {
-        string rv = moduleHeader(name) + apiDeclarations(name);
+    private static string apiSource(string name, *bool broken, *string ns) {
+        string rv = moduleHeader(name) + apiDeclarations(ns ?? name);
         if (broken) {
             rv += sprintf("public namespace %s {\n"
                 "    public sub broken() {\n"
@@ -109,6 +128,29 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             "        };\n"
             "    }\n"
             "}\n", required_path, name, api, api, api, api);
+    }
+
+    #! A module that requires the given module and returns the value of the class constant of the API module
+    private static string classUserSource(string name, string required_path, string api) {
+        return moduleHeader(name) + sprintf("%%requires %s\n"
+            "\n"
+            "public namespace %s {\n"
+            "    public int sub value() {\n"
+            "        return %s::Api::Value;\n"
+            "    }\n"
+            "}\n", required_path, name, api);
+    }
+
+    #! A module that declares a constant of its own and declares the given namespace public
+    /** The namespace that a Program inherited is not public in it; only a module's declaration of it makes it public,
+        and the declarations in it that the Program exports can then be exported by the module
+    */
+    private static string hostSource(string name, string public_ns) {
+        return moduleHeader(name) + sprintf("public namespace %s {\n"
+            "    public const Loaded = True;\n"
+            "}\n"
+            "public namespace %s {\n"
+            "}\n", name, public_ns);
     }
 
     #! Writes a module file in the temporary directory and returns its path
@@ -213,5 +255,85 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         Program container = inheritingProgram();
         assertThrows("PARSE-EXCEPTION", "has already been defined", \container.parse(),
             ("%new-style\n" + apiDeclarations(api), "redeclaration"));
+    }
+
+    #! The API module of rolledBackRedeclaration(), whose initialization makes the parses of the case
+    /** The initialization of a module runs in the module's context: a Program created there inherits the module's
+        class as a copy that it does not export, and a parse in it declares the class as the module's, so it is kept
+        in place of the parsed one and exported as the Program's own (qore#8948); a parse that fails is rolled back,
+        and the class is not exported then.  The Programs are handed to the test, which loads a module into each of
+        them, and tells by a module loaded afterwards whether the class is exported.
+    */
+    private static string rollbackApiSource(string name) {
+        string redeclaration = "%new-style\n" + apiDeclarations(name);
+        string broken = redeclaration + "sub broken() { reinjected_module_exports_no_such_function(); }\n";
+        return sprintf("module %s {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"reinjected module export rollback test\";\n"
+            "    author = \"Qore Technologies, s.r.o.\";\n"
+            "    url = \"https://qore.org\";\n"
+            "    license = \"MIT\";\n"
+            "    init = sub () {\n"
+            "        hash<auto> r;\n"
+            "        r.failed = new Program(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);\n"
+            "        try {\n"
+            "            r.failed.parse(%y, \"failed\");\n"
+            "        } catch (hash<ExceptionInfo> ex) {\n"
+            "            r.failed_parse = ex.err;\n"
+            "        }\n"
+            "        r.committed = new Program(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);\n"
+            "        r.committed.parsePending(%y, \"committed\");\n"
+            "        %sResult::result = r;\n"
+            "    };\n"
+            "}\n"
+            "\n"
+            "%%new-style\n"
+            "\n"
+            "%s"
+            "public namespace %sResult {\n"
+            "    our *hash<auto> result;\n"
+            "\n"
+            "    public *hash<auto> sub result_value() {\n"
+            "        return result;\n"
+            "    }\n"
+            "}\n", name, broken, redeclaration, name, apiDeclarations(name), name);
+    }
+
+    rolledBackRedeclaration() {
+        string api = "ReinjectedRollbackApi";
+        load_module(writeModule(api, rollbackApiSource(api)));
+        hash<auto> result = call_function(api + "Result::result_value");
+        assertEq("PARSE-EXCEPTION", result.failed_parse);
+
+        # a module loaded into the Program whose parse failed: the class is not exported, as the parse was rolled back
+        string failed_host = "RollbackFailedHost";
+        string failed_host_path = writeModule(failed_host, hostSource(failed_host, api));
+        result.failed.loadApplyToUserModule(failed_host_path);
+        string failed_user = "RollbackFailedUser";
+        assertThrows("PARSE-EXCEPTION", api, \load_module(),
+            writeModule(failed_user, classUserSource(failed_user, failed_host_path, api)));
+
+        # a module loaded into the Program whose parse is committed with it: the class is exported
+        string committed_host = "RollbackCommittedHost";
+        string committed_host_path = writeModule(committed_host, hostSource(committed_host, api));
+        result.committed.loadApplyToUserModule(committed_host_path);
+        string committed_user = "RollbackCommittedUser";
+        load_module(writeModule(committed_user, classUserSource(committed_user, committed_host_path, api)));
+        assertEq(1, call_function(committed_user + "::value"));
+    }
+
+    noOriginRedeclaration() {
+        string ns = "ReinjectedNoOriginNs";
+        string mod = "ReinjectedNoOriginModule";
+        string mod_path = writeModule(mod, apiSource(mod, NOTHING, ns));
+        checkInherited(ns);
+
+        # the module declares the declarations that this Program's own code made: they are kept, without an error
+        inheritingProgram().loadApplyToUserModule(mod_path, True);
+        assertEq(mod, get_module_hash(){mod}.name);
+
+        # they are not exported: a module that requires the module cannot find them
+        string user = "ReinjectedNoOriginUser";
+        assertThrows("PARSE-EXCEPTION", ns, \load_module(), writeModule(user, userSource(user, mod_path, ns)));
     }
 }
