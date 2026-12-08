@@ -287,8 +287,14 @@ int DebugProgram::getInterruptedCount() [flags=CONSTANT] {
 //! Add program to debugging
 /**
  * @param program the program to add to debugging
+ * @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+ * @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 nothing DebugProgram::addProgram(ProgramControl[QoreProgram] program) [flags=NAMED_ARGS] {
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("DebugProgram::addProgram", xsink)) {
+        return QoreValue();
+    }
     // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
     // called (qore#6958)
     if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
@@ -304,8 +310,14 @@ nothing DebugProgram::addProgram(ProgramControl[QoreProgram] program) [flags=NAM
 //! Remove program from debugging
 /**
  * @param program the program to remove from debugging
+ * @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+ * @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 nothing DebugProgram::removeProgram(ProgramControl[QoreProgram] program) [flags=NAMED_ARGS] {
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("DebugProgram::removeProgram", xsink)) {
+        return QoreValue();
+    }
     // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
     // called (qore#6958)
     if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
@@ -534,8 +546,14 @@ nothing DebugProgram::onDataBreakpointForeignChange(ProgramControl[QoreProgram] 
     @see @ref debugging_data_breakpoints
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 int DebugProgram::addDataBreakpoint(ProgramControl[QoreProgram] program, hash<DataBreakpointTarget> target) [flags=NAMED_ARGS] {
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("DebugProgram::addDataBreakpoint", xsink)) {
+        return QoreValue();
+    }
     // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
     // called (qore#6958)
     if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
@@ -568,8 +586,14 @@ int DebugProgram::addDataBreakpoint(ProgramControl[QoreProgram] program, hash<Da
     @see @ref debugging_data_breakpoints
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 hash<DataBreakpointInfo> DebugProgram::checkDataBreakpoint(ProgramControl[QoreProgram] program, hash<DataBreakpointTarget> target) [flags=NAMED_ARGS] {
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("DebugProgram::checkDataBreakpoint", xsink)) {
+        return QoreValue();
+    }
     // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
     // called (qore#6958)
     if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
@@ -592,8 +616,14 @@ hash<DataBreakpointInfo> DebugProgram::checkDataBreakpoint(ProgramControl[QorePr
     @see @ref debugging_data_breakpoints
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 nothing DebugProgram::removeDataBreakpoint(ProgramControl[QoreProgram] program, int id) [flags=NAMED_ARGS] {
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("DebugProgram::removeDataBreakpoint", xsink)) {
+        return QoreValue();
+    }
     // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
     // called (qore#6958)
     if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
@@ -624,8 +654,14 @@ nothing DebugProgram::removeDataBreakpoint(ProgramControl[QoreProgram] program, 
     @see @ref debugging_data_breakpoints
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 nothing DebugProgram::setDataBreakpointEnabled(ProgramControl[QoreProgram] program, int id, bool enabled) [flags=NAMED_ARGS] {
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("DebugProgram::setDataBreakpointEnabled", xsink)) {
+        return QoreValue();
+    }
     // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
     // called (qore#6958)
     if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
@@ -652,8 +688,14 @@ nothing DebugProgram::setDataBreakpointEnabled(ProgramControl[QoreProgram] progr
     @see @ref debugging_data_breakpoints
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 list<hash<DataBreakpointInfo>> DebugProgram::getDataBreakpoints(ProgramControl[QoreProgram] program) [flags=NAMED_ARGS] {
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("DebugProgram::getDataBreakpoints", xsink)) {
+        return QoreValue();
+    }
     // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
     // called (qore#6958)
     if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
@@ -678,8 +720,14 @@ list<hash<DataBreakpointInfo>> DebugProgram::getDataBreakpoints(ProgramControl[Q
     debugger
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
 */
 bool DebugProgram::attachThread(ProgramControl[QoreProgram] program, int thread_id) [flags=NAMED_ARGS] {
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("DebugProgram::attachThread", xsink)) {
+        return QoreValue();
+    }
     // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
     // called (qore#6958)
     if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
@@ -757,8 +805,14 @@ nothing DebugProgram::onWarning(ProgramControl[QoreProgram] program, string[doc]
     @see @ref Qore::DebugProgram::getJumpTargets() "getJumpTargets()"
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 nothing DebugProgram::jumpThread(ProgramControl[QoreProgram] program, int thread_id, int statement_id) [flags=NAMED_ARGS] {
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("DebugProgram::jumpThread", xsink)) {
+        return QoreValue();
+    }
     if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
         return QoreValue();
     }
@@ -783,8 +837,14 @@ nothing DebugProgram::jumpThread(ProgramControl[QoreProgram] program, int thread
     @return the statements that start on the line, in the order of their registration (see @ref debugger_jump)
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 list<hash<JumpTargetInfo>> DebugProgram::getJumpTargets(ProgramControl[QoreProgram] program, int thread_id, string file, int line) [flags=NAMED_ARGS] {
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("DebugProgram::getJumpTargets", xsink)) {
+        return QoreValue();
+    }
     if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
         return QoreValue();
     }
@@ -818,8 +878,14 @@ list<hash<JumpTargetInfo>> DebugProgram::getJumpTargets(ProgramControl[QoreProgr
   * @param thread_id the target thread ID to interrupt
   *
   * @return 0 if the operation was successful, returns -1 if the program does not allow debugging (i.e. @ref Qore::PO_NO_DEBUGGING is set), -2 if the program has not been set as a debug target, or -3 if the given thread is not active in the target program or cannot run debugger callbacks
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
   */
 int DebugProgram::breakProgramThread(ProgramControl[QoreProgram] program, int thread_id) [flags=NAMED_ARGS] {
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("DebugProgram::breakProgramThread", xsink)) {
+        return QoreValue();
+    }
     // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
     // called (qore#6958)
     if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
@@ -845,8 +911,14 @@ int DebugProgram::breakProgramThread(ProgramControl[QoreProgram] program, int th
     @ref Qore::PO_NO_DEBUGGING is set), or -2 if the program has not been set as a debug target
 
     @since %Qore 3.0
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 int DebugProgram::setProgramTerminating(ProgramControl[QoreProgram] program) [flags=NAMED_ARGS] {
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("DebugProgram::setProgramTerminating", xsink)) {
+        return QoreValue();
+    }
     // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
     // called (qore#6958)
     if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {
@@ -864,8 +936,14 @@ int DebugProgram::setProgramTerminating(ProgramControl[QoreProgram] program) [fl
   * @param program the program to interrupt
   *
   * @return 0 if the operation was successful, returns -1 if the program does not allow debugging (i.e. @ref Qore::PO_NO_DEBUGGING is set), -2 if the program has not been set as a debug target, or -3 if no active target program thread can run debugger callbacks
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
   */
 int DebugProgram::breakProgram(ProgramControl[QoreProgram] program) [flags=NAMED_ARGS] {
+    // not in a lent call: the code of the call would get the data or the control of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("DebugProgram::breakProgram", xsink)) {
+        return QoreValue();
+    }
     // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
     // called (qore#6958)
     if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {

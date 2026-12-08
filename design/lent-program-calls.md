@@ -93,16 +93,19 @@ of the walk.
   for the code that holds the debugger (a borrower without the debugger makes none in a call), not for the call;
   otherwise its operations that a lent call refuses would fail in a call of a Program that it debugs.  A lent call
   that the callback's code makes has its own record, and the code that the callback runs implicitly (the destructors
-  of the values that it releases) runs without the records too.
+  of the values that it releases) runs without the records too.  The callbacks of a debugger that a host attached to
+  itself so act for the host in a borrower's call: such a debugger must not give the borrower what it reads.
 - No operation that gives the code, the data or the control of a Program runs while a lent record
   applies to the calling code (`qore_lent_call_check_program_control()`, `PROGRAM-ERROR`), whatever Program it is
   made on and whether the borrower allows the debugger or not: `createEvalProgram()`, `getGlobalVariable()`,
   `getGlobalVars()`, `setGlobalVarValue()`, `getTopLevelLocalVars()`, `cancelThread()`, `assignBreakpoint()`,
   `deleteAllBreakpoints()`, `getBreakpoints()`, `getStatementIdInfo()` with its breakpoints,
-  `Breakpoint::assignProgram()`, which assigns a breakpoint as `assignBreakpoint()` does, and the functions and
-  methods that read or write the local and thread-local variables of a Program: `get_local_vars()`,
-  `set_local_var_value()`, `get_thread_vars()`, `set_thread_var_value()`, `Program::getThreadVars()` and
-  `Program::setThreadVarValue()`.  A borrower that allows the
+  `Breakpoint::assignProgram()`, which assigns a breakpoint as `assignBreakpoint()` does, the methods of a
+  `DebugProgram` that act on a Program given to them (`addProgram()`, `removeProgram()`, its data breakpoints,
+  `attachThread()`, `jumpThread()`, `getJumpTargets()`, `breakProgram()`, `breakProgramThread()` and
+  `setProgramTerminating()`), and the functions and methods that read or write the local and thread-local variables
+  of a Program: `get_local_vars()`, `set_local_var_value()`, `get_thread_vars()`, `set_thread_var_value()`,
+  `Program::getThreadVars()` and `Program::setThreadVarValue()`.  A borrower that allows the
   debugger can call them with its own debugger, but not with the code of the Program that it was lent.  The methods
   that only describe a Program (its options, script path, time zone, defines, thread list, statement IDs and function
   variants) are not refused, nor are the other methods of a `Breakpoint`, which act on the breakpoint, whose

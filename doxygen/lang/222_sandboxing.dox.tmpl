@@ -2680,8 +2680,15 @@ pgm.setTempDir(tmp);
     @ref Qore::ProgramControl::deleteAllBreakpoints() "deleteAllBreakpoints()",
     @ref Qore::ProgramControl::getBreakpoints() "getBreakpoints()",
     @ref Qore::ProgramControl::getStatementIdInfo() "getStatementIdInfo()" with breakpoints,
-    @ref Qore::Breakpoint::assignProgram() "Breakpoint::assignProgram()", and the functions and methods that read or
-    write the local and thread-local variables of a %Program: @ref Qore::get_local_vars() "get_local_vars()",
+    @ref Qore::Breakpoint::assignProgram() "Breakpoint::assignProgram()", the methods of a
+    @ref Qore::DebugProgram "DebugProgram" that act on a %Program given to them
+    (@ref Qore::DebugProgram::addProgram() "addProgram()", @ref Qore::DebugProgram::removeProgram() "removeProgram()",
+    its data breakpoints, @ref Qore::DebugProgram::attachThread() "attachThread()",
+    @ref Qore::DebugProgram::jumpThread() "jumpThread()", @ref Qore::DebugProgram::getJumpTargets() "getJumpTargets()",
+    @ref Qore::DebugProgram::breakProgram() "breakProgram()",
+    @ref Qore::DebugProgram::breakProgramThread() "breakProgramThread()" and
+    @ref Qore::DebugProgram::setProgramTerminating() "setProgramTerminating()"), and the functions and methods that
+    read or write the local and thread-local variables of a %Program: @ref Qore::get_local_vars() "get_local_vars()",
     @ref Qore::set_local_var_value() "set_local_var_value()", @ref Qore::get_thread_vars() "get_thread_vars()",
     @ref Qore::set_thread_var_value() "set_thread_var_value()",
     @ref Qore::Program::getThreadVars() "Program::getThreadVars()" and
