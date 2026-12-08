@@ -3452,6 +3452,35 @@ static QORE_INTERN_NOINLINE bool qore_ir_exec_list_join(const QoreIRInstruction*
     return true;
 }
 
+//! Adds \a right to the local of the root step \a root of an LValuePathCompound += if it is an untyped local that
+//! holds an int on the current thread's local variable stack (qore#5578)
+/** lowerPlusEquals() changes a top-level local that a function changes through its lvalue, so that a string or a
+    container that it holds is changed in place; an int counter, the common case, is added here as the lvalue path
+    adds it (doPlusEqualsOnLValue(): LValueHelper::plusEqualsBigInt(), which wraps, qore_int_add()), without the
+    lvalue helper and its navigation, in the variable on the thread's local variable stack, which the lvalue path
+    changes.  Only a top-level local that no closure captures is changed here, which is the thread's own (each thread
+    that runs the function has its own instance); a read-only local, one with a declared type, one that holds a
+    reference or a value of another type and one that the compiled tiers cleared at the end of its block take the
+    lvalue path.
+    Out of line, so that the frame of QoreIRInterpreter::execute() does not grow.
+
+    @return true if the local was changed; \a result is then its new value
+*/
+static QORE_INTERN_NOINLINE bool qore_ir_add_assign_auto_local_int(const LVPathStep& root, int64 right,
+        int64& result) {
+    const LocalVar* lv = static_cast<const LocalVar*>(root.ref_ptr);
+    if (!lv || !lv->isTopLevel() || lv->closureUse() || lv->isReadOnly()
+            || QoreTypeInfo::hasType(lv->getTypeInfo())) {
+        return false;
+    }
+    LocalVarValue* lvv = thread_try_find_lvar(lv);
+    if (!lvv || lvv->block_cleared || !lvv->val.assigned || lvv->val.type != QV_Int) {
+        return false;
+    }
+    result = lvv->val.plusEqualsBigInt(right);
+    return true;
+}
+
 //! Pushes the marks of the two nested temp scopes of a QoreIROpcode::PushTempMarkPair (qore#6444)
 /** Out of line, as only the return statements whose expression has a temp scope run it, and without
     std::vector::push_back() of the marks: GCC inlines the push of a mark into the interpreter loop only while the
@@ -22984,6 +23013,23 @@ load_local_done:
                 }
                 ensureLValuePathRootLocal(path_inst);
                 QoreValue rhs = getIRValue(values, path_inst->operands[0]);
+                // an int added to an untyped local that holds an int, such as a counter of top-level code that a
+                // function changes (qore#5578): added in place of the local without the lvalue helper
+                if (path_inst->compound_op == LVCompoundOp::AddAssign && path_inst->path.size() == 1
+                        && path_inst->path[0].kind == LVPathStepKind::LocalVar && rhs.getType() == NT_INT) {
+                    int64 sum;
+                    if (qore_ir_add_assign_auto_local_int(path_inst->path[0], rhs.getAsBigInt(), sum)) {
+                        if (path_inst->hasLocalTarget()) {
+                            markParentLValuePathDirty(path_inst);
+                            invalidateLValuePathLocalCaches(path_inst);
+                        }
+                        if (path_inst->result.isValid()) {
+                            setValueSlot(values, path_inst->result.id, QoreValue(sum), xsink);
+                        }
+                        ++ip;
+                        break;
+                    }
+                }
                 // the value is handed over to += under the rule of LValuePathAssign, so that a value appended to a
                 // list is not dereferenced once it is linked into the graph, as with the AST interpreter
                 bool consume = consumeLValueOperand(path_inst->operands[0], rhs);

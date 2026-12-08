@@ -11894,7 +11894,11 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
     // loop of N changes cost O(N^2) (qore#5578).  Such a local is on the runtime stack in any case, so the lvalue path
     // costs it no private storage; top-level code itself is handled above and by the passes of qore#7421.  A local
     // whose declared type is a scalar (int, float, number, bool and their soft types) holds no value that the operation
-    // could copy, whatever the right operand is, so it keeps the direct path
+    // could copy, whatever the right operand is, so it keeps the direct path.  The local is not shared between
+    // threads: each thread that runs the function has its own instance of a top-level local that no closure captures
+    // (one that a closure captures is closure-bound, and isSharedVar() sends it to the lvalue path, which changes it
+    // under the variable's lock); the IR interpreter adds an int to an untyped one without the lvalue helper
+    // (qore_ir_add_assign_auto_local_int())
     if (left_var && !lowering_top_level && !force_int && isLocalNonClosureVar(left_var)
             && left_var->ref.id->isTopLevel() && !qore_ir_is_scalar_declared_type(left_var->getTypeInfo())) {
         QoreParseAnalysis left_analysis;
@@ -15692,23 +15696,24 @@ QoreIRValue QoreIRLowering::lowerSplice(const QoreValue& expr, std::string& erro
         return QoreIRValue();
     }
 
-    // the operands are evaluated as those of the other operators that change their lvalue in place
-    // (lowerMutationOperand()): a temp of an operand that reads the lvalue, such as \c l.size() in
-    // <tt>splice l, l.size(), 0, x</tt>, is released before the splice, which otherwise found the list shared and
-    // copied it on every splice (qore#5578)
-    QoreIRValue offset = lowerMutationOperand(lvalue, op->getOffset(), op->loc, error);
+    // the temporaries of the operands live until the statement ends, after the splice, and are released in the
+    // reverse order of their creation, as the AST interpreter releases them (a destructor can see the list); a read
+    // of the list itself by an operand, such as \c l in <tt>splice l, l.size(), 0, x</tt>, is released after its last
+    // use, before the splice, by QoreIRFunction::releasePlainLocalReadsBeforeWrites(), so that the splice does not
+    // find the list shared and copy it (qore#5578)
+    QoreIRValue offset = lowerExpression(op->getOffset(), error);
     if (!offset.isValid()) {
         return QoreIRValue();
     }
     QoreIRValue length = op->getLength().isNothing()
         ? builder.createConstNothing(op->loc)->result
-        : lowerMutationOperand(lvalue, op->getLength(), op->loc, error);
+        : lowerExpression(op->getLength(), error);
     if (!length.isValid()) {
         return QoreIRValue();
     }
     QoreIRValue replacement = op->getNewValue().isNothing()
         ? builder.createConstNothing(op->loc)->result
-        : lowerMutationOperand(lvalue, op->getNewValue(), op->loc, error);
+        : lowerExpression(op->getNewValue(), error);
     if (!replacement.isValid()) {
         return QoreIRValue();
     }
@@ -15781,21 +15786,21 @@ QoreIRValue QoreIRLowering::lowerExtract(const QoreValue& expr, std::string& err
         std::vector<QoreValue> dynamic_operands;
         if (extractLValuePath(op->getLValue(), lv_path, dynamic_operands, /*allow_slice=*/false)
                 && !lv_path.empty()) {
-            // Lower the ternary operands: offset, length, replacement; their temps are released before the
-            // extraction changes the lvalue, as for splice (see lowerSplice())
-            QoreIRValue offset_val = lowerMutationOperand(op->getLValue(), op->getOffset(), op->loc, error);
+            // Lower the ternary operands: offset, length, replacement; their temporaries live until after the
+            // extraction, as for splice (see lowerSplice())
+            QoreIRValue offset_val = lowerExpression(op->getOffset(), error);
             if (!offset_val.isValid()) {
                 return QoreIRValue();
             }
             QoreIRValue length_val = op->getLength().isNothing()
                 ? builder.createConstNothing(op->loc)->result
-                : lowerMutationOperand(op->getLValue(), op->getLength(), op->loc, error);
+                : lowerExpression(op->getLength(), error);
             if (!length_val.isValid()) {
                 return QoreIRValue();
             }
             QoreIRValue replacement_val = op->getNewValue().isNothing()
                 ? builder.createConstNothing(op->loc)->result
-                : lowerMutationOperand(op->getLValue(), op->getNewValue(), op->loc, error);
+                : lowerExpression(op->getNewValue(), error);
             if (!replacement_val.isValid()) {
                 return QoreIRValue();
             }

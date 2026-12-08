@@ -78,7 +78,17 @@ auto sub binArg(auto b) {
 string top5578s = "";
 auto top5578a = "";
 auto top5578n = 0;
+auto top5578w = MAXINT - 1;
 list<int> top5578l = ();
+
+# the value of += on an untyped top-level int, up to and past MAXINT
+sub topWrap() {
+    list<auto> r = ();
+    for (int i = 0; i < 3; ++i) {
+        r += (top5578w += 1);
+    }
+    show("top int wrap", (r, top5578w));
+}
 
 sub topChange() {
     for (int i = 0; i < 2; ++i) {
@@ -183,7 +193,73 @@ sub fn5578() {
     auto tl_alias = top5578l;
     topChange();
     refAppend(\top5578s);
+    topWrap();
     show("top from function", (top5578s, ts_alias, top5578a, ta_alias, top5578n, top5578l, tl_alias));
+}
+
+# the temporaries of the operands of splice and extract live until the operation has been made, and are released in
+# the reverse order of their creation, as in the AST interpreter: a destructor sees the list after the change
+our list<int> dtor5578gl = (1, 2, 3);
+our list<int> dtor5578gx = (1, 2, 3);
+
+class DtorProbe {
+    private {
+        string name;
+        code seen;
+    }
+
+    constructor(string name, code seen) {
+        self.name = name;
+        self.seen = seen;
+    }
+
+    destructor() {
+        show("dtor " + name + " sees", seen());
+    }
+
+    int v() {
+        return 0;
+    }
+}
+
+sub dtor5578() {
+    # global lists
+    code gs = list<int> sub () { return dtor5578gl; };
+    splice dtor5578gl, (new DtorProbe("off", gs)).v(), (new DtorProbe("len", gs)).v() + 1,
+        (new DtorProbe("rep", gs)).v();
+    show("splice global", dtor5578gl);
+    code gx = list<int> sub () { return dtor5578gx; };
+    auto gr = extract dtor5578gx, (new DtorProbe("off", gx)).v(), (new DtorProbe("len", gx)).v() + 1,
+        (new DtorProbe("rep", gx)).v() + 9;
+    show("extract global", (dtor5578gx, gr));
+
+    # a local list that a closure shows to the destructors
+    list<int> cl = (1, 2, 3);
+    code cs = list<int> sub () { return cl; };
+    for (int i = 0; i < 2; ++i) {
+        splice cl, (new DtorProbe("loff", cs)).v(), (new DtorProbe("llen", cs)).v() + 1,
+            (new DtorProbe("lrep", cs)).v() + i;
+        show("splice closure local", cl);
+    }
+    list<int> cx = (1, 2, 3, 4);
+    code xs = list<int> sub () { return cx; };
+    for (int i = 0; i < 2; ++i) {
+        auto r = extract cx, (new DtorProbe("xoff", xs)).v() + cx.size() - 1, (new DtorProbe("xlen", xs)).v() + 1,
+            (new DtorProbe("xrep", xs)).v() + i;
+        show("extract closure local", (cx, r));
+    }
+
+    # a plain local list, whose operands also read the list: the order of the destructors and the values
+    list<int> pl = (1, 2, 3);
+    code none = string sub () { return "-"; };
+    for (int i = 0; i < 2; ++i) {
+        splice pl, (new DtorProbe("poff", none)).v() + pl.size() - 1, (new DtorProbe("plen", none)).v() + 1,
+            (new DtorProbe("prep", none)).v() + pl.size();
+        show("splice plain local", pl);
+        auto r = extract pl, (new DtorProbe("qoff", none)).v(), (new DtorProbe("qlen", none)).v() + pl.size() - 3,
+            (new DtorProbe("qrep", none)).v() + i;
+        show("extract plain local", (pl, r));
+    }
 }
 
 sub fn() {
@@ -359,6 +435,7 @@ sub fn() {
 
 fn();
 fn5578();
+dtor5578();
 
 # top-level code
 string top = "";
