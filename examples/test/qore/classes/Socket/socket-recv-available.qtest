@@ -241,12 +241,13 @@ class SocketRecvAvailableTest inherits QUnit::Test {
             list<Socket> pair = getPair();
             Socket client = pair[0];
             Socket server = pair[1];
-            on_exit {
-                client.close();
-                server.close();
-            }
             Counter done(1);
             *hash<ExceptionInfo> send_ex;
+            on_exit {
+                server.close();
+                client.close();
+                done.waitForZero();
+            }
             background sub () {
                 on_exit done.dec();
                 try {
@@ -282,12 +283,13 @@ class SocketRecvAvailableTest inherits QUnit::Test {
             list<Socket> pair = getPair();
             Socket client = pair[0];
             Socket server = pair[1];
-            on_exit {
-                client.close();
-                server.close();
-            }
             Counter done(1);
             *hash<ExceptionInfo> send_ex;
+            on_exit {
+                server.close();
+                client.close();
+                done.waitForZero();
+            }
             background sub () {
                 on_exit done.dec();
                 try {
@@ -334,8 +336,8 @@ class SocketRecvAvailableTest inherits QUnit::Test {
             Counter done(1);
             *hash<ExceptionInfo> send_ex;
             on_exit {
-                client.close();
                 server.close();
+                client.close();
                 done.waitForZero();
             }
             background sub () {
@@ -364,8 +366,8 @@ class SocketRecvAvailableTest inherits QUnit::Test {
             Counter done(1);
             *hash<ExceptionInfo> send_ex;
             on_exit {
-                client.close();
                 server.close();
+                client.close();
                 done.waitForZero();
             }
             background sub () {
@@ -394,8 +396,8 @@ class SocketRecvAvailableTest inherits QUnit::Test {
             Counter done(1);
             *hash<ExceptionInfo> send_ex;
             on_exit {
-                client.close();
                 server.close();
+                client.close();
                 done.waitForZero();
             }
             background sub () {
