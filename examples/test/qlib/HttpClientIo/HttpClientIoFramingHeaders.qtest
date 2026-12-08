@@ -88,6 +88,12 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             # a field that Connection names is removed by a proxy as hop-by-hop: only Upgrade and TE can be named
             ({"Connection": "Content-Length", "Content-Length": "3"}, "abc"),
             ({"Connection": "close, Proxy-Connection", "Proxy-Connection": "close"}, NOTHING),
+            # a variant that a server mapping "_" (or other characters) to "-" reads as the field
+            ({"Transfer_Encoding": "chunked"}, "abc"),
+            ({"content_length": "3"}, "abc"),
+            ({"Content.Length": "3"}, "abc"),
+            ({"Keep_Alive": "timeout=5"}, NOTHING),
+            ({"proxy_connection": "close"}, NOTHING),
             ({"Expect": "100-continue"}, "abc"),
             ({"expect": Marker}, "abc"),
         );
@@ -292,6 +298,9 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
                 protocol + " TE: trailers");
             assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Host": "127.0.0.1", "Trailer": "X-T"}).body,
                 protocol + " end-to-end fields");
+            # a name with "_" that is not a variant of a field that frames the message
+            assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"X_Request_Id": "1",
+                "Content_Type_X": "1"}).body, protocol + " other names with _");
             assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Connection": "keep-alive",
                 "Keep-Alive": "timeout=5, max=100", "Proxy-Connection": "close"}).body, protocol + " keep-alive");
             if (protocol == "h1") {

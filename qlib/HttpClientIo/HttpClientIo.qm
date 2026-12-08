@@ -140,7 +140,9 @@ module HttpClientIo {
     not an HTTP token (or a <tt>:</tt>-prefixed pseudo-header) is refused with an error that gives no character of
     the name, only its length and the offset of its first character that is not allowed (a field given as
     <tt>"name: value"</tt> would give its value), and a field above that is given more than once (in another case) is
-    refused too.
+    refused too, as is a name that differs from one of them only in characters other than letters and digits (ex:
+    \c Transfer_Encoding), which a server that maps them to \c "-" (as CGI and WSGI map \c "_") would read as that
+    field.
     @ref Qore::HTTPClient "HTTPClient" replaces a caller's \c Content-Length with its own; this client refuses one
     that differs instead, as a silent replacement would hide a request whose declared framing does not match its
     body.  \c Host (sent as \c :authority over HTTP/2 and HTTP/3) and \c Trailer are end-to-end fields and are sent
@@ -1332,6 +1334,14 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
                     (prefix ?? "").length());
             }
             string lkey = key.lwr();
+            # a server that maps other characters of a name to "-" (as CGI and WSGI map "_") would read a variant of
+            # a field that frames the message as that field
+            string fkey = lkey;
+            fkey =~ s/[^a-z0-9]/-/g;
+            if (fkey != lkey && FramingFields{fkey}) {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y is a variant of %y, which "
+                    "a server can read as that field, and is refused", key, fkey);
+            }
             if (exists present{lkey} && (FramingFields{lkey} || lkey == "host")) {
                 # a field that frames the message, and Host, which says where it goes (RFC 9112 section 3.2), are
                 # given once
