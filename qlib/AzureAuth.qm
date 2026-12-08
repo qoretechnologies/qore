@@ -63,6 +63,14 @@ module AzureAuth {
     callers can call the function on every request without paying token
     exchange cost.
 
+    A cached token is served only to a request with the same TLS settings as the request that fetched it: the key of
+    a token fetched over \c https covers whether its request verified the endpoint (with \c ssl_verify_cert
+    @ref True "True" or a pinned certificate in \a trust, or under the @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict"
+    process-wide mode, in which the request always verifies the endpoint) and its trust options, so that a token
+    fetched without verification, or verified with other trust, is never served to a request that verifies the
+    endpoint or trusts other certificates.  The tokens of an endpoint reached with plain HTTP are shared, as no request
+    to it is verified.
+
     @par TLS verification of the token endpoint
     The client-credentials exchange verifies the TLS certificate chain and the host name of the Entra token endpoint:
     with the system's default CA certificates (which honor \c SSL_CERT_FILE and \c SSL_CERT_DIR), or with a private
@@ -238,6 +246,40 @@ sub checkEndpointAccess(string endpoint) {
         ?? (HttpClientIo::HttpClientConnectionManager::getRequestScheme(url).lwr() == "https" ? 443 : 80));
 }
 
+#! Returns the TLS options of a token request (\c tls) and the parts of its cache key that they give (\c key)
+/** An endpoint reached with plain HTTP takes no TLS options.  One reached over \c https, which is also one without a
+    scheme, takes the options of @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" of
+    \a trust, with verification turned on also when the process-wide TLS verification mode is
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", so that a token cached as verified was fetched verified whatever
+    the mode is later.  The key parts name whether the request is verified and its trust options, so that a token
+    fetched without verification, or verified with other trust, is never served to a caller that requires
+    verification or trusts other certificates (qore#9028); a pin only turns verification on, and a client
+    certificate and a proxy are never used by a token request.
+*/
+hash<auto> sub credentialRequestTls(string endpoint, *hash<auto> trust) {
+    if (HttpClientIo::HttpClientConnectionManager::getRequestScheme(parse_url(endpoint)).lwr() == "http") {
+        return {"key": ("plain",)};
+    }
+    hash<auto!> tls = RestClient::rest_credential_tls_options(trust) ?? {};
+    if (!tls.ssl_verify_cert && get_global_tls_verify_mode() == TlsVerifyMode::Strict) {
+        tls.ssl_verify_cert = True;
+    }
+    list<string> key = (tls.ssl_verify_cert ? "verified" : "unverified",);
+    foreach string opt in (RestClient::ServiceTlsTrustOptions) {
+        auto v = tls{opt};
+        if (!exists v) {
+            key += "";
+        } else if (v instanceof SSLTrustStore) {
+            key += "store:" + v.getId();
+        } else if (v.typeCode() == NT_STRING) {
+            key += "value:" + v;
+        } else {
+            throw "AZURE-AUTH-ERROR", sprintf("TLS trust option %y has an unsupported type %s", opt, v.type());
+        }
+    }
+    return {"tls": tls, "key": key};
+}
+
 #! Fetches an Entra access token via the client-credentials OAuth2 grant
 /** Caches the token keyed by (tenant, client_id, scope, endpoint, secret); a
     second call with the same parameters returns the cached token unless the cached entry is
@@ -275,7 +317,10 @@ public string sub getEntraTokenClientCredentials(string tenant, string client_id
         string client_secret, string scope, *hash<auto> opts, *hash<auto> trust) {
     string base_url = opts.base_url ?? EntraBaseUrl;
     string group = sprintf("cc|%s|%s|%s", tenant, client_id, scope);
-    string key = tokenCacheKey(("cc", tenant, client_id, scope, base_url, client_secret));
+    string url = sprintf("%s/%s/oauth2/v2.0/token", base_url, tenant);
+    # the token is cached for the TLS settings of its request (qore#9028)
+    hash<auto> req_tls = credentialRequestTls(url, trust);
+    string key = tokenCacheKey(("cc", tenant, client_id, scope, base_url, client_secret) + req_tls.key);
     checkEndpointAccess(base_url);
     if (!opts.force_refresh) {
         *string cached = TokenCache::getCached(key);
@@ -283,7 +328,6 @@ public string sub getEntraTokenClientCredentials(string tenant, string client_id
             return cached;
         }
     }
-    string url = sprintf("%s/%s/oauth2/v2.0/token", base_url, tenant);
     hash<auto!> rest_opts = {
         "url": url,
         "data": "url",  # form-encoded bodies
@@ -292,7 +336,7 @@ public string sub getEntraTokenClientCredentials(string tenant, string client_id
     };
     # the token endpoint's TLS certificate and host name are verified with the trust options of the caller; a
     # setting of the caller that turns verification on is kept, an opt-out is never taken (qore#8724)
-    rest_opts += RestClient::rest_credential_tls_options(trust);
+    rest_opts += req_tls.tls ?? {};
     RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options(rest_opts));
     hash<auto> form = {
         "grant_type": "client_credentials",
@@ -371,7 +415,9 @@ public string sub getEntraTokenManagedIdentity(string resource, *string client_i
     string endpoint = opts.imds_endpoint ?? ImdsEndpoint;
     string api_version = opts.api_version ?? ImdsApiVersion;
     string group = sprintf("mi|%s|%s", resource, client_id ?? "");
-    string key = tokenCacheKey(("mi", resource, client_id ?? "", endpoint, api_version));
+    # the token is cached for the TLS settings of its request (qore#9028)
+    hash<auto> req_tls = credentialRequestTls(endpoint, trust);
+    string key = tokenCacheKey(("mi", resource, client_id ?? "", endpoint, api_version) + req_tls.key);
     checkEndpointAccess(endpoint);
     if (!opts.force_refresh) {
         *string cached = TokenCache::getCached(key);
@@ -389,9 +435,8 @@ public string sub getEntraTokenManagedIdentity(string resource, *string client_i
     # the default endpoint is plain HTTP, where TLS options do not apply; an https endpoint, which is also one without
     # a scheme, as the HTTP client connects to it over https, takes the options of a credential exchange, as the
     # client-credentials exchange does, so that a pinned client's request is always verified (qore#9007)
-    if (HttpClientIo::HttpClientConnectionManager::getRequestScheme(parse_url(endpoint)).lwr() != "http") {
-        rest_opts += RestClient::rest_credential_tls_options(trust);
-        rest_opts = RestClient::rest_service_tls_options(rest_opts);
+    if (exists req_tls.tls) {
+        rest_opts = RestClient::rest_service_tls_options(rest_opts + req_tls.tls);
     }
     RestClientIo::RestClientIo rest(rest_opts);
     hash<auto> resp;

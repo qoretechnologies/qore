@@ -118,6 +118,15 @@ module GcpAuth {
     secrets. Token requests have bounded timeouts and do not follow redirects, metadata-server tokens are cached
     separately for each endpoint, and thread cancellation and program interruption are passed through unchanged.
 
+    @par Token cache and TLS settings
+    A cached token is served only to a request with the same TLS settings as the request that fetched it: the key of
+    a token fetched over \c https covers whether its request verified the endpoint (with \c ssl_verify_cert
+    @ref True "True" or a pinned certificate in \a trust, or under the @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict"
+    process-wide mode, in which the request always verifies the endpoint) and its trust options, so that a token
+    fetched without verification, or verified with other trust, is never served to a request that verifies the
+    endpoint or trusts other certificates.  The tokens of an endpoint reached with plain HTTP are shared, as no request
+    to it is verified.
+
     @par Dependencies
 
     JWT signing uses the \c json binary module's
@@ -247,6 +256,40 @@ sub checkEndpointAccess(string endpoint) {
         ?? (HttpClientIo::HttpClientConnectionManager::getRequestScheme(url).lwr() == "https" ? 443 : 80));
 }
 
+#! Returns the TLS options of a token request (\c tls) and the parts of its cache key that they give (\c key)
+/** An endpoint reached with plain HTTP takes no TLS options.  One reached over \c https, which is also one without a
+    scheme, takes the options of @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" of
+    \a trust, with verification turned on also when the process-wide TLS verification mode is
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", so that a token cached as verified was fetched verified whatever
+    the mode is later.  The key parts name whether the request is verified and its trust options, so that a token
+    fetched without verification, or verified with other trust, is never served to a caller that requires
+    verification or trusts other certificates (qore#9028); a pin only turns verification on, and a client
+    certificate and a proxy are never used by a token request.
+*/
+hash<auto> sub credentialRequestTls(string endpoint, *hash<auto> trust) {
+    if (HttpClientIo::HttpClientConnectionManager::getRequestScheme(parse_url(endpoint)).lwr() == "http") {
+        return {"key": ("plain",)};
+    }
+    hash<auto!> tls = RestClient::rest_credential_tls_options(trust) ?? {};
+    if (!tls.ssl_verify_cert && get_global_tls_verify_mode() == TlsVerifyMode::Strict) {
+        tls.ssl_verify_cert = True;
+    }
+    list<string> key = (tls.ssl_verify_cert ? "verified" : "unverified",);
+    foreach string opt in (RestClient::ServiceTlsTrustOptions) {
+        auto v = tls{opt};
+        if (!exists v) {
+            key += "";
+        } else if (v instanceof SSLTrustStore) {
+            key += "store:" + v.getId();
+        } else if (v.typeCode() == NT_STRING) {
+            key += "value:" + v;
+        } else {
+            throw "GCP-AUTH-ERROR", sprintf("TLS trust option %y has an unsupported type %s", opt, v.type());
+        }
+    }
+    return {"tls": tls, "key": key};
+}
+
 #! Fetches a GCP access token from a service-account JSON key file
 /** Parses the SA JSON (extracts \c private_key, \c client_email,
     \c token_uri), builds a JWT (header \c {alg:RS256, typ:JWT, kid:...},
@@ -285,14 +328,13 @@ public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
     string scope_str = (foldl $1 + " " + $2, scopes) ?? "";
     # the credential is read with the caller's policy before the cache is consulted (qore#6745)
     string text = readCredentialText(sa_json_path);
-    string key = tokenCacheKey(("sa", text, scope_str));
     hash<auto> sa = parseCredentialText(text);
+    string endpoint = sa.token_uri.typeCode() == NT_STRING && sa.token_uri.val() ? sa.token_uri : TokenUrl;
+    # the token is cached for the TLS settings of its request (qore#9028)
+    hash<auto> req_tls = credentialRequestTls(endpoint, trust);
+    string key = tokenCacheKey(("sa", text, scope_str) + req_tls.key);
     if (!opts.force_refresh) {
-        if (sa.token_uri.typeCode() == NT_STRING && sa.token_uri.val()) {
-            checkEndpointAccess(sa.token_uri);
-        } else {
-            checkEndpointAccess(TokenUrl);
-        }
+        checkEndpointAccess(endpoint);
         *string cached = TokenCache::getCached(key);
         if (cached) {
             return cached;
@@ -344,7 +386,7 @@ public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
     };
     hash<auto> resp;
     try {
-        resp = postTokenForm(token_uri, form, trust);
+        resp = postTokenForm(token_uri, form, req_tls.tls);
     } catch (hash<ExceptionInfo> ex) {
         rethrowCancellation(ex);
         throw "GCP-AUTH-ERROR", "service-account token exchange failed";
@@ -395,7 +437,9 @@ public string sub getAccessTokenFromMetadataServer(list<string> scopes,
     }
     string scope_str = (foldl $1 + " " + $2, scopes) ?? "";
     string endpoint = opts.metadata_endpoint ?? MetadataEndpoint;
-    string key = tokenCacheKey(("mds", endpoint, scope_str));
+    # the token is cached for the TLS settings of its request (qore#9028)
+    hash<auto> req_tls = credentialRequestTls(endpoint, trust);
+    string key = tokenCacheKey(("mds", endpoint, scope_str) + req_tls.key);
     checkEndpointAccess(endpoint);
     if (!opts.force_refresh) {
         *string cached = TokenCache::getCached(key);
@@ -407,9 +451,8 @@ public string sub getAccessTokenFromMetadataServer(list<string> scopes,
     # the default endpoint is plain HTTP, where TLS options do not apply; an https endpoint, which is also one without
     # a scheme, as the HTTP client connects to it over https, takes the options of a credential exchange, as the
     # token exchanges do, so that a pinned client's request is always verified (qore#9007)
-    if (HttpClientIo::HttpClientConnectionManager::getRequestScheme(parse_url(endpoint)).lwr() != "http") {
-        rest_opts += RestClient::rest_credential_tls_options(trust);
-        rest_opts = RestClient::rest_service_tls_options(rest_opts);
+    if (exists req_tls.tls) {
+        rest_opts = RestClient::rest_service_tls_options(rest_opts + req_tls.tls);
     }
     RestClientIo::RestClientIo rest(rest_opts);
     hash<auto> resp;
@@ -596,14 +639,13 @@ public *string sub getQuotaProject(*string location, *string project) {
 public string sub getAccessTokenFromAuthorizedUserFile(string path, *hash<auto> opts, *hash<auto> trust) {
     # the credential is read with the caller's policy before the cache is consulted (qore#6745)
     string text = readCredentialText(path);
-    string key = tokenCacheKey(("au", text));
     hash<auto> cred = parseCredentialText(text);
+    string endpoint = cred.token_uri.typeCode() == NT_STRING && cred.token_uri.val() ? cred.token_uri : TokenUrl;
+    # the token is cached for the TLS settings of its request (qore#9028)
+    hash<auto> req_tls = credentialRequestTls(endpoint, trust);
+    string key = tokenCacheKey(("au", text) + req_tls.key);
     if (!opts.force_refresh) {
-        if (cred.token_uri.typeCode() == NT_STRING && cred.token_uri.val()) {
-            checkEndpointAccess(cred.token_uri);
-        } else {
-            checkEndpointAccess(TokenUrl);
-        }
+        checkEndpointAccess(endpoint);
         *string cached = TokenCache::getCached(key);
         if (cached) {
             return cached;
@@ -626,7 +668,7 @@ public string sub getAccessTokenFromAuthorizedUserFile(string path, *hash<auto> 
     };
     hash<auto> resp;
     try {
-        resp = postTokenForm(token_uri, form, trust);
+        resp = postTokenForm(token_uri, form, req_tls.tls);
     } catch (hash<ExceptionInfo> ex) {
         rethrowCancellation(ex);
         throw "GCP-AUTH-ERROR", "authorized_user token refresh failed";
@@ -678,20 +720,18 @@ hash<auto> sub parseCredentialText(string text) {
     \c /token/ — which the Google token endpoint rejects with HTTP 404.  This
     helper splits the endpoint URL so the request hits the exact path.
 
-    The token endpoint's TLS certificate and host name are verified, with the trust options of \a trust if
-    given, or with the system's default CA certificates (see
-    @ref RestClient::rest_service_tls_options() "rest_service_tls_options()"), according to the process-wide TLS
-    verification mode, or always if \a trust gives \c ssl_verify_cert @ref True "True" or a pinned certificate
-    (\c ssl_pinned_cert, which is not applied to the token endpoint); there is no opt-out.
+    The token endpoint's TLS certificate and host name are verified with the TLS options of the request that
+    credentialRequestTls() gives, or with the system's default CA certificates
+    (see @ref RestClient::rest_service_tls_options() "rest_service_tls_options()"); there is no opt-out.
 
     @param token_uri the full token endpoint URL
     @param form the form parameters to send url-encoded
-    @param trust the trust options (\c ssl_trust_store, \c ssl_ca_file, \c ssl_ca_path) and
-    \c ssl_verify_cert @ref True "True", if any; a pinned certificate (\c ssl_pinned_cert) turns verification on
+    @param tls the TLS options of the request (\c ssl_trust_store, \c ssl_ca_file, \c ssl_ca_path and
+    \c ssl_verify_cert @ref True "True"), if any
 
     @return the @ref RestClientIo response hash
 */
-hash<auto> sub postTokenForm(string token_uri, hash<auto> form, *hash<auto> trust) {
+hash<auto> sub postTokenForm(string token_uri, hash<auto> form, *hash<auto> tls) {
     hash<auto> url = parse_url(token_uri);
     if (!url.host.val() || url.username.val() || url.password.val() || token_uri =~ /[?#@\r\n\\]/
             || (url.protocol != "https"
@@ -710,7 +750,7 @@ hash<auto> sub postTokenForm(string token_uri, hash<auto> form, *hash<auto> trus
         "max_redirects": 0,
     };
     # the trust options and a setting that turns verification on; an opt-out is never taken (qore#8724)
-    opts += RestClient::rest_credential_tls_options(trust);
+    opts += tls ?? {};
     RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options(opts));
     return rest.restPost(req_path, form, {
         "Content-Type": "application/x-www-form-urlencoded",
