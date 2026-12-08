@@ -241,6 +241,10 @@ string sub closeIt(HttpClientConnectionManager m) {
         return ex.err;
     }
 }
+#! returns a proof of this Program for the target
+HttpClientCreatorProof sub takeProof(string url) {
+    return HttpClientCreatorProof::get(url);
+}
 #! copies a manager and closes the connections of the copy; returns what happened
 string sub copyAndClose(HttpClientConnectionManager m) {
     try {
@@ -413,6 +417,18 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         assertEq("done", p.callFunction("copyAndClose", owned), "the owner's copy");
         assertThrows("PERMISSION-DENIED", "cannot copy", \owned.copyWithTlsOptions(), {});
         assertEq("done", p.callFunction("closeIt", owned), "the owner's manager");
+
+        # the owner of a manager that the host creates with the sandboxed Program's proof is that Program, also of a
+        # copy that the host makes: it may change the state of the copy, as of the manager
+        {
+            HttpClientCreatorProof proof = p.callFunction("takeProof", srv.url);
+            HttpClientConnectionManager pm(<HttpClientConnectionManagerOptions>{"protocol": "h1"}, proof);
+            on_exit pm.closeAll();
+            HttpClientConnectionManager pm_copy = pm.copyWithTlsOptions({});
+            on_exit pm_copy.closeAll();
+            assertEq("done", p.callFunction("closeIt", pm), "the owner closes the manager");
+            assertEq("done", p.callFunction("closeIt", pm_copy), "the owner closes the copy");
+        }
 
         # the binding: a copy that the host makes of the manager of its connection is bound to the connection's
         # target for the code that it is lent to, as the manager is
