@@ -11895,10 +11895,11 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
     // costs it no private storage; top-level code itself is handled above and by the passes of qore#7421.  A local
     // whose declared type is a scalar (int, float, number, bool and their soft types) holds no value that the operation
     // could copy, whatever the right operand is, so it keeps the direct path.  The local is not shared between
-    // threads: each thread that runs the function has its own instance of a top-level local that no closure captures
-    // (one that a closure captures is closure-bound, and isSharedVar() sends it to the lvalue path, which changes it
-    // under the variable's lock); the IR interpreter adds an int to an untyped one without the lvalue helper
-    // (qore_ir_add_assign_auto_local_int())
+    // threads: each thread that runs the function has its own instance of a top-level local that is not closure-bound
+    // (one that a closure captures, or that a reference (\x) designates, is closure-bound, as
+    // VarRefNode::setClosureIntern() and setThreadSafeIntern() mark it, and isSharedVar() sends it to the lvalue path,
+    // which changes it under the variable's lock); the IR interpreter adds an int to an untyped one without the lvalue
+    // helper (qore_ir_add_assign_auto_local_int())
     if (left_var && !lowering_top_level && !force_int && isLocalNonClosureVar(left_var)
             && left_var->ref.id->isTopLevel() && !qore_ir_is_scalar_declared_type(left_var->getTypeInfo())) {
         QoreParseAnalysis left_analysis;

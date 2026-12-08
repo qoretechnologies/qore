@@ -80,7 +80,8 @@ class IRLocalChangeInPlaceTest inherits QUnit::Test {
                 "auto-param-binary:400\n"
                 "members:400/400/400\n"
                 "aliases:408/8/202/2\n"
-                "top-from-function:400/400\n";
+                "top-from-function:400/400\n"
+                "top-lists-from-function:200/200\n";
         }
         return runs + "top-level:400/400/200/200/200/400\n";
     }

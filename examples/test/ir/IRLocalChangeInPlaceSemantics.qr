@@ -90,6 +90,21 @@ sub topWrap() {
     show("top int wrap", (r, top5578w));
 }
 
+# the value of += on an untyped top-level int outside the range of an inline int, which a node holds
+auto top5578big = 1 << 50;
+
+int sub topBigAdd() {
+    return (top5578big += 1);
+}
+
+sub topBig() {
+    int sum = 0;
+    for (int i = 0; i < 100; ++i) {
+        sum += topBigAdd() - (1 << 50);
+    }
+    show("top big int", (sum, top5578big));
+}
+
 sub topChange() {
     for (int i = 0; i < 2; ++i) {
         top5578s += "t";
@@ -194,6 +209,7 @@ sub fn5578() {
     topChange();
     refAppend(\top5578s);
     topWrap();
+    topBig();
     show("top from function", (top5578s, ts_alias, top5578a, ta_alias, top5578n, top5578l, tl_alias));
 }
 
@@ -219,6 +235,30 @@ class DtorProbe {
 
     int v() {
         return 0;
+    }
+}
+
+# top-level lists that a function splices and extracts: the destructors see them through functions, which do not
+# make them closure-bound
+list<int> dtor5578tl = (1, 2, 3);
+list<int> dtor5578tx = (1, 2, 3, 4);
+
+list<int> sub dtorTopL() {
+    return dtor5578tl;
+}
+
+list<int> sub dtorTopX() {
+    return dtor5578tx;
+}
+
+sub dtorTop5578() {
+    for (int i = 0; i < 2; ++i) {
+        splice dtor5578tl, (new DtorProbe("toff", \dtorTopL())).v() + dtor5578tl.size() - 1,
+            (new DtorProbe("tlen", \dtorTopL())).v() + 1, (new DtorProbe("trep", \dtorTopL())).v() + i;
+        show("splice top-level local", dtor5578tl);
+        auto r = extract dtor5578tx, (new DtorProbe("uoff", \dtorTopX())).v() + dtor5578tx.size() - 2,
+            (new DtorProbe("ulen", \dtorTopX())).v() + 1, (new DtorProbe("urep", \dtorTopX())).v() + i;
+        show("extract top-level local", (dtor5578tx, r));
     }
 }
 
@@ -436,6 +476,7 @@ sub fn() {
 fn();
 fn5578();
 dtor5578();
+dtorTop5578();
 
 # top-level code
 string top = "";

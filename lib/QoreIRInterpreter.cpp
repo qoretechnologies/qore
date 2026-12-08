@@ -3458,10 +3458,11 @@ static QORE_INTERN_NOINLINE bool qore_ir_exec_list_join(const QoreIRInstruction*
     container that it holds is changed in place; an int counter, the common case, is added here as the lvalue path
     adds it (doPlusEqualsOnLValue(): LValueHelper::plusEqualsBigInt(), which wraps, qore_int_add()), without the
     lvalue helper and its navigation, in the variable on the thread's local variable stack, which the lvalue path
-    changes.  Only a top-level local that no closure captures is changed here, which is the thread's own (each thread
-    that runs the function has its own instance); a read-only local, one with a declared type, one that holds a
-    reference or a value of another type and one that the compiled tiers cleared at the end of its block take the
-    lvalue path.
+    changes.  Only a top-level local that is not closure-bound is changed here, which is the thread's own (each thread
+    that runs the function has its own instance); a local that a closure captures or that a reference (\\x)
+    designates is closure-bound (VarRefNode::setClosureIntern(), setThreadSafeIntern()), and is shared, so it takes
+    the lvalue path, as do a read-only local, one with a declared type, one that holds a reference or a value of
+    another type and one that the compiled tiers cleared at the end of its block.
     Out of line, so that the frame of QoreIRInterpreter::execute() does not grow.
 
     @return true if the local was changed; \a result is then its new value
@@ -23024,7 +23025,12 @@ load_local_done:
                             invalidateLValuePathLocalCaches(path_inst);
                         }
                         if (path_inst->result.isValid()) {
-                            setValueSlot(values, path_inst->result.id, QoreValue(sum), xsink);
+                            // an int outside the inline range is held in a node, released with the temps
+                            QoreValue sum_value(sum);
+                            setValueSlot(values, path_inst->result.id, sum_value, xsink);
+                            if (sum_value.needsRef()) {
+                                cleanup.push_back(path_inst->result.id);
+                            }
                         }
                         ++ip;
                         break;

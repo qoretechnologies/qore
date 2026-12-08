@@ -256,6 +256,21 @@ string sub topLevelFromFunction() {
     return rv;
 }
 
+# top-level lists of ints that a function splices and extracts with operands that read the list (qore#5578)
+list<int> top_fsl = ();
+list<int> top_fxl = ();
+
+string sub topLevelListsFromFunction() {
+    for (int i = 0; i < N; ++i) {
+        splice top_fsl, top_fsl.size(), 0, i;
+        extract top_fxl, top_fxl.size(), 0, i;
+    }
+    string rv = "top-lists-from-function:" + top_fsl.size() + "/" + top_fxl.size();
+    top_fsl = ();
+    top_fxl = ();
+    return rv;
+}
+
 sub run() {
     printf("%s\n", stringConst());
     printf("%s\n", stringLocal());
@@ -280,6 +295,7 @@ sub run() {
     printf("%s\n", members());
     printf("%s\n", aliases());
     printf("%s\n", topLevelFromFunction());
+    printf("%s\n", topLevelListsFromFunction());
 }
 
 # three runs: with tiered execution, a function runs on the AST tier, then on the IR tier and then as native code
