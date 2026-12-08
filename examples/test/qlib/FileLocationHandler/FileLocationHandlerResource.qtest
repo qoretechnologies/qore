@@ -751,9 +751,33 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
             "http://host/p#a@b": "http://host/p#a@b",
             "http://host:80/p#frag": "http://host:80/p#frag",
             "http://host:80/a@b#c": "http://host:80/a@b#c",
-            # a location without a scheme is given with its password masked
-            "no scheme user:pw@host": "no scheme user:<masked>@host",
+            # a fragment with a ':' before an '@', which can hide a password from the parser: the result is never
+            # built from the masked text, which named part of the fragment as the host (qore#8959), and a result that
+            # get_masked_url() would mask is not given
+            "https://www.example.com/search#q=time:12?e=a@b": "<masked>",
+            "https://h/p#k:v?m=a@b.com": "<masked>",
+            "ftp://h/a:b#:/@b&1": "<masked>",
+            "https://u@h/p#a:b?c@d": "<masked>",
+            "https://u@h.example#1:1/bb@": "<masked>",
+            # only the user name that the parser finds is removed, and a fragment with an '@' is kept
+            "https://u@h/p#x@y": "https://h/p#x@y",
+            "https://h/p#a@b.com": "https://h/p#a@b.com",
+            # the user information that the parser reads is removed, as given (not decoded)
+            "http://u%40x:p%3A@host/f": "http://host/f",
+            "http://user:@host/f": "http://host/f",
+            # a location without a scheme: the user information that the parser reads is removed
+            "user:pw@host/f": "host/f",
+            "no scheme user:pw@host": "host",
+            "": "",
         }.pairIterator();
+        # the requested location of a resource is built from the parser's reading, not from the masked text: it never
+        # names a host that the parser does not read
+        assertEq("<masked>",
+            AbstractFileLocationHandler::getRequestedLocation("https", "www.example.com/search#q=time:12?e=a@b"));
+        assertEq("<masked>", AbstractFileLocationHandler::getRequestedLocation("https", "u@h/p#a:b?c@d"));
+        assertEq("https://h/p#x@y", AbstractFileLocationHandler::getRequestedLocation("https", "u@h/p#x@y"));
+        assertEq("http://host/f", AbstractFileLocationHandler::getRequestedLocation("http", "user:secret@host/f"));
+        assertEq("<masked>", AbstractFileLocationHandler::getRequestedLocation("http", "user:12#secret@proxy/f"));
         # the user information that the parser finds is removed, and a fragment without an '@' is kept
         assertEq("http://host:80/p#frag", AbstractFileLocationHandler::removeUserInfo("http://u:p@host:80/p#frag"));
     }

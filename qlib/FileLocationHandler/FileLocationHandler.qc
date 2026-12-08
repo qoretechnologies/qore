@@ -678,51 +678,29 @@ public class AbstractFileLocationHandler {
     #! Removes any user information (a user name and password) from a URL-like location string
     /** The user information is found as @ref Qore::parse_url() "parse_url()" and the HTTP client find it, so a
         password can contain unencoded \c "/", \c "?", \c ":", and \c "@" characters, but not \c "#", which ends
-        the authority (it must be encoded as \c "%23").  A password that %Qore 2 read in the location, with a raw
-        \c "#" (which the parser does not find, as the raw \c "#" ends the authority), is removed with the user
-        information that it ends, up to the \c "@" after it, as @ref Qore::get_masked_url() "get_masked_url()" masks
-        it.  A location that @ref Qore::parse_url() "parse_url()" refuses is returned as \c "<masked>", as the user
-        information in it cannot be found reliably (see @ref Qore::get_masked_url() "get_masked_url()"), and a
-        location without a scheme is returned as @ref Qore::get_masked_url() "get_masked_url()" returns it, with any
-        password masked.
+        the authority (it must be encoded as \c "%23").  The result is built from the user name and password that
+        @ref Qore::parse_url() "parse_url()" returns, never from masked text: a location in which it finds no user
+        information is returned unchanged, and the user information that it finds is removed as given in the
+        location.  A location that @ref Qore::parse_url() "parse_url()" refuses is returned as \c "<masked>", as the
+        user information in it cannot be found reliably (see @ref Qore::get_masked_url() "get_masked_url()"), and so
+        is a location whose result could still hold a password that the parser does not find, which
+        @ref Qore::get_masked_url() "get_masked_url()" would mask in it (such as a password that %Qore 2 read in it,
+        or text after a raw \c "#" that it masks as a fail-safe): the result is never given with any text masked.
 
         @param location a location string
 
-        @return the location string without user information, or \c "<masked>" if it cannot be parsed
+        @return the location string without user information, or \c "<masked>" if it cannot be parsed or if its result
+        could hold a password
 
         @since FileLocationHandler 3.0
     */
     static string removeUserInfo(string location) {
-        # get_masked_url() masks the password that parse_url() finds and the password that Qore 2 read in the
-        # location as given (with a raw '#', which ends the authority now; qore#8827), both from the first ':' after
-        # the scheme to an '@', and all text between them when they differ: the user information is then removed up
-        # to that '@'; it returns "<masked>" for a location that cannot be parsed, which is given in no other form
-        # (qore#8959)
-        string masked = get_masked_url(location);
-        if (masked == "<masked>") {
-            return masked;
-        }
-        *list<*string> parts = (location =~ x/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s);
-        # a location without a scheme is given with any password masked
-        if (!parts) {
-            return masked;
-        }
-        if (parts[1] !~ /@/) {
+        if (location == "") {
             return location;
         }
-        if (masked != location) {
-            string masked_rest = masked.substr(parts[0].length());
-            *list<*string> after = (masked_rest =~ x/^[^:]*:<masked>@(.*)$/s);
-            if (after) {
-                return parts[0] + after[0];
-            }
-            # the masked text does not start at the first ':' (a location masked as one that cannot be parsed, with an
-            # IPv6 address in brackets): everything up to the last '@' is removed
-            masked_rest =~ s/^.*@//s;
-            return parts[0] + masked_rest;
-        }
-        string rest = parts[1];
-        # the location can be parsed, as get_masked_url() did not return "<masked>"
+        # the result is built from the fields of parse_url(), which the connection uses, and never from the text of
+        # get_masked_url(), which is for display only and can be masked more than the location's user information
+        # (qore#8959)
         hash<UrlInfo> url;
         try {
             url = parse_url(location);
@@ -730,14 +708,26 @@ public class AbstractFileLocationHandler {
             return "<masked>";
         }
         if (!exists url.username && !exists url.password) {
-            return location;
+            return AbstractFileLocationHandler::checkNoHiddenPassword(location);
         }
+        *list<*string> parts = (location =~ x/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s);
+        string prefix = parts ? parts[0] : "";
+        string rest = parts ? parts[1] : location;
+        # parse_url() returns the user name and password as given in the location (it does not decode them)
         string user_info = (url.username ?? "") + (exists url.password ? ":" + url.password : "") + "@";
         if (rest.startsWith(user_info)) {
-            return parts[0] + rest.substr(user_info.length());
+            return AbstractFileLocationHandler::checkNoHiddenPassword(prefix + rest.substr(user_info.length()));
         }
-        rest =~ s/^.*@//s;
-        return parts[0] + rest;
+        # the user information was not found where the parser read it
+        return "<masked>";
+    }
+
+    #! Returns a location built from the parser's fields, or \c "<masked>" if it could hold a password
+    /** get_masked_url() is used only to decide: a location that it would mask can hold a password that the parser
+        does not find, and no part of it is given (qore#8959)
+    */
+    private:internal static string checkNoHiddenPassword(string location) {
+        return get_masked_url(location) == location ? location : "<masked>";
     }
 
     #! Returns an absolute \c file:// URI for a local path
