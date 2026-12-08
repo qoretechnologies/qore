@@ -62,6 +62,7 @@ class BatchConnection inherits WebSocketConnection {
             startStreamClose(WSCC_NormalClosure, CloseReason);
         } else if (msg == "close-nostatus") {
             # HTTP/2 and HTTP/3: a close frame without a status code
+            # 1005 with no reason is sent as a close frame with an empty payload (no status code)
             startStreamClose(WSCC_NoStatusRcvd, "");
         } else if (msg == "close") {
             # the server starts the close handshake: its close frame has the code WSCC_GoingAway
