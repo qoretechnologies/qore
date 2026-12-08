@@ -251,7 +251,8 @@ public class AnthropicSseStream inherits RestClientIo::RestClientSyncSseStream {
         @throw HTTPCLIENT-CONNECT-ERROR the connection cannot be established
     */
     constructor(AnthropicRestClient rest, string path, *auto body, *hash<auto> hdr, *timeout to)
-            : RestClientSyncSseStream(rest, new AnthropicRestClientIo(rest.getConstructorOptions()), "POST",
+            : RestClientSyncSseStream(rest, new AnthropicRestClientIo(rest.getConstructorOptions()
+                + {"url_path_mask_source": rest}), "POST",
                 path, body, hdr, to) {
     }
 }

@@ -128,7 +128,7 @@ class HttpClientLogMasker inherits Logger::MaskingLoggerWrapper {
     #! Sets the masks, without a caller check, if @a key is the key of the object
     setMasksIntern(string key, *list<code<string(string)>> masks) {
         checkKey(key);
-        self.masks = masks ?? ();
+        replaceMasks(masks);
     }
 
     #! Throws an exception if @a key is not the key of the object
@@ -635,6 +635,19 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         # hashes, also from other processes; it is kept as an object (qore#8723)
         if (exists self.opts.ssl_pinned_cert) {
             self.opts.ssl_pinned_cert = http_client_ssl_pinned_cert(self.opts.ssl_pinned_cert);
+        }
+        # the masks that the creator registers with the new manager (qore#8810); not kept in the options
+        *hash<string, code<string(string)>> initial_masks = remove self.opts.log_masks;
+        if (initial_masks) {
+            foreach hash<auto> i in (initial_masks.pairIterator()) {
+                # the ID is the proof of the registration: it must be random (see addLogMask())
+                if (i.key !~ /^[0-9a-f]{32}$/) {
+                    throw "HTTP-CLIENT-LOG-MASK-ERROR", "the ID of an initial log mask registration must have 32 "
+                        "hexadecimal digits";
+                }
+                log_masks{i.key} = i.value;
+            }
+            log_masker.setMasksIntern(log_masker_key, log_masks.values());
         }
         if (self.opts.logger) {
             log_masker.setLoggerIntern(log_masker_key, self.opts.logger);
@@ -6832,6 +6845,10 @@ printf("%d connection(s) migrated\n", migrated);
         message is masked by all of them, in the order of their registration.  The REST clients of the
         @ref restclientiointro "RestClientIo" module register their URL path masks with their manager.
 
+        This method, @ref copyLogMask() and @ref removeLogMask() are final: a client gives its mask to the manager that
+        the code that creates the client chooses, and a subclass of the manager cannot get the mask by overriding them
+        (qoretechnologies/qore#8810).
+
         @param mask a callback that receives a text and returns it with what must not be logged masked; a callback
         that raises an exception fails closed (\c "<masked>")
 
@@ -6844,7 +6861,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         @since HttpClientIo 1.0
     */
-    string addLogMask(code<string(string)> mask) {
+    final string addLogMask(code<string(string)> mask) {
         # restricted code that does not own the manager cannot reconfigure it (qore#7830)
         checkStateCaller("register a log mask with");
         # a mask receives every message that the manager logs, also for other clients (issue 6842)
@@ -6864,7 +6881,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         @since HttpClientIo 1.0
     */
-    string copyLogMask(string id) {
+    final string copyLogMask(string id) {
         *code<string(string)> mask;
         {
             AutoLock al(log_lock);
@@ -6885,7 +6902,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         @since HttpClientIo 1.0
     */
-    bool removeLogMask(string id) {
+    final bool removeLogMask(string id) {
         AutoLock al(log_lock);
         if (!log_masks.hasKey(id)) {
             return False;

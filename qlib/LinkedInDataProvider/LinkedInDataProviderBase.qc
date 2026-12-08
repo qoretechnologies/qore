@@ -129,6 +129,8 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
                 LinkedInRestClient::RestliProtocolVersionHeader:
                     LinkedInRestClient::RestliProtocolVersion,
             },
+            # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
+            "url_path_mask_source": rest,
         }, rest.getConnectionManager());
     }
 
@@ -258,6 +260,8 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
             "data": "json",
             # an upload response has an empty body and frequently no content type at all
             "allow_any_response": True,
+            # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
+            "url_path_mask_source": rest,
         }, rest.getConnectionManager());
     }
 
