@@ -1754,15 +1754,10 @@
     from every such read; UTF-32 text was read a byte at a time, and no mark was removed from it (see
     @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>).
 
-    @par URLs Whose Scheme Is Not Valid Are Refused
-    A URL whose text before the first \c "://" is not a valid scheme (also a path with \c "://" in its query) is refused
-    by @ref Qore::parse_url() "parse_url()" and the clients; user modules raise \c PARSE-URL-ERROR for it in place of
-    their own errors, and no error gives the refused URL in any form, not even masked (see @ref url_scheme_refusal;
-    <a href="https://github.com/qoretechnologies/qore/issues/8959">issue 8959</a>).
-
-    @par Errors for URLs That Cannot Be Parsed Give No Text of the URL
-    The errors of @ref Qore::parse_url() "parse_url()" and the @ref Qore::HTTPClient "HTTPClient" and
-    @ref Qore::FtpClient "FtpClient" URLs for a URL that cannot be parsed no longer give the URL, which %Qore 2 gave with its password (see @ref url_refusal_messages;
+    @par URLs With an Invalid Scheme Are Refused, and URL Errors Do Not Give a Refused URL
+    @ref Qore::parse_url() "parse_url()", the clients and the user modules refuse a URL whose text before the first
+    \c "://" is not a valid scheme, and their errors for a URL that cannot be parsed no longer give any text of it,
+    which %Qore 2 gave with its password (see @ref url_scheme_refusal and @ref url_refusal_messages;
     <a href="https://github.com/qoretechnologies/qore/issues/8959">issue 8959</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore

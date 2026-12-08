@@ -853,6 +853,10 @@ bool q_url_legacy_password_differs(const std::string& url) {
 }
 
 std::string q_url_message_text(const std::string& url) {
+    // an empty string has nothing to mask
+    if (url.empty()) {
+        return url;
+    }
     // a URL with a NUL character is refused by the parser too
     if (url.find('\0') != std::string::npos) {
         return "<masked>";

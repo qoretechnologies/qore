@@ -1746,7 +1746,9 @@ hash<UrlInfo> h = parse_url(url_string, True);
       @ref Qore::HTTPClient "HTTPClient" and @ref Qore::FtpClient "FtpClient" URLs, proxy URLs and redirect
       locations (\c "<masked>" where a message names a location that cannot be parsed); %Qore 2 gave the URL in such
       a message (ex: <tt>URL '...' has an invalid empty port specification</tt>), release 2.2.1 with its password; a
-      URL that is parsed is still given with its password masked where a message names it
+      URL that is parsed is still given with its password masked where a message names it;
+      @ref Qore::get_masked_url() "get_masked_url()", with which modules give a URL in a message or a log, returns
+      \c "<masked>" for a URL that is refused
     - none of the string fields returned here are subjected to percent decoding; to decode percent encoding, call
       @ref Qore::decode_url() "decode_url()" on the strings manually or use the @ref parse_url(string, __7_ int) variant
       with the @ref QURL_DECODE or @ref QURL_DECODE_PATH option
@@ -2303,43 +2305,36 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
 
 //! Returns a URL with any password masked, for messages and logs
 /** Unlike @ref get_safe_url(), this function never throws an exception, so it can be used to report an error with a
-    URL that cannot be parsed: a URL that can be parsed has the password that the parser finds replaced with
-    \c "<masked>" where it appears, and in any other string the text between the first \c ':' (not one of an IPv6
-    address in brackets at the start of the host) and the last \c '@' is masked, as a password can have a raw
-    \c '?', \c '#' or \c '/'.  A URL whose text before the first \c "://" is not a valid URL scheme (a scheme is a
-    letter followed by letters, digits, \c '+', \c '-' and \c '.'), as in a URL without a scheme that has a
-    \c "://" in its path, query or fragment, is masked as one that cannot be parsed (see @ref parse_url()).  The rest
-    of the string is returned as given.
-
-    A URL with an ambiguous authority, which ends at a raw \c '#', \c '?' or \c '/' before an \c '@' that %Qore 2 took
-    for the end of the user information, cannot be parsed (see @ref parse_url()), but %Qore 2 read a password with the
-    raw \c '#', \c '?' or \c '/' in it, and such a URL can come from code written for it: the password that %Qore 2
-    read in the URL as given is masked too, and when it is not the one that the parser finds, all text from the first
-    to the last character of either is masked.  A URL that the parser reads as a path from its start, with no host
-    and no user information, while a \c ':' and a raw \c '#' come before an \c '@' is masked as one that cannot be
-    parsed, as the text before the \c '#' can be a user name and a password with a raw \c '/' or \c '?' (a text with
-    an \c '@', also one after a \c '#', is not read as a Windows drive or UNC path).  Any other URL in which neither
-    finds a password is returned unchanged
+    URL that cannot be parsed: a URL that @ref parse_url() refuses is returned as \c "<masked>", with no text of it,
+    as the user information in a URL that cannot be parsed cannot be found reliably (see
+    @ref url_refusal_messages).  In a URL that can be parsed, the password that the parser finds is replaced with
+    \c "<masked>" where it appears, and so is a password that %Qore 2 read in it where the parser finds none (as in
+    the text after an empty authority); when the two differ, all text from the first to the last character of
+    either is masked.  A URL that the parser reads as a path from its start, with no host and no user
+    information, while a \c ':' and a raw \c '#' come before an \c '@', has the text between the first \c ':' and
+    the last \c '@' masked, as the text before the \c '#' can be a user name and a password with a raw \c '/' or
+    \c '?' (a text with an \c '@', also one after a \c '#', is not read as a Windows drive or UNC path).  Any other
+    URL in which the parser finds no password is returned unchanged
 
     @param url the URL to process
 
-    @return the URL with any password replaced with \c "<masked>"; a URL without a password is returned unchanged
+    @return the URL with any password replaced with \c "<masked>", or \c "<masked>" for a URL that
+    @ref parse_url() refuses; a URL without a password, and an empty string, is returned unchanged
 
     @par Example:
     @code{.py}
 logger.info("connecting to %s", get_masked_url(url));
     @endcode
 
-    @note The whole string is processed, including any part after a NUL character; a string with a NUL character
-    cannot be parsed as a URL, so the text between the first \c ':' and the last \c '@' is masked, as is the
-    password that %Qore 2 read in the part before the NUL character
+    @note A string with a NUL character cannot be parsed as a URL, so \c "<masked>" is returned for it
 
     @see get_safe_url()
 
     @since %Qore 3.0
 */
 string get_masked_url(string url) [flags=CONSTANT,NAMED_ARGS] {
-    return new QoreStringNode(q_mask_url_password(std::string(url->c_str(), url->size())), url->getEncoding());
+    // a URL that the parser refuses is not given in any form (qore#8959)
+    return new QoreStringNode(q_url_message_text(std::string(url->c_str(), url->size())), url->getEncoding());
 }
 
 //! Returns the scheme of a URL for messages and logs: the scheme if it is a valid URL scheme, otherwise \c "<masked>"

@@ -790,7 +790,7 @@ public class HttpRedirectFollower {
         if (redirects.size() >= max_redirects) {
             throw "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", sprintf("maximum redirects (%d) exceeded; redirect %d "
                 "from %y to %y ignored", max_redirects, status_code, request_url,
-                HttpRedirectFollower::getMessageUrl(location));
+                get_masked_url(location));
         }
 
         # resolve the location against the URL of the request that received it (RFC 3986 section 5.2) and remove
@@ -800,24 +800,24 @@ public class HttpRedirectFollower {
         *list<*string> parts = (target =~ x/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\/?#]*)(.*)$/s);
         if (!parts) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has no host",
-                HttpRedirectFollower::getMessageUrl(location), request_url, status_code);
+                get_masked_url(location), request_url, status_code);
         }
         string scheme = parts[0].lwr();
         if (scheme != "http" && scheme != "https") {
             throw "HTTP-CLIENT-UNKNOWN-PROTOCOL", sprintf("redirect location %y from %y (code %d) has unsupported "
-                "scheme %y", HttpRedirectFollower::getMessageUrl(location), request_url, status_code, scheme);
+                "scheme %y", get_masked_url(location), request_url, status_code, scheme);
         }
         # user information in a redirect location is never used as credentials
         string authority = parts[1];
         authority =~ s/^.*@//s;
         if (!authority.val()) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has no host",
-                HttpRedirectFollower::getMessageUrl(location), request_url, status_code);
+                get_masked_url(location), request_url, status_code);
         }
         # the host is sent in the Host header and, through a proxy, in the request line
         if (authority =~ /[\x00-\x20\x7f"<>\\^`{|}]|%(?![0-9a-fA-F]{2})/) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has an invalid "
-                "host", HttpRedirectFollower::getMessageUrl(location), request_url, status_code);
+                "host", get_masked_url(location), request_url, status_code);
         }
         hash<UrlInfo> next_info;
         try {
@@ -827,11 +827,11 @@ public class HttpRedirectFollower {
             # information, so the text of a password that is not read as one (ex: after a raw '#') can be in its
             # host, where get_masked_url() cannot find it (qore#8912)
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has an invalid "
-                "host", HttpRedirectFollower::getMessageUrl(location), request_url, status_code);
+                "host", get_masked_url(location), request_url, status_code);
         }
         if (next_info.host =~ /[\x00-\x20\x7f]/) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has an invalid "
-                "host", HttpRedirectFollower::getMessageUrl(location), request_url, status_code);
+                "host", get_masked_url(location), request_url, status_code);
         }
         # the server chooses the location, so a network server must never be able to send the request (and a
         # repeated body) to a local UNIX domain socket; a request on a socket comes from a local server and can be
@@ -839,7 +839,7 @@ public class HttpRedirectFollower {
         if (HttpRedirectFollower::isUnixSocket(next_info) && !HttpRedirectFollower::isUnixSocket(origin_info)) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) names a UNIX "
                 "domain socket; only a request on a UNIX domain socket can be redirected to one",
-                HttpRedirectFollower::getMessageUrl(location), request_url, status_code);
+                get_masked_url(location), request_url, status_code);
         }
         string next_origin = HttpRedirectFollower::getOriginUrl(next_info);
         string next_path = HttpRedirectFollower::encodeTarget(parts[2] ?? "");
@@ -1001,12 +1001,6 @@ public class HttpRedirectFollower {
             }
         }
         return rv;
-    }
-
-    #! Returns the URL for an error message: masked as get_masked_url() masks it; a URL that parse_url() refuses is
-    #! not given in any form, as the credentials in it cannot be found reliably (qore#8959)
-    private static string getMessageUrl(string url) {
-        return parseURL(url) ? get_masked_url(url) : "<masked>";
     }
 
     #! Returns the URL with any user information removed, for error messages

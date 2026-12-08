@@ -175,13 +175,13 @@ public class UrlDownloader {
         } catch (hash<ExceptionInfo> ex) {
             res.cause = ex;
             throw "DOWNLOAD-ERROR", sprintf("%s: the download cannot start: %s: %s",
-                UrlDownloader::getMessageUrl(url), ex.err, ex.desc), getExceptionArg(res);
+                get_masked_url(url), ex.err, ex.desc), getExceptionArg(res);
         }
         {
             AutoLock al(m);
             if (cancelled) {
                 throw "DOWNLOAD-CANCELLED", sprintf("%s: the download was cancelled",
-                    UrlDownloader::getMessageUrl(url)), getExceptionArg(res);
+                    get_masked_url(url)), getExceptionArg(res);
             }
             if (tid) {
                 throw "DOWNLOAD-ERROR", "a download is already in progress", getExceptionArg(res);
@@ -225,7 +225,7 @@ public class UrlDownloader {
                 err.desc = "the download was cancelled";
             }
             res.cause = err;
-            throw code, sprintf("%s: %s", UrlDownloader::getMessageUrl(url), err.desc), getExceptionArg(res);
+            throw code, sprintf("%s: %s", get_masked_url(url), err.desc), getExceptionArg(res);
         }
         return res;
     }
@@ -701,18 +701,12 @@ public class UrlDownloader {
         return mgrs{proxy} = new HttpClientConnectionManager(mopts);
     }
 
-    #! Returns the URL or connection name for an error message: masked as get_masked_url() masks it; one that
-    #! parse_url() refuses is not given in any form, as the credentials in it cannot be found reliably (qore#8959)
-    private:internal static string getMessageUrl(string url) {
-        return parseURL(url) ? get_masked_url(url) : "<masked>";
-    }
-
     #! Returns the URL for a connection name, optionally followed by a path
     private:internal static string getConnectionUrl(string name) {
         (*string conn_name, *string path) = (name =~ x/^([^\/]+)(\/.*)?$/);
         if (!conn_name) {
             throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL or a connection name",
-                UrlDownloader::getMessageUrl(name));
+                get_masked_url(name));
         }
         AbstractConnection conn;
         try {
@@ -737,9 +731,9 @@ public class UrlDownloader {
     /** The URLs are the caller's, and the argument of an exception is given in logs as its message is (qore#8912)
     */
     private:internal static hash<UrlDownloadResult> getExceptionArg(hash<UrlDownloadResult> res) {
-        res.url = UrlDownloader::getMessageUrl(res.url);
+        res.url = get_masked_url(res.url);
         if (exists res.effective_url) {
-            res.effective_url = UrlDownloader::getMessageUrl(res.effective_url);
+            res.effective_url = get_masked_url(res.effective_url);
         }
         return res;
     }

@@ -42,50 +42,35 @@ class GetMaskedUrlTest inherits QUnit::Test {
             "pgsql:user/SECRET@db%host": "pgsql:<masked>@db%host",
             # a password with the separators of a path and of the user information
             "http://user:a/b@c" + "SECRET@host/x": "http://user:<masked>@host/x",
-            # not a valid URL
-            "http://user:SECRET@[bad": "http://user:<masked>@[bad",
-            "http://user:SECRET@:99999/x": "http://user:<masked>@:99999/x",
-            # a raw '#' ends the authority, so these parse with no password (or a shorter one), but release 2.2.1 read
-            # the password from the first ':' to an '@' after the '#', which is masked as it read it (see
-            # url-password-masking.qtest for the other functions)
-            "http://user:12#SECRET@proxy": "http://user:<masked>@proxy",
-            "http://user:12#SECRET@proxy:80/p": "http://user:<masked>@proxy:80/p",
-            "user:12#SECRET@proxy": "user:<masked>@proxy",
-            "http://user:pw@host:1#SECRET@proxy": "http://user:<masked>@proxy",
-            "http://host#user:SECRET@proxy": "http://host#user:<masked>@proxy",
-            "http://user:12#a://SECRET@proxy": "http://user:<masked>@proxy",
-            "http://user:@#SECRET@proxy:3128": "http://user:<masked>@proxy:3128",
-            "http://[u:SECRET]#x@proxy:3128": "http://[u:<masked>@proxy:3128",
-            "mailto:x#a@b": "mailto:<masked>@b",
-            # release 2.2.1 read user information with the host, the path or the query and a password with a raw
-            # "#" in these
-            "http://host/a:b#c@d": "http://host/a:<masked>@d",
-            "http://host/p?t=1:2#x@y": "http://host/p?t=1:<masked>@y",
-            # release 2.2.1 read a user name that ends in the address in brackets and a password with the rest of it
-            # and a raw "#" in these
-            "http://[::1]/p#a@b": "http://[:<masked>@b",
-            "http://[fe80::1]#a@b": "http://[fe80:<masked>@b",
-            # a ']' after the fragment or the '@' does not close an IPv6 address in brackets
-            "http://[#user:SECRET@proxy]": "http://[#user:<masked>@proxy]",
-            "http://[bad#u:SECRET@h]x": "http://[bad#u:<masked>@h]x",
         }.pairIterator();
+        # a URL that parse_url() refuses is not given in any form, as the user information in it cannot be found
+        # reliably (qore#8959)
+        map assertEq("<masked>", get_masked_url(replace($1, "SECRET", secret)), $1), (
+            # not a valid URL
+            "http://user:SECRET@[bad", "http://user:SECRET@:99999/x",
+            # a raw '#' ends the authority before an '@', where release 2.2.1 read a password with the '#'
+            "http://user:12#SECRET@proxy", "http://user:12#SECRET@proxy:80/p", "user:12#SECRET@proxy",
+            "http://user:pw@host:1#SECRET@proxy", "http://host#user:SECRET@proxy", "http://user:12#a://SECRET@proxy",
+            "http://user:@#SECRET@proxy:3128", "http://[u:SECRET]#x@proxy:3128", "mailto:x#a@b",
+            "http://host/a:b#c@d", "http://host/p?t=1:2#x@y", "http://[::1]/p#a@b", "http://[fe80::1]#a@b",
+            "http://host#a@b", "http://user:pw@host#x@y",
+            # a ']' after the fragment or the '@' does not close an IPv6 address in brackets
+            "http://[#user:SECRET@proxy]", "http://[bad#u:SECRET@h]x",
+            # a string with a NUL character cannot be parsed
+            "http://[u:SECRET]#x@proxy:3128\x00z", "http://user:SECRET@host/\x00z",
+        );
         # nothing to mask
         map assertEq($1, get_masked_url($1), $1), ("https://user@host/p", "https://host/p", "http://host:8080/a@b",
             "not a url", "", "https://host/p?q=1",
-            # an '@' in the fragment with no ':' before it, and an '@' before the fragment
-            "http://host/p#a@b", "http://host#a@b", "http://user@host:80/p#frag", "http://host:80/a@b#c",
+            # an '@' in the fragment with no ':' before it
+            "http://host/p#a@b", "http://user@host:80/p#frag", "http://host:80/a@b#c",
             "http://host:80/p?q=a@b",
             # an '@' in the fragment after a port, where release 2.2.1 read no password
             "http://host:80/path#a@b", "http://[::1]:80/path#a@b", "https://app:8443/#/users/a@b.com",
             # release 2.2.1 read no password in these either: a port before a '/' ended its user information
             "http://user:12/x#SECRET@proxy", "http://user:12/SECRET@proxy");
-        # the password that the parser finds and the one that release 2.2.1 read are masked with all text between
-        # them, and the fragment of a password that the parser finds is kept
-        assertEq("http://user:<masked>@y", get_masked_url("http://user:pw@host#x@y"));
+        # the password that the parser finds is masked, and the fragment is kept
         assertEq("http://user:<masked>@proxy/p#frag@x", get_masked_url("http://user:" + secret + "@proxy/p#frag@x"));
-        # a string with a NUL character: the password that release 2.2.1 read before the NUL character is masked too
-        assertEq("http://[u:<masked>@proxy:3128\x00z", get_masked_url("http://[u:" + secret + "]#x@proxy:3128\x00z"));
-        # the password that the parser finds is masked, and a fragment without an '@' is kept
         assertEq("http://user:<masked>@host:80/p#frag", get_masked_url("http://user:" + secret + "@host:80/p#frag"));
     }
 
@@ -136,46 +121,45 @@ class GetMaskedUrlTest inherits QUnit::Test {
     # parse_url() and get_safe_url() refuse such a URL (qore#8959)
     nonSchemeTest() {
         string secret = "SEC" + "RET";
-        # (URL, URL with the password masked)
-        list<list<string>> cases = (
-            ("user:" + secret + "@host/x://y", "user:<masked>@host/x://y"),
-            ("user:" + secret + "@host:80/a://b", "user:<masked>@host:80/a://b"),
-            ("user:" + secret + "@host?u=http://x", "user:<masked>@host?u=http://x"),
-            ("user:" + secret + "@host://x", "user:<masked>@host://x"),
-            ("user:" + secret + "@[::1]/a://b", "user:<masked>@[::1]/a://b"),
-            (":" + secret + "@host/a://b", ":<masked>@host/a://b"),
-            ("x@y:" + secret + "@host/a://b", "x@y:<masked>@host/a://b"),
-            ("user:" + secret + "/a://x@h:1", "user:<masked>@h:1"),
-            ("user:SEC://RET@host", "user:<masked>@host"),
-            ("user:" + secret + "://@host", "user:<masked>@host"),
+        # URLs that parse_url() refuses: get_masked_url() gives none of them in any form (qore#8959)
+        list<string> cases = (
+            "user:" + secret + "@host/x://y",
+            "user:" + secret + "@host:80/a://b",
+            "user:" + secret + "@host?u=http://x",
+            "user:" + secret + "@host://x",
+            "user:" + secret + "@[::1]/a://b",
+            ":" + secret + "@host/a://b",
+            "x@y:" + secret + "@host/a://b",
+            "user:" + secret + "/a://x@h:1",
+            "user:SEC://RET@host",
+            "user:" + secret + "://@host",
             # user information before the "://" and another user name and password after it, which the parser finds
-            ("user:" + secret + "@h/x://u2:" + secret + "2@h2", "user:<masked>@h2"),
-            ("User:" + secret + "@h://u2:pw2@h2/p", "User:<masked>@h2/p"),
+            "user:" + secret + "@h/x://u2:" + secret + "2@h2",
+            "User:" + secret + "@h://u2:pw2@h2/p",
             # user information in brackets before the '@', with or without user information after the "://"
-            ("[u:" + secret + "]@h://u2:pw2@h2", "[u:<masked>@h2"),
-            ("[u:" + secret + "]@h://x", "[u:<masked>@h://x"),
-            ("[u:" + secret + "]@h/a://b", "[u:<masked>@h/a://b"),
+            "[u:" + secret + "]@h://u2:pw2@h2",
+            "[u:" + secret + "]@h://x",
+            "[u:" + secret + "]@h/a://b",
             # user information in brackets that has the form of an IPv6 address with a zone, or of an IPv6 address,
             # followed by more of the password and an '@': it is masked from inside the brackets, as with a scheme
-            ("[fe80::1%" + secret + "]:x" + secret + "@h://y", "[fe80:<masked>@h://y"),
-            ("[fe80::1%" + secret + "]:x@h/a://b", "[fe80:<masked>@h/a://b"),
-            ("[abcd::ef12]:" + secret + "@h://y", "[abcd:<masked>@h://y"),
+            "[fe80::1%" + secret + "]:x" + secret + "@h://y",
+            "[fe80::1%" + secret + "]:x@h/a://b",
+            "[abcd::ef12]:" + secret + "@h://y",
             # an IPv6 address in brackets followed by a '/', '?' or '#', password text and a later '@': the user
             # information is carried on to the '@', as with a scheme
-            ("[::1]/" + secret + ":x@h/a://b", "[:<masked>@h/a://b"),
-            ("[::1]?" + secret + ":x@h/a://b", "[:<masked>@h/a://b"),
-            ("[::1]#" + secret + ":x@h/a://b", "[:<masked>@h/a://b"),
-            ("[fe80::1%" + secret + "]/x@h/a://b", "[fe80:<masked>@h/a://b"),
+            "[::1]/" + secret + ":x@h/a://b",
+            "[::1]?" + secret + ":x@h/a://b",
+            "[fe80::1%" + secret + "]/x@h/a://b",
         );
         int i = 0;
-        foreach list<string> c in (cases) {
+        foreach string c in (cases) {
             ++i;
             # the case is named by its index: the URL holds a password
             string label = sprintf("case %d", i);
-            assertEq(c[1], get_masked_url(c[0]), label + ": get_masked_url()");
+            assertEq("<masked>", get_masked_url(c), label + ": get_masked_url()");
             string safe;
             try {
-                safe = get_safe_url(c[0]);
+                safe = get_safe_url(c);
             } catch (hash<ExceptionInfo> ex) {
                 safe = ex.desc;
             }
@@ -188,18 +172,21 @@ class GetMaskedUrlTest inherits QUnit::Test {
         # a scheme followed by "://" is a scheme: the parser finds the password, and nothing else is masked
         assertEq("a://b:<masked>@host/c://d", get_masked_url("a://b:" + secret + "@host/c://d"));
         assertEq("a://b:<masked>@host/c://d", get_safe_url("a://b:" + secret + "@host/c://d"));
-        # without user information, nothing is masked
-        assertEq("host/a://b", get_masked_url("host/a://b"));
+        # without user information, the text before the "://" is still not a scheme, so the URL is refused
+        assertEq("<masked>", get_masked_url("host/a://b"));
         assertThrows("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", \get_safe_url(),
             "host/a://b");
-        assertEq("h:80/a:b://c", get_masked_url("h:80/a:b://c"));
-        # the ':' of an IPv6 address in brackets that ends the host does not start a password
-        assertEq("[::1]:80/a://b", get_masked_url("[::1]:80/a://b"));
-        assertEq("[::1]/a://b", get_masked_url("[::1]/a://b"));
-        # an IPv6 address in brackets before an '@' is the start of user information, which is masked from inside the
-        # brackets, as with a scheme
-        assertEq("[:<masked>@h/a://b", get_masked_url("[::1]:pw:" + secret + "@h/a://b"));
+        assertEq("<masked>", get_masked_url("h:80/a:b://c"));
+        # an IPv6 address in brackets before a "://" in the path is refused too
+        assertEq("<masked>", get_masked_url("[::1]:80/a://b"));
+        assertEq("<masked>", get_masked_url("[::1]/a://b"));
+        # an IPv6 address in brackets before an '@' is the start of user information: without a scheme the URL is
+        # refused; with one, the user information is masked from inside the brackets
+        assertEq("<masked>", get_masked_url("[::1]:pw:" + secret + "@h/a://b"));
         assertEq("http://[:<masked>@h/a://b", get_masked_url("http://[::1]:pw:" + secret + "@h/a://b"));
+        # a "://" after a raw '#' is in the fragment, so the URL is not refused: the user information that it can
+        # carry on to the '@' is masked from inside the brackets
+        assertEq("[:<masked>@h/a://b", get_masked_url("[::1]#" + secret + ":x@h/a://b"));
     }
 
     # a text with an '@' is not read as a Windows drive or UNC path, also when the '@' is after a raw '#', where the
@@ -208,7 +195,8 @@ class GetMaskedUrlTest inherits QUnit::Test {
     # cannot be parsed (qore#8827)
     windowsPathFormTest() {
         string secret = "SEC" + "RET";
-        # (URL, URL with the password masked, True if parse_url() refuses it)
+        # (URL, URL with the password masked, True if parse_url() refuses it, in which case get_masked_url() gives
+        # "<masked>")
         list<list<auto>> cases = (
             # without a scheme, with a user name of one letter
             ("u:" + secret + "#1/x@h", "u:<masked>@h", True),
@@ -234,7 +222,8 @@ class GetMaskedUrlTest inherits QUnit::Test {
             ++i;
             # the case is named by its index: the URL holds a password
             string label = sprintf("case %d", i);
-            assertEq(c[1], get_masked_url(c[0]), label + ": get_masked_url()");
+            # a URL that parse_url() refuses is not given in any form (qore#8959)
+            assertEq(c[2] ? "<masked>" : c[1], get_masked_url(c[0]), label + ": get_masked_url()");
             *hash<ExceptionInfo> ex = getException(\parse_url(), (c[0],));
             if (c[2]) {
                 assertEq("PARSE-URL-ERROR", ex.err, label + ": parse_url() refuses it");

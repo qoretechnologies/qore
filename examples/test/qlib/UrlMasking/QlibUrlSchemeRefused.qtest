@@ -75,6 +75,8 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
         string secret = "pw" + get_random_string(12);
         #! the placeholder user name given in the URLs
         string user = "us" + get_random_string(12);
+        #! the placeholder path given in some URLs
+        string path = "pa" + get_random_string(12);
         #! a listener at the host after the "://" of the URLs
         Socket listener();
         #! the host and port of the listener
@@ -105,6 +107,10 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
         addTestCase("HttpRedirectFollower location", \redirectLocationTest());
         addTestCase("AwsRestClient STS endpoint", \awsStsEndpointTest());
         addTestCase("RestSchemaImporter source", \restSchemaImportSourceTest());
+        addTestCase("HttpClientRequestPollOperation URL", \requestPollOperationTest());
+        addTestCase("HttpClientIoPollOperation::splitUrl() refused port", \splitUrlPortTest());
+        addTestCase("get_file_from_ftp() and get_file_from_sftp()", \getFileFromFtpTest());
+        addTestCase("get_masked_url() of a refused URL", \getMaskedUrlTest());
 
         listener.bind("127.0.0.1:0", True);
         listener.listen();
@@ -456,6 +462,76 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
             }
         }
         checkNoConnection();
+    }
+
+    #! returns the URLs that parse_url() refuses with the message of each: those of getBadUrls() and URLs with a
+    #! scheme and a port that is not valid, each with user information, the host of the listener and a path
+    hash<string, string> getRefusedUrls() {
+        hash<string, string> rv = map {$1: ParseDesc}, getBadUrls();
+        rv{"http" + Sep + user + ":" + secret + "@" + host + "x/" + path} = "URL has an invalid non-numeric "
+            "character in the port specification";
+        rv{"ftp" + Sep + user + ":" + secret + "@127.0.0.1:99999/" + path} = "URL has an invalid port value; it "
+            "must be between 0 and 65535";
+        return rv;
+    }
+
+    #! the constructor parses the URL before it checks its host and its scheme
+    requestPollOperationTest() {
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        foreach hash<auto> i in (getRefusedUrls().pairIterator()) {
+            string label = sprintf("HttpClientRequestPollOperation case %d", $#);
+            checkWrappedNoPath(label, "HTTPCLIENT-URL-ERROR", i.value, sub () {
+                new HttpClientRequestPollOperation(mgr, i.key);
+            });
+        }
+        checkNoConnection();
+    }
+
+    #! a URL with a scheme whose port parse_url() refuses is not given with the unsupported scheme error
+    splitUrlPortTest() {
+        string url = "ftp" + Sep + user + ":" + secret + "@" + host + "9/" + path;
+        checkWrappedNoPath("splitUrl() port", "HTTP-CLIENT-URL-ERROR", "URL \"<masked>\" has unsupported scheme "
+            "\"ftp\"; expecting \"http\" or \"https\"", \HttpClientIoPollOperation::splitUrl(), url);
+    }
+
+    #! the URL is parsed before the file name is checked
+    getFileFromFtpTest() {
+        foreach hash<auto> i in (getRefusedUrls().pairIterator()) {
+            foreach string fpath in (("/", "/" + path + "/x")) {
+                string label = sprintf("get_file_from_ftp() case %d %y", $#, fpath == "/" ? "no file" : "file");
+                checkWrappedNoPath(label, "PARSE-URL-ERROR", i.value, \get_file_from_ftp(), i.key, fpath);
+                label = sprintf("get_file_from_sftp() case %d %y", $#, fpath == "/" ? "no file" : "file");
+                checkWrappedNoPath(label, "PARSE-URL-ERROR", i.value, \get_file_from_sftp(), i.key, fpath);
+            }
+        }
+        checkNoConnection();
+    }
+
+    #! get_masked_url() returns "<masked>" for a URL that parse_url() refuses, and masks one that it accepts
+    getMaskedUrlTest() {
+        foreach string url in (keys getRefusedUrls()) {
+            assertEq("<masked>", get_masked_url(url), sprintf("get_masked_url() case %d", $#));
+        }
+        assertEq("http" + Sep + user + ":<masked>@" + host + "/" + path,
+            get_masked_url("http" + Sep + user + ":" + secret + "@" + host + "/" + path));
+    }
+
+    #! Checks that the call raises the error with the message exactly, which gives no user information, host or path
+    private checkWrappedNoPath(string label, string err, string desc, code c, ...) {
+        try {
+            call_function_args(c, argv);
+            fail(label + ": expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, label + ": " + ex.desc);
+            assertEq(desc, ex.desc, label);
+            checkNoLocation(label, ex);
+            string arg = exists ex.arg ? sprintf("%y", ex.arg) : "";
+            assertEq(-1, ex.desc.find(path), label + ": the message gives no path");
+            assertEq(-1, arg.find(path), label + ": the argument gives no path");
+            # the host of the listener without its port, also when it is given in another form
+            assertEq(-1, ex.desc.find("127.0.0.1"), label + ": the message gives no host");
+        }
     }
 
     #! returns URLs whose text before the "://" is a word that is not a valid URL scheme

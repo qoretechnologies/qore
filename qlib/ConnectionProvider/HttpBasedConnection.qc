@@ -263,7 +263,7 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
             # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found
             # reliably (qore#8959)
             throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has no host",
-                parseURL(url) ? get_masked_url(url) : "<masked>");
+                get_masked_url(url));
         }
         string scheme = parts[0].lwr();
         if (scheme != "http" && scheme != "https") {

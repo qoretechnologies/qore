@@ -277,7 +277,6 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
 */
 /** @page connectionproviderrelnotes Release Notes
 
-
     @section connectionprovider_3_1 ConnectionProvider 3.1
     - errors and logs give connection identifiers and URLs with any password masked, and the scheme of a URL only
       if it is a valid scheme (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
@@ -1093,7 +1092,7 @@ public AbstractConnection sub get_connection(string conn) {
         }
         if (host) {
             throw "CONNECTION-ERROR", sprintf("connection identifier %y could not be matched to a known connection; "
-                "tried the following connection provider modules: %y; errors: %y", priv_get_message_conn(conn), pl, el);
+                "tried the following connection provider modules: %y; errors: %y", get_masked_url(conn), pl, el);
         }
         priv_throw_unknown_connection(conn, el);
     }
@@ -1103,13 +1102,7 @@ public AbstractConnection sub get_connection(string conn) {
     }
     throw "CONNECTION-ERROR", sprintf("connection identifier %y could not be matched to a known connection; no "
         "connection provider modules are set in the QORE_CONNECTION_PROVIDERS environment variable",
-        priv_get_message_conn(conn));
-}
-
-# the connection identifier for an error message: masked as get_masked_url() masks it; an identifier that
-# parse_url() refuses is not given in any form, as the credentials in it cannot be found reliably (qore#8959)
-string sub priv_get_message_conn(string conn) {
-    return parseURL(conn) ? get_masked_url(conn) : "<masked>";
+        get_masked_url(conn));
 }
 
 #! returns all known connections as a hash keyed by connection identifier; values are AbstractConnection objects; @ref nothing is returned if no connections are known
@@ -1205,7 +1198,7 @@ bool sub priv_is_caller_scoped(Program p) {
 # code are given (qore#6844)
 sub priv_throw_unknown_connection(string conn, *list<string> el) {
     throw "CONNECTION-ERROR", sprintf("connection identifier %y could not be matched to a known connection%s",
-        priv_get_message_conn(conn), el ? sprintf("; errors: %y", el) : "");
+        get_masked_url(conn), el ? sprintf("; errors: %y", el) : "");
 }
 
 # creates the Programs of the connection provider modules that the host configured with QORE_CONNECTION_PROVIDERS

@@ -108,7 +108,7 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
             # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found
             # reliably (qore#8959)
             throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED, sprintf("unsupported URL scheme: %y; only \"http\" "
-                "and \"https\" URLs are loaded", parseURL(url) ? get_masked_url(url) : "<masked>"));
+                "and \"https\" URLs are loaded", get_masked_url(url)));
         }
 
         # Build Accept header for content negotiation

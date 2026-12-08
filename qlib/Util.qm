@@ -2885,6 +2885,7 @@ public hashdecl UrlRetrievalOptions {
     @ref Util::UrlRetrievalOptions::ssh2_private_key "ssh2_private_key" and
     @ref Util::UrlRetrievalOptions::ssh2_public_key "ssh2_public_key" are local files that the caller names
 
+    @throw PARSE-URL-ERROR the URL cannot be parsed; the message gives no form of it
     @throw GET-FILE-FROM-URL-ERROR empty path string
     @throw PERMISSION-DENIED the @ref Util::UrlRetrievalOptions::ssh2_private_key "ssh2_private_key" option (with
     which the keys are read) is given and the calling code is restricted from the @ref Qore::DOM_FILESYSTEM
@@ -2897,6 +2898,8 @@ public hashdecl UrlRetrievalOptions {
     @since Util 1.5
 */
 public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOptions> options) [dom=NETWORK] {
+    # the URL is parsed first: the error for a URL that the parser refuses gives no form of it (qore#8959)
+    parse_url(url);
     string file = basename(path);
     if (!file) {
         throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_masked_url(url));
@@ -2929,6 +2932,7 @@ public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOp
     @param path the path to the file on the FTP server
     @param options connection options
 
+    @throw PARSE-URL-ERROR the URL cannot be parsed; the message gives no form of it
     @throw GET-FILE-FROM-URL-ERROR empty path string
 
     @note The function is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from the network
@@ -2938,6 +2942,8 @@ public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOp
     @since Util 1.5
 */
 public data sub get_file_from_ftp(string url, string path, *hash<UrlRetrievalOptions> options) [dom=NETWORK] {
+    # the URL is parsed first: the error for a URL that the parser refuses gives no form of it (qore#8959)
+    parse_url(url);
     string file = basename(path);
     if (!file) {
         throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_masked_url(url));

@@ -252,7 +252,7 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         @param body the request body, if any
         @param opts options for the operation
 
-        @throw HTTPCLIENT-URL-ERROR the URL has no host
+        @throw HTTPCLIENT-URL-ERROR the URL cannot be parsed (the message gives no form of it) or has no host
         @throw HTTP-CLIENT-UNKNOWN-PROTOCOL the URL has a scheme other than \c http or \c https
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
     */
@@ -262,6 +262,13 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         self.opts = opts ?? <HttpClientRequestPollOptions>{};
         if (!mgr.getAllowGetBody()) {
             check_http_request_body(method, headers, body, self.opts.body_streaming);
+        }
+        # the URL is parsed before it is checked, so that the error for a URL that the parser refuses is the parser's,
+        # which gives no form of the URL (qore#8959)
+        try {
+            parse_url(url);
+        } catch (hash<ExceptionInfo> ex) {
+            throw "HTTPCLIENT-URL-ERROR", ex.desc;
         }
         *list<*string> parts = (url =~ x/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\/?#]*)([^#]*)/s);
         if (!parts || !parts[1].val()) {

@@ -3366,7 +3366,7 @@ scheme://user:pass@hostname:port/path
             # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found
             # reliably (qore#8959)
             throw "CONNECTION-URL-ERROR", sprintf("Connection url %y is invalid, because it contains control "
-                "characters", parseURL(url) ? get_masked_url(url) : "<masked>");
+                "characters", get_masked_url(url));
         }
         urlh = parseUrl(self.url);
         safe_url = getSafeUrl(self.urlh);

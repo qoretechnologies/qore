@@ -697,16 +697,18 @@ public class AbstractFileLocationHandler {
         # get_masked_url() masks the password that parse_url() finds and the password that Qore 2 read in the
         # location as given (with a raw '#', which ends the authority now; qore#8827), both from the first ':' after
         # the scheme to an '@', and all text between them when they differ: the user information is then removed up
-        # to that '@'; in a location that cannot be parsed, it masks the text up to the last '@' (removed below)
+        # to that '@'; it returns "<masked>" for a location that cannot be parsed (qore#8959), whose text up to its
+        # last '@' is removed below
         string masked = get_masked_url(location);
-        if (masked != location) {
+        if (masked != location && masked != "<masked>") {
             string masked_rest = masked.substr(parts[0].length());
             *list<*string> after = (masked_rest =~ x/^[^:]*:<masked>@(.*)$/s);
             if (after) {
                 return parts[0] + after[0];
             }
-            # the masked text does not start at the first ':' (a location that cannot be parsed with an IPv6 address
-            # in brackets): everything up to the last '@' is removed, as for any location that cannot be parsed
+            # the masked text does not start at the first ':' (a location masked as one that cannot be parsed, with an
+            # IPv6 address in brackets): everything up to the last '@' is removed, as for a location that cannot be
+            # parsed
             masked_rest =~ s/^.*@//s;
             return parts[0] + masked_rest;
         }
@@ -776,15 +778,6 @@ string uri = AbstractFileLocationHandler::getFileUri("/var/data/my file#1.xml");
         return "file://" + (rv =~ /^\// ? "" : "/") + rv;
     }
 
-    #! Returns the text of a URI for an error message of getPathFromFileUri()
-    /** @return the URI as @ref Qore::get_masked_url() "get_masked_url()" masks it, or \c "<masked>" if
-        @ref Qore::parse_url() "parse_url()" refuses it: the user information in a URI that cannot be parsed cannot
-        be found reliably, so no part of it is given (qore#8959)
-    */
-    private static string getMessageUri(string uri) {
-        return parseURL(uri) ? get_masked_url(uri) : "<masked>";
-    }
-
     #! Returns the local path named by an absolute \c file:// URI
     /** This is the inverse of @ref getFileUri(): use it to read a resource whose URI was obtained by resolving a
         reference against a \c file://
@@ -817,27 +810,27 @@ string path = AbstractFileLocationHandler::getPathFromFileUri("file:///var/data/
     static string getPathFromFileUri(string uri) {
         *list<*string> parts = (uri =~ x/^[Ff][Ii][Ll][Ee]:(\/\/([^\/?#]*))?([^?#]*)(\?[^#]*)?(#.*)?$/s);
         if (!parts) {
-            throw "LOCATION-ERROR", sprintf("%y is not a file URI", getMessageUri(uri));
+            throw "LOCATION-ERROR", sprintf("%y is not a file URI", get_masked_url(uri));
         }
         if (exists parts[0] && parts[1].val() && parts[1].lwr() != "localhost") {
             # the authority is not given: it can hold user information
             throw "LOCATION-ERROR", sprintf("file URI %y names a host; only local files can be read",
-                getMessageUri(uri));
+                get_masked_url(uri));
         }
         if (exists parts[3]) {
             throw "LOCATION-ERROR", sprintf("file URI %y has a query, which cannot name a local file",
-                getMessageUri(uri));
+                get_masked_url(uri));
         }
         string path = parts[2] ?? "";
         if (path !~ /^\//) {
-            throw "LOCATION-ERROR", sprintf("file URI %y does not have an absolute path", getMessageUri(uri));
+            throw "LOCATION-ERROR", sprintf("file URI %y does not have an absolute path", get_masked_url(uri));
         }
         if (path =~ /%(?![0-9A-Fa-f]{2})/) {
             throw "LOCATION-ERROR", sprintf("file URI %y has a malformed percent-encoded octet",
-                getMessageUri(uri));
+                get_masked_url(uri));
         }
         if (path =~ /%00/) {
-            throw "LOCATION-ERROR", sprintf("file URI %y has an encoded NUL character", getMessageUri(uri));
+            throw "LOCATION-ERROR", sprintf("file URI %y has an encoded NUL character", get_masked_url(uri));
         }
         path = decode_url(path);
         # a path below the virtual working directory of getFileUri() (qore#7586)
@@ -1654,7 +1647,7 @@ getHandlerNames
         # check for unknown options
         if (validate_unknown && opts && (*hash<auto> erropts = opts - (keys handler_opts))) {
             throw "LOCATION-ERROR", sprintf("file location %y has unsupported %s option(s): %y; supported "
-                "options: %y", getMessageLocation(location), read ? "read" : "write", keys erropts, keys handler_opts);
+                "options: %y", get_masked_url(location), read ? "read" : "write", keys erropts, keys handler_opts);
         }
 
         # check for required and default option values; fix types
@@ -1680,7 +1673,7 @@ getHandlerNames
                                     # the value is not given, as for a value of another type below
                                     throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a "
                                         "string that is not a boolean value; expecting for example \"true\", "
-                                        "\"false\", \"yes\", \"no\", \"1\" or \"0\"", getMessageLocation(location),
+                                        "\"false\", \"yes\", \"no\", \"1\" or \"0\"", get_masked_url(location),
                                         i.key);
                                 }
                                 opts{i.key} = b;
@@ -1693,7 +1686,7 @@ getHandlerNames
                                 throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a value "
                                     "of type %y, which is not a boolean value; expecting a bool, an int or a string "
                                     "such as \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"",
-                                    getMessageLocation(location), i.key, opts{i.key}.type());
+                                    get_masked_url(location), i.key, opts{i.key}.type());
                         }
                         break;
                 }
@@ -1702,7 +1695,7 @@ getHandlerNames
                     opts{i.key} = i.value.default_value;
                 } else if (i.value.required) {
                     throw "LOCATION-ERROR", sprintf("file location %y is missing required option %y",
-                        getMessageLocation(location), i.key);
+                        get_masked_url(location), i.key);
                 }
             }
         }
@@ -1836,7 +1829,7 @@ getHandlerNames
         *AbstractFileLocationHandler handler = cache{info.scheme};
         if (!handler) {
             throw "LOCATION-ERROR", sprintf("unknown location scheme %y in location %y; known location schemes: %y",
-                info.scheme, getMessageLocation(location), keys cache);
+                info.scheme, get_masked_url(location), keys cache);
         }
         info.handler = handler;
 
@@ -1864,17 +1857,6 @@ getHandlerNames
         return info;
     }
 
-    #! Returns the location for an error message
-    /** @param location the location string
-
-        @return the location as @ref Qore::get_masked_url() "get_masked_url()" masks it, or \c "<masked>" if
-        @ref Qore::parse_url() "parse_url()" refuses it: the user information in a location that cannot be parsed
-        cannot be found reliably, so no part of it is given (qore#8959)
-    */
-    private static string getMessageLocation(string location) {
-        return parseURL(location) ? get_masked_url(location) : "<masked>";
-    }
-
     #! Returns a hash of options from the location string
     private static *hash<auto> getOptions(reference<string> location) {
         *string opt_str = (location =~ x/((?:{).*(?:}))$/)[0];
@@ -1888,7 +1870,7 @@ getHandlerNames
         auto v = parse_to_qore_value(opt_str);
         if (v.typeCode() != NT_HASH) {
             if (!v.strp()) {
-                throw "LOCATION-ERROR", sprintf("option value in %y cannot be parsed", getMessageLocation(location));
+                throw "LOCATION-ERROR", sprintf("option value in %y cannot be parsed", get_masked_url(location));
             }
             v = {v: True};
         }

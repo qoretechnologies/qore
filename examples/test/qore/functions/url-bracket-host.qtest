@@ -203,7 +203,8 @@ class UrlBracketHostTest inherits QUnit::Test {
             assertEq(-1, masked.find("SECRET"), url);
             assertNeq(url, masked, url);
         }
-        assertEq("http://[u:<masked>@proxy:3128", get_masked_url("http://[u:SECRET]#x@proxy:3128"));
+        # a URL that parse_url() refuses is not given in any form (qore#8959)
+        assertEq("<masked>", get_masked_url("http://[u:SECRET]#x@proxy:3128"));
         # a valid host in brackets
         assertEq("http://u:<masked>@[fe80::1%25eth0]:80/x", get_safe_url("http://u:pw@[fe80::1%25eth0]:80/x"));
         assertEq("http://[::1]:80/p#a@b", get_safe_url("http://[::1]:80/p#a@b"));
