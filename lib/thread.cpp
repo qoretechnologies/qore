@@ -11390,6 +11390,49 @@ static QoreSandboxManager* find_thread_provenance_ref(bool policy,
     return collect.combine();
 }
 
+//! Returns true if a sandbox context or provenance frame that the walks of the thread's sandboxes reach was captured by
+//! restricted code or code acting for it (QoreSandboxContext::restricted; qore#7737)
+/** Such a context records the managers of the capturing code as its own walk found them, so for code that a trusted
+    (governed) manager governs and that ran for restricted code it records only the trusted manager: the flag tells
+    that the work that continues it (a thread that the code started, a closure that it created and that runs later)
+    is restricted (qore#8947).  The contexts and frames are those that visit_thread_sandbox_stack() and
+    visit_thread_provenance() visit, with the same module initialization, trusted build and policy barriers.
+*/
+static bool qore_thread_reached_context_restricted(ThreadData* td, bool policy) {
+    const ThreadData::ModuleInitBarrier* mib = (td->module_init_barriers.empty()
+        || td->module_init_barriers.back().lift) ? nullptr : &td->module_init_barriers.back();
+    // the context of an operation continued for another thread, or else the sandbox that the thread inherited, as
+    // visit_thread_sandbox_stack() resolves them
+    const QoreSandboxContext* continued = (policy && td->trusted_policy_depth
+        && td->sandbox_context == td->trusted_policy_context) ? nullptr : td->sandbox_context;
+    if (mib && continued == mib->sandbox_context) {
+        continued = nullptr;
+    }
+    if (continued) {
+        if (continued->restricted) {
+            return true;
+        }
+    } else if (!(policy && td->sandbox_policy_barrier)) {
+        const QoreSandboxContext* inherited = td->inherited_sandbox_context;
+        if (inherited && !(mib && inherited == mib->inherited_sandbox_context) && inherited->restricted) {
+            return true;
+        }
+    }
+    // the provenance frames, as visit_thread_provenance() resolves them
+    for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
+        if (policy && td->trusted_policy_depth && frame == td->trusted_policy_boundary) {
+            break;
+        }
+        if (mib && frame == mib->provenance) {
+            break;
+        }
+        if (frame->getContext()->restricted) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found, bool past_trusting) {
     // no manager exists: none can refuse them (qore#7374); none is found, as a walk that visits no manager reports,
     // so the caller applies the fail-closed rule of policy lookups as it does after a full walk (issue #6942)
@@ -11415,8 +11458,13 @@ bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found, bool
     };
     // a trusted manager of a Program does not end the walk: code that it governs and that runs for restricted code is
     // restricted (see sandbox_manager_classes; qore#8947), unless the sandbox of the calling code alone is asked for
-    return visit_thread_sandbox_stack(td, nullptr, policy, false, allows, past_trusting)
-        && visit_thread_provenance(td, policy, false, allows);
+    if (!visit_thread_sandbox_stack(td, nullptr, policy, false, allows, past_trusting)
+            || !visit_thread_provenance(td, policy, false, allows)) {
+        return false;
+    }
+    // and so is the work that such code continues in another thread or later (a thread that it started, a closure
+    // that it created), whose context records only the trusted manager and that it was captured for restricted code
+    return !past_trusting || !qore_thread_reached_context_restricted(td, policy);
 }
 
 bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found) {
@@ -16249,7 +16297,7 @@ static bool qore_sandbox_owner_acts_for_restricted(const std::vector<const QoreS
 //! qore_sandbox_current_code_created())
 /** @throw std::bad_alloc if a vector cannot grow
 */
-static bool qore_sandbox_managers_created(std::vector<const QoreSandboxManager*> managers,
+static bool qore_sandbox_managers_created(const std::vector<const QoreSandboxManager*>& managers,
         const QoreSandboxContext* creation, bool owned) {
     // sandboxed code that no manager governs: fails closed
     if (managers.empty()) {
@@ -16257,18 +16305,20 @@ static bool qore_sandbox_managers_created(std::vector<const QoreSandboxManager*>
     }
     // only the managers at the enforcement level of tenant isolation decide; code that only code-safety sandboxes
     // govern owns every object, as trusted code does
-    managers.erase(std::remove_if(managers.begin(), managers.end(),
-        [](const QoreSandboxManager* sm) { return !qore_sandbox_owner_rules_apply(*sm); }), managers.end());
-    if (managers.empty()) {
-        return true;
-    }
-    // an object that no sandbox owns (one that trusted code created, also for a sandboxed caller)
-    if (!owned || !creation) {
-        return false;
-    }
     std::vector<const QoreSandboxManager*> creation_managers;
-    qore_add_sandbox_context_managers(*creation, creation_managers);
+    bool creation_resolved = false;
     for (const QoreSandboxManager* sm : managers) {
+        if (!qore_sandbox_owner_rules_apply(*sm)) {
+            continue;
+        }
+        // an object that no sandbox owns (one that trusted code created, also for a sandboxed caller)
+        if (!owned || !creation) {
+            return false;
+        }
+        if (!creation_resolved) {
+            qore_add_sandbox_context_managers(*creation, creation_managers);
+            creation_resolved = true;
+        }
         if (std::find(creation_managers.begin(), creation_managers.end(), sm) == creation_managers.end()) {
             return false;
         }
@@ -16305,7 +16355,7 @@ bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool 
         } held;
         std::vector<const QoreSandboxManager*> acting;
         return qore_sandbox_owner_acts_for_restricted(current_managers, acting, held.v)
-            && qore_sandbox_managers_created(std::move(acting), creation, owned);
+            && qore_sandbox_managers_created(acting, creation, owned);
     } catch (std::bad_alloc&) {
         // the sandboxes cannot be compared: fails closed
         return false;

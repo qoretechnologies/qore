@@ -605,16 +605,11 @@
     column operator is an SQL literal, an alias referenced in a superquery or a window is an identifier, and a string
     first argument of the Oracle \c in expression is bound (issue #6574).
 
-    @par SqlUtil Resolves No Table Names of Other Connections for Restricted Code or Code Without Database Access
-    In @ref sqlutilintro "SqlUtil", restricted code (that a restricting sandbox governs) and code that may not access a
-    database (\c PO_NO_DATABASE) get from a table name in a sub-select, join, set operation or recursive query only
-    their own table or, if restricted, a table of a connection that their sandbox created; any other name raises
-    \c TABLE-ACCESS-DENIED (see @ref sqlutil_sandbox_table_names; issue #8947).
-
-    @par Restricted Code and Code Without Database Access Give Table Objects, Not Names, on a Host's Datasource
-    Restricted code that holds a datasource or table that the host created and lent it, and code that may not access a
-    database (\c PO_NO_DATABASE), give table objects, not names of other tables, in SqlUtil joins, sub-selects, set
-    operations and recursive queries (see @ref sqlutil_sandbox_table_names; issue #8947).
+    @par SqlUtil Gives Restricted Code and Code Without Database Access No Other Tables of a Connection
+    In @ref sqlutilintro "SqlUtil", restricted code and code that may not access a database (\c PO_NO_DATABASE) get
+    from a table name or object in a sub-select, join, set operation or recursive query only the table itself, a table
+    object of its connection that was given to them, or, if restricted, a table of a connection that their sandbox
+    created; any other raises \c TABLE-ACCESS-DENIED (see @ref sqlutil_sandbox_table_names; issue #8947).
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     Every regular expression match (operators, functions and classes) raises an \c INVALID-ENCODING exception for a

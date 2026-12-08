@@ -1885,10 +1885,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       such as \c TABLE-ACCESS-DENIED) with its own code, not wrapped in \c UPDATE-RECORDS-ERROR or
       \c DELETE-RECORDS-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
-    - fixed @ref DataProvider::QoreUnionDataType "QoreUnionDataType" to accept the types of its alternatives in
-      \c isAssignableFrom(), which returned @ref False for every type, so that an expression argument of a union
-      type refused every value
-      (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - fixed a bug where resolving the connection of an app action with a connection scheme
       (<tt>\@App/action{connection=...}</tt> in a @ref DataProvider::DpqlActionSession "DpqlActionSession") failed
       with \c NO-FUNCTION unless something else had loaded the ConnectionProvider module into the Program; the module

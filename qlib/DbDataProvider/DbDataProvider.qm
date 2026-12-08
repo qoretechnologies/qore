@@ -545,7 +545,9 @@ mv.doRequest({"concurrent": True});
       no other table of the connection in a search, update or delete: a table name in an \c in_select sub-select
       (also in the expression form) or a
       member of the \c "recursive" search option other than the provider's own table raises \c TABLE-ACCESS-DENIED,
-      also in an update or delete (see \c SqlUtil::AbstractTable::getSubtableFromString();
+      also in an update or delete, and so does a table object there that was not given to it on the provider's
+      connection (see \c SqlUtil::AbstractTable::getSubtableFromString() and
+      \c SqlUtil::AbstractTable::getSubtableFromObject();
       <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - added the \c "recursive" search option of @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider", which
       searches the rows of a recursive query (see

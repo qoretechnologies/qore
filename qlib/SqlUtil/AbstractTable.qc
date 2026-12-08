@@ -729,6 +729,13 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         hash m_customCopMap = {};
     }
 
+    private:internal {
+        # True if the object was created while code without access of its own to the application's data was served
+        # (qore#8947): such code may not use it in a query of another table of its connection as a table that it was
+        # given (see getSubtableFromObject())
+        bool created_for_confined;
+    }
+
     #! creates the object; private constructor
     /** @param nds the AbstractDatasource for the connection to the database
         @param nname the name of the table
@@ -744,6 +751,8 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         # "template" is internal: set by the constructors of template tables (see getTable()); it is neither
         # validated nor kept, as its value is the template cache, which holds the table
         doTableOptions(nopts ? nopts - "template" : NOTHING);
+        # an object that the library creates for such code is owned by no sandbox, so its creation is recorded here
+        created_for_confined = sqlutil_caller_lacks_host_data_access();
     }
 
     #! copies the object
@@ -4645,6 +4654,8 @@ string sql = target.getInsertFromSelectSql(("id", "name"), source,
     private string getInsertFromSelectSqlIntern(list<auto> cols, AbstractTable source, *hash<auto> select_hash,
             reference<list<auto>> args, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getSqlDataCallbackOptions(), \opt);
+        # the policy of the caller for a table object first, as for the other uses of table objects (qore#8947)
+        getSubtableFromObject(source);
         validateSetOperationDatasource(source, "insert-select");
 
         # issue #3352: do not execute runtime DML while holding the lock
@@ -6853,7 +6864,8 @@ string sql = table.getSelectSql(sh, \args);
                 throw "SELECT-ERROR", sprintf("%s: don't know how to process join element of type %y; expecting a "
                     "join hash, an AbstractTable object, or a Table object", getDesc(), js.type());
 
-            AbstractTable t = jh.table;
+            # the policy of the caller for a table object (qore#8947)
+            AbstractTable t = getSubtableFromObject(jh.table);
             t.describe();
 
             string an = jh.alias ? getSqlIdentifier(jh.alias) : t.getSqlName();
@@ -7241,11 +7253,12 @@ string sql = table.getSelectSql(sh, \args);
             case NT_STRING:
                 return getSubtableFromString(table, opt);
             case NT_OBJECT:
+                # the policy of the caller for a table object (qore#8947)
                 if (table instanceof AbstractTable) {
-                    return table;
+                    return getSubtableFromObject(table);
                 }
                 if (table instanceof Table) {
-                    return cast<Table>(table).getTable();
+                    return getSubtableFromObject(cast<Table>(table).getTable());
                 }
                 break;
         }
@@ -7401,6 +7414,9 @@ string sql = table.getSelectSql(sh, \args);
     #! Marks the object as the common table expression of a recursive query
     private setRecursiveCte() {
         recursive_cte = True;
+        # the module's own object for the query, which names the common table expression only: the code that the
+        # query is made for may use it in the query (qore#8947)
+        created_for_confined = False;
     }
 
     #! Returns the SQL of a recursive query (issue #3544)
@@ -7779,11 +7795,12 @@ string sql = table.getSelectSql(sh, \args);
             if (table.typeCode() == NT_STRING) {
                 return getSubtableFromString(table, opt);
             }
+            # the policy of the caller for a table object (qore#8947)
             if (table instanceof AbstractTable) {
-                return table;
+                return getSubtableFromObject(table);
             }
             if (table instanceof Table) {
-                return cast<Table>(table).getTable();
+                return getSubtableFromObject(cast<Table>(table).getTable());
             }
         }
     }
@@ -7835,9 +7852,9 @@ string sql = table.getSelectSql(sh, \args);
           resolved with the \c "tablecode" option, if present, or with a new table object, never with the resolver
           that the application registered, which such code does not get either (see
           @ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()")
-        - any other name raises \c TABLE-ACCESS-DENIED; code that holds a connection or the table objects itself gives
-          table objects wherever a table name can be given (join tables, \c in_select sub-selects, set operations
-          and the members of recursive queries)
+        - any other name raises \c TABLE-ACCESS-DENIED; a table object can be given instead wherever a table name can
+          be given (join tables, \c in_select sub-selects, set operations and the members of recursive queries),
+          under the rules of getSubtableFromObject()
 
         @param table the table name to resolve
         @param opt optional call options; the \c "tablecode" option is used to resolve the name if present
@@ -7877,6 +7894,66 @@ string sql = table.getSelectSql(sh, \args);
             return opt.tablecode(ds, table);
         }
         return sqlutil_resolve_table(ds, table);
+    }
+
+    #! Returns the given table object if the calling code may use it in a query of this table
+    /** A table object that is used in a query of this table (a join table, an \c in_select sub-select, the table of a
+        set operation or of a member of a recursive query, the source of an insert-select or a create-as-select)
+        has its name, and for a class of the caller any SQL, written in SQL that runs on this table's connection.
+        Code that has no access of its own to the application's data (the code that getSubtableFromString() resolves
+        no other name for; see @ref sqlutil_sandbox_table_names) may therefore use only:
+        - this table
+        - a table object that it was given, of this table's connection: an object that was not created for such code
+          (neither by its sandbox nor by other code, such as this module, while such code was served), of a class
+          that restricted code did not declare
+          (@ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()")
+        - for restricted code that is not restricted from database access, any table object of this table's
+          connection when its sandbox created the connection (see
+          @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"), where the
+          code may run any SQL itself: an object that its sandbox created, or one of a class that restricted code did
+          not declare
+
+        Any other object raises \c TABLE-ACCESS-DENIED; other code may use any table object.  The connection of the
+        object is compared with this table's by identity, so an object that answers with another connection is not
+        used.  Code restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") without a sandbox
+        has no sandbox to record the objects that it creates: it cannot create a connection, and it uses only the
+        objects of this table's connection that were not created for it.
+
+        @param table the table object to use in a query of this table
+
+        @return \a table
+
+        @throw TABLE-ACCESS-DENIED the calling code has no access of its own to the application's data and may not
+        use the table object in a query of this table
+
+        @since %SqlUtil 3.11.0
+    */
+    AbstractTable getSubtableFromObject(AbstractTable table) {
+        if (table == self || !sqlutil_caller_lacks_host_data_access()) {
+            return table;
+        }
+        # the answer of a class of the caller is used only if it is this table's connection, where the query runs
+        if (table.getDatasource() == ds) {
+            bool db_denied = SandboxManager::isCallerRestricted(DOM_DATABASE);
+            bool restricted_class = SandboxManager::isFromRestrictedProgram(table);
+            # an object of its own connection, where it may run any SQL itself: one that it created, or one of a class
+            # that restricted code did not declare
+            if (!db_denied && SandboxManager::isObjectOwnedByCaller(ds)
+                    && (!restricted_class || SandboxManager::isObjectOwnedByCaller(table))) {
+                return table;
+            }
+            # an object that it was given: one that was not created for such code, of a class that restricted code did
+            # not declare; code restricted from database access without a sandbox owns every object for the owner
+            # checks
+            if (!restricted_class && !table.created_for_confined
+                    && (!SandboxManager::isObjectOwnedByCaller(table)
+                        || (db_denied && !SandboxManager::isSandboxed()))) {
+                return table;
+            }
+        }
+        throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is restricted or may not access a database, so it "
+            "cannot use a table object in a query of this table unless the object was given to it on this table's "
+            "connection or it created both the object and this table's connection", getDesc());
     }
 
     #! Returns @ref True if the given name is this table's own name
@@ -15159,6 +15236,8 @@ on_exit printf("SQL> %s\n", sql);
     */
     private hash<auto> getSetOperationSelectSqlParts(AbstractTable source, *hash<auto> select_hash,
             reference<list<auto>> args, *hash<auto> opt, string operation, *string into) {
+        # the policy of the caller for a table object (qore#8947)
+        getSubtableFromObject(source);
         validateSetOperationDatasource(source, operation);
 
         source.validateOptionsIntern("OPTION-ERROR", source.getSelectOptions(), \select_hash);
