@@ -366,6 +366,11 @@
     see @ref sqlutil_timestamp_alignment and
     <a href="https://github.com/qoretechnologies/qore/issues/8684">issue 8684</a>.
 
+    @par Oracle Converts Populated Timestamp Columns Online
+    On Oracle, populated tables are converted with @c DBMS_REDEFINITION where eligible; see
+    @ref oracle_timestamp_migration for the privileges, restrictions and recovery
+    (<a href="https://github.com/qoretechnologies/qore/issues/8685">issue 8685</a>).
+
     @par Serialized SqlUtil Objects Keep No Datasource Credentials
     Serialized @ref sqlutilintro "SqlUtil" objects keep the connection name or the masked configuration of their
     datasource instead of its credentials; a registered deserializer gets an empty string for such data, and a

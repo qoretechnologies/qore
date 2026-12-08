@@ -1,9 +1,15 @@
 #!/usr/bin/env qore
 # Copyright 2026 Qore Technologies, s.r.o.
+# In CI the disposable owner creates the data and dependents for each case. Its ordinary connection
+# tests the missing package privilege in dependentObjects. SYSTEM plans and runs the migrations and
+# the identity, index and temporary-table eligibility checks. Temporary rows are session-private,
+# so the migration connection creates that table and its row together with CTAS. The comment-copy check runs an owner procedure
+# on the disposable interim table before redefinition starts. Standalone runs can use an owner with the required migration privileges.
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %prepend-module-path "${SCRIPT_DIR}"
 %requires QUnit
+%requires ./TestRunIsolation.qm
 %requires ./OracleTestIsolation.qm
 %requires OracleSqlUtilBase
 %try-module oracle
@@ -11,9 +17,96 @@
 %endtry
 %exec-class OracleTimestampZoneAlignment
 
+#! Runs a migration plan the way OracleTable runs the SQL of a change (modifyColumn())
+class PlanRunner inherits OracleTable {
+    constructor(AbstractDatasource ds, string name) : OracleTable(ds, name) {
+        checkExistence();
+    }
+
+    run(string sql) {
+        execSql(sql);
+    }
+
+    #! Runs \a before_drop (another session changing the log) before the separate drop of the log
+    setBeforeDrop(code before_drop) {
+        self.before_drop = before_drop;
+    }
+
+    private string dropTimestampMvLog(int log_id) {
+        if (before_drop) {
+            before_drop();
+        }
+        return OracleTable::dropTimestampMvLog(log_id);
+    }
+
+    private {
+        *code before_drop;
+    }
+}
+
 class OracleTimestampZoneAlignment inherits QUnit::Test {
     constructor() : Test("OracleTimestampZoneAlignment", "1.0", \ARGV) {
         addTestCase("populated Oracle timestamp changes require an explicit migration", \transitions());
+        addTestCase("explicit source zone preserves data and dependent Oracle objects", \dependentObjects());
+        addTestCase("unavailable online redefinition refuses before changing a populated column", \unsupportedTable());
+        addTestCase("failed conversion cleans up its own interim and a leftover blocks alignment", \recovery());
+        addTestCase("Oracle DATE preserves the local time of day across zoned migrations", \dateRoundTrip());
+        addTestCase("identity columns refuse a populated online migration during preflight", \unsupportedShape(), (True,));
+        addTestCase("a function-based index on the target refuses online migration during preflight", \unsupportedShape(), (False,));
+        addTestCase("both comments reach the interim before Oracle starts redefinition", \commentCopy());
+        addTestCase("an interrupted final synchronization aborts the active redefinition", \finishFailure());
+        addTestCase("a region zone resolves spring and autumn transitions", \regionConversion());
+        addTestCase("a primary key with the target column refuses during preflight", \restrictedShape(), ("pk",));
+        addTestCase("a unique constraint on a TIMESTAMP WITH TIME ZONE target refuses during preflight",
+            \restrictedShape(), ("unique",));
+        addTestCase("a virtual column using the target refuses during preflight", \restrictedShape(), ("virtual",));
+        addTestCase("a LONG column refuses during preflight", \restrictedShape(), ("long",));
+        addTestCase("a nested table column refuses during preflight", \restrictedShape(), ("nested",));
+        addTestCase("a VPD policy refuses during preflight; OracleTable leaves no log when Oracle refuses the plan's own",
+            \vpdPolicy(), (True, False));
+        addTestCase("a VPD policy refuses during preflight; a raw plan leaves no log when Oracle refuses its own",
+            \vpdPolicy(), (False, False));
+        addTestCase("a failed START through OracleTable keeps a pre-existing materialized view log", \vpdPolicy(),
+            (True, True));
+        addTestCase("a failed START of a raw plan keeps a pre-existing materialized view log", \vpdPolicy(),
+            (False, True));
+        addTestCase("an interim name taken by another session after planning is not dropped", \foreignInterim());
+        addTestCase("a failure after the switch keeps the old copy for recovery", \failureAfterSwitch());
+        addTestCase("a log another session creates after a failed START and cleanup is kept by a raw plan",
+            \foreignLogAfterFailure(), (False,));
+        addTestCase("a log another session creates after a failed START and cleanup is kept, and OracleTable passes "
+            "the error on", \foreignLogAfterFailure(), (True,));
+        addTestCase("a log another session creates before the plan's own log is kept by a raw plan",
+            \logCreatedBeforePlanLog(), (False,));
+        addTestCase("a log another session creates before the plan's own log is kept, and OracleTable passes the "
+            "error on", \logCreatedBeforePlanLog(), (True,));
+        addTestCase("an early START failure drops the log the plan created before it (primary key mode)",
+            \ownLogCleanup(), (False,));
+        addTestCase("an early START failure drops the log the plan created before it (rowid mode)",
+            \ownLogCleanup(), (True,));
+        addTestCase("a successful migration leaves no log on the table and no interim objects (primary key mode)",
+            \migrationLeavesNoLog(), (False,));
+        addTestCase("a successful migration leaves no log on the table and no interim objects (rowid mode)",
+            \migrationLeavesNoLog(), (True,));
+        addTestCase("a migration keeps the log that the table had", \migrationKeepsLog());
+        addTestCase("the plan keeps a log that replaced the one it created", \planLogChecks(), ("swapped",));
+        addTestCase("a failed cleanup names the log the plan created", \planLogChecks(), ("cleanupfail",));
+        addTestCase("the separate drop keeps a log that another session replaced", \runnerLogCheck(), ("replaced",));
+        addTestCase("the separate drop reports a log that another session dropped", \runnerLogCheck(), ("removed",));
+        addTestCase("a failed separate drop reports both errors", \runnerLogCheck(), ("dropfail",));
+        addTestCase("only the plan's top-level report makes the runner drop a log", \runnerReportChecks());
+        addTestCase("a least-privilege user migrates a table in its own schema", \leastPrivilege(), (False,));
+        addTestCase("a least-privilege user migrates another owner's table", \leastPrivilege(), (True,));
+        addTestCase("a least-privilege user migrates another owner's table without comments (primary key mode)",
+            \leastPrivilege(), (True, "nocomment"));
+        addTestCase("a least-privilege user migrates another owner's table without comments (rowid mode)",
+            \leastPrivilege(), (True, "nocomment-rowid"));
+        addTestCase("a least-privilege user migrates another owner's table with a log and no comments without "
+            "COMMENT ANY TABLE", \leastPrivilege(), (True, "log"));
+        addTestCase("the preflight names each missing privilege of a table in the user's own schema",
+            \privilegeChecks(), (False,));
+        addTestCase("the preflight names each missing privilege of another owner's table",
+            \privilegeChecks(), (True,));
         set_return_value(main());
     }
 
@@ -21,15 +114,1115 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
         OracleRunSchema::teardown();
     }
 
-    private transitions() {
+    private dateRoundTrip() {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_date_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        ds.execRaw("create table " + name + " (id number primary key, stamp date, local_stamp timestamp(6) with local time zone)");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name);
+            ds.commit();
+        }
+        ds.execRaw("alter session set time_zone = '+00:00'");
+        OracleTable empty(migration, ds.getUserName() + "." + name);
+        list<auto> empty_sql = empty.getModifyColumnSql("stamp", {"native_type": "timestamp with local time zone", "size": 0},
+            True, {"timestamp_source_zones": {name: {"stamp": "+05:00"}}});
+        ds.execRaw("insert into " + name + " values(1, to_date('2026-07-14 02:15:43', 'YYYY-MM-DD HH24:MI:SS'), "
+            + "from_tz(timestamp '2026-07-14 02:15:43','+05:00'))");
+        ds.execRaw("insert into " + name + " values(2, null, null)");
+        ds.commit();
+        assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-20004.*ORA-42016", \migration.execRaw(), (empty_sql[0],));
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0,22).upr();
+        assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name=%v", interim).n);
+        foreach hash<auto> change in (({"col": "stamp", "type": "timestamp(3) with time zone", "zone": "+05:00",
+                "value": "2026-07-13 21:15:43"}, {"col": "stamp", "type": "date", "zone": "-04:00", "value": "2026-07-13 17:15:43"},
+                {"col": "local_stamp", "type": "date", "zone": "-04:00", "value": "2026-07-13 17:15:43"})) {
+            OracleTable table(migration, ds.getUserName() + "." + name);
+            hash<auto> field = change.type == "date" ? {"native_type": "date"}
+                : {"native_type": "timestamp with time zone", "size": 3};
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", sprintf("%s.*%s.*1 non-NULL", name, change.col),
+                \table.getModifyColumnSql(), (change.col, field));
+            map migration.execRaw($1), table.getModifyColumnSql(change.col, field, True,
+                {"timestamp_source_zones": {name: {change.col: change.zone}}});
+            assertEq(change.type.upr(), ds.selectRow("select data_type from user_tab_columns where "
+                + "table_name=upper(%v) and column_name=upper(%v)", name, change.col).data_type);
+            string value = change.type == "date" ? change.col : sprintf("sys_extract_utc(%s)", change.col);
+            assertEq(change.value, ds.selectRow("select to_char(" + value + ", 'YYYY-MM-DD HH24:MI:SS') as val from "
+                + name + " where id=1").val);
+            assertEq(1, ds.selectRow("select count(*) n from " + name + " where id=2 and " + change.col + " is null").n);
+        }
+    }
+
+    private dependentObjects() {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_dep_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        string ix = name + "_ix";
+        ds.execRaw(sprintf("create table %s (id number primary key, observed timestamp(6), "
+            + "quantity number default 4 constraint %s check(quantity > 0))", name, name + "_ck"));
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name);
+            ds.commit();
+        }
+        string child = name + "_child";
+        ds.execRaw("create table " + child + " (parent_id number references " + name + "(id))");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + child);
+            ds.commit();
+        }
+        ds.execRaw("create or replace trigger " + name + "_tr before insert on " + name
+            + " for each row begin if :new.quantity = 7 then :new.quantity := 8; end if; end;");
+        ds.execRaw(sprintf("create index %s on %s(observed)", ix, name));
+        ds.execRaw("grant select on " + name + " to select_catalog_role");
+        ds.execRaw("comment on table " + name + " is 'retained table'");
+        ds.execRaw("comment on column " + name + ".quantity is 'retained quantity'");
+        ds.execRaw("insert into " + name + " (id, observed) values (1, timestamp '2026-03-08 12:00:00.123456')");
+        ds.execRaw("insert into " + name + " (id) values (2)");
+        ds.execRaw("insert into " + child + " values(1)");
+        ds.commit();
+        OracleTable live(migration, ds.getUserName() + "." + name);
+        hash<auto> options = {"timestamp_source_zones": {name: {"observed": "+05:00"}}};
+        if (ENV.QORE_DB_CONNSTR_ORACLE_SYS) {
+            OracleTable unprivileged(ds, name);
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "online redefinition unavailable",
+                \unprivileged.getModifyColumnSql(), ("observed", {"native_type": "timestamp(6) with time zone"}, True, options));
+        }
+        list<auto> sql = live.getModifyColumnSql("observed", {"native_type": "timestamp(6) with time zone"}, True, options);
+        map migration.execRaw($1), sql;
+        assertEq("2026-03-08 07:00:00.123456", ds.selectRow("select to_char(sys_extract_utc(observed), "
+            + "'YYYY-MM-DD HH24:MI:SS.FF6') stamp from " + name + " where id=1").stamp);
+        assertEq(1, ds.selectRow("select count(*) n from " + name + " where observed is null").n);
+        assertEq("VALID", ds.selectRow("select status from user_indexes where index_name=upper(%v)", ix).status);
+        assertEq(("ID", "OBSERVED", "QUANTITY"), ds.select("select column_name from user_tab_columns "
+            + "where table_name=upper(%v) order by column_id", name).column_name);
+        assertEq(1, ds.selectRow("select count(*) n from user_tab_privs_made where table_name=upper(%v) "
+            + "and grantee='SELECT_CATALOG_ROLE' and privilege='SELECT'", name).n);
+        assertEq("retained table", ds.selectRow("select comments from user_tab_comments where table_name=upper(%v)",
+            name).comments);
+        assertEq("retained quantity", ds.selectRow("select comments from user_col_comments "
+            + "where table_name=upper(%v) and column_name='QUANTITY'", name).comments);
+        ds.execRaw("insert into " + name + " (id) values (3)");
+        ds.execRaw("insert into " + name + " (id,quantity) values (4,7)");
+        assertEq(8, ds.selectRow("select quantity from " + name + " where id=4").quantity);
+        assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-02292", \ds.execRaw(), ("delete from " + name + " where id=1",));
+        assertEq(4, ds.selectRow("select quantity from " + name + " where id=3").quantity);
+        assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-02290", \ds.execRaw(), ("update " + name + " set quantity=0 where id=3",));
+        assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-00001", \ds.execRaw(), ("insert into " + name + " (id) values(1)",));
+    }
+
+    private Datasource connection() {
 %ifdef NoOracle
         testSkip("oracle module unavailable");
 %endif
         if (!ENV.QORE_DB_CONNSTR_ORACLE) {
             testSkip("QORE_DB_CONNSTR_ORACLE is unset");
         }
-        Datasource ds(OracleRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_ORACLE, "OracleTimestampZoneAlignment"));
-        string name = sprintf("tz_align_%d", getpid());
+        return new Datasource(OracleRunSchema::getConnectionString(ENV.QORE_DB_CONNSTR_ORACLE,
+            "OracleTimestampZoneAlignment"));
+    }
+
+    # CI creates a disposable schema through SYSTEM. Use that migration account only on our qualified
+    # table. A standalone connection can be the table owner with EXECUTE on DBMS_REDEFINITION.
+    private Datasource migrationConnection(Datasource owner) {
+        *string admin = ENV.QORE_DB_CONNSTR_ORACLE_SYS;
+        if (!admin) {
+            return owner;
+        }
+        try {
+            Datasource ds(admin);
+            ds.open();
+            return ds;
+        } catch (hash<ExceptionInfo> ex) {
+            throw "TEST-EXCEPTION", TestRun::getPreconditionFailure("QORE_DB_CONNSTR_ORACLE_SYS", admin, ex);
+        }
+    }
+
+    private unsupportedTable() {
+        Datasource ds = connection();
+        string name = "tz_temp_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        Datasource migration = migrationConnection(ds);
+        string qualified = ds.getUserName() + "." + name;
+        # CTAS seeds a session-private row in the same session that checks the real table.
+        migration.execRaw("create global temporary table " + qualified + " on commit preserve rows as "
+            + "select timestamp '2026-03-08 02:30:00' stamp from dual");
+        on_exit {
+            migration.execRaw("truncate table " + qualified);
+            migration.execRaw("drop table " + qualified);
+            migration.commit();
+        }
+        OracleTable live(migration, qualified);
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "ORA-42036",
+            \live.getModifyColumnSql(), ("stamp", {"native_type": "timestamp(6) with time zone"}, True,
+                {"timestamp_source_zones": {name: {"stamp": "UTC"}}}));
+        assertEq(1, migration.selectRow("select count(*) n from " + qualified).n);
+    }
+
+    private unsupportedShape(bool identity) {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_shape_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        ds.execRaw("create table " + name + " (id number " + (identity ? "generated always as identity " : "")
+            + "primary key, stamp timestamp(6))");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + (identity ? " (stamp) values (" : " values (1,")
+            + "timestamp '2026-07-14 12:00:00')");
+        ds.commit();
+        OracleTable live(migration, ds.getUserName() + "." + name);
+        hash<auto> target = {"native_type": "timestamp(6) with time zone"};
+        hash<auto> options = {"timestamp_source_zones": {name: {"stamp": "UTC"}}};
+        list<auto> saved;
+        if (!identity) {
+            saved = live.getModifyColumnSql("stamp", target, True, options);
+            ds.execRaw("create index " + name + "_ix on " + name + "(trunc(stamp))");
+        }
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", identity ? "identity column.*ID" : "function-based index.*_IX",
+            \live.getModifyColumnSql(), ("stamp", target, True, options));
+        if (saved) {
+            assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-20007.*function-based index", \migration.execRaw(), (saved[0],));
+        }
+        assertEq("2026-07-14 12:00", ds.selectRow("select to_char(stamp,'YYYY-MM-DD HH24:MI') v from " + name).v);
+    }
+
+    private restrictedShape(string kind) {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_" + kind + "_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        string nested_type = name + "_t";
+        # on_exit runs when its own block ends, so the type's cleanup is declared at the method's level.
+        on_exit if (kind == "nested") {
+            ds.execRaw("drop type " + nested_type);
+            ds.commit();
+        }
+        if (kind == "nested") {
+            ds.execRaw("create type " + nested_type + " as table of number");
+        }
+        hash<string, string> columns = {
+            "pk": "id number, stamp timestamp(6), constraint " + name + "_pk primary key (id, stamp)",
+            "unique": "id number primary key, stamp timestamp(6) constraint " + name + "_uk unique",
+            "virtual": "id number primary key, stamp timestamp(6), day date as (trunc(stamp))",
+            "long": "id number primary key, stamp timestamp(6), notes long",
+            "nested": "id number primary key, stamp timestamp(6), nums " + nested_type,
+        };
+        hash<string, string> reasons = {
+            "pk": "ORA-20009: Primary key " + name.upr() + "_PK includes column STAMP",
+            "unique": "ORA-20010: Unique constraint " + name.upr() + "_UK on column STAMP",
+            "virtual": "ORA-20011: Virtual column DAY uses column STAMP",
+            "long": "ORA-20012: LONG column NOTES",
+            "nested": "ORA-20013: Nested table storage " + name.upr() + "_NT",
+        };
+        ds.execRaw("create table " + name + " (" + columns{kind} + ")"
+            + (kind == "nested" ? " nested table nums store as " + name + "_nt" : ""));
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + " (id, stamp) values (1, timestamp '2026-07-14 12:00:00')");
+        ds.commit();
+        OracleTable live(migration, ds.getUserName() + "." + name);
+        hash<auto> options = {"timestamp_source_zones": {name: {"stamp": "UTC"}}};
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", reasons{kind}, \live.getModifyColumnSql(),
+            ("stamp", {"native_type": "timestamp(6) with time zone"}, True, options));
+        assertEq("2026-07-14 12:00", ds.selectRow("select to_char(stamp,'YYYY-MM-DD HH24:MI') v from " + name).v);
+        assertEq("TIMESTAMP(6)", ds.selectRow("select data_type from user_tab_columns where table_name=%v "
+            + "and column_name='STAMP'", name.upr()).data_type);
+    }
+
+    #! A failed START on a VPD table, with the preflight's VPD check disabled to reach it
+    /** @param qore_runner run the plan with OracleTable (as modifyColumn() does), or as raw SQL
+        @param preexisting_log the table has a materialized view log of its own before the migration
+    */
+    private vpdPolicy(bool qore_runner, bool preexisting_log) {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_vpd_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        string owner = ds.getUserName().upr();
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+        string policy = name.upr() + "_P";
+        ds.execRaw("create table " + name + " (id number primary key, stamp timestamp(6))");
+        on_exit {
+            ds.rollback();
+            if (ds.selectRow("select count(*) n from user_mview_logs where master=%v", name.upr()).n) {
+                ds.execRaw("drop materialized view log on " + name);
+            }
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        ds.execRaw("create function " + name + "_f (s varchar2, o varchar2) return varchar2 is begin return '1=1'; end;");
+        on_exit {
+            ds.execRaw("drop function " + name + "_f");
+            ds.commit();
+        }
+        if (preexisting_log) {
+            ds.execRaw("create materialized view log on " + name + " with primary key");
+        }
+        ds.execRaw("insert into " + name + " values (1, timestamp '2026-07-14 12:00:00')");
+        ds.commit();
+        OracleTable table(migration, owner + "." + name);
+        hash<auto> target = {"native_type": "timestamp(6) with time zone"};
+        hash<auto> opt = {"timestamp_source_zones": {name: {"stamp": "+05:00"}}};
+        # A plan saved before the policy appears; its own preflight also refuses.
+        list<auto> plan = table.getModifyColumnSql("stamp", target, True, opt);
+        try {
+            migration.exec("begin sys.dbms_rls.add_policy(object_schema=>%v,object_name=>%v,policy_name=>%v,"
+                + "function_schema=>%v,policy_function=>%v); end;", owner, name.upr(), policy, owner,
+                name.upr() + "_F");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("the migration user cannot create a VPD policy: " + ex.desc);
+        }
+        bool dropped;
+        on_exit if (!dropped) {
+            migration.exec("begin sys.dbms_rls.drop_policy(object_schema=>%v,object_name=>%v,policy_name=>%v); end;",
+                owner, name.upr(), policy);
+            migration.commit();
+        }
+        OracleTable live(migration, owner + "." + name);
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "ORA-20008: Row-level security.*" + policy,
+            \live.getModifyColumnSql(), ("stamp", target, True, opt));
+        assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-20008", \migration.execRaw(), (plan[0],));
+        # Without the preflight, a table without a log fails when the plan creates its own log (ORA-28133: full table
+        # access is restricted by the policy), and a table with a log fails at START (ORA-42045).
+        string unchecked = replace(plan[0], "from all_policies where object_owner=own",
+            "from all_policies where 1=0 and object_owner=own");
+        assertTrue(unchecked != plan[0], "Oracle migration has no VPD check");
+        int logs = preexisting_log ? 1 : 0;
+        assertEq(logs, ds.selectRow("select count(*) n from user_mview_logs where master=%v", name.upr()).n);
+        if (qore_runner) {
+            PlanRunner runner(migration, owner + "." + name);
+            # The error is Oracle's own: the plan has no log of its own to clean up, and the runner has nothing to drop.
+            assertThrows("DBI:ORACLE:OCI-ERROR", preexisting_log ? "^[^;]*ORA-42045" : "^[^;]*ORA-28133",
+                \runner.run(), (unchecked,));
+            # An ORA-20014 raised by other code is not this operation's report: no log is dropped.
+            if (preexisting_log) {
+                assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-20014: not the plan",
+                    \runner.run(), ("begin raise_application_error(-20014,'not the plan " + interim + "'); end;",));
+            }
+        } else {
+            *string error;
+            try {
+                migration.execRaw(unchecked);
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex.desc;
+            }
+            assertRegex(preexisting_log ? "ORA-42045" : "ORA-28133", error ?? "");
+            assertNRegex("ORA-20014|ORA-20005", error ?? "");
+        }
+        assertEq(logs, ds.selectRow("select count(*) n from user_mview_logs where master=%v", name.upr()).n);
+        assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name=%v", interim).n);
+        assertEq("TIMESTAMP(6)", ds.selectRow("select data_type from user_tab_columns where table_name=%v "
+            + "and column_name='STAMP'", name.upr()).data_type);
+        assertEq("2026-07-14 12:00", ds.selectRow("select to_char(stamp,'YYYY-MM-DD HH24:MI') v from " + name).v);
+        # Without the policy the table is eligible again and nothing is left over from the failure.
+        migration.exec("begin sys.dbms_rls.drop_policy(object_schema=>%v,object_name=>%v,policy_name=>%v); end;",
+            owner, name.upr(), policy);
+        dropped = True;
+        OracleTable eligible(migration, owner + "." + name);
+        map migration.execRaw($1), eligible.getModifyColumnSql("stamp", target, True, opt);
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(sys_extract_utc(stamp),'YYYY-MM-DD HH24:MI') v from "
+            + name).v);
+        assertEq(logs, ds.selectRow("select count(*) n from user_mview_logs where master=%v", name.upr()).n);
+    }
+
+    private foreignInterim() {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_foreign_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+        ds.execRaw("create table " + name + " (id number primary key, stamp timestamp(6))");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + " values (1, timestamp '2026-07-14 12:00:00')");
+        ds.commit();
+        OracleTable table(migration, ds.getUserName() + "." + name);
+        string plan = table.getModifyColumnSql("stamp", {"native_type": "timestamp(6) with time zone"}, True,
+            {"timestamp_source_zones": {name: {"stamp": "+05:00"}}})[0];
+        # Another session takes the reserved name between planning and execution.
+        ds.execRaw("create table " + interim + " (marker number)");
+        on_exit {
+            ds.execRaw("drop table " + interim + " purge");
+            ds.commit();
+        }
+        ds.execRaw("insert into " + interim + " values (17)");
+        ds.commit();
+        assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-00955", \migration.execRaw(), (plan,));
+        assertEq(17, ds.selectRow("select marker from " + interim).marker);
+        assertEq("TIMESTAMP(6)", ds.selectRow("select data_type from user_tab_columns where table_name=%v "
+            + "and column_name='STAMP'", name.upr()).data_type);
+    }
+
+    #! Replaces \a text of the redefinition block in a plan with \a replacement, and asserts that it was found
+    /** The plan runs the block with EXECUTE IMMEDIATE of a string literal, so the quotes of both are doubled.
+    */
+    private string replacePlan(string plan, string text, string replacement) {
+        string rv = replace(plan, replace(text, "'", "''"), replace(replacement, "'", "''"));
+        assertTrue(rv != plan, "the plan has: " + text);
+        return rv;
+    }
+
+    #! Creates a table with a row and an autonomous procedure that creates its materialized view log
+    /** The procedure is another transaction that the plan calls at an exact point: a deterministic stand-in for
+        another session (or a START that created its log).
+    */
+    private string raceTable(Datasource ds, string prefix, bool rowid = False) {
+        string name = prefix + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        string log_kind = rowid ? "rowid" : "primary key";
+        ds.execRaw("create table " + name + " (id number" + (rowid ? "" : " primary key") + ", stamp timestamp(6))");
+        ds.execRaw("insert into " + name + " values (1, timestamp '2026-07-14 12:00:00')");
+        ds.execRaw("create procedure " + name + "_mklog authid definer is pragma autonomous_transaction; begin "
+            + "execute immediate 'create materialized view log on " + name + " with " + log_kind + "'; end;");
+        ds.execRaw("create procedure " + name + "_swaplog authid definer is pragma autonomous_transaction; begin "
+            + "execute immediate 'drop materialized view log on " + name + "'; "
+            + "execute immediate 'create materialized view log on " + name + " with " + log_kind + "'; end;");
+        ds.commit();
+        return name;
+    }
+
+    private dropRaceTable(Datasource ds, string name) {
+        ds.rollback();
+        ds.execRaw("drop procedure " + name + "_mklog");
+        ds.execRaw("drop procedure " + name + "_swaplog");
+        if (mvLogId(ds, name)) {
+            ds.execRaw("drop materialized view log on " + name);
+        }
+        ds.execRaw("drop table " + name + " purge");
+        ds.commit();
+    }
+
+    #! The object id of the MLOG$ table of the table's materialized view log, if it has one
+    private *int mvLogId(Datasource ds, string name) {
+        return ds.selectRow("select o.object_id from user_mview_logs l join user_objects o "
+            + "on o.object_name=l.log_table and o.object_type='TABLE' where l.master=%v", name.upr()).object_id;
+    }
+
+    #! A plan whose START fails before creating a log; another transaction creates a log after the failure
+    /** The plan's own log is gone when the failure handler has finished; another transaction then creates a log, which
+        must be kept (the plan's error is still the original one).
+    */
+    private foreignLogAfterFailure(bool qore_runner) {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = raceTable(ds, "tz_race_");
+        on_exit dropRaceTable(ds, name);
+        string owner = ds.getUserName().upr();
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+        OracleTable table(migration, owner + "." + name);
+        string plan = table.getModifyColumnSql("stamp", {"native_type": "timestamp(6) with time zone"}, True,
+            {"timestamp_source_zones": {name: {"stamp": "+05:00"}}})[0];
+        plan = replacePlan(plan, "sys.dbms_redefinition.start_redef_table(own,src,tmp,mapping,mode_);",
+            "raise_application_error(-20123,'injected START failure');");
+        plan = replacePlan(plan, "    end if;\n    raise;\nend;",
+            "    end if;\n    " + owner + "." + name.upr() + "_MKLOG;\n    raise;\nend;");
+        if (qore_runner) {
+            PlanRunner runner(migration, owner + "." + name);
+            assertThrows("DBI:ORACLE:OCI-ERROR", "^[^\\n]*?ORA-20123: injected START failure", \runner.run(),
+                (plan,));
+        } else {
+            assertThrows("DBI:ORACLE:OCI-ERROR", "^[^\\n]*?ORA-20123: injected START failure", \migration.execRaw(),
+                (plan,));
+        }
+        assertTrue(exists mvLogId(ds, name), "the log that another transaction created is kept");
+        assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name=%v", interim).n);
+        assertEq("TIMESTAMP(6)", ds.selectRow("select data_type from user_tab_columns where table_name=%v "
+            + "and column_name='STAMP'", name.upr()).data_type);
+    }
+
+    #! The plan's own handling of the log that it created before START
+    /** START is replaced by a failure; the log is the one that the plan created before it. "swapped": another
+        transaction replaces the log before the handler drops it, so it is not the plan's log any more and is kept.
+        "cleanupfail": the cleanup fails after the plan created the log, and ORA-20005 names it.
+    */
+    private planLogChecks(string mode) {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = raceTable(ds, "tz_planlog_");
+        on_exit dropRaceTable(ds, name);
+        string owner = ds.getUserName().upr();
+        OracleTable table(migration, owner + "." + name);
+        string plan = table.getModifyColumnSql("stamp", {"native_type": "timestamp(6) with time zone"}, True,
+            {"timestamp_source_zones": {name: {"stamp": "+05:00"}}})[0];
+        plan = replacePlan(plan, "sys.dbms_redefinition.start_redef_table(own,src,tmp,mapping,mode_);",
+            "raise_application_error(-20123,'injected START failure');");
+        if (mode == "swapped") {
+            plan = replacePlan(plan, "if log_id is not null and mvlog_id = log_id then",
+                owner + "." + name.upr() + "_SWAPLOG; if log_id is not null and mvlog_id = log_id then");
+            assertThrows("DBI:ORACLE:OCI-ERROR", "^[^\n]*?ORA-20123: injected START failure", \migration.execRaw(),
+                (plan,));
+            assertTrue(exists mvLogId(ds, name), "the log that replaced the recorded one is kept");
+        } else {
+            plan = replacePlan(plan, "if log_id is not null and mvlog_id = log_id then",
+                "raise_application_error(-20888,'injected cleanup failure'); "
+                + "if log_id is not null and mvlog_id = log_id then");
+            assertThrows("DBI:ORACLE:OCI-ERROR", "^[^\n]*?ORA-20005: the materialized view log that this operation "
+                + "created may remain: check ALL_MVIEW_LOGS and drop it with DROP MATERIALIZED VIEW LOG ON \""
+                + owner + "\".\"" + name.upr() + "\"; ORA-20123: injected START failure.*ORA-20888",
+                \migration.execRaw(), (plan,));
+            assertTrue(exists mvLogId(ds, name), "the log remains as the error says");
+        }
+        assertEq("TIMESTAMP(6)", ds.selectRow("select data_type from user_tab_columns where table_name=%v "
+            + "and column_name='STAMP'", name.upr()).data_type);
+    }
+
+    #! The runner's separate drop checks the log's object id before dropping it
+    /** START is replaced by a failure; the plan cannot drop the log that it created before START ("replaced" and "removed": an injected failure; "dropfail": a database trigger), so it reports it with
+        ORA-20014; another session then changes the log before the runner's separate drop.
+    */
+    private runnerLogCheck(string mode) {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        if (mode == "dropfail" && migration == ds) {
+            testSkip("QORE_DB_CONNSTR_ORACLE_SYS is required to create a database trigger");
+        }
+        string name = raceTable(ds, "tz_logchk_");
+        on_exit dropRaceTable(ds, name);
+        string owner = ds.getUserName().upr();
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+        OracleTable table(migration, owner + "." + name);
+        string plan = table.getModifyColumnSql("stamp", {"native_type": "timestamp(6) with time zone"}, True,
+            {"timestamp_source_zones": {name: {"stamp": "+05:00"}}})[0];
+        plan = replacePlan(plan, "sys.dbms_redefinition.start_redef_table(own,src,tmp,mapping,mode_);",
+            "raise_application_error(-20123,'injected START failure');");
+        PlanRunner runner(migration, owner + "." + name);
+        string trigger = owner + "_TZBLK";
+        bool blocked;
+        on_exit if (blocked) {
+            migration.execRaw("drop trigger " + trigger);
+            migration.commit();
+        }
+        if (mode == "dropfail") {
+            migration.execRaw("create trigger " + trigger + " before drop on database begin "
+                + "if ora_dict_obj_owner = '" + owner + "' and (ora_dict_obj_type in ('SNAPSHOT LOG', "
+                + "'MATERIALIZED VIEW LOG') or ora_dict_obj_name like 'MLOG$%') then "
+                + "raise_application_error(-20777,'materialized view log drop blocked'); end if; end;");
+            blocked = True;
+        } else {
+            plan = replacePlan(plan, "execute immediate 'drop materialized view log on '",
+                "raise_application_error(-20777,'injected drop failure'); "
+                + "execute immediate 'drop materialized view log on '");
+        }
+        *int replaced_id;
+        if (mode == "replaced") {
+            runner.setBeforeDrop(sub () {
+                ds.execRaw("drop materialized view log on " + name);
+                ds.execRaw("create materialized view log on " + name + " with primary key");
+                replaced_id = mvLogId(ds, name);
+            });
+        } else if (mode == "removed") {
+            runner.setBeforeDrop(sub () {
+                ds.execRaw("drop materialized view log on " + name);
+            });
+        }
+        string report = "(?s)^[^\\n]*?ORA-20014: QORE-TZ-MVLOG\\(" + interim + ",[0-9]+\\): the materialized "
+            + "view log that this operation created remains; drop it with DROP MATERIALIZED VIEW LOG ON \""
+            + owner + "\".\"" + name.upr() + "\".*the operation failed: ORA-20123: injected START failure";
+        switch (mode) {
+            case "replaced":
+                assertThrows("DBI:ORACLE:OCI-ERROR", report + ".*is no longer the one that this operation "
+                    + "created.*SqlUtil did not drop it", \runner.run(), (plan,));
+                assertEq(replaced_id, mvLogId(ds, name), "the other session's log is kept");
+                break;
+            case "removed":
+                assertThrows("DBI:ORACLE:OCI-ERROR", report + ".*no longer exists; no cleanup is left to do",
+                    \runner.run(), (plan,));
+                assertFalse(exists mvLogId(ds, name));
+                break;
+            case "dropfail":
+                assertThrows("DBI:ORACLE:OCI-ERROR", report + ".*ORA-20777.*running drop materialized view log on "
+                    + ".* as a separate call also failed: .*ORA-20777: materialized view log drop blocked",
+                    \runner.run(), (plan,));
+                assertTrue(exists mvLogId(ds, name), "the log remains when its drop fails");
+                # the session has no open transaction left: the table can be locked by another session
+                migration.execRaw("drop trigger " + trigger);
+                migration.commit();
+                blocked = False;
+                ds.execRaw("lock table " + name + " in exclusive mode nowait");
+                ds.rollback();
+                break;
+        }
+        assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name=%v", interim).n);
+        assertEq("TIMESTAMP(6)", ds.selectRow("select data_type from user_tab_columns where table_name=%v "
+            + "and column_name='STAMP'", name.upr()).data_type);
+    }
+
+    #! The column's data type and value are unchanged and the plan left no interim table
+    private assertUnchanged(Datasource ds, string name, string interim) {
+        assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name=%v", interim).n);
+        assertEq("TIMESTAMP(6)", ds.selectRow("select data_type from user_tab_columns where table_name=%v "
+            + "and column_name='STAMP'", name.upr()).data_type);
+        assertEq("2026-07-14 12:00", ds.selectRow("select to_char(stamp,'YYYY-MM-DD HH24:MI') v from " + name).v);
+    }
+
+    #! Another transaction creates the table's log between the plan's check for one and its own CREATE
+    /** The plan's CREATE fails with ORA-12000, so the log of the other transaction is kept (the same object), and
+        nothing else is changed. The other transaction is an autonomous procedure that records the object id of the log
+        that it creates.
+    */
+    private logCreatedBeforePlanLog(bool qore_runner) {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = raceTable(ds, "tz_window_");
+        on_exit dropRaceTable(ds, name);
+        string owner = ds.getUserName().upr();
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+        ds.execRaw("create table " + name + "_rec (id number)");
+        ds.execRaw("create procedure " + name + "_mkrec authid definer is pragma autonomous_transaction; begin "
+            + "execute immediate 'create materialized view log on " + name + " with primary key'; "
+            + "insert into " + name + "_rec select o.object_id from user_mview_logs l join user_objects o "
+            + "on o.object_name=l.log_table and o.object_type='TABLE' where l.master='" + name.upr() + "'; "
+            + "commit; end;");
+        ds.commit();
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop procedure " + name + "_mkrec");
+            ds.execRaw("drop table " + name + "_rec purge");
+            ds.commit();
+        }
+        OracleTable table(migration, owner + "." + name);
+        string plan = table.getModifyColumnSql("stamp", {"native_type": "timestamp(6) with time zone"}, True,
+            {"timestamp_source_zones": {name: {"stamp": "+05:00"}}})[0];
+        # the other transaction acts right after the plan has counted the table's logs (none)
+        plan = replacePlan(plan, "select count(*) into had_mvlog from all_mview_logs where log_owner=own "
+            "and master=src;", "select count(*) into had_mvlog from all_mview_logs where log_owner=own "
+            "and master=src; " + owner + "." + name.upr() + "_MKREC;");
+        *string error;
+        try {
+            if (qore_runner) {
+                PlanRunner runner(migration, owner + "." + name);
+                runner.run(plan);
+            } else {
+                migration.execRaw(plan);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex.desc;
+        }
+        assertRegex("^[^\n]*?ORA-12000", error ?? "");
+        assertNRegex("ORA-20014|ORA-20005|SqlUtil dropped", error ?? "");
+        *int other_id = ds.selectRow("select id from " + name + "_rec").id;
+        assertTrue(exists other_id, "the other transaction created its log");
+        assertEq(other_id, mvLogId(ds, name), "the log of the other transaction is kept");
+        assertUnchanged(ds, name, interim);
+    }
+
+    #! A START that fails before doing anything: the log that the plan created before it is dropped by the plan
+    /** @param rowid use a table without a primary key (rowid mode), whose log is a rowid log
+    */
+    private ownLogCleanup(bool rowid) {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = raceTable(ds, "tz_ownlog_", rowid);
+        on_exit dropRaceTable(ds, name);
+        string owner = ds.getUserName().upr();
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+        OracleTable table(migration, owner + "." + name);
+        string plan = table.getModifyColumnSql("stamp", {"native_type": "timestamp(6) with time zone"}, True,
+            {"timestamp_source_zones": {name: {"stamp": "+05:00"}}})[0];
+        # START is replaced by a failure that reports the table's log at that point: the plan's own
+        plan = replacePlan(plan, "sys.dbms_redefinition.start_redef_table(own,src,tmp,mapping,mode_);",
+            "declare n number; kind varchar2(100); begin "
+            "select count(*), max('pk=' || primary_key || ' rowid=' || rowids) into n, kind from all_mview_logs "
+            "where log_owner=own and master=src; "
+            "raise_application_error(-20123,'injected START failure: logs=' || n || ' ' || kind); end;");
+        string expected = "ORA-20123: injected START failure: logs=1 " + (rowid ? "pk=NO rowid=YES" : "pk=YES rowid=NO");
+        foreach bool qore_runner in (False, True) {
+            if (qore_runner) {
+                PlanRunner runner(migration, owner + "." + name);
+                assertThrows("DBI:ORACLE:OCI-ERROR", "^[^\\n]*?" + expected, \runner.run(), (plan,));
+            } else {
+                assertThrows("DBI:ORACLE:OCI-ERROR", "^[^\\n]*?" + expected, \migration.execRaw(), (plan,));
+            }
+            assertFalse(exists mvLogId(ds, name), "the log that the plan created is dropped");
+            assertUnchanged(ds, name, interim);
+        }
+    }
+
+    #! A successful migration leaves no log on the table and nothing of the interim
+    private migrationLeavesNoLog(bool rowid) {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = raceTable(ds, "tz_nolog_", rowid);
+        on_exit dropRaceTable(ds, name);
+        string owner = ds.getUserName().upr();
+        OracleTable table(migration, owner + "." + name);
+        map migration.execRaw($1), table.getModifyColumnSql("stamp", {"native_type": "timestamp(6) with time zone"},
+            True, {"timestamp_source_zones": {name: {"stamp": "+05:00"}}});
+        assertEq("TIMESTAMP(6) WITH TIME ZONE", ds.selectRow("select data_type from user_tab_columns where "
+            "table_name=%v and column_name='STAMP'", name.upr()).data_type);
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(sys_extract_utc(stamp),'YYYY-MM-DD HH24:MI') v "
+            "from " + name).v);
+        assertFalse(exists mvLogId(ds, name), "the table has no log after the migration");
+        assertEq(0, ds.selectRow("select count(*) n from user_mview_logs where master=%v", name.upr()).n);
+        assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name like 'QORE_TZ_%'").n);
+    }
+
+    #! A table that had a log keeps one
+    private migrationKeepsLog() {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = raceTable(ds, "tz_keeplog_");
+        on_exit dropRaceTable(ds, name);
+        string owner = ds.getUserName().upr();
+        ds.execRaw("create materialized view log on " + name + " with primary key");
+        OracleTable table(migration, owner + "." + name);
+        map migration.execRaw($1), table.getModifyColumnSql("stamp", {"native_type": "timestamp(6) with time zone"},
+            True, {"timestamp_source_zones": {name: {"stamp": "+05:00"}}});
+        assertEq("TIMESTAMP(6) WITH TIME ZONE", ds.selectRow("select data_type from user_tab_columns where "
+            "table_name=%v and column_name='STAMP'", name.upr()).data_type);
+        # the table has one log, of the kind that it had
+        list<hash<auto>> logs = ds.selectRows("select primary_key, rowids from user_mview_logs where master=%v",
+            name.upr());
+        assertEq(({"primary_key": "YES", "rowids": "NO"},), (map $1{"primary_key", "rowids"}, logs),
+            "the table keeps a primary key log");
+        assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name like 'QORE_TZ_%'").n);
+    }
+
+    #! An ORA-20014 marker raised by other SQL, or below another top-level error, never makes the runner drop a log
+    private runnerReportChecks() {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = raceTable(ds, "tz_report_");
+        on_exit dropRaceTable(ds, name);
+        string owner = ds.getUserName().upr();
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+        ds.execRaw("create materialized view log on " + name + " with primary key");
+        int log_id = mvLogId(ds, name);
+        string marker = interim + "," + log_id + "): ";
+        PlanRunner runner(migration, owner + "." + name);
+        # the marker of this table and log, built by SQL that is not the redefinition plan
+        assertThrows("DBI:ORACLE:OCI-ERROR", "^[^;]*ORA-20014: QORE-TZ-MVLOG\\(" + interim + "[^;]*$", \runner.run(),
+            ("begin raise_application_error(-20014,'QORE-TZ-' || 'MVLOG(" + marker + "unrelated'); end;",));
+        assertEq(log_id, mvLogId(ds, name), "an unrelated report does not drop the log");
+        # the plan's marker below another top-level error
+        assertThrows("DBI:ORACLE:OCI-ERROR", "^[^\\n]*?ORA-20999: wrapped[^;]*$", \runner.run(),
+            ("begin begin raise_application_error(-20014,'QORE-TZ-MVLOG(' || '" + marker + "nested'); "
+            + "exception when others then raise_application_error(-20999,'wrapped',true); end; end;",));
+        assertEq(log_id, mvLogId(ds, name), "a nested report does not drop the log");
+        # the same marker as the top-level error of SQL with the plan's report: the log is dropped
+        assertThrows("DBI:ORACLE:OCI-ERROR", "(?s)ORA-20014: QORE-TZ-MVLOG.*SqlUtil dropped the materialized view log",
+            \runner.run(), ("begin raise_application_error(-20014,'QORE-TZ-MVLOG(' || '" + marker
+            + "plan report'); end;",));
+        assertFalse(exists mvLogId(ds, name), "the report of the plan drops the log");
+    }
+
+    #! Creates a user through the administrator's connection with the given grants; returns its password
+    private string createUser(Datasource admin, string user, list<string> grants) {
+        string pass = "Q" + get_random_string(20).lwr() + "_7";
+        string tablespace = admin.selectRow("select property_value from database_properties "
+            "where property_name = 'DEFAULT_PERMANENT_TABLESPACE'").property_value;
+        admin.exec(sprintf("create user %s identified by \"%s\" default tablespace %s quota unlimited on %s", user,
+            pass, tablespace, tablespace));
+        admin.exec(sprintf("grant %s to %s", (foldl $1 + ", " + $2, grants), user));
+        try {
+            admin.exec("grant execute on sys.dbms_redefinition to " + user);
+        } catch (hash<ExceptionInfo> ex) {
+            # SYSTEM (the CI administrator) cannot grant EXECUTE on SYS.DBMS_REDEFINITION (ORA-01031), but may grant
+            # the role that has EXECUTE on it and on other packages. The tests therefore prove that the documented
+            # privileges are sufficient, not that the package grant is minimal, and they do not check that grant.
+            try {
+                admin.exec("grant execute_catalog_role to " + user);
+            } catch (hash<ExceptionInfo> ex1) {
+                testSkip("the administrator cannot grant EXECUTE on DBMS_REDEFINITION: " + ex.desc + "; " + ex1.desc);
+            }
+        }
+        admin.commit();
+        return pass;
+    }
+
+    #! Ends the connection's transaction (catalog reads start one) and closes it
+    private closeConnection(Datasource ds) {
+        on_exit ds.close();
+        ds.rollback();
+    }
+
+    #! A new connection of \a user on the administrator's database
+    private Datasource userConnection(string user, string pass) {
+        hash<auto> config = parse_datasource(ENV.QORE_DB_CONNSTR_ORACLE_SYS);
+        config.user = user.lwr();
+        config.pass = pass;
+        Datasource rv(make_datasource_string(config));
+        rv.open();
+        return rv;
+    }
+
+    #! A user with exactly the documented privileges migrates a table; without some of them, the preflight
+    #! refuses with their names
+    /** @param other_schema the table is another owner's
+        @param variant the table of another owner: NOTHING: with a primary key and a comment; \c "nocomment": with
+        a primary key and no comment, \c "nocomment-rowid": without a primary key (rowid mode) and no comment: the log
+        that the plan creates needs COMMENT ANY TABLE; \c "log": with a primary key, a materialized view log and no
+        comment: COMMENT ANY TABLE is not needed
+    */
+    private leastPrivilege(bool other_schema, *string variant) {
+        bool comment = !variant;
+        bool rowid = variant == "nocomment-rowid";
+        bool has_log = variant == "log";
+        Datasource ds = connection();
+        if (!ENV.QORE_DB_CONNSTR_ORACLE_SYS) {
+            testSkip("QORE_DB_CONNSTR_ORACLE_SYS is required to create users with the documented privileges");
+        }
+        Datasource admin = migrationConnection(ds);
+        on_exit admin.rollback();
+        string user = ds.getUserName().upr() + (other_schema ? "_LPM" : "_LPO");
+        list<string> grants;
+        list<string> withheld;
+        if (other_schema) {
+            grants = ("create session", "create any table", "alter any table", "drop any table", "lock any table",
+                "select any table", "create any index", "create any trigger");
+            # granted after the refusal: roles are enabled when a session starts; COMMENT ANY TABLE is needed for
+            # the comments of the table and for the log that the plan creates on a table without one
+            withheld = has_log ? ("select_catalog_role",) : ("comment any table", "select_catalog_role");
+        } else {
+            grants = ("create session", "create table");
+            withheld = ("create materialized view", "create trigger");
+        }
+        # the user is dropped if it was created, also when createUser() fails after creating it
+        on_exit if (admin.selectRow("select count(*) n from all_users where username=%v", user).n) {
+            admin.exec("drop user " + user + " cascade");
+            admin.commit();
+        }
+        string pass = createUser(admin, user, grants + (other_schema ? () : ("create trigger",)));
+
+        # the table has an index, a trigger and comments, which are copied as dependents
+        Datasource owner_ds = other_schema ? ds : userConnection(user, pass);
+        on_exit if (owner_ds != ds) {
+            closeConnection(owner_ds);
+        }
+        string name = "tz_lp_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        owner_ds.execRaw("create table " + name + " (id number" + (rowid ? "" : " primary key")
+            + ", stamp timestamp(6), q number)");
+        owner_ds.execRaw("create index " + name + "_q on " + name + " (q)");
+        owner_ds.execRaw("create trigger " + name + "_t before insert on " + name + " for each row begin "
+            + ":new.q := nvl(:new.q, 0); end;");
+        if (comment) {
+            owner_ds.execRaw("comment on table " + name + " is 'least privilege'");
+        }
+        if (has_log) {
+            owner_ds.execRaw("create materialized view log on " + name + " with primary key");
+        }
+        owner_ds.execRaw("insert into " + name + " (id, stamp) values (1, timestamp '2026-07-14 12:00:00')");
+        owner_ds.commit();
+        on_exit if (other_schema) {
+            ds.rollback();
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        string owner = owner_ds.getUserName().upr();
+        if (!other_schema) {
+            # the trigger exists; the privilege is withheld for the refusal
+            admin.exec("revoke create trigger from " + user);
+            admin.commit();
+        }
+        hash<auto> target = {"native_type": "timestamp(6) with time zone"};
+        hash<auto> opt = {"timestamp_source_zones": {name: {"stamp": "+05:00"}}};
+        {
+            Datasource refused = userConnection(user, pass);
+            on_exit closeConnection(refused);
+            OracleTable table(refused, owner + "." + name);
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "ORA-20015: Missing privileges for "
+                + "DBMS_REDEFINITION: " + (map $1.upr(), withheld).join(", "), \table.getModifyColumnSql(),
+                ("stamp", target, True, opt));
+        }
+        admin.exec(sprintf("grant %s to %s", withheld.join(", "), user));
+        admin.commit();
+        Datasource migration = userConnection(user, pass);
+        on_exit closeConnection(migration);
+        OracleTable table(migration, owner + "." + name);
+        map migration.execRaw($1), table.getModifyColumnSql("stamp", target, True, opt);
+        string prefix = other_schema ? owner + "." : "";
+        assertEq("2026-07-14 07:00", migration.selectRow("select to_char(sys_extract_utc(stamp),'YYYY-MM-DD HH24:MI') "
+            + "v from " + prefix + name).v);
+        assertEq("TIMESTAMP(6) WITH TIME ZONE", admin.selectRow("select data_type from all_tab_columns where owner=%v "
+            + "and table_name=%v and column_name='STAMP'", owner, name.upr()).data_type);
+        assertEq(1, admin.selectRow("select count(*) n from all_triggers where owner=%v and table_name=%v",
+            owner, name.upr()).n);
+        assertEq(comment ? "least privilege" : "", admin.selectRow("select comments from all_tab_comments "
+            + "where owner=%v and table_name=%v", owner, name.upr()).comments ?? "");
+        # a log that the table had is kept, and the plan's own log goes with the old copy
+        assertEq(has_log ? 1 : 0, admin.selectRow("select count(*) n from all_mview_logs where log_owner=%v and "
+            + "master=%v", owner, name.upr()).n);
+        # the trigger still runs (the owner inserts: the migration privileges include no INSERT on another owner's table)
+        owner_ds.execRaw("insert into " + name + " (id) values (2)");
+        assertEq(0, owner_ds.selectRow("select q from " + name + " where id=2").q);
+        owner_ds.commit();
+        assertEq(0, admin.selectRow("select count(*) n from all_objects where owner=%v and object_name like %v", owner,
+            "QORE_TZ_%").n);
+    }
+
+    #! Each system privilege and role that the preflight checks, withheld alone, is refused by its name
+    /** The user holds every checked privilege but one: the typed refusal must name exactly that one, so that removing
+        any single check is noticed. The administrator's grants are used in place of EXECUTE on the package
+        (see createUser()).
+    */
+    private privilegeChecks(bool other_schema) {
+        Datasource ds = connection();
+        if (!ENV.QORE_DB_CONNSTR_ORACLE_SYS) {
+            testSkip("QORE_DB_CONNSTR_ORACLE_SYS is required to create users with the documented privileges");
+        }
+        Datasource admin = migrationConnection(ds);
+        on_exit admin.rollback();
+        string user = ds.getUserName().upr() + (other_schema ? "_PCM" : "_PCO");
+        list<string> checked = other_schema
+            ? ("create any table", "alter any table", "drop any table", "lock any table", "select any table",
+                "create any index", "create any trigger", "comment any table", "select_catalog_role")
+            : ("create table", "create materialized view", "create trigger");
+        on_exit if (admin.selectRow("select count(*) n from all_users where username=%v", user).n) {
+            admin.exec("drop user " + user + " cascade");
+            admin.commit();
+        }
+        string pass = createUser(admin, user, ("create session",) + checked);
+        Datasource owner_ds = other_schema ? ds : userConnection(user, pass);
+        on_exit if (owner_ds != ds) {
+            closeConnection(owner_ds);
+        }
+        string name = "tz_pc_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        owner_ds.execRaw("create table " + name + " (id number primary key, stamp timestamp(6))");
+        owner_ds.execRaw("comment on table " + name + " is 'privilege checks'");
+        owner_ds.execRaw("insert into " + name + " (id, stamp) values (1, timestamp '2026-07-14 12:00:00')");
+        owner_ds.commit();
+        string owner = owner_ds.getUserName().upr();
+        on_exit if (other_schema) {
+            ds.rollback();
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        if (other_schema) {
+            # the checks of the preflight use the session's system privileges; the object privilege lets the
+            # planning that precedes the preflight read the table when SELECT ANY TABLE is withheld
+            owner_ds.execRaw(sprintf("grant select on %s to %s", name, user));
+            owner_ds.commit();
+        }
+        hash<auto> target = {"native_type": "timestamp(6) with time zone"};
+        hash<auto> opt = {"timestamp_source_zones": {name: {"stamp": "+05:00"}}};
+        foreach string withheld in (checked) {
+            admin.exec(sprintf("revoke %s from %s", withheld, user));
+            admin.commit();
+            on_exit {
+                admin.exec(sprintf("grant %s to %s", withheld, user));
+                admin.commit();
+            }
+            Datasource refused = userConnection(user, pass);
+            on_exit closeConnection(refused);
+            OracleTable table(refused, owner + "." + name);
+            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", "(?m)ORA-20015: Missing privileges for "
+                + "DBMS_REDEFINITION: " + withheld.upr() + "\\s*$", \table.getModifyColumnSql(),
+                ("stamp", target, True, opt));
+        }
+    }
+
+    private failureAfterSwitch() {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_switch_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+        ds.execRaw("create table " + name + " (id number primary key, stamp timestamp(6))");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + " values (1, timestamp '2026-07-14 12:00:00')");
+        ds.commit();
+        OracleTable table(migration, ds.getUserName() + "." + name);
+        hash<auto> target = {"native_type": "timestamp(6) with time zone"};
+        hash<auto> opt = {"timestamp_source_zones": {name: {"stamp": "+05:00"}}};
+        string plan = table.getModifyColumnSql("stamp", target, True, opt)[0];
+        # An error raised inside FINISH after Oracle switched the tables: the interim is now the old copy.
+        int offset = plan.find("    finished := true;");
+        assertTrue(offset >= 0, "Oracle migration has no FINISH completion step");
+        splice plan, offset, 0, "    raise_application_error(-20126,''after switch'');\n";
+        on_exit {
+            ds.rollback();
+            if (ds.selectRow("select count(*) n from user_tables where table_name=%v", interim).n) {
+                ds.execRaw("drop table " + interim + " cascade constraints purge");
+            }
+            ds.commit();
+        }
+        assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-20126.*after switch", \migration.execRaw(), (plan,));
+        assertEq("TIMESTAMP(6) WITH TIME ZONE", ds.selectRow("select data_type from user_tab_columns "
+            + "where table_name=%v and column_name='STAMP'", name.upr()).data_type);
+        assertEq("2026-07-14 12:00", ds.selectRow("select to_char(stamp,'YYYY-MM-DD HH24:MI') v from " + interim).v);
+        OracleTable converted(migration, ds.getUserName() + "." + name);
+        OracleTable desired(migration, ds.getUserName() + "." + name);
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-RECOVERY", interim, \converted.getAlignSql(), (desired, opt));
+    }
+
+    private commentCopy() {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_copy_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+        string owner = ds.getUserName();
+        ds.execRaw("create table " + name + " (id number primary key, stamp timestamp(6))");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + " values (1, timestamp '2026-07-14 12:00:00')");
+        ds.commit();
+        ds.execRaw("comment on table " + name + " is 'today''s table'");
+        ds.execRaw("comment on column " + name + ".stamp is 'today''s column'");
+        # At START the interim is still an ordinary table; COPY_TABLE_DEPENDENTS has not run.
+        string probe = name + "_probe";
+        ds.execRaw("create procedure " + probe + " is t varchar2(4000); c varchar2(4000); begin "
+            + "select max(comments) into t from user_tab_comments where table_name='" + interim + "'; "
+            + "select max(comments) into c from user_col_comments where table_name='" + interim + "' and column_name='STAMP'; "
+            + "if t='today''s table' and c='today''s column' then raise_application_error(-20123,'comment copies verified'); "
+            + "else raise_application_error(-20124,'missing comment on interim table or column'); end if; end;");
+        on_exit {
+            ds.execRaw("drop procedure " + probe);
+            ds.commit();
+        }
+        OracleTable table(migration, owner + "." + name);
+        string plan = table.getModifyColumnSql("stamp", {"native_type": "timestamp(6) with time zone"}, True,
+            {"timestamp_source_zones": {name: {"stamp": "+05:00"}}})[0];
+        int offset = plan.find("sys.dbms_redefinition.start_redef_table(");
+        assertTrue(offset >= 0, "Oracle migration has no START step");
+        splice plan, offset, 0, owner + "." + probe + "; ";
+        assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-20123.*comment copies verified", \migration.execRaw(), (plan,));
+        assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name=%v", interim).n);
+    }
+
+    private finishFailure() {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_copy_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+        string owner = ds.getUserName();
+        ds.execRaw("create table " + name + " (id number primary key, stamp timestamp(6))");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + " values (1, timestamp '2026-07-14 12:00:00')");
+        ds.commit();
+        OracleTable table(migration, owner + "." + name);
+        hash<auto> target = {"native_type": "timestamp(6) with time zone"};
+        hash<auto> opt = {"timestamp_source_zones": {name: {"stamp": "+05:00"}}};
+        string plan = table.getModifyColumnSql("stamp", target, True, opt)[0];
+        # Interrupt the issued plan at final synchronization, with the live redefinition and its log in place.
+        int offset = plan.find("sys.dbms_redefinition.finish_redef_table(");
+        assertTrue(offset >= 0, "Oracle migration has no FINISH step");
+        splice plan, offset, 0, "raise_application_error(-20125,''interrupted synchronization''); ";
+        assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-20125.*interrupted synchronization", \migration.execRaw(), (plan,));
+        assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name=%v", interim).n);
+        assertEq(0, ds.selectRow("select count(*) n from user_mview_logs where master=%v", name.upr()).n);
+        if (ENV.QORE_DB_CONNSTR_ORACLE_SYS) {
+            assertEq(0, migration.selectRow("select count(*) n from dba_redefinition_status "
+                + "where base_table_owner=%v and base_table_name=%v", owner.upr(), name.upr()).n);
+        }
+        assertEq("TIMESTAMP(6)", ds.selectRow("select data_type from user_tab_columns where table_name=%v "
+            + "and column_name='STAMP'", name.upr()).data_type);
+        map migration.execRaw($1), table.getModifyColumnSql("stamp", target, True, opt);
+        assertEq("2026-07-14 07:00", ds.selectRow("select to_char(sys_extract_utc(stamp),'YYYY-MM-DD HH24:MI') v from "
+            + name).v);
+    }
+
+    private regionConversion() {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_region_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        string stamp = name + "_stamp";
+        ds.execRaw("create function " + stamp + "(v date) return date deterministic is begin return trunc(v); end;");
+        on_exit {
+            ds.execRaw("drop function " + stamp);
+            ds.commit();
+        }
+        ds.execRaw("create table " + name + " (id number primary key, " + stamp + " timestamp(6), other_date date)");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name + " purge");
+            ds.commit();
+        }
+        # Function-based indexes on other columns and descending indexes on the target can be copied.
+        ds.execRaw("create index " + name + "_ix on " + name + "(" + ds.getUserName() + "." + stamp + "(other_date))");
+        ds.execRaw("create index " + name + "_desc on " + name + "(" + stamp + " desc)");
+        ds.execRaw("insert into " + name + " (id," + stamp + ") values(1,timestamp '2026-03-08 01:30:00')");
+        ds.execRaw("insert into " + name + " (id," + stamp + ") values(2,timestamp '2026-03-08 03:30:00')");
+        ds.execRaw("insert into " + name + " (id," + stamp + ") values(3,timestamp '2026-11-01 01:30:00')");
+        ds.commit();
+        migration.execRaw("alter session set error_on_overlap_time=false");
+        OracleTable table(migration, ds.getUserName() + "." + name);
+        map migration.execRaw($1), table.getModifyColumnSql(stamp, {"native_type": "timestamp(6) with time zone"},
+            True, {"timestamp_source_zones": {name: {stamp: "America/New_York"}}});
+        assertEq(2, ds.selectRow("select count(*) n from user_indexes where table_name=%v and status='VALID' "
+            + "and index_name in (%v,%v)", name.upr(), name.upr() + "_IX", name.upr() + "_DESC").n);
+        assertEq(("2026-03-08 06:30", "2026-03-08 07:30", "2026-11-01 06:30"),
+            ds.select("select to_char(sys_extract_utc(" + stamp + "),'YYYY-MM-DD HH24:MI') v from " + name + " order by id").v);
+    }
+
+    private recovery() {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_recover_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
+        string interim = "QORE_TZ_" + SHA256(name.upr()).substr(0,22).upr();
+        ds.execRaw("create table " + name + " (id number primary key, stamp timestamp(6))");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + name);
+            ds.commit();
+        }
+        ds.execRaw("insert into " + name + " values(1,timestamp '2026-03-08 02:30:00')");
+        ds.commit();
+        OracleTable live(migration, ds.getUserName() + "." + name);
+        hash<auto> field = {"native_type": "timestamp(6) with time zone"};
+        hash<auto> opt = {"timestamp_source_zones": {name: {"stamp": "America/New_York"}}};
+        list<auto> sql = live.getModifyColumnSql("stamp", field, True, opt);
+        assertThrows("DBI:ORACLE:OCI-ERROR", "ORA-01878", \migration.execRaw(), (sql[0],));
+        assertEq("2026-03-08 02:30", ds.selectRow("select to_char(stamp,'YYYY-MM-DD HH24:MI') v from " + name).v);
+        OracleTable retry(migration, ds.getUserName() + "." + name);
+        assertEq(0, ds.selectRow("select count(*) n from user_objects where object_name=%v", interim).n);
+        opt.timestamp_source_zones{name}.stamp = "-05:00";
+        map migration.execRaw($1), retry.getModifyColumnSql("stamp", field, True, opt);
+        assertEq("2026-03-08 07:30", ds.selectRow("select to_char(sys_extract_utc(stamp),'YYYY-MM-DD HH24:MI') v from "
+            + name).v);
+        assertThrows("DBI:ORACLE:OCI-ERROR", "Source timestamp type changed", \migration.execRaw(), (sql[0],));
+        # A leftover name also blocks an alignment after the target type is already installed.
+        ds.execRaw("create table " + interim + " (marker number)");
+        on_exit {
+            ds.execRaw("drop table " + interim);
+            ds.commit();
+        }
+        ds.execRaw("insert into " + interim + " values(17)");
+        OracleTable converted(migration, ds.getUserName() + "." + name);
+        OracleTable desired(migration, ds.getUserName() + "." + name);
+        assertThrows("TIMESTAMP-ZONE-ALIGNMENT-RECOVERY", interim, \converted.getAlignSql(), (desired, opt));
+        assertEq(17, ds.selectRow("select marker from " + interim).marker);
+    }
+
+    private transitions() {
+        Datasource ds = connection();
+        Datasource migration = migrationConnection(ds);
+        on_exit migration.rollback();
+        string name = "tz_align_" + SHA256(get_random_string(20)).substr(0, 8).lwr();
         ds.execRaw(sprintf("create table %s (plain timestamp(6), aware timestamp(6) with time zone, "
             + "local_stamp timestamp(6) with local time zone, wall_date date)", name));
         on_exit {
@@ -37,20 +1230,26 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
             ds.execRaw("drop table " + name);
             ds.commit();
         }
-        ds.execRaw(sprintf("insert into %s values (localtimestamp, current_timestamp, current_timestamp, date '2026-07-14')", name));
+        ds.execRaw(sprintf("insert into %s values (localtimestamp, current_timestamp, from_tz(timestamp '2026-07-14 01:02:03','+05:00'), date '2026-07-14')", name));
         ds.commit();
-        OracleTable live(ds, name);
+        OracleTable live(migration, ds.getUserName() + "." + name);
         foreach hash<auto> change in (({"col": "plain", "type": "timestamp(6) with time zone"},
                 {"col": "plain", "type": "timestamp(6) with local time zone"},
                 {"col": "wall_date", "type": "timestamp(6) with local time zone"},
                 {"col": "wall_date", "type": "timestamp(6) with time zone"},
                 {"col": "local_stamp", "type": "date"}, {"col": "aware", "type": "date"},
+                {"col": "aware", "type": "timestamp(6) with local time zone"},
                 {"col": "aware", "type": "timestamp(6)"}, {"col": "local_stamp", "type": "timestamp(6)"})) {
             hash<auto> field = {"native_type": change.type};
             string reason = sprintf("%s.*%s.*1 non-NULL", name, change.col);
             assertThrows("TIMESTAMP-ZONE-ALIGNMENT-ERROR", reason, \live.getModifyColumnSql(), (change.col, field));
-            assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", reason, \live.getModifyColumnSql(),
-                (change.col, field, True, {"timestamp_source_zones": {name: {change.col: "America/New_York"}}}));
+            hash<auto> options = {"timestamp_source_zones": {name: {change.col: "America/New_York"}}};
+            if (change.type.endsWith("with local time zone")) {
+                assertThrows("TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", reason + ".*ORA-42016",
+                    \live.getModifyColumnSql(), (change.col, field, True, options));
+            } else {
+                assertEq(1, live.getModifyColumnSql(change.col, field, True, options).size());
+            }
         }
         # A regional spring-forward gap needs the recorded offset, as in the staged migration guide.
         ds.execRaw("update " + name + " set plain = timestamp '2026-03-08 02:30:00'");
@@ -64,9 +1263,20 @@ class OracleTimestampZoneAlignment inherits QUnit::Test {
         ds.execRaw("update " + name + " set aware = from_tz(plain, '-05:00')");
         assertEq("2026-03-08 07:30", ds.selectRow("select to_char(sys_extract_utc(aware), "
             + "'YYYY-MM-DD HH24:MI') utc_time from " + name).utc_time);
+        ds.commit();
+        hash<auto> options = {"timestamp_source_zones": {name: {"aware": "+02:00", "local_stamp": "UTC"}}};
+        map migration.execRaw($1), live.getModifyColumnSql("aware", {"native_type": "timestamp(6)"}, True, options);
+        assertEq("2026-03-08 09:30", ds.selectRow("select to_char(aware,'YYYY-MM-DD HH24:MI') stamp from " + name).stamp);
+        OracleTable refreshed(migration, ds.getUserName() + "." + name);
+        map migration.execRaw($1), refreshed.getModifyColumnSql("local_stamp", {"native_type": "timestamp(6) with time zone"},
+            True, options);
+        assertEq("TIMESTAMP(6) WITH TIME ZONE", ds.selectRow("select data_type from user_tab_columns "
+            + "where table_name=upper(%v) and column_name='LOCAL_STAMP'", name).data_type);
+        assertEq("2026-07-13 20:02:03", ds.selectRow("select to_char(sys_extract_utc(local_stamp), "
+            + "'YYYY-MM-DD HH24:MI:SS') v from " + name).v);
         ds.execRaw("delete from " + name);
         ds.commit();
-        map ds.execRaw($1), live.getModifyColumnSql("plain", {"native_type": "timestamp(6) with time zone"});
+        map migration.execRaw($1), live.getModifyColumnSql("plain", {"native_type": "timestamp(6) with time zone"});
         assertEq("TIMESTAMP(6) WITH TIME ZONE", ds.selectRow("select data_type from user_tab_columns "
             + "where table_name = upper(%v) and column_name = 'PLAIN'", name).data_type);
     }
