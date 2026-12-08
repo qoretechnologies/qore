@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP/3 (QUIC) and HTTP/2 (TLS) connection races driven by the async I/O controller's poll operation workers
+# test-platform: macos - HTTP/3 (QUIC) and HTTP/2 (TLS) connection races driven by the async I/O controller's poll operation workers, and the QUIC close error of a TLS alert
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -27,7 +27,9 @@
     connection that the server closes when it refuses the client certificate) acquires a connection again without a
     wait in its continuePoll() (qore#8896): the async I/O controller runs one continuePoll() at a time, so the
     synchronous happy-eyeballs race made there waited until the safety bound of its waits, after the request's
-    deadline, and a wait for a connection that another request was creating held every poll operation.
+    deadline, and a wait for a connection that another request was creating held every poll operation.  Also tests
+    that the error of an HTTP/3 connection that the server closed gives the QUIC close error (the TLS alert of a
+    refused client certificate).
 */
 
 %modern
@@ -40,6 +42,8 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
 %requires ../../ServiceTlsTestPki.qm
 
 %exec-class HttpClientRaceInPollOperationTest
@@ -107,6 +111,8 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         HttpServer server;
         #! a TLS endpoint that answers every request
         string url;
+        #! a TLS endpoint that refuses connections without a client certificate
+        string mtls_url;
         #! a plain HTTP endpoint that answers every request (HTTP/1.1: one connection without a race)
         string plain_url;
         #! the TID of the main thread
@@ -114,8 +120,10 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
     }
 
     constructor() : Test("HttpClientRaceInPollOperationTest", "1.0") {
+        addTestCase("QUIC close error descriptions", \closeErrorDescriptionTest());
         addTestCase("a race in a poll operation after its connection closed", \raceInPollOperationTest());
         addTestCase("a creation wait in a poll operation after its connection closed", \creationWaitTest());
+        addTestCase("a refused client certificate fails at once with the QUIC close error", \clientCertRefusalTest());
         addTestCase("a leased connection is not given to a poll operation", \leasedConnectionTest());
         addTestCase("the connection limit applies to a poll operation", \connectionLimitTest());
         addTestCase("a connection without a free stream is not given to a poll operation", \fullConnectionTest());
@@ -140,6 +148,12 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
             "cert": new SSLCertificate(pki.localhost_cert),
             "key": new SSLPrivateKey(pki.localhost_key),
         }));
+        mtls_url = sprintf("https://localhost:%d", add_loopback_listeners(server, {
+            "cert": new SSLCertificate(pki.localhost_cert),
+            "key": new SSLPrivateKey(pki.localhost_key),
+            "ssl_verify_flags": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+            "ssl_accept_all_certs": True,
+        }));
     }
 
     globalTearDown() {
@@ -152,6 +166,41 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
             setCreationClaimedHook();
             setAsyncRaceStepHook();
         }
+    }
+
+    #! The descriptions of QUIC close errors, with the TLS alert of a CRYPTO_ERROR and the peer's reason phrase
+    closeErrorDescriptionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library");
+        }
+        # transport errors (type 0)
+        assertEq("transport error 0x174 (CRYPTO_ERROR: TLS alert 116: certificate required)", describe(0, 0x174));
+        assertEq("transport error 0x12a (CRYPTO_ERROR: TLS alert 42: bad certificate)", describe(0, 0x12a));
+        assertEq("transport error 0x130 (CRYPTO_ERROR: TLS alert 48: unknown CA)", describe(0, 0x130));
+        assertEq("transport error 0x1ff (CRYPTO_ERROR: TLS alert 255: unknown alert)", describe(0, 0x1ff));
+        assertEq("transport error 0x0 (NO_ERROR)", describe(0, 0));
+        assertEq("transport error 0xa (PROTOCOL_VIOLATION)", describe(0, 0xa));
+        assertEq("transport error 0x10 (NO_VIABLE_PATH)", describe(0, 0x10));
+        assertEq("transport error 0x11", describe(0, 0x11));
+        # application errors (type 1): the HTTP/3 codes are named
+        assertEq("application error 0x100 (H3_NO_ERROR)", describe(1, 0x100));
+        assertEq("application error 0x110 (H3_VERSION_FALLBACK)", describe(1, 0x110));
+        assertEq("application error 0x111", describe(1, 0x111));
+        assertEq("application error 0xff", describe(1, 0xff));
+        # another type of close
+        assertEq("close type 3, error code 0x0", describe(3, 0));
+        # the reason phrase is quoted; characters that are not printable ASCII, quotes and backslashes are replaced
+        assertEq("application error 0x102 (H3_INTERNAL_ERROR), reason \"going away\"",
+            describe(1, 0x102, binary("going away")));
+        assertEq("transport error 0x1 (INTERNAL_ERROR), reason \"a?b?c?d?e??\"",
+            describe(0, 1, binary("a\nb\"c\\d\x7fe") + <c3a9>));
+        # an empty reason phrase is not given
+        assertEq("transport error 0x1 (INTERNAL_ERROR)", describe(0, 1, binary()));
+        # a long reason phrase is cut to 256 bytes
+        assertEq("transport error 0x1 (INTERNAL_ERROR), reason \"" + strmul("x", 256) + "...\"",
+            describe(0, 1, binary(strmul("x", 300))));
+        assertEq("transport error 0x1 (INTERNAL_ERROR), reason \"" + strmul("x", 256) + "\"",
+            describe(0, 1, binary(strmul("x", 256))));
     }
 
     #! The connection of a poll operation closes before it acquires its stream: the race is made again without a wait
@@ -241,6 +290,35 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         release_creator();
         assertEq(NOTHING, creator_ex, "the synchronous request: " + (creator_ex ? get_exception_string(creator_ex) : ""));
         assertEq(200, creator_resp.status_code);
+    }
+
+    #! A server that refuses connections without a client certificate is reported at once, with the QUIC close error
+    /** With HTTP/3 and HTTP/2 raced, the HTTP/3 connection can complete its handshake before the server refuses it;
+        the operation then acquires a connection again, which the server refuses too, and the error gives the TLS
+        alert that the server sent over QUIC
+    */
+    clientCertRefusalTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        for (int i = 0; i < 3; ++i) {
+            RestClientIo rc({
+                "url": mtls_url,
+                "ssl_ca_file": pki.ca_file,
+                "connect_timeout": 20000,
+                "timeout": 60000,
+                "data": "json",
+            });
+            on_exit rc.close();
+            try {
+                rc.restDoRequestWithTimeout("POST", "/x", {}, NOTHING, 60000);
+                fail("the server accepted a client without a certificate");
+            } catch (hash<ExceptionInfo> ex) {
+                string what = sprintf("attempt %d: %s: %s", i, ex.err, ex.desc);
+                assertNeq("HTTPCLIENT-TIMEOUT", ex.err, what);
+                assertRegex("TLS alert 116: certificate required", ex.desc, what);
+            }
+        }
     }
 
     #! A connection leased for a session is not given to a poll operation, whose acquireStream() does not use it
@@ -501,6 +579,10 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
             return False;
         }
         return True;
+    }
+
+    private static string describe(int type, int code, *binary reason) {
+        return call_function("dbg_quic_describe_close_error", type, code, reason);
     }
 
     private static setBeforeAcquireHook(*code hook) {
