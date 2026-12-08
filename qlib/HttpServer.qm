@@ -12638,7 +12638,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 };
             }
             cx.close = True;
-            serv.sendHttpError(self, cx, s, 500, err, NOTHING, NOTHING, cx."response-encoding", False);
+            serv.sendHttpError(self, cx, s, 500, err, NOTHING, NOTHING, cx."response-encoding",
+                cx.hdr.method == "HEAD");
         }
 
         if ((!cx.close || is_multiplexed) && s.isOpen()) {
