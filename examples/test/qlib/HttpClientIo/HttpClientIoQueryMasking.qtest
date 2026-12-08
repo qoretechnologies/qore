@@ -187,6 +187,7 @@ class HttpClientIoQueryMaskingTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("HttpClientIoQueryMasking", "1.0") {
         addTestCase("URL check messages mask query values", \urlCheckMasked());
+        addTestCase("redirect errors mask query values", \redirectErrorsMasked());
         addTestCase("request timeouts mask query values", \timeoutsMasked());
         addTestCase("response errors mask query values", \responseErrorsMasked());
         addTestCase("request logs of each protocol mask query values", \protocolLogsMasked());

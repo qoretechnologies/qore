@@ -664,6 +664,8 @@ public class HttpRedirectFollower {
         bool redirect_passthru;
         #! The redirects followed
         list<hash<HttpRedirectInfo>> redirects = ();
+        #! The mask applied to the URLs in error messages after their password is masked; see setDiagnosticMask()
+        *code<string(string)> diagnostic_mask;
     }
 
     #! Creates the object for a request
@@ -710,6 +712,33 @@ public class HttpRedirectFollower {
     #! Returns the request target of the next request
     string getPath() {
         return path;
+    }
+
+    #! Returns a URL for an error message: its password is masked, then the mask of setDiagnosticMask() is applied
+    private string diagnosticUrl(string url) {
+        string rv = get_masked_url(url);
+        if (diagnostic_mask) {
+            try {
+                rv = diagnostic_mask(rv);
+            } catch () {
+                return "<masked>";
+            }
+        }
+        return rv;
+    }
+
+    #! Sets a mask for the URLs in the error messages of the object
+    /** The request URLs and redirect locations in the messages of the exceptions of @ref follow() are given with
+        their password masked (see get_masked_url()) and then with this mask applied, for example to mask the values
+        of sensitive query parameters (see HttpServer::mask_sensitive_url_query_values()); a mask that raises an
+        exception fails closed: the URL is given as \c "<masked>"
+
+        @param mask the mask; with no value, only the password is masked
+
+        @since %HttpUtil 1.0
+    */
+    setDiagnosticMask(*code<string(string)> mask) {
+        diagnostic_mask = mask;
     }
 
     #! Returns the absolute URL of the next request, without user information
@@ -779,18 +808,18 @@ public class HttpRedirectFollower {
         auto location = resp_headers.location;
         if (location.typeCode() == NT_LIST) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect response %d from %y has %d Location headers; "
-                "expecting one", status_code, request_url, location.size());
+                "expecting one", status_code, diagnosticUrl(request_url), location.size());
         }
         if (!location.val()) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("no redirect location given for status code %d from %y",
-                status_code, request_url);
+                status_code, diagnosticUrl(request_url));
         }
         # the location is given in errors with any password masked, which is done only when an error is raised
         # (qore#8912)
         if (redirects.size() >= max_redirects) {
             throw "HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED", sprintf("maximum redirects (%d) exceeded; redirect %d "
-                "from %y to %y ignored", max_redirects, status_code, request_url,
-                get_masked_url(location));
+                "from %y to %y ignored", max_redirects, status_code, diagnosticUrl(request_url),
+                diagnosticUrl(location.toString()));
         }
 
         # resolve the location against the URL of the request that received it (RFC 3986 section 5.2) and remove
@@ -800,24 +829,24 @@ public class HttpRedirectFollower {
         *list<*string> parts = (target =~ x/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\/?#]*)(.*)$/s);
         if (!parts) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has no host",
-                get_masked_url(location), request_url, status_code);
+                diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code);
         }
         string scheme = parts[0].lwr();
         if (scheme != "http" && scheme != "https") {
             throw "HTTP-CLIENT-UNKNOWN-PROTOCOL", sprintf("redirect location %y from %y (code %d) has unsupported "
-                "scheme %y", get_masked_url(location), request_url, status_code, scheme);
+                "scheme %y", diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code, scheme);
         }
         # user information in a redirect location is never used as credentials
         string authority = parts[1];
         authority =~ s/^.*@//s;
         if (!authority.val()) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has no host",
-                get_masked_url(location), request_url, status_code);
+                diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code);
         }
         # the host is sent in the Host header and, through a proxy, in the request line
         if (authority =~ /[\x00-\x20\x7f"<>\\^`{|}]|%(?![0-9a-fA-F]{2})/) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has an invalid "
-                "host", get_masked_url(location), request_url, status_code);
+                "host", diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code);
         }
         hash<UrlInfo> next_info;
         try {
@@ -827,11 +856,11 @@ public class HttpRedirectFollower {
             # information, so the text of a password that is not read as one (ex: after a raw '#') can be in its
             # host, where get_masked_url() cannot find it (qore#8912)
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has an invalid "
-                "host", get_masked_url(location), request_url, status_code);
+                "host", diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code);
         }
         if (next_info.host =~ /[\x00-\x20\x7f]/) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has an invalid "
-                "host", get_masked_url(location), request_url, status_code);
+                "host", diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code);
         }
         # the server chooses the location, so a network server must never be able to send the request (and a
         # repeated body) to a local UNIX domain socket; a request on a socket comes from a local server and can be
@@ -839,7 +868,7 @@ public class HttpRedirectFollower {
         if (HttpRedirectFollower::isUnixSocket(next_info) && !HttpRedirectFollower::isUnixSocket(origin_info)) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) names a UNIX "
                 "domain socket; only a request on a UNIX domain socket can be redirected to one",
-                get_masked_url(location), request_url, status_code);
+                diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code);
         }
         string next_origin = HttpRedirectFollower::getOriginUrl(next_info);
         string next_path = HttpRedirectFollower::encodeTarget(parts[2] ?? "");

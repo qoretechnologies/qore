@@ -596,6 +596,8 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             });
             rf = new HttpRedirectFollower(url, path, method, headers, body,
                 opts.max_redirects ?? mgr.getMaxRedirects(), opts.redirect_passthru ?? mgr.getRedirectPassthru());
+            # the URLs in its errors are given with their sensitive query values masked
+            rf.setDiagnosticMask(\http_client_diagnostic_target());
         }
         return rf;
     }

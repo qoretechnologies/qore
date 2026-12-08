@@ -7777,7 +7777,8 @@ printf("%d connection(s) migrated\n", migrated);
         @param headers the request headers as sent
         @param body the request body as sent
 
-        @return a redirect follower for the request
+        @return a redirect follower for the request; the URLs in its errors are given with their password and the
+        values of their sensitive query parameters masked
 
         @throw HTTP-CLIENT-URL-ERROR the URL is invalid or has no host
 
@@ -7785,8 +7786,10 @@ printf("%d connection(s) migrated\n", migrated);
     */
     HttpRedirectFollower getRedirectFollower(string url, string path, string method, *hash<auto> headers,
             *data body) {
-        return new HttpRedirectFollower(url, path, method, headers, body, opts.max_redirects,
-            opts.redirect_passthru);
+        HttpRedirectFollower rf(url, path, method, headers, body, opts.max_redirects, opts.redirect_passthru);
+        # the URLs in its errors are given with their sensitive query values masked
+        rf.setDiagnosticMask(\http_client_diagnostic_target());
+        return rf;
     }
 
     #! Returns the configured protocol mode (@c "auto", @c "h1", @c "h2", @c "h3")
