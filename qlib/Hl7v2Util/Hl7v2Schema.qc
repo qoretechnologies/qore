@@ -497,8 +497,9 @@ public namespace Hl7v2Util {
             @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code may not register a schema process-wide (see
             DataProvider::DataProvider::checkSharedRegistrationOf())
             @throw SANDBOX-REGISTRATION-ERROR the publication of the schema was refused, also because code that a
-            parse option restricts (such as @ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO") created it, which the
-            message names with the remedy (create the schema in code that is not restricted); nothing is stored
+            parse option (such as @ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO") or a sandbox restricts created it,
+            which the message names with the remedy (create the schema in code that is not restricted), when the
+            calling code is such code or runs for it; nothing is stored
             @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of the schema, so that it cannot be published;
             nothing is stored
 
@@ -515,14 +516,14 @@ public namespace Hl7v2Util {
             try {
                 Hl7v2SchemaRegistry::publish(schema);
             } catch (hash<ExceptionInfo> ex) {
-                # code whose objects record restrictions (code that a parse option restricts without a sandbox, or
-                # code that it calls) may register, but a schema that it created records them: the refusal names the
-                # cause and the remedy (qore#8245), by the same rule as loadFile()
+                # code whose objects record restrictions (code that a parse option or a sandbox restricts, or code
+                # that it calls) may get here, and a schema that it created records them: the refusal names the cause
+                # and the remedy (qore#8245), by the same rule as loadFile()
                 if (ex.err == "SANDBOX-REGISTRATION-ERROR" && SandboxManager::recordsCreationProvenance()) {
                     throw ex.err, sprintf("%s; the calling code is restricted by a parse option (such as "
-                        "PO_NO_TERMINAL_IO) or runs for code that is, and a schema that such code created records its "
-                        "restrictions, so it cannot be registered for every Program: create the schema in code that is "
-                        "not restricted", ex.desc), ex.arg;
+                        "PO_NO_TERMINAL_IO) or a sandbox, or runs for code that is, and a schema that such code "
+                        "created records its restrictions, so it cannot be registered for every Program: create the "
+                        "schema in code that is not restricted", ex.desc), ex.arg;
                 }
                 rethrow;
             }

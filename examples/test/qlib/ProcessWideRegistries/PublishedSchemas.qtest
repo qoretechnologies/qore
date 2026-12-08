@@ -90,6 +90,10 @@ string sub register_own(string version) {
     }
 }
 
+Hl7v2Util::Hl7v2Schema sub new_schema(string version) {
+    return new Hl7v2Util::Hl7v2Schema(version);
+}
+
 string sub register_given(Hl7v2Util::Hl7v2Schema schema) {
     Hl7v2Util::Hl7v2SchemaRegistry::registerSchema(schema);
     return 'registered';
@@ -195,7 +199,8 @@ class Hl7Writer inherits Hl7v2Util::Hl7v2SchemaRegistry {
         # code that a trusted (governed) sandbox governs cannot delete what every caller gets (the registered mark; it
         # changes plain data as the rules of registered objects allow)
         Program governed = tenant(manager("trusted"));
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", governed.callFunction("delete_it", s), what + ": governed delete");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", governed.callFunction("delete_it", s),
+            what + ": governed delete");
         Program restricted = tenant(manager("restricting"));
         assertEq("error: SHARED-OBJECT-ERROR", restricted.callFunction(change_func, s), what + ": restricted change");
         assertEq("error: SHARED-OBJECT-ERROR", restricted.callFunction("delete_it", s), what + ": restricted delete");
@@ -338,7 +343,8 @@ class Hl7Writer inherits Hl7v2Util::Hl7v2SchemaRegistry {
         # an explicit registration of its own schema is refused, with the cause and the remedy
         string result = p.callFunction("register_own", "q8245f-po");
         assertRegex("^SANDBOX-REGISTRATION-ERROR: ", result);
-        assertRegex("restricted by a parse option", result, "the cause: " + result);
+        assertRegex("restricted by a parse option \\(such as PO_NO_TERMINAL_IO\\) or a sandbox", result,
+            "the cause: " + result);
         assertRegex("create the schema in code that is not restricted", result, "the remedy: " + result);
         assertEq(NOTHING, Hl7v2SchemaRegistry::getRegisteredSchema("q8245f-po"), "nothing stored");
         # a schema that unrestricted code created is registered and published
@@ -346,6 +352,21 @@ class Hl7Writer inherits Hl7v2Util::Hl7v2SchemaRegistry {
         assertEq("registered", p.callFunction("register_given", given));
         assertEq(given, Hl7v2SchemaRegistry::getRegisteredSchema("q8245f-po-given"));
         assertTrue(SandboxManager::isSharedObject(given), "a schema of unrestricted code is published");
+        # the host's registration of a schema that the restricted code created is refused, but the host is not
+        # restricted, so the refusal does not name the calling code as restricted
+        Hl7v2Schema returned = p.callFunction("new_schema", "q8245f-po-returned");
+        *hash<ExceptionInfo> err;
+        try {
+            Hl7v2SchemaRegistry::registerSchema(returned);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("SANDBOX-REGISTRATION-ERROR", err.err, "host registration of a restricted schema");
+        string desc = err.desc ?? "";
+        assertFalse(desc =~ /restricted by a parse option/, "no cause of the caller: " + desc);
+        assertFalse(desc =~ /create the schema in code that is not restricted/, "no remedy for the caller: " + desc);
+        assertEq(NOTHING, Hl7v2SchemaRegistry::getRegisteredSchema("q8245f-po-returned"),
+            "host registration of a restricted schema: nothing stored");
     }
 
     #! Code that restricted code calls builds schemas that record its restrictions: a closure of the host that a
@@ -387,9 +408,11 @@ class Hl7Writer inherits Hl7v2Util::Hl7v2SchemaRegistry {
             }
         });
         assertRegex("^SANDBOX-REGISTRATION-ERROR: ", result, "callback registration");
-        assertRegex("restricted by a parse option", result, "the cause: " + result);
+        assertRegex("restricted by a parse option \\(such as PO_NO_TERMINAL_IO\\) or a sandbox", result,
+            "the cause: " + result);
         assertRegex("create the schema in code that is not restricted", result, "the remedy: " + result);
-        assertEq(NOTHING, Hl7v2SchemaRegistry::getRegisteredSchema("q8245f-cb"), "callback registration: nothing stored");
+        assertEq(NOTHING, Hl7v2SchemaRegistry::getRegisteredSchema("q8245f-cb"),
+            "callback registration: nothing stored");
 
         # the same closure called by the host stores and publishes the schema
         EdifactSchema host_schema = load_release();
@@ -411,10 +434,13 @@ class Hl7Writer inherits Hl7v2Util::Hl7v2SchemaRegistry {
             "cache_dir": lent_cache, "skip_cache_read": True}), "lent EDIFACT factory");
         assertNotStoredEdifact(before, lent_cache, "lent EDIFACT factory");
 
-        # the host's own use of the same factory stores the schema
+        # the host's own use of the same factory caches the schema: with the file removed, the host still gets it
         string host_path = hl7File("2.3");
         hl7_factory.create({"path": host_path});
-        assertTrue(SandboxManager::isSharedObject(Hl7v2SchemaRegistry::loadFile(host_path)), "host factory: cached");
+        unlink(host_path);
+        Hl7v2Schema host_cached = Hl7v2SchemaRegistry::loadFile(host_path);
+        assertEq("2.3", host_cached.version, "host factory: cached");
+        assertTrue(SandboxManager::isSharedObject(host_cached), "host factory: published");
     }
 
     #! checks that the EDIFACT registry still keeps \a before and that nothing was written to the disk cache

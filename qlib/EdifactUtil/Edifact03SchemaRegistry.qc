@@ -45,7 +45,8 @@ public namespace EdifactUtil {
 
             @return the schema; for code that no sandbox governs and whose objects record no restrictions (no parse
             option restricts it or the code that calls it; see @ref Qore::SandboxManager::recordsCreationProvenance()
-            "SandboxManager::recordsCreationProvenance()"), the schema that the registry keeps for every caller, which is published (registered process-wide and frozen; see
+            "SandboxManager::recordsCreationProvenance()"), the schema that the registry keeps for every caller,
+            which is published (registered process-wide and frozen; see
             @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()") before it
             is stored, so that restricted code cannot change, delete, copy or serialize it, and code that a trusted
             (governed) sandbox governs cannot delete it; for other code, a schema of its own, which is not stored
@@ -114,8 +115,8 @@ public namespace EdifactUtil {
             "SandboxManager::freezePublishedObjects()"): it is registered process-wide and frozen, so that restricted
             code cannot change, delete, copy or serialize it, and code that a trusted (governed) sandbox governs cannot
             delete it.  Only code that no sandbox governs and whose objects record no restrictions (see
-            @ref Qore::SandboxManager::recordsCreationProvenance() "SandboxManager::recordsCreationProvenance()") stores
-            a schema in the registry, and the schema that it stores is one that it built itself
+            @ref Qore::SandboxManager::recordsCreationProvenance() "SandboxManager::recordsCreationProvenance()")
+            stores a schema in the registry, and the schema that it stores is one that it built itself
 
             @throw SANDBOX-REGISTRATION-ERROR the publication was refused
             @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of the schema
