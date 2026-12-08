@@ -9919,6 +9919,8 @@ public:
             ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onAttach(pgm, rs, rts, xsink);
     }
 
@@ -9926,6 +9928,8 @@ public:
             ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onDetach(pgm, rs, rts, xsink);
     }
 
@@ -9940,6 +9944,8 @@ public:
             unsigned bkptId, int& flow, DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onStep(pgm, blockStatement, statement, bkptId, flow, rs, rts, xsink);
     }
 
@@ -9947,6 +9953,8 @@ public:
             const AbstractStatement*& rts, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onFunctionEnter(pgm, statement, rs, rts, xsink);
     }
 
@@ -9957,6 +9965,8 @@ public:
             DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onFunctionExit(pgm, statement, returnValue, rs, rts, xsink);
     }
     /**
@@ -9966,6 +9976,8 @@ public:
             const AbstractStatement*& rts, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onException(pgm, statement, rs, rts, xsink);
     }
     /**
@@ -9975,6 +9987,8 @@ public:
             DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onExit(pgm, statement, returnValue, rs, rts, xsink);
     }
 
@@ -9983,6 +9997,8 @@ public:
             ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onWarning(pgm, err, desc, info, xsink);
     }
 
@@ -9991,6 +10007,8 @@ public:
             DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onDataBreakpoint(pgm, statement, hits, rs, rts, xsink);
     }
 
@@ -9999,6 +10017,8 @@ public:
     DLLLOCAL void onDataBreakpointExpired(QoreProgram* pgm, const QoreListNode* ids, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onDataBreakpointExpired(pgm, ids, xsink);
     }
 
@@ -10008,6 +10028,8 @@ public:
             const QoreListNode* hits, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onDataBreakpointForeignChange(pgm, statement, hits, xsink);
     }
 

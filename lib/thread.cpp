@@ -1893,12 +1893,7 @@ public:
     std::vector<CapabilityFrame> capability_frames;
     //! a call into a host Program that a Program object lent to code restricted from external information names
     //! (qore#7678): the Program's code answers the requests of information of the host as the borrower would
-    struct LentProgramInfo {
-        //! the host Program called
-        const QoreProgram* target;
-        //! the Program of the restricted code that called it (see qore_get_information_calling_program())
-        const QoreProgram* borrower;
-    };
+    using LentProgramInfo = QoreLentProgramRecord;
     //! the active lent Program calls, innermost last (QoreLentProgramInfoHelper)
     std::vector<LentProgramInfo> lent_program_info;
     //! the number of records of lent Program calls that work running on the thread could not push (out of memory):
@@ -13478,12 +13473,26 @@ int qore_lent_call_check_import(const QoreProgram* source, const char* err, cons
     return -1;
 }
 
+//! true if a lent Program call record applies to the calling code for the operations that no lent call makes
+//! (qore_lent_call_check_program_control(), qore_lent_call_check_debugger_class(); qore#8782)
+/** The record of its nearest Program that is not a module's (see qore_lent_program_record()), or, for code that runs
+    with no such Program on the stack, any record that the thread carries: work that module code started in a lent
+    call (a background thread), which carries the record of the call, has only module code on its stack
+*/
+static bool qore_lent_call_record_applies(ThreadData* td) {
+    if (qore_lent_program_record(td)) {
+        return true;
+    }
+    return !td->lent_program_info.empty()
+        && !qore_get_nearest_non_module_program(td, qore_get_caller_module_init_barrier(td));
+}
+
 int qore_lent_call_check_program_control(const char* method, ExceptionSink* xsink) {
     if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
         return 0;
     }
     ThreadData* td = thread_data.get();
-    if (!td || !qore_lent_program_record(td)) {
+    if (!td || !qore_lent_call_record_applies(td)) {
         return 0;
     }
     xsink->raiseException("PROGRAM-ERROR", "cannot call %s() in a call of a Program for code "
@@ -13569,7 +13578,7 @@ int qore_lent_call_check_debugger_class(const QoreClass& cls, ExceptionSink* xsi
     }
     ThreadData* td = thread_data.get();
     // any code that runs for a lent call, also module code: the object outlives the call
-    if (!td || !qore_lent_program_record(td)) {
+    if (!td || !qore_lent_call_record_applies(td)) {
         return 0;
     }
     // a record that could not be pushed: no borrower is known (fails closed)
@@ -14935,6 +14944,34 @@ void QoreCarriedLentCallHelper::pop() {
         assert(td->lent_program_info_failed);
         --td->lent_program_info_failed;
     }
+}
+
+QoreLentCallMaskHelper::QoreLentCallMaskHelper() {
+    if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
+        return;
+    }
+    ThreadData* t = thread_data.get();
+    if (!t || (t->lent_program_info.empty() && !t->lent_program_info_failed)) {
+        return;
+    }
+    // swapped, not copied: nothing is allocated, nothing can fail
+    saved.swap(t->lent_program_info);
+    saved_failed = t->lent_program_info_failed;
+    t->lent_program_info_failed = 0;
+    saved_applied_ref = t->carried_lent_applied_ref;
+    t->carried_lent_applied_ref = nullptr;
+    td = t;
+}
+
+QoreLentCallMaskHelper::~QoreLentCallMaskHelper() {
+    if (!td) {
+        return;
+    }
+    // the lent calls made by the code that ran meanwhile have ended
+    assert(td->lent_program_info.empty() && !td->lent_program_info_failed);
+    td->lent_program_info.swap(saved);
+    td->lent_program_info_failed = saved_failed;
+    td->carried_lent_applied_ref = saved_applied_ref;
 }
 
 void QoreLentProgramInfoHelper::pop() {

@@ -80,7 +80,16 @@ of the walk.
   subclass runs as module code, which the rule above does not decide, and the borrower would use the debugger with the
   object after the call.  The check is made by the constructors of `DebugProgram` and `Breakpoint`, which every object
   of a class of the domain runs (a module cannot declare the domain, and the constructor of `ProgramControl` always
-  raises an exception), not in the construction of every object; a builtin class added to the domain calls it too.
+  raises an exception), not in the construction of every object, and by `Breakpoint::copy()`; a builtin class added
+  to the domain calls it too.
+- In work that runs only module code, such as a thread that module code starts in a lent call, which carries the
+  record of the call (see "Work and callables"), the record applies to the two rules above (and the next one),
+  although no Program that is not a module's is on the stack to find it by (`qore_lent_call_record_applies()`).
+- The callbacks of a debugger (`qore_debug_program_private::onStep()` and the others) run with the lent records of the
+  thread hidden (`QoreLentCallMaskHelper`): a lent call can trigger them on its thread, but the debugger's code acts
+  for the debugger, which trusted code attached outside of any call (a borrower without the debugger makes none in
+  one), not for the call; otherwise its operations that a lent call refuses would fail in a call of a Program that it
+  debugs.  A lent call that the callback's code makes has its own record.
 - No operation that gives the code, the data or the control of a Program runs while a lent record
   applies to the calling code (`qore_lent_call_check_program_control()`, `PROGRAM-ERROR`), whatever Program it is
   made on and whether the borrower allows the debugger or not: `createEvalProgram()`, `getGlobalVariable()`,

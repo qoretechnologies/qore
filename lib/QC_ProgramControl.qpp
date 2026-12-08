@@ -467,9 +467,10 @@ list<int> ProgramControl::getThreadList() [flags=CONSTANT] {
 
     @throw PROGRAM-THREAD-ERROR invalid ID or self-cancellation
 
-    @since %Qore 3.0
     @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
     @ref sandbox_lent_program_information; since %Qore 3.0)
+
+    @since %Qore 3.0
 */
 bool ProgramControl::cancelThread(int tid, *string reason) [dom=THREAD_CONTROL] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)

@@ -2664,7 +2664,9 @@ pgm.setTempDir(tmp);
     \c INVALID-FUNCTION-ACCESS unless the borrower (and the borrower of each such call that the call was made in)
     allows the debugger too, as it would otherwise give the borrower the control of any %Program of the process; no
     object of such a class, also of a subclass that a module declares (such as \c LineCoverage::Recorder), is created
-    in the call then, also by module code, as the object would give the borrower the debugger after the call.  A
+    in the call then, also by module code (also in a thread that it starts in the call), as the object would give the
+    borrower the debugger after the call.  The callbacks of a debugger that a call of a %Program that it debugs
+    triggers are not a part of the call: they act for the debugger.  A
     closure or a call reference that the lent %Program's own code makes and gives to the borrower is the %Program's own
     grant, which uses its debugger also after the call: a %Program that allows the debugger must not give such code to
     code that may not use it.  And no method or function that gives the code, the data or the control of a %Program
