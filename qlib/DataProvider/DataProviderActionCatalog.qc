@@ -1273,7 +1273,13 @@ hashdecl DataProviderDiscoveryStateInfo {
     the same action can both call its callback; the first result is published, and both threads return it.
 
     Code that a sandbox governs, also a trusted (governed) sandbox, builds the output type of an action that it
-    registers when it registers it.  A reader that a sandbox governs, or that may not change a process-wide registry
+    registers when it registers it.  Code restricted only with
+    @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS", which no sandbox governs, registers as any code that
+    no sandbox governs does, so its callback stays deferred; the callback is a closure of its own %Program, which runs
+    restricted there on whichever thread calls it, so the type that it builds records the restrictions of its
+    registrar, as a type that the registrar registers directly does.  The rules for the readers below decide only
+    which thread calls a callback, not whose the type is (qore#8853).  A reader that a sandbox governs, or that may
+    not change a process-wide registry
     (Qore::SandboxManager::isProcessWideRegistrationAllowed(), which also fails closed), calls no callback that other
     code registered: the catalog worker, a thread that no sandbox governs, builds and publishes the output types for
     it while it waits, as it runs deferred registrations (an interrupt or limit of the reader ends only its wait), so

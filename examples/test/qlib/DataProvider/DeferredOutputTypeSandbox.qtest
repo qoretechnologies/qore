@@ -128,6 +128,8 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
             \hostCodeForRestrictedProgramTest());
         addTestCase("host code called by a Program restricted with PO_NO_DATABASE",
             \hostCodeForOtherDomainProgramTest());
+        addTestCase("a callback registered by a Program restricted with PO_NO_UNCONTROLLED_APIS and no sandbox",
+            \restrictedRegistrarTest());
         set_return_value(main());
     }
 
@@ -670,6 +672,100 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertPublishedByHost(app);
         assertEq(1, Calls::tids{app + "/act"}.size());
         assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
+    }
+
+    #! Checks the callback that a Program restricted with PO_NO_UNCONTROLLED_APIS and no sandbox registered
+    /** Its registration stays deferred as that of any code that no sandbox governs (see
+        DataProviderSandboxState::checkRegistrationOf()): the callback is a closure of the registrar's own Program, so
+        it runs restricted there whichever thread runs it, and what it builds records the registrar's restrictions;
+        a reader that may publish runs it and publishes the type, a reader that may not gets the catalog worker to run
+        it (qore#8853)
+    */
+    restrictedRegistrarTest() {
+        # a reader that may publish runs the callback on its own thread
+        Program r = getRestrictedRegistrar();
+        string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        r.callFunction("register_action", app);
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::getActionsNoInit(app)[0];
+        assertTrue(exists info.get_output_type, "the registration is deferred");
+        assertNothing(info.output_type);
+        assertEq(0, r.callFunction("call_count"));
+
+        info = DataProviderActionCatalog::getAppActionEx(app, "act");
+        assertTrue(info.output_type instanceof HashDataType, "a trusted reader gets the output type");
+        assertNothing(info.get_output_type);
+        assertEq(1, r.callFunction("call_count"));
+        assertEq((gettid(),), r.callFunction("call_tids"), "a reader that may publish ran the callback");
+        assertEq((True,), r.callFunction("call_restricted"), "the callback ran restricted in its own Program");
+        # what the callback builds records the registrar's restrictions, as a type that the registrar registered itself
+        assertFalse(hostOwned(info.output_type), "the type records the registrar's restrictions");
+        assertEq(1, r.callFunction("call_count"));
+        # a later read gets the published type
+        assertTrue(DataProviderActionCatalog::getAppActionEx(app, "act").output_type instanceof HashDataType);
+        assertEq(1, r.callFunction("call_count"));
+
+        # a type that the restricted registrar registered directly
+        string app3 = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        registerApp(app3);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app3);
+        r.callFunction("register_direct", app3);
+        assertFalse(hostOwned(DataProviderActionCatalog::getAppActionEx(app3, "act").output_type),
+            "a type that the restricted registrar registered itself records its restrictions as well");
+
+        # a reader that may not publish gets the catalog worker to run it
+        Program r2 = getRestrictedRegistrar();
+        string app2 = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        registerApp(app2);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app2);
+        r2.callFunction("register_action", app2);
+        Program reader = getRestrictedReader();
+        hash<auto> rv = reader.callFunction("get_action", app2);
+        assertTrue(rv.resolved, "the restricted reader gets the output type");
+        # whichever thread runs the callback, the type is the registrar's: the worker changes who runs it, not
+        # whose it is
+        assertFalse(hostOwned(DataProviderActionCatalog::getAppActionEx(app2, "act").output_type),
+            "the type records the registrar's restrictions, not the reader's");
+        assertEq(1, r2.callFunction("call_count"));
+        assertTrue(r2.callFunction("call_tids")[0] != gettid(), "the catalog worker ran the callback");
+        assertEq((True,), r2.callFunction("call_restricted"), "the callback ran restricted in its own Program");
+    }
+
+    #! Returns a Program restricted with PO_NO_UNCONTROLLED_APIS, which no sandbox governs, that registers an action
+    /** The output-type callback is its own closure; it records its calls
+    */
+    private Program getRestrictedRegistrar() {
+        Program r(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_UNCONTROLLED_APIS, True);
+        r.parse("%requires DataProvider\n"
+            "our int calls = 0;\n"
+            "our list<int> tids = ();\n"
+            "our list<bool> restricted = ();\n"
+            "sub register_direct(string app) {\n"
+            "    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\n"
+            "        \"app\": app, \"action\": \"act\", \"path\": \"/act\", \"display_name\": \"Action\",\n"
+            "        \"short_desc\": \"Fixture action\", \"desc\": \"Fixture action\", \"action_code\": DPAT_API,\n"
+            "        \"output_type\": new HashDataType(),\n"
+            "    });\n"
+            "}\n"
+            "sub register_action(string app) {\n"
+            "    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\n"
+            "        \"app\": app, \"action\": \"act\", \"path\": \"/act\", \"display_name\": \"Action\",\n"
+            "        \"short_desc\": \"Fixture action\", \"desc\": \"Fixture action\", \"action_code\": DPAT_API,\n"
+            "        \"get_output_type\": AbstractDataProviderType sub () {\n"
+            "            ++calls;\n"
+            "            tids += gettid();\n"
+            "            restricted += (get_parse_options() & PO_NO_UNCONTROLLED_APIS) != 0;\n"
+            "            return new HashDataType();\n"
+            "        },\n"
+            "    });\n"
+            "}\n"
+            "int sub call_count() { return calls; }\n"
+            "list<int> sub call_tids() { return tids; }\n"
+            "list<bool> sub call_restricted() { return restricted; }\n", "restricted-registrar");
+        # runs the top-level code, which initializes the globals
+        r.run();
+        return r;
     }
 
     #! Checks that a reader restricted with another domain than uncontrolled APIs has the worker resolve the type
