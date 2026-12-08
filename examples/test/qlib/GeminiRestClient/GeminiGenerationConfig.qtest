@@ -661,6 +661,14 @@ class GeminiGenerationConfigTest inherits QUnit::Test {
         };
         assertEq("body hashdecl", GeminiBodyShape::requestErrorDetail(ex_hbody));
 
+        # Hashdecl nested inside body.error without message/status members (pins {} + bh.error widening)
+        hash<ExceptionInfo> ex_herr = <ExceptionInfo>{
+            "err": "E",
+            "desc": "nested error hashdecl",
+            "arg": {"status_code": 400, "body": {"error": custom_arg}},
+        };
+        assertEq("nested error hashdecl", GeminiBodyShape::requestErrorDetail(ex_herr));
+
         # Hashdecl arg with body string but no status_code member
         hash<ExceptionInfo> ex_body_only = <ExceptionInfo>{
             "err": "E",
@@ -676,6 +684,34 @@ class GeminiGenerationConfigTest inherits QUnit::Test {
             "arg": {"status_code": 400, "body": {"error": {"message": "bad req"}}},
         };
         assertEq("HTTP 400 (HTTP 400: bad req)", GeminiBodyShape::requestErrorDetail(ex_ok));
+
+        # getToolSchemaTooComplexInfo(): hashdecl arg / body / body.error must return NOTHING, never INVALID-MEMBER
+        hash<auto> tool_req = {
+            "tools": ({"functionDeclarations": ({"name": "f1", "description": "d"},)},),
+        };
+        assertNothing(GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, ex_custom),
+            "getToolSchemaTooComplexInfo with hashdecl ex.arg returns NOTHING");
+        assertNothing(GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, ex_nested),
+            "getToolSchemaTooComplexInfo with hash<ExceptionInfo> ex.arg returns NOTHING");
+        assertNothing(GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, ex_hbody),
+            "getToolSchemaTooComplexInfo with hashdecl body returns NOTHING");
+        assertNothing(GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, ex_herr),
+            "getToolSchemaTooComplexInfo with hashdecl body.error returns NOTHING");
+
+        # Positive control: getToolSchemaTooComplexInfo() recognizes HTTP 400 too-many-states rejection
+        hash<ExceptionInfo> ex_too_complex = <ExceptionInfo>{
+            "err": "REST-RESPONSE-ERROR",
+            "desc": "HTTP 400",
+            "arg": {
+                "status_code": 400,
+                "body": {"error": {"status": "INVALID_ARGUMENT", "message": "Schema has too many states for serving"}},
+            },
+        };
+        *hash<GeminiBodyShape::GeminiToolSchemaTooComplexInfo> tinfo =
+            GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, ex_too_complex);
+        assertEq(1, tinfo.tool_count);
+        assertEq(400, tinfo.status_code);
+        assertEq("INVALID_ARGUMENT", tinfo.provider_status);
 
         # VertexAiLlmProvider::createCachedContent() uses doCacheRequest(..., retry=False) -> callCancellable(),
         # which does not widen ex.arg; a hashdecl arg must surface as LLM-ERROR wrapping the original error

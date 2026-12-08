@@ -2306,7 +2306,7 @@ public class BedrockEmbedder inherits QoreRagUtils::AbstractEmbedder {
             if (inlist(ex.err, ("THREAD-CANCELLED", "PROGRAM-INTERRUPTED"))) {
                 rethrow;
             }
-            int attempts = ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("attempts") ? (ex.arg.attempts ?? 1) : 1;
+            auto attempts = ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("attempts") ? (ex.arg.attempts ?? 1) : 1;
             hash<auto> error = {} + ex + {"attempts": attempts};
             throw "EMBEDDER-ERROR",
                 sprintf("Bedrock InvokeModel embed request for %y failed: %s",
