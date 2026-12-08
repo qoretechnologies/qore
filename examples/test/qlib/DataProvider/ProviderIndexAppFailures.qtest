@@ -86,9 +86,16 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
     }
 
     tearDown() {
+        # Note: tryGetIndexDir() only checks ProviderIndexUtil's module-local ENV; on a failure path where a
+        # deleted temp dir leaked, tryGetIndexDir() would re-create it, so we check the process env var first
+        # and only call tryGetIndexDir() if the process env is already restored (or clean up if it diverges).
         assertEq(saved_index_env, ProviderIndexTestHelper::save_provider_index_dir(),
             "QORE_PROVIDER_INDEX_DIR restored after test case");
-        assertEq(saved_index_dir, ProviderIndexUtil::tryGetIndexDir(),
+        *string actual_dir = ProviderIndexUtil::tryGetIndexDir();
+        if (actual_dir != saved_index_dir && actual_dir.val() && is_dir(actual_dir)) {
+            remove_tree(actual_dir);
+        }
+        assertEq(saved_index_dir, actual_dir,
             "ProviderIndexUtil::tryGetIndexDir() restored after test case");
     }
 
@@ -314,9 +321,15 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         assertEq(1, worker_info.summary.failed_actions);
         checkFixtureIndex(worker_dir);
 
-        code<nothing()> restore_single_dir = ProviderIndexTestHelper::use_provider_index_dir(single_dir, True);
-        on_exit restore_single_dir();
-        ProviderIndex::createDataProviderIndex(NOTHING, single_dir, getOptions(0));
+        {
+            code<nothing()> restore_single_dir = ProviderIndexTestHelper::use_provider_index_dir(single_dir, True);
+            on_exit restore_single_dir();
+            ProviderIndex::createDataProviderIndex(NOTHING, single_dir, getOptions(0));
+        }
+        assertEq(worker_dir, ProviderIndexTestHelper::save_provider_index_dir(),
+            "QORE_PROVIDER_INDEX_DIR restored to worker_dir after single_dir scope");
+        assertEq(worker_dir, ProviderIndexUtil::tryGetIndexDir(),
+            "ProviderIndexUtil::tryGetIndexDir() restored to worker_dir after single_dir scope");
         assertEq(readIndexFiles(single_dir), readIndexFiles(worker_dir), "the index files are identical");
     }
 

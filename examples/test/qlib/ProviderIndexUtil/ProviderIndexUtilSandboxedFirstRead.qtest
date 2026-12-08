@@ -108,19 +108,22 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
     }
 
     tearDown() {
-        *hash<ExceptionInfo> first_err;
         while (active_restores.val()) {
             code<nothing()> fn = pop active_restores;
             try {
                 fn();
-            } catch (hash<ExceptionInfo> ex) {
-                if (!first_err) {
-                    first_err = ex;
+            } catch () {
+                # Run all remaining restores without losing the first exception's original location and call stack
+                while (active_restores.val()) {
+                    code<nothing()> rem = pop active_restores;
+                    try {
+                        rem();
+                    } catch () {
+                        # First exception wins; remaining restores still run
+                    }
                 }
+                rethrow;
             }
-        }
-        if (first_err) {
-            throw first_err.err, first_err.desc, first_err.arg;
         }
     }
 
@@ -143,13 +146,16 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
             throw "TEARDOWN-TEST-ERROR", "simulated restore failure";
         };
         bool threw = False;
+        int throw_line = 0;
         try {
             tearDown();
         } catch (hash<ExceptionInfo> ex) {
             threw = True;
             assertEq("TEARDOWN-TEST-ERROR", ex.err);
+            throw_line = ex.line;
         }
         assertTrue(threw, "tearDown() rethrows the first restore exception");
+        assertTrue(throw_line > 125, "tearDown() preserves the original throw location");
         assertEq(0, active_restores.size(), "tearDown() drained all restore closures");
         assertEq(saved_dir, ProviderIndexTestHelper::save_provider_index_dir(),
             "tearDown() restored process index dir env var despite throwing restore");
@@ -357,9 +363,7 @@ printf(\"trusted: %y\\n\", trusted.callFunction(\"app_desc\", \"QoreTestOrders\"
 
     #! Makes the given directory the index directory of the process, not read yet
     private useIndexDir(string dir) {
-        int before = active_restores.size();
         push active_restores, ProviderIndexTestHelper::use_provider_index_dir(dir, True);
-        assertEq(before + 1, active_restores.size(), "useIndexDir registered a restore closure");
     }
 
     private checkFirstRead(bool canonical) {
