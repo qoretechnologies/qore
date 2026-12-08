@@ -170,6 +170,10 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
                 ver), \testCloseRawCallback(), ver);
         }
         foreach string ver in (("1.1", "2.0", "3.0")) {
+            addTestCase(sprintf("HTTP/%s: a subclass that overrides eventRaw() gets every frame, and its return value "
+                "is honored for a message", ver), \testEventRawOverride(), ver);
+            addTestCase(sprintf("HTTP/%s: a client that is not subclassed calls the raw_callback option", ver),
+                \testPlainClient(), ver);
             addTestCase(sprintf("HTTP/%s: the raw callback is called once for a fragmented message, with its frames "
                 "joined", ver), \testFragmentedMessage(), ver);
             addTestCase(sprintf("HTTP/%s: the raw callback gets the close code and the reason of a close frame, and "
@@ -367,6 +371,75 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
         }
     }
 
+    #! A subclass that overrides eventRaw() (as in WebSocketClient 2.3) gets the messages and the control frames on every
+    #! protocol, without a raw_callback option; WSC_Continue skips a message; the default eventRaw() calls the
+    #! raw_callback option (see Client)
+    testEventRawOverride(string ver) {
+        if (ver == "3.0" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available in this build");
+        }
+        EventRawClient c(port, ver);
+        on_exit c.disconnect();
+        c.wsc.connect();
+        if (ver == "2.0" && !c.wsc.isHttp2()) {
+            testSkip("HTTP/2 was not negotiated");
+        }
+
+        c.wsc.send("batch skip,keep");
+        assertEq("keep", c.msgs.get(HangGuard), "the message after the skipped one is delivered");
+        assertEq((WSOP_Text, "skip"), c.getEvent(), "eventRaw() got the first message");
+        assertEq((WSOP_Text, "keep"), c.getEvent(), "eventRaw() got the second message");
+        assertEq(0, c.msgs.size(), "the skipped message is not delivered");
+
+        c.wsc.send("ping hi");
+        assertEq((WSOP_Ping, "hi"), c.getEvent(), "eventRaw() got the ping");
+        c.wsc.ping("probe");
+        assertEq((WSOP_Pong, "probe"), c.getEvent(), "eventRaw() got the pong");
+        c.wsc.send("close");
+        assertEq((WSOP_Close, NOTHING), c.getEvent(), "eventRaw() got the close frame");
+        assertEq(0, c.events.size(), "eventRaw() was called once for each frame");
+    }
+
+    #! A client that is not subclassed calls the raw_callback option for a message and a control frame
+    testPlainClient(string ver) {
+        if (ver == "3.0" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available in this build");
+        }
+        Queue events();
+        Queue msgs();
+        WebSocketClient wsc(sub (*data msg) {
+                if (exists msg) {
+                    msgs.push(msg.toString());
+                }
+            }, {
+            "url": sprintf("wss://localhost:%d", port),
+            "http_version": ver,
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            "heartbeat": HeartbeatInterval * 1000,
+            "raw_callback": int sub (hash<WsMsgInfo> event) {
+                events.push(event.op);
+                return event.op == WSOP_Text && event.msg.toString() == "skip" ? WSC_Continue : WSC_Process;
+            },
+        });
+        on_exit {
+            try {
+                wsc.disconnect();
+            } catch () {
+            }
+        }
+        wsc.connect();
+        if (ver == "2.0" && !wsc.isHttp2()) {
+            testSkip("HTTP/2 was not negotiated");
+        }
+        wsc.send("batch skip,keep");
+        assertEq("keep", msgs.get(HangGuard), "the message after the skipped one is delivered");
+        assertEq((WSOP_Text, WSOP_Text), (events.get(HangGuard), events.get(HangGuard)), "the raw callback got both");
+        wsc.send("ping hi");
+        assertEq(WSOP_Ping, events.get(HangGuard), "the raw callback got the ping");
+        assertEq(0, events.size() + msgs.size(), "no other call or message");
+    }
+
     #! The server sends a text message in two frames ("ab" without fin, then the continuation "cd"): the raw callback
     #! is called once, with the joined message and fin set (the frame state joins the fragments on every protocol),
     #! where WebSocketClient 2.3 called it for each frame
@@ -441,6 +514,62 @@ class TestWebSocketClient inherits WebSocketClient {
     private closingConnection() {
         closed.push(getCloseCode());
         WebSocketClient::closingConnection();
+    }
+}
+
+#! A WebSocketClient that overrides eventRaw(), without a raw_callback option
+class EventRawClient {
+    public {
+        WebSocketClient wsc;
+        Queue msgs();
+        Queue events();
+    }
+
+    constructor(int port, string ver) {
+        wsc = new EventRawWebSocketClient(events, \gotMessage(), {
+            "url": sprintf("wss://localhost:%d", port),
+            "http_version": ver,
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            "heartbeat": HeartbeatInterval * 1000,
+        });
+    }
+
+    disconnect() {
+        try {
+            wsc.disconnect();
+        } catch () {
+        }
+    }
+
+    #! Returns the operation and the payload of the next frame that eventRaw() saw
+    list<auto> getEvent() {
+        hash<auto> e = events.get(HangGuard);
+        return (e.op, e.msg.typeCode() == NT_BINARY ? e.msg.toString() : e.msg);
+    }
+
+    private gotMessage(*data msg) {
+        if (exists msg) {
+            msgs.push(msg.typeCode() == NT_BINARY ? msg.toString() : msg);
+        }
+    }
+}
+
+class EventRawWebSocketClient inherits WebSocketClient {
+    private {
+        Queue events;
+    }
+
+    constructor(Queue events, code msg_callback, hash<auto> opts) : WebSocketClient(msg_callback, opts) {
+        self.events = events;
+    }
+
+    private int eventRaw(hash<WsMsgInfo> event) {
+        events.push({"op": event.op, "msg": event.msg});
+        if (event.op == WSOP_Text && event.msg.toString() == "skip") {
+            return WSC_Continue;
+        }
+        return WebSocketClient::eventRaw(event);
     }
 }
 

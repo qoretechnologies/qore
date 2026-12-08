@@ -4879,8 +4879,19 @@ ws.setEventQueue();
         return WSEDC_CONTINUE;
     }
 
-    #! Handles raw messages
-    private int eventRaw(hash<WsMsgInfo> event) {
+    #! Handles raw messages and control frames
+    /** Called for every message and for every ping, pong and close frame, as the \c raw_callback option is (see
+        @ref WebSocketClient::constructor()); a subclass can override it, as in WebSocketClient 2.3.  The default
+        implementation calls the \c raw_callback option, if any.  The return value is honored for a message (see
+        @ref WSClientRawCallbackReturnCodes), and ignored for a ping, a pong or a close frame.  The frames are passed
+        to this method only in a subclass of the client (see getConnectionRawCallback()).
+
+        @param event the message or the frame
+
+        @return the action to take (one of @ref WSClientRawCallbackReturnCodes; the return value of the \c raw_callback
+        option as it is, which a ping, a pong or a close frame may leave out)
+    */
+    private auto eventRaw(hash<WsMsgInfo> event) {
         if (raw_callback) {
             return raw_callback(event);
         }
@@ -5969,11 +5980,15 @@ ws.setEventQueue();
 
     #! Returns the raw callback of a connection: in the connection's run, not called once the client's host is
     #! closing the run (the frame is then skipped) (qore#8815)
-    /** @param c the connection
+    /** A subclass of the client gets the frames through eventRaw(), which it can override (WebSocketClient 2.3 called
+        it for every frame); a client that is not subclassed calls the \c raw_callback option directly, which is what
+        the default eventRaw() does, so the frames of the common client cost nothing more.
+
+        @param c the connection
         @return the raw callback for the connection's operation, if any
     */
     private:internal *code getConnectionRawCallback(WscConnection c) {
-        *code cb = raw_callback;
+        *code cb = get_class_name(self) =~ /(^|::)WebSocketClient(WithSerialization)?$/ ? raw_callback : \eventRaw();
         *ProducerClose::ProducerCloseRun run = c.getRun();
         if (!cb || !run) {
             return cb;
