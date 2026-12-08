@@ -630,6 +630,19 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         if (exists self.opts.ssl_pinned_cert) {
             self.opts.ssl_pinned_cert = http_client_ssl_pinned_cert(self.opts.ssl_pinned_cert);
         }
+        # the masks that the creator registers with the new manager (qore#8810); not kept in the options
+        *hash<string, code<string(string)>> initial_masks = remove self.opts.log_masks;
+        if (initial_masks) {
+            foreach hash<auto> i in (initial_masks.pairIterator()) {
+                # the ID is the proof of the registration: it must be random (see addLogMask())
+                if (i.key !~ /^[0-9a-f]{32}$/) {
+                    throw "HTTP-CLIENT-LOG-MASK-ERROR", "the ID of an initial log mask registration must have 32 "
+                        "hexadecimal digits";
+                }
+                log_masks{i.key} = i.value;
+            }
+            log_masker.setMasksIntern(log_masker_key, log_masks.values());
+        }
         if (self.opts.logger) {
             log_masker.setLoggerIntern(log_masker_key, self.opts.logger);
             self.logger = log_masker;

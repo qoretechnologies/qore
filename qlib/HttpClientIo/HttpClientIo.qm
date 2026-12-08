@@ -861,6 +861,19 @@ public namespace HttpClientIo {
         */
         *hash<HttpClientOriginTlsCredentials> origin_tls_credentials;
 
+        #! Log masks that the manager applies from its creation, by their registration IDs (see addLogMask())
+        /** The creator of a manager registers them when it creates it, with no caller check, as the new manager logs
+            only for the clients that its creator gives it to (a REST client created from another client registers
+            the URL path mask of that client with the manager that it creates; qoretechnologies/qore#8810).  Each ID
+            must be random, as it is the proof of the registration
+            (@ref HttpClientConnectionManager::removeLogMask(), @ref HttpClientConnectionManager::copyLogMask()): an
+            ID of 32 hexadecimal digits, as @ref HttpClientConnectionManager::addLogMask() returns; the masks are not
+            kept in the options of the manager.
+
+            @since HttpClientIo 1.0
+        */
+        *hash<string, code<string(string)>> log_masks;
+
         #! Enable automatic cookie handling (default: True)
         /** When True, the connection manager automatically processes Set-Cookie
             headers from responses and injects matching Cookie headers into

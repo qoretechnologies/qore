@@ -110,6 +110,8 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         if (headers) {
             opts.headers = headers;
         }
+        # the asynchronous client masks as the synchronous client does, from before it sends a request (qore#8810)
+        opts.url_path_mask_source = sync_rest;
         RestClientIo::RestClientIo rv = rest instanceof EmpathicBuildingRestClient
             ? new EmpathicBuildingRestClientIo(opts)
             : new RestClientIo::RestClientIo(opts);

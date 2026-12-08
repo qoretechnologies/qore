@@ -118,7 +118,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
             # nothing to carry over; the caller gets this provider's own client
             return rest;
         }
-        RestClientIo::RestClientIo rv({
+        return new RestClientIo::RestClientIo({
             "url": rest.getUrl(),
             "token": tok,
             "token_type": rest.getTokenType(),
@@ -129,10 +129,9 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
                 LinkedInRestClient::RestliProtocolVersionHeader:
                     LinkedInRestClient::RestliProtocolVersion,
             },
+            # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
+            "url_path_mask_source": rest,
         }, rest.getConnectionManager());
-        # the derived client masks as this provider's client does (qore#8810)
-        rest.copyUrlPathMaskTo(rv);
-        return rv;
     }
 
     #! Returns the authenticated member's person URN
@@ -256,15 +255,14 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         @return a client for the upload host
     */
     private RestClientIo::RestClientIo getUploadClient(string origin) {
-        RestClientIo::RestClientIo rv({
+        return new RestClientIo::RestClientIo({
             "url": origin,
             "data": "json",
             # an upload response has an empty body and frequently no content type at all
             "allow_any_response": True,
+            # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
+            "url_path_mask_source": rest,
         }, rest.getConnectionManager());
-        # the derived client masks as this provider's client does (qore#8810)
-        rest.copyUrlPathMaskTo(rv);
-        return rv;
     }
 
     #! Uploads bytes to a LinkedIn media upload URL and returns the response

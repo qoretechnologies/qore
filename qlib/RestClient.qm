@@ -252,9 +252,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       requests and poll operations, with the methods that apply it (\c maskDiagnosticText(), \c maskDiagnosticPath(),
       \c maskDiagnosticUrl(), \c maskDiagnosticRequestUri(), \c maskDiagnosticException(), \c maskDiagnosticValue())
       and the @ref RestClient::RestDiagnostics "RestDiagnostics" functions that implement it, and
-      @ref RestClient::RestClient::copyUrlPathMaskTo() "RestClient::copyUrlPathMaskTo()", which gives the mask to a
-      client created from the client (issues <a href="https://github.com/qoretechnologies/qore/issues/8630">8630</a>
-      and <a href="https://github.com/qoretechnologies/qore/issues/8810">8810</a>)
+      @ref RestClient::RestClient::hasUrlPathMask() "RestClient::hasUrlPathMask()"; an asynchronous client created
+      from the client masks with its mask (issues
+      <a href="https://github.com/qoretechnologies/qore/issues/8630">8630</a> and
+      <a href="https://github.com/qoretechnologies/qore/issues/8810">8810</a>)
     - @ref RestClient::RestClient::getLogger() "RestClient::getLogger()" returns @ref nothing "NOTHING" to code that is
       sandboxed or acts for sandboxed code whose sandbox did not create the client, under tenant isolation; the
       client's own logging is unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
@@ -3158,9 +3159,11 @@ rest.addSensitiveHeaders("Qorus-Token");
         The strings in an exception argument are masked at any depth, as is the text in its binary values (such as
         a raw response body).
 
-        Copies made with @ref copyWithUrl() have the callback of the client; code that creates another client from
-        this client (from its options, such as an asynchronous client) gives it the callback with
-        @ref copyUrlPathMaskTo() (qoretechnologies/qore#8810).  The methods inherited from
+        Copies made with @ref copyWithUrl() have the callback of the client.  An asynchronous client created from
+        this client (from its options) masks with this client's callback through @ref maskDiagnosticPath(), when it
+        is given it with \c RestClientIo::inheritUrlPathMaskFrom(), as the clients that the data providers of the
+        Qore distribution derive from their clients are (qoretechnologies/qore#8810); the callback itself is never
+        given to code outside of the client.  The methods inherited from
         @ref Qore::HTTPClient "HTTPClient", which send requests without the REST layer, do not mask, nor do the
         native token poll operations (@ref startOAuth2PollSendRecv(), @ref startPollCustomGetToken()).  An exception
         chained to a masked exception (raised while the request ended, for example by an \c on_exit block) is not
@@ -3181,30 +3184,12 @@ rest.addSensitiveHeaders("Qorus-Token");
         setUrlPathMaskIntern(mask);
     }
 
-    #! Gives a client derived from this client the URL path mask of this client (see @ref setUrlPathMask())
-    /** Code that creates another client from this client (from its options, @ref getConstructorOptions(), from
-        its URL, or with its connection manager) calls this method, so that the exceptions and logs of the derived
-        client are masked as those of this client are (qoretechnologies/qore#8810).  The mask is set with the
-        \c setUrlPathMask() method of the derived client; nothing is done if this client has no mask.  The mask is
-        copied when this method is called: a later change of the mask of either client does not change the other's.
-
-        @param client the derived client: an object of a class with a \c setUrlPathMask() method, such as
-        %RestClient or \c RestClientIo
-
-        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to set the mask of a
-        client that its sandbox did not create (see \c setUrlPathMask())
-
-        @since %RestClient 2.7
+    #! Returns @ref True if the client has a URL path mask (see @ref setUrlPathMask())
+    /** @since %RestClient 2.7
     */
-    copyUrlPathMaskTo(object client) {
-        *code<string(string)> mask;
-        {
-            AutoLock al(log_mask_lock);
-            mask = url_path_mask;
-        }
-        if (mask) {
-            client.setUrlPathMask(mask);
-        }
+    bool hasUrlPathMask() {
+        AutoLock al(log_mask_lock);
+        return exists url_path_mask;
     }
 
     #! Sets the URL path mask and the masking logger, without the caller check (also for copies)

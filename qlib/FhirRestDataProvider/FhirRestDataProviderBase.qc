@@ -189,6 +189,8 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
         if (token) {
             opts.token = token;
         }
+        # the asynchronous client masks as the synchronous client does, from before it sends a request (qore#8810)
+        opts.url_path_mask_source = fhir;
         FhirRestClient::FhirRestClientIo rv(opts);
         if (*string path = fhir.getConnectionPath()) {
             rv.setConnectionPath(path);

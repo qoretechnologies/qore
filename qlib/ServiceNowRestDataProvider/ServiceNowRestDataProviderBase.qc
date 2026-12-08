@@ -68,10 +68,10 @@ public class ServiceNowRestDataProviderBase inherits DataProvider::AbstractDataP
         @since ServiceNowRestDataProvider 2.1
     */
     static ServiceNowRestClient::ServiceNowRestClientIo getAsyncClient(ServiceNowRestClient::ServiceNowRestClient rest) {
-        ServiceNowRestClient::ServiceNowRestClientIo rv(rest.getConstructorOptions());
+        # the asynchronous client masks as the synchronous client does, from before it sends a request (qore#8810)
+        ServiceNowRestClient::ServiceNowRestClientIo rv(rest.getConstructorOptions()
+            + {"url_path_mask_source": rest});
         rv.setConnectionPath(rest.getConnectionPath());
-        # the asynchronous client masks as the synchronous client does (qore#8810)
-        rest.copyUrlPathMaskTo(rv);
         return rv;
     }
 

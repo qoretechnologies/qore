@@ -220,6 +220,8 @@ public class CdsRestDataProviderBase inherits DataProvider::AbstractDataProvider
         if (token) {
             opts.token = token;
         }
+        # the asynchronous client masks as the synchronous client does, from before it sends a request (qore#8810)
+        opts.url_path_mask_source = rest;
         CdsRestClient::CdsRestClientIo rv;
         switch (rest.getApiProfile()) {
             case CdsRestClient::BusinessCentralProfile.name:
@@ -233,8 +235,6 @@ public class CdsRestDataProviderBase inherits DataProvider::AbstractDataProvider
                 break;
         }
         rv.setConnectionPath(rest.getConnectionPath());
-        # the asynchronous client masks as the synchronous client does (qore#8810)
-        rest.copyUrlPathMaskTo(rv);
         return rv;
     }
 

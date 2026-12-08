@@ -241,7 +241,8 @@ public class GeminiResponseSseStream inherits RestClientIo::RestClientSyncSseStr
         @throw HTTPCLIENT-CONNECT-ERROR the connection cannot be established
     */
     constructor(GeminiRestClient rest, string model, *auto body, *hash<auto> hdr, *timeout to)
-            : RestClientSyncSseStream(rest, new GeminiRestClientIo(rest.getConstructorOptions()), "POST",
+            : RestClientSyncSseStream(rest, new GeminiRestClientIo(rest.getConstructorOptions()
+                + {"url_path_mask_source": rest}), "POST",
                 GeminiBodyShape::modelResource(model) + ":streamGenerateContent?alt=sse", body, hdr, to) {
     }
 }

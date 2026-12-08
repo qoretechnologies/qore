@@ -533,12 +533,9 @@ class RestIoSupport {
         if (!client.hasCallableMethod("getConstructorOptions") || !client.hasCallableMethod("getConnectionPath")) {
             return;
         }
-        object rest = RestIoSupport::createClient(client.getConstructorOptions());
+        # the asynchronous client masks as the synchronous client does, from before it sends a request (qore#8810)
+        object rest = RestIoSupport::createClient(client.getConstructorOptions() + {"url_path_mask_source": client});
         rest.setConnectionPath(client.getConnectionPath());
-        # the asynchronous client masks as the synchronous client does (qore#8810)
-        if (client.hasCallableMethod("copyUrlPathMaskTo")) {
-            client.copyUrlPathMaskTo(rest);
-        }
         return rest;
     }
 

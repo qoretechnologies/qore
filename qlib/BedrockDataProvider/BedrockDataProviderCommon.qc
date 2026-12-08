@@ -47,13 +47,15 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
     */
     constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr,
             *AwsRestClient::AwsRestClientIo source_client)
-            : AwsRestClient::AwsRestClientIo(opts, shared_mgr) {
+            : AwsRestClient::AwsRestClientIo(opts + (source_client ? {"url_path_mask_source": source_client} : {}),
+                shared_mgr) {
         self.source_client = source_client;
         string control_url = opts.bedrock_control_url
             ?? BedrockRestClient::BedrockRestConnection::getControlPlaneUrl(getUrl());
         if (control_url != getUrl()) {
-            control = new AwsRestClient::AwsRestClientIo((opts - "bedrock_control_url")
-                + {"url": control_url}, getConnectionManager());
+            # the control-plane client masks as this client does, from before it sends a request (qore#8810)
+            control = new AwsRestClient::AwsRestClientIo((opts - ("bedrock_control_url", "url_path_mask_source"))
+                + {"url": control_url, "url_path_mask_source": self}, getConnectionManager());
         }
     }
 
@@ -116,12 +118,13 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         return path =~ /^\/?(?:async-invoke(?:\/|\?|$)|guardrail\/|guardrail-checks\/|model\/)/;
     }
 
-    #! Preserves the supplied manager's owner when the router is copied
     #! Sends a request through the control-plane client: its exceptions are masked with the URL path mask of this client
-    /** The control-plane client is created with this client, before a URL path mask can be set on it
-        (@ref RestClientIo::RestClientIo::setUrlPathMask() "setUrlPathMask()"), so the exceptions of its requests are
-        masked here, where they leave this client, with the mask that this client has then (qore#8810); its logs are
-        masked by the connection manager that the clients share, which masks with the masks of all of its clients
+    /** The control-plane client gets the URL path mask of this client when it is created (that of the client that
+        this client was created from, if any); a mask set on this client later
+        (@ref RestClientIo::RestClientIo::setUrlPathMask() "setUrlPathMask()") is not set on it, so the exceptions of
+        its requests are masked here, where they leave this client, with the mask that this client has then
+        (qore#8810); its logs are masked by the connection manager that the clients share, which masks with the masks
+        of all of its clients
     */
     private hash<RestClient::RestResponseInfo> controlRequest(code<hash<RestClient::RestResponseInfo>()> request) {
         on_error {
@@ -133,6 +136,7 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         return request();
     }
 
+    #! Preserves the supplied manager's owner when the router is copied
     private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
         return new BedrockEndpointRestClientIo(opts, getConnectionManager(), source_client);
     }
