@@ -435,7 +435,7 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
                 fail(label + ": expected an exception");
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("AWSRESTCLIENT-STS-ERROR", ex.err, label + ": " + ex.desc);
-                assertEq("AssumeRole call failed: " + ParseDesc, ex.desc, label);
+                assertEq("AssumeRole call to \"<masked>\" failed: " + ParseDesc, ex.desc, label);
                 checkNoLocation(label, ex);
             }
         }
@@ -457,7 +457,7 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
                 assertRegex("^unknown location scheme .* in location \"<masked>\";.* \\(while importing the test "
-                    "schema\\)$", ex.desc, label);
+                    "schema from \"<masked>\"\\)$", ex.desc, label);
                 checkNoLocation(label, ex);
             }
         }
