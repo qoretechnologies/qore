@@ -2445,7 +2445,7 @@ class QdpCmd {
     static listApps() {
         bool use_index = False;
         *list<hash<auto>> l;
-        if (ENV.QORE_PROVIDER_INDEX_DIR) {
+        if (ProviderIndexUtil::hasConfiguredIndexDir()) {
             l = ProviderIndexUtil::getCachedApps();
             if (l) {
                 use_index = True;
@@ -2509,7 +2509,7 @@ class QdpCmd {
     static listFactories() {
         bool use_index = False;
         *list<string> flist;
-        if (ENV.QORE_PROVIDER_INDEX_DIR
+        if (ProviderIndexUtil::hasConfiguredIndexDir()
                 && (opts.verbose ? ProviderIndexUtil::hasIndexedFactoryInfo()
                     : exists ProviderIndexUtil::getIndexedFactories())) {
             use_index = True;
