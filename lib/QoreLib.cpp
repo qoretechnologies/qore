@@ -64,6 +64,7 @@
 #include "qore/intern/WeakListReferenceNode.h"
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 #include <algorithm>
 #include <atomic>
@@ -74,6 +75,8 @@
 #include <climits>
 #include <clocale>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <limits>
@@ -6429,3 +6432,116 @@ bool qore_dbg_runtime_config_copy_fails() {
     return qore_dbg_runtime_config_copy_fail_countdown && !--qore_dbg_runtime_config_copy_fail_countdown;
 }
 #endif
+
+namespace {
+//! holds the lock of stderr, so that a write is not split by those of other threads' stdio calls
+class QoreStderrLockHelper {
+public:
+    QoreStderrLockHelper() noexcept {
+        flockfile(stderr);
+    }
+
+    ~QoreStderrLockHelper() {
+        funlockfile(stderr);
+    }
+
+    QoreStderrLockHelper(const QoreStderrLockHelper&) = delete;
+    QoreStderrLockHelper& operator=(const QoreStderrLockHelper&) = delete;
+};
+}
+
+void qore_stderr_write(const char* buf, size_t len) noexcept {
+    if (!len) {
+        return;
+    }
+    const int saved_errno = errno;
+    {
+        // one fwrite() of an unbuffered stream is one write()
+        QoreStderrLockHelper lock;
+        fwrite(buf, 1, len, stderr);
+    }
+    errno = saved_errno;
+}
+
+void qore_stderr_vprintf(const char* fmt, va_list args) noexcept {
+    const int saved_errno = errno;
+    char sbuf[512];
+    va_list args2;
+    va_copy(args2, args);
+    int n = vsnprintf(sbuf, sizeof(sbuf), fmt, args);
+    if (n >= 0 && static_cast<size_t>(n) < sizeof(sbuf)) {
+        qore_stderr_write(sbuf, static_cast<size_t>(n));
+    } else if (n >= 0) {
+        std::unique_ptr<char, QoreFreeDeleter> big(static_cast<char*>(malloc(static_cast<size_t>(n) + 1)));
+        if (big) {
+            n = vsnprintf(big.get(), static_cast<size_t>(n) + 1, fmt, args2);
+            if (n > 0) {
+                qore_stderr_write(big.get(), static_cast<size_t>(n));
+            }
+        } else {
+            // the line is still written, if not in one write
+            vfprintf(stderr, fmt, args2);
+        }
+    }
+    va_end(args2);
+    errno = saved_errno;
+}
+
+void qore_stderr_printf(const char* fmt, ...) noexcept {
+    va_list args;
+    va_start(args, fmt);
+    qore_stderr_vprintf(fmt, args);
+    va_end(args);
+}
+
+void QoreDiagnosticLine::printf(const char* fmt, ...) noexcept {
+    if (truncated) {
+        return;
+    }
+    const int saved_errno = errno;
+    char sbuf[256];
+    va_list args;
+    va_start(args, fmt);
+    va_list args2;
+    va_copy(args2, args);
+    int n = vsnprintf(sbuf, sizeof(sbuf), fmt, args);
+    va_end(args);
+    try {
+        if (n >= 0 && static_cast<size_t>(n) < sizeof(sbuf)) {
+            line.append(sbuf, static_cast<size_t>(n));
+        } else if (n >= 0) {
+            size_t start = line.size();
+            line.resize(start + static_cast<size_t>(n) + 1);
+            n = vsnprintf(&line[start], static_cast<size_t>(n) + 1, fmt, args2);
+            line.resize(start + (n > 0 ? static_cast<size_t>(n) : 0));
+        }
+    } catch (std::exception&) {
+        // the memory for the part cannot be allocated: the line is written as it is, marked as truncated
+        truncated = true;
+    }
+    va_end(args2);
+    errno = saved_errno;
+}
+
+void QoreDiagnosticLine::write() noexcept {
+    // no call below allocates: the line only shrinks or grows within its capacity
+    if (truncated) {
+        static const char t[] = " <truncated>";
+        // the room for the marker and the newline is made by replacing the end of the line if needed
+        size_t keep = line.capacity() >= sizeof(t) ? std::min(line.size(), line.capacity() - sizeof(t)) : 0;
+        line.resize(keep);
+        if (line.capacity() - line.size() >= sizeof(t)) {
+            line.append(t, sizeof(t) - 1);
+        }
+    }
+    if (line.size() < line.capacity()) {
+        line.push_back('\n');
+        qore_stderr_write(line.data(), line.size());
+    } else {
+        // no room for the newline: it is written in a write of its own
+        qore_stderr_write(line.data(), line.size());
+        qore_stderr_write("\n", 1);
+    }
+    line.clear();
+    truncated = false;
+}
