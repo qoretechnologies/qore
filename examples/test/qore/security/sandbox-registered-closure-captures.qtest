@@ -365,7 +365,7 @@ code sub make_ref_global() {
 
 #! writes the member m of the object o
 string sub set_member(object o, auto x) {
-    return run(sub () { o.m = x; return 'changed'; });
+    return run(auto sub () { o.m = x; return 'changed'; });
 }
 
 #! a value that holds a reference to w as an element, which the host registers (qore#9043): how is 'list', 'hash',
@@ -428,7 +428,7 @@ auto sub make_global_in(string how) {
 
 #! a registration by governed code of a list, with a reference to a local variable as an element if ref is true
 string sub register_ref_in(string key, bool ref) {
-    return run(sub () {
+    return run(auto sub () {
         auto w = 1;
         list<auto> l = ();
         push l, 1;
