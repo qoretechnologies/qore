@@ -73,6 +73,8 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         addTestCase("a failure that is not an app failure still fails the build", \blockingFailureTest());
         addTestCase("an index I/O error still fails the build", \ioFailureTest());
         addTestCase("an index published before failures were recorded is read", \earlierVersionTest());
+        addTestCase("building and checking an index does not leave a deleted directory configured",
+            \noLeftoverIndexDirTest());
         addTestCase("an unreadable failure file is reported without affecting the apps", \corruptFailureFileTest());
 
         set_return_value(main());
@@ -161,6 +163,8 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
     #! Builds the index of the fixture apps in the given directory
     private hash<auto> buildFixtureIndex(string dir) {
         setFixtureEnv();
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         return ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(0, Apps));
     }
 
@@ -289,6 +293,8 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         on_exit restoreEnv();
         setFixtureEnv();
 
+        code<nothing()> restore_worker_dir = ProviderIndexTestHelper::use_provider_index_dir(worker_dir, True);
+        on_exit restore_worker_dir();
         hash<auto> worker_info = ProviderIndex::createDataProviderIndex(NOTHING, worker_dir, getOptions(1));
         assertEq(0, worker_info.summary.workers[0].exit_code, "a worker whose apps failed succeeds");
         assertEq((), worker_info.summary.qualification.failures);
@@ -296,6 +302,8 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         assertEq(1, worker_info.summary.failed_actions);
         checkFixtureIndex(worker_dir);
 
+        code<nothing()> restore_single_dir = ProviderIndexTestHelper::use_provider_index_dir(single_dir, True);
+        on_exit restore_single_dir();
         ProviderIndex::createDataProviderIndex(NOTHING, single_dir, getOptions(0));
         assertEq(readIndexFiles(single_dir), readIndexFiles(worker_dir), "the index files are identical");
     }
@@ -347,6 +355,8 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         # a discovery source that cannot be loaded fails the build, and the app failures are reported with it
         string missing = "ProviderIndexMissingSource_" + get_random_string(8);
         setFixtureEnv(missing);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         try {
             ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(0, Apps));
             fail("a failed discovery source must fail the build");
@@ -384,6 +394,8 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
 
         setFixtureEnv();
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         try {
             ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(0, Apps + app));
             fail("an index that cannot be written must fail the build");
@@ -401,6 +413,8 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         on_exit restoreEnv();
 
         buildFixtureIndex(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         # the same index as published by metadata cache version 8, whose manifest has no failure file
         hash<auto> info = getManifest(dir);
         unlink(getFailureFile(dir, info.manifest));
@@ -443,6 +457,8 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         on_exit restoreEnv();
 
         buildFixtureIndex(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         LogCapture log = captureLog();
         on_exit ProviderIndexUtil::setGlobalLogger();
         hash<auto> info = getManifest(dir);
@@ -527,6 +543,23 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         logger.addAppender(log);
         ProviderIndexUtil::setGlobalLogger(logger);
         return log;
+    }
+
+    noLeftoverIndexDirTest() {
+        checkModules();
+        string deleted_dir;
+        {
+            string dir = make_tmp_dir();
+            deleted_dir = dir;
+            on_exit remove_tree(dir);
+            on_exit restoreEnv();
+            buildFixtureIndex(dir);
+            checkFixtureIndex(dir);
+        }
+        assertFalse(is_dir(deleted_dir), "temporary index directory was removed");
+        *string active_dir = ProviderIndexUtil::tryGetIndexDir();
+        assertNeq(deleted_dir, active_dir, "ProviderIndexUtil does not remain pointed at deleted dir");
+        assertFalse(is_dir(deleted_dir), "lookup does not re-create the deleted temporary directory");
     }
 }
 
