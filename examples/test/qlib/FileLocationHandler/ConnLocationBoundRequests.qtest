@@ -212,7 +212,9 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
         };
         HTTPClient hc({"url": sprintf("http://httpuser:httppass@127.0.0.1:%d", port)});
         AbstractFileLocationHandler h = FileLocationHandler::getHttpHandlerForClient(hc);
-        string msg_re = "handler bound to a client: the .* header cannot be given";
+        string msg_re = "handler bound to a client: the .* header cannot be given in the location's headers option, "
+            "as it would change the target, the credentials, the identity, the client's address, the path, the scheme, "
+            "the framing or the method of the client's requests";
         int start = handler.getRequests().size();
         foreach hash<auto> i in (refused.pairIterator()) {
             # REST connection, options hash
