@@ -67,6 +67,7 @@ null
         addTestCase("NdjsonDataProviderFactory", \testNdjsonDataProviderFactory());
         addTestCase("the name and description give no password", \nameUserInfoTest());
         addTestCase("a location in an encoding that is not ASCII-compatible", \encodedNameTest());
+        addTestCase("the error for a file that cannot be opened gives no password", \openErrorUserInfoTest());
         set_return_value(main());
     }
 
@@ -496,6 +497,50 @@ null
         binary b = binary(text);
         foreach string form in (secret, convert_encoding(secret, enc), convert_encoding(secret, "UTF-16LE")) {
             assertEq(-1, b.find(binary(form)), label + ": no password");
+        }
+    }
+
+    #! the error for a file that cannot be opened gives its path with any password masked (qore#9022)
+    openErrorUserInfoTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        string nul = chr(0);
+        string path = "/nodir/usr:" + secret + "@hostx/f.ndjson";
+        # (path, the message expected, or NOTHING for "<masked>")
+        list<list<auto>> cases = (
+            (path, "^cannot open '/nodir/usr:<masked>@hostx/f\\.ndjson': "),
+            (convert_encoding(path, "IBM037"), NOTHING),
+            (convert_encoding(path, "UTF-16LE"), NOTHING),
+            ("/nodir/usr:" + secret + nul + "@hostx/f.ndjson", NOTHING),
+        );
+        foreach list<auto> c in (cases) {
+            string label = sprintf("case %d", $#);
+            try {
+                NdjsonReadDataProvider p({"path": c[0]});
+                p.searchRecords().next();
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FILE-OPEN2-ERROR", ex.err, label);
+                if (c[1]) {
+                    assertRegex(c[1], ex.desc, label);
+                } else {
+                    assertEq("<masked>", ex.desc, label);
+                }
+                binary b = binary(get_exception_string(ex));
+                foreach string form in (secret, convert_encoding(secret, "IBM037"),
+                        convert_encoding(secret, "UTF-16LE")) {
+                    assertEq(-1, b.find(binary(form)), label + ": no password");
+                }
+            }
+        }
+        # the path of a file without user information is given as is
+        try {
+            NdjsonReadDataProvider p({"path": "/nodir/plain.ndjson"});
+            p.searchRecords().next();
+            fail("plain: expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FILE-OPEN2-ERROR", ex.err);
+            assertRegex("^cannot open '/nodir/plain\\.ndjson': ", ex.desc);
         }
     }
 }
