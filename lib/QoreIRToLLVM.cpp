@@ -585,6 +585,61 @@ static std::string qore_aot_native_object_method_ref_name(const ParseObjectMetho
 
 static std::string qore_store_helper_name(const char* name, bool foreach_assignment);
 
+//! Returns true if an assignment to a local of type \a local_ti stores a value with the facts given unchanged
+/** The assignment's conversion (QoreTypeInfo::acceptAssignment(), which qore_rt_coerce_value() makes) accepts a value
+    of the local's own base type with no conversion function, and an or-nothing type accepts NOTHING the same way, so
+    the store of such a value needs neither the coercion helper, its cleanup slot and exception check, nor the take-over
+    of the coerced value, and the runtime stack can be assigned without the type check (qore#8143).  The pairs are,
+    for each base type T of int, float, bool, number, date, binary and string:
+    - a value of type T whose facts prove it assigned and never NOTHING stored to a local of type T;
+    - a value of type T or *T whose facts prove it assigned, or NOTHING whose facts prove it unassigned, stored to a
+      local of type *T.
+    A NULL value, which an or-nothing type converts to NOTHING, and any value of another type (an int stored to a
+    float or number local, a char stored to a string or bool local, any value stored to a soft type) are converted,
+    and are not covered.  The type of a value that may be NOTHING is not enough: the read of a local that holds a
+    reference has the type of the reference, but the lvalue that the reference designates can be assigned a value of
+    any type after the reference was made (a NULL, a string), which the local's type converts or refuses; such a read is
+    never known to be assigned.  The facts of a value are those of every other consumer that relies on its type: its
+    assigned state proven (QoreIRAssignedState::Assigned, or Unassigned for NOTHING), and never NOTHING where NOTHING
+    is not accepted.
+*/
+static bool qore_store_value_needs_no_conversion(const QoreTypeInfo* local_ti, const QoreIRValueFacts* facts) {
+    if (!local_ti || !facts || !facts->type_info) {
+        return false;
+    }
+    struct ScalarStoreType {
+        const QoreTypeInfo* base;
+        const QoreTypeInfo* or_nothing;
+    };
+    static_assert(std::is_trivially_destructible_v<ScalarStoreType>);
+    const ScalarStoreType types[] = {
+        {bigIntTypeInfo, bigIntOrNothingTypeInfo},
+        {floatTypeInfo, floatOrNothingTypeInfo},
+        {boolTypeInfo, boolOrNothingTypeInfo},
+        {numberTypeInfo, numberOrNothingTypeInfo},
+        {dateTypeInfo, dateOrNothingTypeInfo},
+        {binaryTypeInfo, binaryOrNothingTypeInfo},
+        {stringTypeInfo, stringOrNothingTypeInfo},
+    };
+    const QoreTypeInfo* value_ti = facts->type_info;
+    for (const ScalarStoreType& t : types) {
+        if (local_ti == t.base) {
+            return value_ti == t.base && facts->never_nothing
+                && facts->assigned_state == QoreIRAssignedState::Assigned;
+        }
+        if (local_ti == t.or_nothing) {
+            if (value_ti == nothingTypeInfo) {
+                return facts->assigned_state == QoreIRAssignedState::Unassigned;
+            }
+            if (value_ti != t.base && value_ti != t.or_nothing) {
+                return false;
+            }
+            return facts->assigned_state == QoreIRAssignedState::Assigned;
+        }
+    }
+    return false;
+}
+
 //! Returns the coercion helper of a store to a local in the given mode
 /** A weak store coerces with the weak helper of the family ("qore_rt_coerce_value_weak..."), and an opaque store with
     the opaque helper ("qore_rt_coerce_value_opaque..."): they keep a list or hash that the local's type only strips
@@ -8210,7 +8265,8 @@ void QoreIRToLLVM::emitTempReleaseSequence(llvm::Module& module, const std::vect
     if (temp_release_inline_temps) {
         size_t more = 0;
         for (size_t i = begin; i < end; ++i) {
-            if (hasTempReleaseTableEntry(temps[i]) && !isTableReleasedTemp(temps[i])) {
+            if (hasTempReleaseTableEntry(temps[i]) && !isTableReleasedTemp(temps[i])
+                    && (!size_reference_mode || !ref_exact_scalar_cleanups.count(temps[i]))) {
                 ++more;
             }
         }
@@ -8236,7 +8292,8 @@ void QoreIRToLLVM::emitTempReleaseSequence(llvm::Module& module, const std::vect
         }
         emitCleanupSlotRelease(temps[i], helper);
         ++temp_release_inline_releases;
-        if (hasTempReleaseTableEntry(temps[i])) {
+        if (hasTempReleaseTableEntry(temps[i])
+                && (!size_reference_mode || !ref_exact_scalar_cleanups.count(temps[i]))) {
             ++temp_release_budget_releases;
         }
         ++i;
@@ -8606,7 +8663,8 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
             if (temp_release_inline_temps && table_count < released.size()) {
                 size_t more = 0;
                 for (size_t i = table_count; i < released.size(); ++i) {
-                    if (hasTempReleaseTableEntry(released[i])) {
+                    if (hasTempReleaseTableEntry(released[i])
+                            && (!size_reference_mode || !ref_exact_scalar_cleanups.count(released[i]))) {
                         ++more;
                     }
                 }
@@ -8630,7 +8688,8 @@ void QoreIRToLLVM::finalizeOrderedErrorReturnEdges(llvm::Module& module, llvm::F
                     }
                     releases.push_back(SharedRelease{released[i - 1], next, site.loc, site_root});
                     ++added;
-                    if (hasTempReleaseTableEntry(released[i - 1])) {
+                    if (hasTempReleaseTableEntry(released[i - 1])
+                            && (!size_reference_mode || !ref_exact_scalar_cleanups.count(released[i - 1]))) {
                         ++temp_release_budget_releases;
                     }
                 }
@@ -9474,15 +9533,30 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
     }
     // a guarded call adds two blocks, and the flag a store before each instruction that can put a value in a slot,
     // which grows with the temporaries of the function: over getTempCodeBudget() stores, the calls are not guarded
-    // (qore#8411)
-    bool unguarded = big_fn_threshold && flagged && llvm_func->size() + 2 * flagged >= big_fn_threshold;
+    // (qore#8411).  In size_reference_mode, exclude coercion temporaries and blocks that exist only because exact
+    // scalar store coercion is kept (qore#8143) so both modes make the same guard decision.
+    const size_t effective_blocks = size_reference_mode && llvm_func->size() > ref_exact_scalar_extra_blocks
+        ? llvm_func->size() - ref_exact_scalar_extra_blocks : llvm_func->size();
+    bool unguarded = big_fn_threshold && flagged && effective_blocks + 2 * flagged >= big_fn_threshold;
     if (flagged && !unguarded) {
         if (size_t budget = getTempCodeBudget()) {
+            std::vector<char> ref_only_slot;
+            if (size_reference_mode && !ref_exact_scalar_cleanups.empty()) {
+                ref_only_slot.assign(slot_index.size(), 0);
+                for (const auto& [slot, index] : slot_index) {
+                    if (ref_exact_scalar_cleanups.count(slot)) {
+                        ref_only_slot[index] = 1;
+                    }
+                }
+            }
             size_t stores = 0;
             for (const auto& [inst, inst_ops] : ops) {
                 bool gen = inst_ops.all;
                 for (const SlotOp& op : inst_ops.ops) {
-                    gen = gen || op.gen;
+                    if (op.gen && (ref_only_slot.empty() || !ref_only_slot[op.slot])) {
+                        gen = true;
+                        break;
+                    }
                 }
                 if (gen && ++stores > budget) {
                     unguarded = true;
@@ -22956,6 +23030,9 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     temp_release_table_releases = 0;
     temp_release_budget_releases = 0;
     exit_phi_inputs = 0;
+    fn_exact_scalar_stores = 0;
+    ref_exact_scalar_cleanups.clear();
+    ref_exact_scalar_extra_blocks = 0;
     temp_release_inline_temps = getTempReleaseInlineTemps();
     invoke_alloca_map.clear();
     cleanup_alloca_value_ids.clear();
@@ -26138,6 +26215,47 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // work on them stays, in every mode
     finalizeExitFrameSlots(llvm_func, fn_name);
 
+    if (fn_exact_scalar_stores) {
+        // Tight upper bound on the *delta* in LLVM instructions and exit-cleanup PHI inputs that the
+        // fn_exact_scalar_stores exact scalar stores in this function add in size_reference_mode, so small
+        // and mid-size functions below the JIT budget skip a full reference re-lowering (qore#8143).
+        size_t exit_blocks = 0;
+        size_t exit_preds = 0;
+        for (llvm::BasicBlock& bb : *llvm_func) {
+            const llvm::Instruction* term = qoreGetTerminator(bb);
+            if (!term || llvm::isa<llvm::ReturnInst>(term) || llvm::isa<llvm::UnreachableInst>(term)) {
+                ++exit_blocks;
+                for (const llvm::BasicBlock* pred : llvm::predecessors(&bb)) {
+                    (void)pred;
+                    ++exit_preds;
+                }
+            }
+        }
+        const size_t slots = invoke_result_allocas.size() + persistent_cleanup_allocas.size()
+            + iterator_cleanup_allocas.size() + local_allocas.size();
+        auto sat_add = [](size_t a, size_t b) -> size_t {
+            return b > std::numeric_limits<size_t>::max() - a ? std::numeric_limits<size_t>::max() : a + b;
+        };
+        auto sat_mul = [](size_t a, size_t b) -> size_t {
+            return a && b > std::numeric_limits<size_t>::max() / a ? std::numeric_limits<size_t>::max() : a * b;
+        };
+        // Per store (K = fn_exact_scalar_stores):
+        // - direct StoreLocal coercion/cleanup/exception/cache instructions (plus at most 1 flag store if guarded):
+        //   <= 40 * K
+        // - 1 new invoke cleanup alloca released at exit/cleanup points: <= 8 * K * (exit_blocks + 2)
+        // - delta in exit-cleanup PHI inputs across exit_cleanup_merge_block and other exit merges:
+        //   exit_cleanup_merge_block fans in at most exit_preds existing exit edges plus at most K new exception edges
+        //   from the K reference-only coercions, with at most 1 PHI incoming operand per (slot, edge).  The delta is
+        //   at most K * slots (existing slots on K new edges) + K * (exit_preds + K) (K new slots on all edges)
+        //   = K * (slots + exit_preds + K), doubled to cover merge/edge cleanup overhead: <= 2 * K * (slots + exit_preds + K)
+        const size_t k = fn_exact_scalar_stores;
+        size_t bound = sat_mul(40, k);
+        bound = sat_add(bound, sat_mul(sat_mul(8, k), sat_add(exit_blocks, 2)));
+        const size_t delta_terms = sat_add(sat_add(slots, exit_preds), k);
+        bound = sat_add(bound, sat_mul(sat_mul(2, k), delta_terms));
+        size_reductions.exact_scalar_saved_max = sat_add(size_reductions.exact_scalar_saved_max, bound);
+    }
+
     if (!checkNoAotExecutableExprFallback(llvm_func, error)) {
         return false;
     }
@@ -29128,6 +29246,17 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 && operand_facts->type_info == stringTypeInfo
                 && operand_facts->assigned_state == QoreIRAssignedState::Assigned
                 && operand_facts->never_nothing;
+            // a plain store of a value that the local's type stores unchanged (qore#8143): no coercion, and the
+            // runtime stack is assigned without the type check (use_no_coerce below); not for a local that can hold a
+            // reference, whose store can assign another lvalue of another type, nor a closure-bound local; the
+            // reference form, which the size budget of the JIT measures, keeps the coercion
+            bool exact_scalar_candidate = linst->local && linst->mode == AssignmentMode::Normal
+                && !linst->foreach_assignment && !linst->is_ref && !linst->is_closure
+                && !QoreTypeInfo::isReference(local_ti)
+                && qore_store_value_needs_no_conversion(local_ti, operand_facts);
+            bool exact_scalar_value = exact_scalar_candidate
+                // the size budget of the JIT measures the code with the coercion (see setSizeReferenceMode())
+                && !size_reference_mode;
 
             // Case 3: Scalar typed locals also need assignment coercion before
             // storing into the LLVM alloca.  Otherwise a softint local assigned
@@ -29142,6 +29271,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 && !needs_type_strip
                 && !QoreTypeInfo::getTypedHash(local_ti)
                 && !exact_assigned_string;
+            bool ref_only_exact_scalar_coerce = size_reference_mode && exact_scalar_candidate && needs_scalar_coerce;
+            bool skip_exact_scalar_coerce = exact_scalar_value && needs_scalar_coerce;
+            if (skip_exact_scalar_coerce) {
+                // the size reference mode makes the coercion that this store leaves out (see getSizeReductions())
+                ++size_reductions.exact_scalar_stores;
+                ++fn_exact_scalar_stores;
+                needs_scalar_coerce = false;
+            }
             bool needs_plain_any = local_ti == anyTypeInfo || local_ti == autoNoNarrowTypeInfo;
             // the variable of a foreach loop is assigned the element as it is; an IR-only variable keeps it in
             // its cache, which the element coercion checks as an assignment checks it, keeping a weak reference
@@ -29230,6 +29367,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             // {"initialized": False} stored into hash<auto!> keeps its
             // inferred hash<bool> type and later key writes reject floats.
             if (needs_value_coerce) {
+                const size_t blocks_before = ref_only_exact_scalar_coerce ? llvm_func->size() : 0;
                 // Assignment coercion must happen BEFORE storing to alloca.
                 // Coerce once here; use no-coerce assign variant below to avoid
                 // double-coercion on the runtime stack.
@@ -29238,6 +29376,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 llvm::IRBuilder<> alloca_builder(entry, entry->begin());
                 auto* cleanup = alloca_builder.CreateAlloca(i64_type, nullptr,
                         "coerce_cleanup");
+                if (ref_only_exact_scalar_coerce) {
+                    ref_exact_scalar_cleanups.insert(cleanup);
+                }
                 alloca_builder.CreateStore(
                         llvm::ConstantInt::get(i64_type, VAL_NOTHING), cleanup);
                 clear_cleanup_before_reuse(cleanup);
@@ -29297,6 +29438,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 registerInvokeCleanupAlloca(cleanup);
                 if (block_scoped_locals.count(key)) {
                     local_cleanup_allocas[key].push_back(cleanup);
+                }
+                if (ref_only_exact_scalar_coerce && llvm_func->size() > blocks_before) {
+                    ref_exact_scalar_extra_blocks += llvm_func->size() - blocks_before;
                 }
             } else if (needs_type_strip) {
                 // Plain hash/list type stripping must mirror lvalue assignment:
@@ -29557,14 +29701,19 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 boxed = owned_boxed;
             }
 
-            if (!is_ir_only) {
+            if (!is_ir_only && !skip_exact_scalar_coerce) {
                 clearLocalCachedValue(key, module, llvm_func,
                     LocalCacheClearMode::IncludeFastEntryOwner);
                 // the value the tracker retains is released before the assignment releases the variable's, so that
                 // the value replaced is released by the assignment, as in the AST interpreter; the tracker is
                 // created here, as the reload or retain after the assignment would create it (for a reload-exempt
                 // local too), or a store executed again (in a loop) left the value it replaced in the tracker until
-                // the next store or the function's exit
+                // the next store or the function's exit.
+                // Skipped for skip_exact_scalar_coerce (qore#8143): scalars have neither destructors nor COW, and
+                // without coercion taking a temporary reference, a borrowed reload of a heap-backed int/float (e.g.
+                // chained `y = y = 9223372036854775807`) is owned solely by the reload tracker because
+                // LocalVarValue::assignAssume() stores int/float inline; reloadLocalFromRuntime() /
+                // retainOrReloadLocalCacheValue() below safely rotates tracker -> deferred after the assign.
                 clearLocalReloadTracker(key, module, llvm_func, false);
             }
             builder->CreateStore(boxed, it->second.storage());
@@ -29655,7 +29804,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 // Type-stripped: qore_rt_coerce_value already produced the
                 // plain hash/list value.
                 bool use_no_coerce = needs_value_coerce || needs_type_strip
-                    || exact_fresh_container || exact_lvalue_value || linst->mode != AssignmentMode::Normal;
+                    || exact_fresh_container || exact_lvalue_value || exact_scalar_value
+                    || linst->mode != AssignmentMode::Normal;
                 const char* aot_helper_name = element_store ? "qore_rt_assign_local_aot"
                     : (linst->mode != AssignmentMode::Normal ? "qore_rt_assign_local_no_coerce_aot"
                         : (use_no_coerce ? "qore_rt_assign_local_no_coerce_eval_weak_aot"
