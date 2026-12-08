@@ -1202,7 +1202,11 @@ private:
     //! Returns the predecessor edges of the heads of the merged exit of the function being lowered: the error return
     //! (error_return_block), the exception exit (exception_exit_tail), the shared return (return_tail) and the common
     //! cleanup of the landing pads (function_common_cleanup), which the optimizer merges into one exit
-    size_t exitEdges() const;
+    /** In the size reference mode, those of the lowered code: the exception edges of the checks of the coercions that
+        only that mode makes (ref_only_exception_checks), and the edges from the blocks that only they reach, are not
+        counted, so that both modes make the same decision (finalizeExitFrameSlots(), qore#8143)
+    */
+    size_t exitEdges(const llvm::Function* llvm_func) const;
     //! Makes the allocas that the merged exit of \a llvm_func reads slots of its cleanup frame when the exit has more
     //! edges than getExitFrameSlotEdges() (qore#8382); prints the cleanup-frame line of QORE_IR_OPT_STATS
     /** Every exception check of a function branches to its merged exit, which releases the temporaries that the exits
@@ -1448,6 +1452,31 @@ private:
     //! (QORE_AOT_BIG_FN_THRESHOLD, which qcc sets from --big-fn-threshold), or 0 if none is
     static size_t getBigFunctionThreshold();
 
+    //! The blocks of \a llvm_func that getBigFunctionThreshold() is compared with
+    /** The number of its blocks, except in the size reference mode with exception checks of coercions that the
+        lowered code leaves out (qore#8143): there the blocks of the lowered code, so that both make the same big-fn
+        decisions: the blocks reachable from the entry without the exception edges of those checks, less one for each
+        of those checks reached so (a check splits its block in two), plus the blocks that cannot be reached from the
+        entry at all.  The blocks that only the exception edges of those checks reach (their release chains, which
+        finalizeOrderedErrorReturnEdges() adds once the function is lowered, among them) are not counted; a block
+        that another exception edge also reaches (the error return, a release chain shared with another check) is.
+    */
+    size_t getBigFunctionBlockCount(const llvm::Function* llvm_func) const;
+
+    //! The blocks of a function that the exception edges of the checks of the coercions that only the size reference
+    //! mode makes (ref_only_exception_checks) change (qore#8143)
+    struct RefOnlyExceptionReach {
+        //! the exception edge (successor 0) of each such check, by the block of its branch
+        std::unordered_map<const llvm::BasicBlock*, const llvm::BasicBlock*> edge;
+        //! the blocks reachable from the entry
+        std::unordered_set<const llvm::BasicBlock*> all;
+        //! the blocks reachable from the entry without those edges
+        std::unordered_set<const llvm::BasicBlock*> main;
+    };
+    //! Sets \a reach for \a llvm_func and returns true in the size reference mode with such checks in it, otherwise
+    //! returns false
+    bool getRefOnlyExceptionReach(const llvm::Function* llvm_func, RefOnlyExceptionReach& reach) const;
+
     //! Emits the release of the temporary of the slot \a alloca_ptr of the inline sequence of emitInvokeCleanup()
     void emitInvokeSlotRelease(llvm::Value* alloca_ptr, llvm::FunctionCallee decref);
 
@@ -1482,11 +1511,12 @@ private:
     size_t exit_phi_inputs = 0;
     //! exact scalar stores skipped in the function currently being lowered (qore#8143)
     size_t fn_exact_scalar_stores = 0;
-    //! in size_reference_mode: coerce_cleanup allocas created only for exact scalar stores that normal lowering skips,
-    //! excluded from qore#8411 temp-code budget counts so lowered and reference modes make the same guard decisions
-    std::unordered_set<const llvm::Value*> ref_exact_scalar_cleanups;
-    //! in size_reference_mode: extra basic blocks added by reference-only exact scalar store coercions
-    size_t ref_exact_scalar_extra_blocks = 0;
+    //! in size_reference_mode: the conditional branches of the exception checks of the coercions of exact scalar
+    //! stores that the lowered code leaves out (qore#8143), whose successor 0 is the exception edge and successor 1
+    //! the code after the check (see getBigFunctionBlockCount())
+    std::vector<llvm::WeakVH> ref_only_exception_checks;
+    //! true while the exception check of a coercion that only the size reference mode makes is emitted (qore#8143)
+    bool ref_only_exception_check = false;
     //! adds \a count slots merged from \a edges edges each to exit_phi_inputs, saturating
     void addExitPhiInputs(size_t count, size_t edges) {
         if (!count || !edges) {
