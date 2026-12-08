@@ -1756,8 +1756,8 @@
 
     @par FileLocationHandler Refuses a File Location With a NUL Byte
     The @ref filelocationhandlerintro "FileLocationHandler" module refuses a file location with a NUL byte (as any
-    location in UTF-16 has) with a \c LOCATION-ERROR exception that gives no part of it, where %Qore 2 raised
-    \c FILE-OPEN2-ERROR with the location (see
+    location in UTF-16 has) with a \c LOCATION-ERROR exception that gives no part of it, where %Qore 2 used the
+    location cut at its first NUL byte (and so could open another file) (see
     @ref filelocationhandler_schemes; <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>).
 
     @par URLs With an Invalid Scheme Are Refused, and URL Errors Do Not Give a Refused URL
@@ -3832,10 +3832,10 @@
       SQL Server create-as-select are generated from their parts, so a value or a quoted name with an SQL keyword in
       the select list is given as in the select list
 
-    - security fix: an @ref Qore::FtpClient::constructor(string) "FtpClient" URL, or an @ref Qore::HTTPClient::setURL()
-      "HTTPClient" URL option, in an encoding such as EBCDIC was not parsed, and connection errors gave it with its
-      password as the host name; such a URL is now read as text
-      (<a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
+    - security fix: an @ref Qore::FtpClient::constructor(string) "FtpClient" URL or an
+      @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" URL option in an encoding whose ASCII characters are
+      other bytes (such as EBCDIC) was not parsed, and connection errors gave its password as the host name; it is now
+      read as text (<a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
 
     - security fix: errors of @ref Qore::HTTPClient "HTTPClient", @ref Qore::FtpClient "FtpClient" and some user
       modules could give a URL with its password; URLs are masked as by @ref Qore::get_masked_url() "get_masked_url()"
