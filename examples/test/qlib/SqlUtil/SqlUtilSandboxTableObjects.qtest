@@ -4,10 +4,10 @@
 #
 # Restricted code (that a restricting sandbox governs, also trusted code that acts for it) uses a table object in a
 # query of a table (an in_select sub-select in both forms, a join, a set operation, a member of a recursive query, the
-# source of an insert-select or a create-as-select) only if it was given the object on the table's connection, or if
-# it created both the object and the table's connection; any other object raises TABLE-ACCESS-DENIED, as the SQL of
-# the object runs on the table's connection.  Trusted code and code that only a trusted sandbox governs use any
-# object as before (qore#8947).
+# source of an insert-select or a create-as-select) only if it was given the object on the table's connection (an
+# object that was not created, copied or deserialized for it), or if its sandbox created the table's connection; any
+# other object raises TABLE-ACCESS-DENIED, as the SQL of the object runs on the table's connection.  Trusted code and
+# code that only a trusted sandbox governs use any object as before (qore#8947).
 
 %modern
 
@@ -106,6 +106,16 @@ class OwnTable inherits Sqlite3Table {
     }
 }
 
+# a deserialized table object
+AbstractTable sub deserialize_table(hash<auto> data) {
+    return Serializable::deserialize(cast<hash<SerializationInfo>>(data));
+}
+
+# a copy of the given table object
+AbstractTable sub copy_table(AbstractTable t) {
+    return t.copy();
+}
+
 # calls the given code, as code that acts for this code
 auto sub call_code(code c, auto a, auto b, auto c2, auto d) {
     return c(a, b, c2, d);
@@ -154,6 +164,10 @@ AbstractTable sub own_class_own_table(string connstr, string name) {
         addTestCase("restricted code: its own object on its own connection", \ownObjectTest());
         addTestCase("restricted code: an object that the host created for it", \createdForTest());
         addTestCase("code restricted from database access without a sandbox", \noDatabaseTest());
+        addTestCase("code restricted from database access: a deserialized object", \deserializeTest());
+        addTestCase("restricted code: a copy of an object", \copyTest());
+        addTestCase("restricted code: a class of its own cannot mark an object as the module's",
+            \recursiveCteTest());
         addTestCase("trusted code that acts for restricted code", \actsForTest());
         addTestCase("code that only a trusted sandbox governs", \trustedGovernedTest());
         set_return_value(main());
@@ -376,6 +390,84 @@ AbstractTable sub own_class_own_table(string connstr, string name) {
         # one of another connection
         AbstractTable foreign = tenant().callFunction("own_table", own_connstr, "secret_t");
         assertEq(refused(), uses(p, foreign));
+    }
+
+    deserializeTest() {
+        skipNoDb();
+        # the host's datasource deserializer gives its own connection
+        sqlutil_register_ds_deserializer(AbstractDatasource sub (string type, string conf) { return ds; });
+        on_exit sqlutil_register_ds_deserializer();
+        hash<SerializationInfo> data = Serializable::serializeToData(secret);
+        # the data does not record whether the object was created for confined code
+        assertFalse(has_member(data, "created_for_confined"));
+        Program p(PO_NEW_STYLE | PO_NO_DATABASE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("Sqlite3SqlUtil");
+        p.parse(TenantSource, "no-database");
+        # an object that the code deserializes is one that it created
+        AbstractTable mine = p.callFunction("deserialize_table", data);
+        assertEq(refused(), uses(p, mine));
+        # also when the data is rebuilt, and when the data gives the member, which does not set it
+        assertEq(refused(), uses(p, p.callFunction("deserialize_table", rebuild(data))));
+        assertEq(refused(), uses(p, p.callFunction("deserialize_table",
+            rebuild(data, {"created_for_confined": False}))));
+        # an object that the host deserializes for itself is one that it can give
+        assertEq(acceptedSecret(), uses(p, Serializable::deserialize(data)));
+    }
+
+    #! the serialized data of a table object, with the given members added to its AbstractTable data
+    private static hash<SerializationInfo> rebuild(hash<SerializationInfo> data, *hash<auto> add) {
+        foreach string k in (keys data._index) {
+            if (data._index{k}.hasKey("_class_data") && data._index{k}._class_data.AbstractTable) {
+                data._index{k}._class_data.AbstractTable += add;
+            }
+        }
+        return data;
+    }
+
+    #! whether the serialized data has the given member name anywhere
+    private static bool has_member(auto v, string name) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+                foreach hash<auto> i in (v.pairIterator()) {
+                    if (i.key == name || has_member(i.value, name)) {
+                        return True;
+                    }
+                }
+                break;
+            case NT_LIST:
+                foreach auto e in (v) {
+                    if (has_member(e, name)) {
+                        return True;
+                    }
+                }
+                break;
+        }
+        return False;
+    }
+
+    copyTest() {
+        skipNoDb();
+        Program p = tenant();
+        # a copy that the restricted code makes of an object that the host gave it
+        AbstractTable mine = p.callFunction("copy_table", secret);
+        assertEq(refused(), uses(p, mine));
+        # a copy that the host makes for itself is one that it can give, unless it copies an object that was created
+        # for restricted code
+        assertEq(acceptedSecret(), uses(p, secret.copy()));
+        assertEq(refused(), uses(p, mine.copy()));
+    }
+
+    recursiveCteTest() {
+        skipNoDb();
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("Sqlite3SqlUtil");
+        assertThrows("PARSE-EXCEPTION", "setRecursiveCte", \p.parse(), ("class ClearingTable inherits Sqlite3Table {
+    constructor(AbstractDatasource ds, string name) : Sqlite3Table(ds, name) {
+    }
+    clear() {
+        setRecursiveCte();
+    }
+}", "restricted-class"));
     }
 
     actsForTest() {
