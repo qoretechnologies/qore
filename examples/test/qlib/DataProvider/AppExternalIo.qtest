@@ -705,6 +705,8 @@ public class AppExternalIoTest inherits QUnit::Test {
         setEnv("QORE_PROVIDER_INDEX_FIXTURE_MODULE", fixture_module);
         # a worker process loads the fixture module and writes the metadata of its apps: the apps are not registered
         # in this process, so what is read below comes from the index
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         ProviderIndex::createDataProviderIndex(NOTHING, dir, <ProviderIndexCreateOptions>{
             "load_known_factories": False,
             "load_typescript_actions": False,
@@ -716,8 +718,7 @@ public class AppExternalIoTest inherits QUnit::Test {
             assertFalse(registered{app} ?? False, app + ": only in the index");
         }
 
-        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
-        on_exit restore_index_dir();
+        ProviderIndexTestHelper::reset_provider_index_state();
         assertNothing(ProviderIndexUtil::getIndexReadError());
         foreach hash<auto> i in (FixtureApps.pairIterator()) {
             *hash<auto> app = ProviderIndexUtil::tryGetAppInfo(i.key);
@@ -750,6 +751,8 @@ public class AppExternalIoTest inherits QUnit::Test {
         setEnv("QORE_DATA_PROVIDERS");
         setEnv("QORE_PROVIDER_INDEX_FIXTURE_MODULE");
         string app = newName("AppExternalIoNotRegistered");
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
         hash<auto> info = ProviderIndex::createDataProviderIndex(NOTHING, dir, <ProviderIndexCreateOptions>{
             "load_known_factories": False,
             "load_typescript_actions": False,

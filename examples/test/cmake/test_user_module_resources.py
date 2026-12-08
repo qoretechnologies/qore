@@ -127,17 +127,18 @@ qore_user_module("qlib/DocFixture" "extra file.txt")
                     self.assertEqual(expected, [line for line in text.splitlines()
                                                 if line.startswith("DOT_BATCH_SIZE")])
             bad_cases = (
-                (["-B", "0"], "between 1 and 1000", '(got "0")'),
-                (["--dot-batch-size=0"], "between 1 and 1000", '(got "0")'),
-                (["--dot-batch-size=-0"], "between 1 and 1000", '(got "-0")'),
-                (["--dot-batch-size=-3"], "between 1 and 1000", '(got "-3")'),
-                (["-B", "1001"], "between 1 and 1000", '(got "1001")'),
-                (["--dot-batch-size=1001"], "between 1 and 1000", '(got "1001")'),
-                (["--dot-batch-size=99999999999999999999"], "between 1 and 1000", '(got "99999999999999999999")'),
+                (["-B", "0"], "value must be between 1 and 1000", '(got "0")'),
+                (["--dot-batch-size=0"], "value must be between 1 and 1000", '(got "0")'),
+                (["--dot-batch-size=-0"], "value must be between 1 and 1000", '(got "-0")'),
+                (["--dot-batch-size=-3"], "value must be between 1 and 1000", '(got "-3")'),
+                (["-B", "1001"], "value must be between 1 and 1000", '(got "1001")'),
+                (["--dot-batch-size=1001"], "value must be between 1 and 1000", '(got "1001")'),
+                (["--dot-batch-size=99999999999999999999"], "value must be between 1 and 1000",
+                 '(got "99999999999999999999")'),
                 (["-B", "abc"], "must be an integer", '(got "abc")'),
                 (["--dot-batch-size=abc"], "must be an integer", '(got "abc")'),
                 (["-B", "2.7"], "must be an integer", '(got "2.7")'),
-                (["-B", "5\n"], "must be an integer", "OPTION-ERROR"),
+                (["-B", "5\n"], "must be an integer", '(got "5\\n")'),
                 (["--dot-batch-size="], "must be an integer", '(got "")'),
             )
             for bad_args, expected_reason, expected_got in bad_cases:

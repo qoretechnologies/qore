@@ -190,7 +190,7 @@ class DataProviderProcessingBillingTest inherits QUnit::Test {
         testSkip("no msgpack module");
 %endif
         TmpDir tmp("dp-proc-bill-index-");
-        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(tmp.path, True, False);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(tmp.path, True);
         on_exit restore_index_dir();
         string app = getAppName("idx");
         hash<DataProviderProcessingInfo> app_processing = <DataProviderProcessingInfo>{"locality": "external",
