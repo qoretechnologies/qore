@@ -1859,10 +1859,10 @@ static QoreValue dbg_owner_probe_method(QoreObject* self, AbstractPrivateData* p
 }
 #endif
 
-//! Returns the owners recorded by classes created under QoreClassOwnerModuleHelper (qore#7858)
+//! Returns the owners recorded by classes and enums created under QoreClassOwnerModuleHelper (qore#7858, qore#8948)
 /** Creates classes, not added to any namespace, before, in and after nested helpers, after an exception that unwinds
     a helper, and a copy of a class made under another helper, and returns the module of each (the string "(none)" for
-    none)
+    none); the same for enums, under the \c enum_ keys
 */
 static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
 #ifdef DEBUG
@@ -1874,20 +1874,33 @@ static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, Runti
         std::unique_ptr<QoreBuiltinClass> qc(new QoreBuiltinClass("DbgOwnerProbe", "::DbgOwnerProbe"));
         return owner(*qc);
     };
+    // the owner of an enum, which takes it as a class does (qore#8948)
+    auto enum_owner = [](const QoreEnumDecl& ed) -> QoreStringNode* {
+        const char* m = ed.getModuleName();
+        return new QoreStringNode(m ? m : "(none)");
+    };
+    auto enum_created = [&enum_owner]() -> QoreStringNode* {
+        QoreEnumDeclHolder ed(new QoreEnumDecl("DbgOwnerEnum", "::DbgOwnerEnum", bigIntTypeInfo));
+        return enum_owner(**ed);
+    };
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(stringTypeInfo), xsink);
     rv->setKeyValue("before", created(), xsink);
+    rv->setKeyValue("enum_before", enum_created(), xsink);
     {
         QoreClassOwnerModuleHelper outer("dbg-outer");
         rv->setKeyValue("outer", created(), xsink);
+        rv->setKeyValue("enum_outer", enum_created(), xsink);
         {
             QoreClassOwnerModuleHelper inner("dbg-inner");
             rv->setKeyValue("inner", created(), xsink);
+            rv->setKeyValue("enum_inner", enum_created(), xsink);
         }
         rv->setKeyValue("after_inner", created(), xsink);
         {
             // nullptr: the module in whose context the class is created
             QoreClassOwnerModuleHelper none(nullptr);
             rv->setKeyValue("default", created(), xsink);
+            rv->setKeyValue("enum_default", enum_created(), xsink);
         }
         try {
             QoreClassOwnerModuleHelper thrown("dbg-thrown");
@@ -1920,6 +1933,7 @@ static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, Runti
         {
             const char* old_ctx = set_module_context_name("dbg-module");
             rv->setKeyValue("module_load", created(), xsink);
+            rv->setKeyValue("enum_module_load", enum_created(), xsink);
             set_module_context_name(old_ctx);
         }
         rv->setKeyValue("after_module_load", created(), xsink);
@@ -1930,6 +1944,7 @@ static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, Runti
             {
                 QoreProgramContextHelper pch(*pgm);
                 rv->setKeyValue("other_program", created(), xsink);
+                rv->setKeyValue("enum_other_program", enum_created(), xsink);
             }
         }
         rv->setKeyValue("after_other_program", created(), xsink);
@@ -1961,13 +1976,81 @@ static QoreValue f_dbg_class_owner_module_test(const QoreListNode* params, Runti
         }
         // a copy of a class keeps the owner of the class that it copies
         std::unique_ptr<QoreBuiltinClass> src(new QoreBuiltinClass("DbgOwnerSource", "::DbgOwnerSource"));
+        QoreEnumDeclHolder enum_src(new QoreEnumDecl("DbgOwnerEnumSource", "::DbgOwnerEnumSource", bigIntTypeInfo));
         {
             QoreClassOwnerModuleHelper other("dbg-other");
             DbgClassWrapper copy(*src);
             rv->setKeyValue("copy", owner(copy), xsink);
+            QoreEnumDeclHolder enum_copy(new QoreEnumDecl(**enum_src));
+            rv->setKeyValue("enum_copy", enum_owner(**enum_copy), xsink);
         }
     }
     rv->setKeyValue("after", created(), xsink);
+    rv->setKeyValue("enum_after", enum_created(), xsink);
+    return rv.release();
+#else
+    return QoreValue();
+#endif
+}
+
+//! Checks the marking of inherited constants through the run-time merge of a namespace (qore#8994)
+/** A namespace with a public user constant is copied, as a child Program's namespaces are copied from its parent:
+    the copy marks the constant as inherited, which the list then does not export.  The copy's constants are merged
+    into another namespace with the run-time merge (ConstantList::assimilate(ConstantList&)), which moves the entries
+    that the target does not have with their marking and leaves the others in the copy.  Returns:
+    - \c src_exports: the source list exports its own constant
+    - \c copy_exports: the copy exports the inherited constant
+    - \c copy_inherited: the number of the copy's inherited constants before the merge
+    - \c moved_exports: the target exports the constant moved to it
+    - \c own_exports: the target exports its own constant
+    - \c target_inherited: the number of the target's inherited constants after the merge
+    - \c kept_exports: the copy exports the constant that it kept, as the target has one of that name
+    - \c copy_inherited_after: the number of the copy's inherited constants after the merge
+*/
+static QoreValue f_dbg_constant_inherited_assimilate_test(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    // adds an initialized public user constant; the entry is released if it cannot be added
+    auto add = [](ConstantList& l, const char* name, int64 v) {
+        ConstantEntry* ce = new ConstantEntry(&loc_builtin, name, QoreValue(v), bigIntTypeInfo, true, true, false);
+        try {
+            l.addEntry(nullptr, ce);
+        } catch (...) {
+            ce->deref(nullptr);
+            throw;
+        }
+    };
+    // the source namespace: two public user constants
+    std::unique_ptr<QoreNamespace> src(new QoreNamespace("DbgInheritedSrc"));
+    ConstantList& src_list = qore_ns_private::get(*src)->constant;
+    add(src_list, "Moved", 1);
+    add(src_list, "Kept", 2);
+    // the copy marks them as inherited
+    std::unique_ptr<QoreNamespace> copy(src->copy());
+    ConstantList& copy_list = qore_ns_private::get(*copy)->constant;
+    // the target: its own constant, and one with the name of the second
+    std::unique_ptr<QoreNamespace> target(new QoreNamespace("DbgInheritedTarget"));
+    ConstantList& target_list = qore_ns_private::get(*target)->constant;
+    add(target_list, "Own", 3);
+    add(target_list, "Kept", 4);
+
+    const ConstantEntry* src_moved = src_list.findEntry("Moved");
+    const ConstantEntry* copy_moved = copy_list.findEntry("Moved");
+    const ConstantEntry* own = target_list.findEntry("Own");
+    assert(src_moved && copy_moved && own);
+
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("src_exports", src_list.isUserPublic(*src_moved), xsink);
+    rv->setKeyValue("copy_exports", copy_list.isUserPublic(*copy_moved), xsink);
+    rv->setKeyValue("copy_inherited", static_cast<int64>(copy_list.getInheritedCount()), xsink);
+    target_list.assimilate(copy_list);
+    const ConstantEntry* moved = target_list.findEntry("Moved");
+    const ConstantEntry* kept = copy_list.findEntry("Kept");
+    rv->setKeyValue("moved_exports", moved ? QoreValue(target_list.isUserPublic(*moved)) : QoreValue(), xsink);
+    rv->setKeyValue("own_exports", target_list.isUserPublic(*own), xsink);
+    rv->setKeyValue("target_inherited", static_cast<int64>(target_list.getInheritedCount()), xsink);
+    rv->setKeyValue("kept_exports", kept ? QoreValue(copy_list.isUserPublic(*kept)) : QoreValue(), xsink);
+    rv->setKeyValue("copy_inherited_after", static_cast<int64>(copy_list.getInheritedCount()), xsink);
     return rv.release();
 #else
     return QoreValue();
@@ -54729,6 +54812,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_class_owner_module_test", f_dbg_class_owner_module_test, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_constant_inherited_assimilate_test", f_dbg_constant_inherited_assimilate_test,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_aot_select_module_class", f_dbg_aot_select_module_class, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, stringOrNothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "module", stringTypeInfo,
         QORE_PARAM_NO_ARG, "path", stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "other_path");
