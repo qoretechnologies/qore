@@ -1737,9 +1737,9 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
 
     @par URLs End Their Authority at a Path, a Query or a Fragment and Need Brackets for an IPv6 Host
-    @ref Qore::parse_url() "parse_url()" ends the host and the user information at a \c "#", \c "/" or \c "?",
-    rejects ambiguous authorities that end at one before an \c "\@" (a user name or a password must encode them),
-    IPv6 hosts without brackets, invalid hosts or zones in brackets, \c "[" or \c "]" outside them and schemes
+    @ref Qore::parse_url() "parse_url()" ends user information at a \c "#", \c "/" or \c "?" and refuses URLs in which
+    %Qore 2 read it up to a later \c "\@", also without credentials (\c "/" or \c "?" in a password must be \c "%2F" or
+    \c "%3F", an \c "\@" after a \c ":" in a path, query or fragment \c "%40"), IPv6 hosts without brackets and schemes
     without \c "//" (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
 
     @par PostgreSQL Alignment Runs Temporary DDL to Compare Trigger WHEN Conditions
@@ -6076,8 +6076,8 @@
       parser does not account for, also without a password (see @ref Qore::get_masked_url() "get_masked_url()";
       <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - URLs with an \c "\@" after the authority were parsed with the wrong host by
-      @ref Qore::parse_url() "parse_url()" and the HTTP and FTP clients, which then connected to that host
-      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+      @ref Qore::parse_url() "parse_url()" and the HTTP and FTP clients, which then connected to that host; they are
+      now refused (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - the C++ API \c QoreURL::parse() and the \c QoreURL constructor with an \c ExceptionSink and a \c std::string
       argument read memory that had been freed
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
