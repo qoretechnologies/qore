@@ -260,9 +260,15 @@ DebugProgram::destructor() {
 
 //! Clear all programs and wait for all threads to finish executing callbacks
 /**
- *
+ * @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+ * @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 nothing DebugProgram::waitForTerminationAndClear() {
+    // not in a lent call: it removes the Programs of the debugger, as removeProgram() does (qore#8782); the destructor
+    // clears them without this check
+    if (qore_lent_call_check_program_control("DebugProgram::waitForTerminationAndClear", xsink)) {
+        return QoreValue();
+    }
     // the Programs of another tenant that the debugger is bound to are not used in a trusted build that a tenant
     // called (qore#6958)
     if (qore_debug_program_private::checkProgramIsolation(dpgm, xsink)) {

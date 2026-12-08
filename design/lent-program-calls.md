@@ -103,7 +103,8 @@ of the walk.
   `Breakpoint::assignProgram()`, which assigns a breakpoint as `assignBreakpoint()` does, the methods of a
   `DebugProgram` that act on a Program given to them (`addProgram()`, `removeProgram()`, its data breakpoints,
   `attachThread()`, `jumpThread()`, `getJumpTargets()`, `breakProgram()`, `breakProgramThread()` and
-  `setProgramTerminating()`), and the functions and methods that read or write the local and thread-local variables
+  `setProgramTerminating()`) and `waitForTerminationAndClear()`, which removes all of its Programs (not its
+  destructor), and the functions and methods that read or write the local and thread-local variables
   of a Program: `get_local_vars()`, `set_local_var_value()`, `get_thread_vars()`, `set_thread_var_value()`,
   `Program::getThreadVars()` and `Program::setThreadVarValue()`.  A borrower that allows the
   debugger can call them with its own debugger, but not with the code of the Program that it was lent.  The methods
