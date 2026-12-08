@@ -176,9 +176,6 @@ printf("%y\n", result.extracted_data[0].data);
 
     @subsection UnstructuredRestClientv1_0 UnstructuredRestClient v1.0
     - initial release
-    - added the \c unstructuredhttp:// plain-HTTP connection scheme alongside \c unstructured:// (HTTPS) so
-      self-hosted plain-HTTP Unstructured deployments can be reached without forcing TLS
-      (<a href="https://github.com/qoretechnologies/qore/issues/8868">issue 8868</a>)
 */
 
 
