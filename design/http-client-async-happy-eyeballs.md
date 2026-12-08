@@ -79,12 +79,13 @@ background race keeps its count across each watch it submits again).
   `HTTPCLIENT-CONNECT-ERROR`) is recorded as the outcome of each candidate, and the candidates are closed.  When the
   first step (in the caller's call) fails, the error is also raised to that caller.  A caller that calls
   `acquireConnectionAsync()` (or `acquireConnectionStatusAsync()`) again with a candidate of a failed race as the
-  connection it tracks gets the race's error, and the connection is no longer tracked, so that a caller that re-enters
-  on each wake (as the callers did when they drove the race) sees the error once and does not start a new race by
-  accident.
+  connection it tracks gets the race's error, and the connection is cleared, so that a caller that re-enters on each
+  wake sees the error once and does not start a new race by accident.
 - **Abandoned.**  `abandonAsyncHEForUrl()`/`abandonAsyncHEByKey()` are an optional early teardown: they end the
   race with `HTTPCLIENT-CONNECT-ERROR` ("abandoned before a protocol connected") for every waiter.  No caller has to
-  call them; RestClientIo's ping no longer does.
+  call them, and the callers in HttpClientIo and RestClientIo (the request operation, the connector and the ping)
+  do not: an operation that stops waiting leaves the race to the manager.  Like the other public entry points, each
+  call is counted in `in_flight`, so `closeAll()` and the destructor wait for it.
 - **Closed.**  `closeAll()` ends every race with `HTTPCLIENT-SHUTDOWN` under `async_race_lock`, and then waits for
   `in_flight`; the race's pending watch is cancelled with the manager's owner id.
 

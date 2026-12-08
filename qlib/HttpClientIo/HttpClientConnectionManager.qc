@@ -4958,9 +4958,8 @@ printf("%d connection(s) migrated\n", migrated);
 
         A failure of the first step, also with a cancellation of the calling thread, ends the race: its candidates are
         closed (except a winner that the step already pooled) and its claim is released.  A call made again with the
-        candidate of a race that failed in \a conn_out raises the race's error, as the call whose step ended the race
-        did when the callers drove the race; \a conn_out is cleared then, so that a call made after it starts a new
-        race.
+        candidate of a race that failed in \a conn_out raises the race's error once, for every caller that waited for
+        the race; \a conn_out is cleared then, so that a call made after it starts a new race.
 
         @param url the target URL (only scheme, host, and port are used)
         @param conn_out the connection that the caller tracks, if any (a candidate of a race that failed raises the
@@ -5064,8 +5063,8 @@ printf("%d connection(s) migrated\n", migrated);
     private:internal *EventNotifier acquireConnectionAsyncIntern(string url,
             reference<*HttpClientConnection> conn_out) {
         # a caller that calls again with the connection that it tracked, a candidate of a race that failed, gets the
-        # race's error, as the caller whose step ended a race did when the callers drove the race; the connection is
-        # no longer tracked, so a caller that tries again starts a new race (qore#8913)
+        # race's error, whichever caller started the race; the connection is cleared, so a caller that tries again
+        # starts a new race (qore#8913)
         if (conn_out) {
             if (*hash<ExceptionInfo> race_err = conn_out.getRaceError()) {
                 remove conn_out;
