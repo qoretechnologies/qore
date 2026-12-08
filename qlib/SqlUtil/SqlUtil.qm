@@ -1145,8 +1145,8 @@ select /* foo bar *<!--%%-->/ ...
     @warning Oracle: using different comments in the same SQL can lead to new optimizer statement hard parsing.
     @note The comment is written into an SQL comment right after the \c select keyword, so a comment that contains
     \c "/<!--%%-->*", \c "*<!--%%-->/", \c "%" (which some database drivers read as a placeholder), a NUL
-    character, or a single or double quote that is not closed in it (some database drivers read quotes in comments;
-    a doubled quote in a quoted text is a quote character, as in SQL) raises an \c OPTION-ERROR exception
+    character, or a single or double quote that is not closed in it (a doubled quote in a quoted text is a quote
+    character, as in SQL) raises an \c OPTION-ERROR exception
 
     @subsubsection select_option_hint Select Option "hint"
     In database query operations, various SQL implementations use hints as additions to the SQL standard that instruct the database engine on how to execute the query. For example, a hint may tell the engine to use as little memory as possible (even if the query will run slowly), or to use or not to use an index (even if the query optimizer would decide otherwise).
@@ -3873,6 +3873,13 @@ public namespace SqlUtil {
             @since %SqlUtil 3.11.0
         */
         *string column_prefix;
+
+        #! The select list of the select generated, as written after the \c select keyword
+        /** For a driver that makes another select with the same columns from the select generated
+
+            @since %SqlUtil 3.11.0
+        */
+        *string select_list;
     }
 
     #! a hash of default column operator descriptions
