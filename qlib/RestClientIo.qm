@@ -5115,19 +5115,13 @@ rest.addSensitiveHeaders("Qorus-Token");
             return initial_data;
         }
 
-        #! Masks sensitive URL path segments in a list of redirect hops
+        #! Masks the passwords, secret URL path segments and sensitive query values in a list of redirect hops
         private *list<hash<HttpRedirectInfo>> maskDiagnosticRedirects(*list<hash<HttpRedirectInfo>> redirects) {
             if (!redirects) {
                 return redirects;
             }
-            *code<string(string)> mask;
-            {
-                AutoReadLock al(config_lock);
-                mask = url_path_mask;
-            }
-            if (!mask) {
-                return redirects;
-            }
+            # the URLs are always masked: maskDiagnosticUrl() and maskDiagnosticPath() mask the password and the
+            # sensitive query values also without a URL path mask
             list<hash<HttpRedirectInfo>> rv = ();
             foreach hash<HttpRedirectInfo> rd in (redirects) {
                 hash<HttpRedirectInfo> mrd = rd;
