@@ -89,12 +89,25 @@ CONSTRUCTOR_CALLS = {
     "LinkedInRestClientBase::setLinkedInVersion": "sets an option",
     "SalesforceRestClientIo::setHeaders": "sets the default headers",
     "OptionHelper::getString": "reads an option",
+    "DataStreamClientIo::addDefaultHeaders": "sets an option",
+    "DataStreamClientIo::setProtocol": "sets an option",
+    "RestClientIo::getDefaultHeaders": "returns options",
+    "RestClientIo::getConnectionManager": "returns the connection manager",
+    "BedrockRestConnection::getControlPlaneUrl": "computes a URL",
     # functions and objects
+    "ds_process_opts": "computes options",
+    "ds_get_ds_accept_enc_header": "computes a header",
+    "new AwsRestClientIo": "the control-plane client of the Bedrock router, created with url_path_mask_source, whose "
+    "construction is masked",
     "parse_url": "parses a URL",
     "new AsyncJobPoller": "creates a poller, which makes no request in its constructor (its callbacks run later, "
     "through the request methods of the client)",
     "new AutoWriteLock": "takes a lock",
 }
+# a constructor body whose first statement masks every exception that leaves it with the URL path mask of the client,
+# which the client has from the RestClientIo constructor (url_path_mask_source): its calls are not checked
+MASKED_BODY_RE = re.compile(r"\s*on_error\s*\{[^{}]*\bmaskDiagnosticException\s*\(\s*\$1\s*\)[^{}]*"
+                            r"(?:\{[^{}]*\brethrow\b[^{}]*\}[^{}]*)\}")
 # a call of a method of another object that makes a request
 OTHER_REQUEST_RE = re.compile(r"\.\s*(\w*[Rr]equest\w*|rest[A-Z]\w*|connect|checkLogin|login\w*|send\w*)\s*\(")
 # a call of a function, of a static method or of a method of the object itself, or an object creation
@@ -194,6 +207,8 @@ def find_constructor_requests(files, root=QLIB, allowed=None):
         for cls, method, line, body in scan(path)[2]:
             if cls not in classes or method != "constructor":
                 continue
+            if MASKED_BODY_RE.match(body.lstrip("{")):
+                continue
             # a declaration with constructor arguments creates an object of its type
             body = re.sub(r"\b([A-Z][\w:]*)(?:<[^>;]*>)?\s+[a-z_]\w*\s*\(", r"new \1(", strip_closures(body))
             calls = sorted({resolve_call(m, cls, parents, defined) for m in CALL_RE.finditer(body)
@@ -207,16 +222,60 @@ def find_constructor_requests(files, root=QLIB, allowed=None):
 _scans = {}
 
 
+def balanced_end(src, i):
+    """Returns the index after the parenthesis that closes the one at i"""
+    depth = 0
+    while i < len(src):
+        if src[i] == "(":
+            depth += 1
+        elif src[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return i
+
+
+def bracket_base_arguments(src):
+    """Returns a stripped source in which the braces of the arguments of the base class constructors in the headers of
+    constructors (such as a hash literal: ``: RestClientIo(opts + {"data": "json"}, mgr) {``) are brackets, so that
+    the scan takes the brace that follows the arguments, not one in them, as the start of the constructor body"""
+    out = list(src)
+    for m in re.finditer(r"\bconstructor\s*\(", src):
+        i = balanced_end(src, m.end() - 1)
+        while i < len(src) and src[i].isspace():
+            i += 1
+        if i >= len(src) or src[i] != ":" or src.startswith("::", i):
+            continue
+        depth = 0
+        while i < len(src):
+            c = src[i]
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+            elif c in "{}" and depth == 0:
+                break
+            elif c == "{":
+                out[i] = "["
+            elif c == "}":
+                out[i] = "]"
+            i += 1
+    return "".join(out)
+
+
 def scan(path):
-    """Returns lent.scan() of a source in which the url_path_mask_source option is a token, and its stripped lines"""
+    """Returns lent.scan() of a stripped source in which the url_path_mask_source option is a token and the base class
+    constructor arguments have no braces (bracket_base_arguments()), and its lines"""
     if path not in _scans:
         with tempfile.TemporaryDirectory() as d:
             tmp = Path(d) / path.name
             src = path.read_text(errors="replace")
             src = re.sub(r"[\"']url_path_mask_source[\"']", OPTION_TOKEN, src)
             src = re.sub(r"\.url_path_mask_source\b", "." + OPTION_TOKEN, src)
+            src = bracket_base_arguments(strip_code(src))
             tmp.write_text(src)
-            _scans[path] = lent.scan(tmp) + (strip_code(src).split("\n"),)
+            _scans[path] = lent.scan(tmp) + (src.split("\n"),)
     return _scans[path]
 
 
@@ -280,7 +339,7 @@ def inheriting_classes(files):
 
 
 KEYWORDS = {"if", "while", "for", "foreach", "switch", "return", "case", "else", "on_error", "on_exit", "try",
-            "catch", "throw", "rethrow", "new", "cast", "do"}
+            "catch", "throw", "rethrow", "new", "cast", "do", "in", "sub"}
 
 
 def assigned_var(stmt, with_decl_args):
@@ -321,8 +380,9 @@ def split_operands(expr):
 
 def sets_option(operand):
     """Returns True if an operand is a hash literal (or a parenthesized expression, such as a conditional one) that
-    sets the option at its top level"""
-    if operand.startswith("{"):
+    sets the option at its top level; a hash literal in the arguments of a base class constructor has brackets
+    (bracket_base_arguments())"""
+    if operand.startswith("{") or operand.startswith("["):
         depth = 0
         for m in re.finditer(r"[{}()\[\]]|" + OPTION_TOKEN + r"\s*:", operand):
             t = m.group(0)
@@ -450,7 +510,9 @@ def deriving_helpers(files, parents, defined):
     helpers = {}
     # the methods that can derive: those that use another object's options, URL or manager, then those that call a
     # method found so far
-    methods = [m for m in method_statements(files) if m[2] not in (None, "constructor") and "return" in ";".join(m[4])]
+    # a block that the scan takes for a method has the name of its keyword
+    methods = [m for m in method_statements(files) if m[2] not in (None, "constructor") and m[2] not in KEYWORDS
+               and "return" in ";".join(m[4])]
     pattern = re.compile(DERIVE_RE.pattern + "|" + URL_RE.pattern)
     while True:
         changed = False
@@ -539,8 +601,9 @@ class DerivedClientUrlPathMaskTest(unittest.TestCase):
         self.assertEqual({"{}::{}()".format(cls, method) for _f, cls, method in ALLOWED}, sites)
         mechanism = set()
         for path in files:
-            for cls, method, _line, body in scan(path)[2]:
-                if MECHANISM_RE.search(body):
+            # with the header, which has the arguments of the base class constructors
+            for cls, method, line, body in scan(path)[2]:
+                if MECHANISM_RE.search(method_text(scan(path)[3], line, body, method or "")[1]):
                     mechanism.add(f"{cls}::{method}()")
         for site in ("LinkedInDataProviderBase::getRestClientForGenericCallImpl()",
                      "LinkedInDataProviderBase::getUploadClient()",
@@ -624,6 +687,40 @@ public class YOwnIo inherits RestClientIo {
     }
 }
 
+# a hash literal in the arguments of the base class constructor
+public class YHashIo inherits RestClientIo {
+    constructor(hash<auto> opts, object mgr) : RestClientIo(opts + {"data": "json", "x": {"y": 1}}, mgr) {
+        mgr.request("GET");
+        checkLogin();
+    }
+}
+
+# a body whose first statement masks its exceptions
+public class YMaskedIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts + {"data": "json"}) {
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
+        checkLogin();
+    }
+}
+
+# a request before the masking statement
+public class YLateIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+        checkLogin();
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
+    }
+}
+
 public class YNotRest {
     constructor() {
         checkLogin();
@@ -635,7 +732,11 @@ public class YNotRest {
                               "qlib/Y.qc:25: YOtherIo::constructor(): new YReq()",
                               "qlib/Y.qc:25: YOtherIo::constructor(): .request()",
                               "qlib/Y.qc:35: YOwnIo::constructor(): YOwnIo::getCredentials()",
-                              "qlib/Y.qc:35: YOwnIo::constructor(): YOwnIo::getUrl()"],
+                              "qlib/Y.qc:35: YOwnIo::constructor(): YOwnIo::getUrl()",
+                              "qlib/Y.qc:52: YHashIo::constructor(): checkLogin()",
+                              "qlib/Y.qc:52: YHashIo::constructor(): .request()",
+                              "qlib/Y.qc:73: YLateIo::constructor(): checkLogin()",
+                              "qlib/Y.qc:73: YLateIo::constructor(): maskDiagnosticException()"],
                              find_constructor_requests(files, root))
 
     def test_mask_not_given_out(self):
