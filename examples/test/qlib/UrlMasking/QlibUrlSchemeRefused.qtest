@@ -47,6 +47,8 @@
 %requires OpenApi3
 %requires FileLocationHandler
 %requires UrlDownloader
+%requires AwsRestClient
+%requires RestSchemaActions
 
 %exec-class QlibUrlSchemeRefusedTest
 
@@ -101,6 +103,8 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
         addTestCase("UrlDownloader", \urlDownloaderTest());
         addTestCase("JSON-LD remote context", \jsonLdContextTest());
         addTestCase("HttpRedirectFollower location", \redirectLocationTest());
+        addTestCase("AwsRestClient STS endpoint", \awsStsEndpointTest());
+        addTestCase("RestSchemaImporter source", \restSchemaImportSourceTest());
 
         listener.bind("127.0.0.1:0", True);
         listener.listen();
@@ -407,6 +411,49 @@ public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
             assertEq("HTTP-CLIENT-REDIRECT-ERROR", ex.err, ex.desc);
             assertRegex("^redirect location \"<masked>\" from .* has an invalid host", ex.desc);
             checkNoLocation("redirect", ex);
+        }
+        checkNoConnection();
+    }
+
+    #! the error of an AssumeRole call to an STS endpoint that parse_url() refuses gives no part of the endpoint
+    awsStsEndpointTest() {
+        foreach string url in (getBadUrls()) {
+            string label = sprintf("AwsRestClientBase::assumeRole() case %d", $#);
+            try {
+                AwsRestClientBase::assumeRole({
+                    "aws_keyid": "key",
+                    "aws_secret": "secret",
+                    "aws_role_arn": "arn",
+                    "aws_sts_endpoint": url,
+                });
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("AWSRESTCLIENT-STS-ERROR", ex.err, label + ": " + ex.desc);
+                assertEq("AssumeRole call failed: " + ParseDesc, ex.desc, label);
+                checkNoLocation(label, ex);
+            }
+        }
+        checkNoConnection();
+    }
+
+    #! the error of an import from a source that parse_url() refuses gives no part of the source
+    restSchemaImportSourceTest() {
+        foreach string url in (getSchemeLikeUrls()) {
+            string label = sprintf("RestSchemaImporter::import() case %d", $#);
+            try {
+                RestSchemaImporter::import(<RestSchemaImportInfo>{
+                    "name": "test",
+                    "source": url,
+                    "output": "unused.yaml",
+                    "operations": (),
+                }, {"dry_run": True});
+                fail(label + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
+                assertRegex("^unknown location scheme .* in location \"<masked>\";.* \\(while importing the test "
+                    "schema\\)$", ex.desc, label);
+                checkNoLocation(label, ex);
+            }
         }
         checkNoConnection();
     }

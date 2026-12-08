@@ -574,8 +574,11 @@ public class AwsRestClientBase {
             on_exit sts.close();
             resp = sts.restPost("/", form);
         } catch (hash<ExceptionInfo> ex) {
-            throw "AWSRESTCLIENT-STS-ERROR",
-                sprintf("AssumeRole call to %y failed: %s", get_masked_url(url), ex.desc), ex;
+            # an endpoint that parse_url() refuses is not given in any form: the user information in it cannot be
+            # found reliably (qore#8959)
+            throw "AWSRESTCLIENT-STS-ERROR", parseURL(url)
+                ? sprintf("AssumeRole call to %y failed: %s", get_masked_url(url), ex.desc)
+                : sprintf("AssumeRole call failed: %s", ex.desc), ex;
         }
         try {
             return AwsRestClientBase::parseAssumeRoleResponse(resp.body);

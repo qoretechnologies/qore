@@ -913,6 +913,9 @@ class A2aServerHandlerTest inherits QUnit::Test {
         foreach string s in ((user, pw, user.lwr(), pw.lwr())) {
             assertEq(-1, errors[0].find(s), "the log gives no user information");
         }
+        # nor any other part of the URL
+        assertEq(-1, errors[0].find(host), "the log gives no host");
+        assertEq(-1, errors[0].find("/webhook/refused"), "the log gives no path");
     }
 
     pushNotificationWebhookV10Test() {

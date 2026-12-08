@@ -643,8 +643,8 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
         list<list<string>> invalid = (
             ("http://h/x", "is not a file URI"),
             ("/local/path", "is not a file URI"),
-            ("file://otherhost/x", "names host"),
-            ("file://localhost:80/x", "names host"),
+            ("file://otherhost/x", "names a host"),
+            ("file://localhost:80/x", "names a host"),
             ("file:///a?", "has a query"),
             ("file:///a?b=1", "has a query"),
             ("file:relative/x", "does not have an absolute path"),
@@ -655,6 +655,41 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
         );
         foreach list<string> c in (invalid) {
             assertThrows("LOCATION-ERROR", c[1], \AbstractFileLocationHandler::getPathFromFileUri(), c[0], c[0]);
+        }
+        # the message gives no user information: a URI that parse_url() accepts is given with its password masked,
+        # and one that it refuses is not given in any form (qore#8959); the URIs are built from parts so that no
+        # complete URI with user information is in the test source
+        string user = "fu" + "ser";
+        string pass = "fp" + "word";
+        string ui = user + ":" + pass + "@";
+        # the local host name of a file URI (no connection is made)
+        string lh = "local" + "host";
+        # (URI, message, the URI as the message gives it: masked if parse_url() accepts it, else "<masked>")
+        list<list<string>> secret_cases = (
+            ("file://" + ui + "otherhost/x", "names a host", "file://" + user + ":<masked>@otherhost/x"),
+            ("file://" + ui + "otherhost:1x/x", "names a host", "<masked>"),
+            # user information makes an authority other than "localhost"
+            ("file://" + ui + lh + "/a?q", "names a host", "file://" + user + ":<masked>@" + lh + "/a?q"),
+            ("file://" + ui + lh + ":1x/a", "names a host", "<masked>"),
+            # without "//", parse_url() reads the scheme as the user name and the rest up to the '@' as the password
+            ("file:" + ui + "x", "does not have an absolute path", "file:<masked>@x"),
+        );
+        foreach list<string> c in (secret_cases) {
+            string label = sprintf("secret case %d", $#);
+            assertEq(c[2] != "<masked>", exists parseURL(c[0]), label + ": parse_url() acceptance");
+            *hash<ExceptionInfo> ex;
+            try {
+                AbstractFileLocationHandler::getPathFromFileUri(c[0]);
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("LOCATION-ERROR", ex.err, label);
+            assertRegex(c[1], ex.desc, label);
+            assertEq(-1, ex.desc.find(pass), label + ": password");
+            assertNeq(-1, ex.desc.find(sprintf("%y", c[2])), label + ": URI text");
+            if (c[2] == "<masked>") {
+                assertEq(-1, ex.desc.find(user), label + ": user");
+            }
         }
         # getFileUri() and getPathFromFileUri() are inverses
         foreach string path in (("/a/b c/d#e?.xml", "/x/%41/y", "/é ü/中文.xsd", "/")) {

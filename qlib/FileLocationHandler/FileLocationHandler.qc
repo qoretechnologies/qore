@@ -776,6 +776,15 @@ string uri = AbstractFileLocationHandler::getFileUri("/var/data/my file#1.xml");
         return "file://" + (rv =~ /^\// ? "" : "/") + rv;
     }
 
+    #! Returns the text of a URI for an error message of getPathFromFileUri()
+    /** @return the URI as @ref Qore::get_masked_url() "get_masked_url()" masks it, or \c "<masked>" if
+        @ref Qore::parse_url() "parse_url()" refuses it: the user information in a URI that cannot be parsed cannot
+        be found reliably, so no part of it is given (qore#8959)
+    */
+    private static string getMessageUri(string uri) {
+        return parseURL(uri) ? get_masked_url(uri) : "<masked>";
+    }
+
     #! Returns the local path named by an absolute \c file:// URI
     /** This is the inverse of @ref getFileUri(): use it to read a resource whose URI was obtained by resolving a
         reference against a \c file://
@@ -799,31 +808,36 @@ string path = AbstractFileLocationHandler::getPathFromFileUri("file:///var/data/
 
         @throw LOCATION-ERROR the URI is not an absolute \c file URI of a supported form: it has another scheme, an
         authority other than \c localhost, a query (even an empty one), a relative path, a malformed
-        percent-encoded octet, or an encoded NUL character
+        percent-encoded octet, or an encoded NUL character; the message gives the URI as
+        @ref Qore::get_masked_url() "get_masked_url()" masks it, or \c "<masked>" if @ref Qore::parse_url()
+        "parse_url()" refuses it
 
         @since FileLocationHandler 3.0
     */
     static string getPathFromFileUri(string uri) {
         *list<*string> parts = (uri =~ x/^[Ff][Ii][Ll][Ee]:(\/\/([^\/?#]*))?([^?#]*)(\?[^#]*)?(#.*)?$/s);
         if (!parts) {
-            throw "LOCATION-ERROR", sprintf("%y is not a file URI", uri);
+            throw "LOCATION-ERROR", sprintf("%y is not a file URI", getMessageUri(uri));
         }
         if (exists parts[0] && parts[1].val() && parts[1].lwr() != "localhost") {
-            throw "LOCATION-ERROR", sprintf("file URI %y names host %y; only local files can be read", uri,
-                parts[1]);
+            # the authority is not given: it can hold user information
+            throw "LOCATION-ERROR", sprintf("file URI %y names a host; only local files can be read",
+                getMessageUri(uri));
         }
         if (exists parts[3]) {
-            throw "LOCATION-ERROR", sprintf("file URI %y has a query, which cannot name a local file", uri);
+            throw "LOCATION-ERROR", sprintf("file URI %y has a query, which cannot name a local file",
+                getMessageUri(uri));
         }
         string path = parts[2] ?? "";
         if (path !~ /^\//) {
-            throw "LOCATION-ERROR", sprintf("file URI %y does not have an absolute path", uri);
+            throw "LOCATION-ERROR", sprintf("file URI %y does not have an absolute path", getMessageUri(uri));
         }
         if (path =~ /%(?![0-9A-Fa-f]{2})/) {
-            throw "LOCATION-ERROR", sprintf("file URI %y has a malformed percent-encoded octet", uri);
+            throw "LOCATION-ERROR", sprintf("file URI %y has a malformed percent-encoded octet",
+                getMessageUri(uri));
         }
         if (path =~ /%00/) {
-            throw "LOCATION-ERROR", sprintf("file URI %y has an encoded NUL character", uri);
+            throw "LOCATION-ERROR", sprintf("file URI %y has an encoded NUL character", getMessageUri(uri));
         }
         path = decode_url(path);
         # a path below the virtual working directory of getFileUri() (qore#7586)

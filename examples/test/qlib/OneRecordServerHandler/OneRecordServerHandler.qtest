@@ -612,6 +612,9 @@ class OneRecordTest inherits QUnit::Test {
         foreach string s in ((user, pw, user.lwr(), pw.lwr())) {
             assertEq(-1, msg.find(s), "the log gives no user information");
         }
+        # nor any other part of the URL
+        assertEq(-1, msg.find(host), "the log gives no host");
+        assertEq(-1, msg.find("/cb/refused"), "the log gives no path");
     }
 
     #! notifications are delivered to the callback URLs of matching subscriptions; failures are logged

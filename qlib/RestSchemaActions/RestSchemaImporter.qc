@@ -356,8 +356,11 @@ public class RestSchemaImporter {
         @throw REST-SCHEMA-PRUNE-ERROR pruning failed or produced an invalid document
     */
     static hash<RestSchemaImportResultInfo> import(hash<RestSchemaImportInfo> doc, *hash<auto> opts) {
-        on_error rethrow $1.err, sprintf("%s (while importing the %s schema from %y)", $1.desc, doc.name,
-            get_masked_url(doc.source));
+        # a source that parse_url() refuses is not given in any form: the user information in it cannot be found
+        # reliably (qore#8959)
+        on_error rethrow $1.err, parseURL(doc.source)
+            ? sprintf("%s (while importing the %s schema from %y)", $1.desc, doc.name, get_masked_url(doc.source))
+            : sprintf("%s (while importing the %s schema)", $1.desc, doc.name);
 
         hash<RestSchemaSourceInfo> src = RestSchemaImporter::fetch(doc.source);
 
