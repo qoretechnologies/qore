@@ -73,6 +73,7 @@ class YamlDocumentDataProviderTest inherits QUnit::Test {
         addTestCase("write action writes its file when the action completes", \testWriteActionFile());
         addTestCase("a location in an encoding that is not ASCII-compatible", \encodedNameTest());
         addTestCase("the error for a file that cannot be opened gives no password", \openErrorUserInfoTest());
+        addTestCase("a file error with the password in another form is masked whole", \maskPathErrorTest());
         set_return_value(main());
     }
 
@@ -787,5 +788,31 @@ scalar value";
             assertEq("FILE-OPEN2-ERROR", ex.err);
             assertRegex("^cannot open '/nodir/plain\\.yaml': ", ex.desc);
         }
+    }
+
+    #! a file error that gives the password in another form after the path is masked whole (qore#9022)
+    maskPathErrorTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        string path = "/nodir/usr:" + secret + "@hostx/f.yaml";
+        # the path as given is masked in place
+        assertEq("cannot open '/nodir/usr:<masked>@hostx/f.yaml': No such file or directory",
+            YamlMaskProbe::maskError("cannot open '" + path + "': No such file or directory", path));
+        # a message that gives the password a second time, in another form than the path, is masked whole
+        foreach string desc in ("cannot open '" + path + "' (usr:" + secret + "@hostx)",
+                "cannot open '" + path + "' in /nodir/usr:" + secret + "@hostx",
+                "cannot open '" + path + "' in ftp://usr:" + secret + "@hostx/") {
+            assertEq("<masked>", YamlMaskProbe::maskError(desc, path), sprintf("case %d", $#));
+        }
+        # a message for a path without a password is given as is
+        assertEq("cannot open '/nodir/f.yaml': x", YamlMaskProbe::maskError("cannot open '/nodir/f.yaml': x",
+            "/nodir/f.yaml"));
+    }
+}
+
+#! gives the masking of file errors of the provider to the test (qore#9022)
+class YamlMaskProbe inherits YamlDocumentReadDataProvider {
+    static string maskError(string desc, string path) {
+        return maskPathError(desc, path);
     }
 }
