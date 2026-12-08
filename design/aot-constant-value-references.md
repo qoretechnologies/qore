@@ -477,3 +477,30 @@ module loading in AST, IR, JIT, and tiered modes, and with a linked executable w
 constants and hashdecls are in separate objects. It covers class and namespace
 constants, nested container defaults, a parameterized hashdecl, and mutation of an
 instance without changing its constant default.
+
+## Function contexts built on the first call
+
+The context of a compiled function can be built when the module is loaded, or
+lazily, on the function's first call (`qore_aot_materialize_lazy_function_context()`,
+which reads the expressions of its slots with `readOneExpr()`). Both read a
+`RUNTIME_CONST_REF` the same way: as a reference to the constant
+(`RuntimeConstantRefNode`, `read_expr_runtime_const_ref()` resolves with
+`wrap = true`), as the slots themselves are resolved
+(`resolveExprSlotIntern()`).
+
+When the module is loaded, the constants are still pending, so a reference is
+the only possible result. By the first call, the constant has its value, and
+reading the value itself instead (`ConstantEntry::getReferencedValue()`) gives
+the context a reference of its own to the value. A value that refers back to the
+code that holds the context, such as a hash of closures in a class constant,
+then keeps the class and its Program alive until the process ends (qore#8972).
+The source-loaded module holds only the reference. The list, hash and complex
+literal readers wrap their children in expression nodes evaluated at run time,
+so a reference child is evaluated where it is used and never becomes a container
+value; the hashdecl defaults above are the place that has to mark such a
+container as an expression.
+
+`examples/test/ir/AOTLazyContextConstantRelease.qtest` checks with
+`QORE_TEARDOWN_REPORT=1` (debug builds) that no Program declaration is left after
+`qore_cleanup()`, for the source module and for an AOT image whose methods,
+static methods and functions are called first.
