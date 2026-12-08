@@ -16909,6 +16909,12 @@ static int qore_socket_hold_port_by_connection(int lfd, int family, const struct
     if (::listen(lfd, 1) == QORE_SOCKET_ERROR) {
         return -1;
     }
+    // non-blocking, as every socket that the library accepts on: without accept4() (macOS) the accept holds the
+    // close-on-exec window, which must never wait for a connection (qore_accept_cloexec_fallback(), qore#8844)
+    int lflags = fcntl(lfd, F_GETFL);
+    if (lflags == -1 || fcntl(lfd, F_SETFL, lflags | O_NONBLOCK) == -1) {
+        return -1;
+    }
     int cfd = qore_socket_cloexec_internal(family, SOCK_STREAM, 0);
     if (cfd == QORE_INVALID_SOCKET) {
         return -1;
@@ -26167,3 +26173,9 @@ int64 qore_socket_private::getUnacknowledgedBytes(int fd) {
     return 0;
 #endif
 }
+
+#ifndef _Q_WINDOWS
+int q_socket_cloexec(int family, int type, int protocol) {
+    return qore_socket_cloexec(family, type, protocol);
+}
+#endif
