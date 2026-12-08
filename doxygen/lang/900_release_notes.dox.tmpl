@@ -1427,8 +1427,8 @@
     @par The TLS Options of HTTPClient Accept Only Booleans, Integers and Boolean Strings
     @parblock
     The \c ssl_verify_cert option of @ref Qore::HTTPClient "HTTPClient" and of the clients that give it to one
-    (\c RestClient, @ref WebSocketClient::WebSocketClient "WebSocketClient", \c ServerSentEventClient and
-    \c HttpConnection), and the \c ssl key of an entry of its \c protocols option, take a \c bool, an \c int or a
+    (\c RestClient, @ref WebSocketClient::WebSocketClient "WebSocketClient" and \c ServerSentEventClient), and the
+    \c ssl key of an entry of its \c protocols option, take a \c bool, an \c int or a
     boolean string; see @ref httpclient_bool_strings (issues #8875 and #9017):
     - a string that is not a boolean value (\c "", \c "ture") and a value of another type (@ref NULL, \c 0.0, a
       number, a list, a hash, a binary, a date, an object or a closure) raise an error; they were taken as
