@@ -106,10 +106,10 @@ module HttpServer {
         per request on a Linux x86_64 release build)
     |an inline handler (@ref HttpServer::AbstractHttpRequestHandler::canHandleInline() "canHandleInline()" returns \
         @ref True "True")|runs on the async callback dispatcher worker, in the thread that read the request headers; \
-        only a handler without an authenticator is answered inline: a handler with one gets the full path, which \
-        authenticates|the \
-        hand-off to the handler pool, the request context and logging (authentication does not apply: a handler that \
-        has an authenticator is never answered inline)|about a quarter of the baseline (about 1.9 million instructions)
+        only a handler without an authenticator and without an overridden \c authenticateRequest() or \
+        \c preprocessRequest() is answered inline: any other handler gets the full path, which authenticates|the \
+        hand-off to the handler pool, the request context and logging (authentication does not apply, and \
+        \c preprocessRequest() is not called)|about a quarter of the baseline (about 1.9 million instructions)
     |a fast route (@ref HttpServer::HttpServer::addFastRoute() "addFastRoute()")|is answered on the async I/O thread \
         without calling Qore code|every handler, and so authentication, logging and request preprocessing|a few \
         microseconds of server CPU per request
@@ -10169,10 +10169,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         if (handler && (request_scope ? request_scope.hasAuthenticator() : exists handler.auth)) {
             handler = NOTHING;
         }
+        # the same for a handler whose class authenticates in an overridden authenticateRequest() or
+        # preprocessRequest(), which the inline path does not call (qore#9066); decided once for the handler, after
+        # the handler's own answer so that a handler that does not ask for inline handling is not examined
         if (handler && (handler.handlerCodeIsRestricted()
                 ? handler.canHandleInline(handler.withholdCredentialsForDispatch(cx, hdr).cx,
                     handler.withholdCredentialsForDispatch(cx, hdr).hdr)
-                : handler.canHandleInline(cx, hdr))) {
+                : handler.canHandleInline(cx, hdr)) && !handler.overridesRequestAuthentication()) {
             rv = processInlineRequest(sock, cx, hdr, handler, header_info);
         }
         remove server_hold;
