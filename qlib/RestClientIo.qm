@@ -1818,6 +1818,26 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             return RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), self.url, url);
         }
 
+        #! Returns the TLS options of a credential exchange of this client with another server
+        /** The options of @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" for the TLS
+            options of this client with the certificate that its requests are checked with: its own
+            \c ssl_pinned_cert or, with a shared connection manager, the certificate that the manager pins (see
+            @ref HttpClientIo::HttpClientConnectionManager::getSslPinnedCertificate()
+            "HttpClientConnectionManager::getSslPinnedCertificate()"), so that the credential exchange of a pinned
+            client is always verified, also when the pin is that of a shared manager; a client that makes a credential
+            exchange (ex: the AWS STS \c AssumeRole request, or the token request of a GCP or Microsoft Entra
+            credential) takes its TLS options with this method
+
+            @return the TLS options of the credential exchange, if any: the trust options of this client and
+            \c ssl_verify_cert @ref True "True" if it has a pin or a setting that turns verification on
+
+            @since %RestClientIo 1.0 (qore#8723)
+        */
+        *hash<auto> getCredentialTlsOptions() {
+            SandboxManager::checkSecretAccess(owner_pgm_id, "options");
+            return RestClient::rest_credential_tls_options(getEffectiveTlsOptions());
+        }
+
         #! Returns the TLS options of this client with the certificate that its requests are checked with
         /** The pin of the connection manager, which checks the servers of the requests: the client's own pin, or, with
             a shared manager, the manager's, which a client without a pin of its own may share (qore#8723)

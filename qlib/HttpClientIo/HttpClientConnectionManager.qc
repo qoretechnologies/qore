@@ -119,6 +119,12 @@ class HttpClientLogMasker inherits Logger::MaskingLoggerWrapper {
         self.logger = logger;
     }
 
+    #! Returns the logger, without a caller check, if @a key is the key of the object
+    *LoggerInterface getLoggerIntern(string key) {
+        checkKey(key);
+        return self.logger;
+    }
+
     #! Sets the masks, without a caller check, if @a key is the key of the object
     setMasksIntern(string key, *list<code<string(string)>> masks) {
         checkKey(key);
@@ -883,6 +889,105 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     *SSLCertificate getSslPinnedCertificate() {
         return opts.ssl_pinned_cert;
+    }
+
+    #! Returns the TLS options of the manager, which select how the servers are verified
+    /** @return the options that are set of \c ssl_verify_mode, \c accept_all_certs (only if @ref True "True"),
+        \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store and \c ssl_pinned_cert (see
+        @ref HttpClientIo::HttpClientConnectionManagerOptions "HttpClientConnectionManagerOptions"); no private key is
+        given out, and a trust store gives out no certificate (see @ref Qore::SSLTrustStore "SSLTrustStore")
+
+        @since %HttpClientIo 1.0 (qore#8723)
+    */
+    hash<auto> getTlsOptions() {
+        hash<auto> rv = {};
+        if (exists opts.ssl_verify_mode) {
+            rv.ssl_verify_mode = opts.ssl_verify_mode;
+        }
+        if (opts.accept_all_certs) {
+            rv.accept_all_certs = True;
+        }
+        foreach string opt in (("ssl_ca_file", "ssl_ca_path", "ssl_trust_store", "ssl_pinned_cert")) {
+            if (exists opts{opt}) {
+                rv{opt} = opts{opt};
+            }
+        }
+        return rv;
+    }
+
+    #! Returns a new connection manager with the options of this manager and the given TLS options
+    /** For the clients of a server that the TLS options of this manager are not for, such as a server whose
+        certificate is not the one that this manager pins (\c ssl_pinned_cert): the new manager has the options of
+        this manager (the protocol, the timeouts, the connection and stream limits, the retry, redirect, body, encoding
+        and cookie settings, and the proxy with its credentials), with their current values, its current logger (see
+        @ref setLogger()) with the log masks that are registered with this manager (see @ref addLogMask()), and its
+        owner, except:
+        - its TLS options (\c ssl_verify_mode, \c accept_all_certs, \c ssl_ca_file, \c ssl_ca_path,
+          \c ssl_trust_store and \c ssl_pinned_cert), which are replaced by those of \a tls_opts
+        - the client credentials bound to the origins of this manager's client (the \c origin_tls_credentials
+          option), which are not given to another server
+
+        The client certificate and key of this manager (\c client_cert and \c client_pk), which are given to every
+        server that the manager connects to, are given to the servers of the new manager too.
+
+        The new manager has its own connections and cookie jar.  It is bound to the target of this manager's client for
+        the code that this manager is lent to, as this manager is.  Only the code that may change the state of this
+        manager may copy it (see @ref closeAll()), and only while this manager is not bound to the target of its
+        client for it: the copy would have its secrets for other servers.
+
+        @param tls_opts the TLS options of the new manager, as taken by
+        @ref HttpClientIo::http_client_tls_manager_options() "http_client_tls_manager_options()" (\c ssl_verify_cert
+        is accepted for \c ssl_verify_mode), all of which are applied, also \c ssl_pinned_cert; other keys are
+        ignored
+
+        @return the new connection manager
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own this manager, which has
+        secrets (proxy credentials, the client key), or this manager is bound to the target of its client for the
+        calling code; or the calling code may not create a connection manager (see
+        @ref constructor(*hash<HttpClientConnectionManagerOptions>) "constructor()")
+        @throw HTTPCLIENT-OPTION-ERROR the value of \c ssl_pinned_cert in \a tls_opts is not a certificate
+
+        @since %HttpClientIo 1.0 (qore#8723)
+    */
+    HttpClientConnectionManager copyWithTlsOptions(hash<auto> tls_opts) {
+        # the copy has the secrets of the manager for other servers: restricted code that does not own the manager
+        # cannot copy it, also through library code that acts for it
+        checkStateCaller("copy");
+        # a manager that is bound to the target of its client for the calling code creates connections only to that
+        # target, which a copy for other servers would not be
+        if (getBindingProof()) {
+            throw "PERMISSION-DENIED", "a connection manager that was created for a client whose target was given by "
+                "trusted code cannot be copied by the code that it was lent to";
+        }
+        hash<HttpClientConnectionManagerOptions> new_opts = opts;
+        remove new_opts.ssl_verify_mode;
+        new_opts.accept_all_certs = False;
+        remove new_opts.ssl_ca_file;
+        remove new_opts.ssl_ca_path;
+        remove new_opts.ssl_trust_store;
+        remove new_opts.ssl_pinned_cert;
+        remove new_opts.logger;
+        new_opts += http_client_tls_manager_options(tls_opts);
+        list<code<string(string)>> masks;
+        {
+            # the current logger and masks, which setLogger() and addLogMask() change after the manager was created
+            AutoLock al(log_lock);
+            *LoggerInterface current_logger = log_masker.getLoggerIntern(log_masker_key);
+            if (current_logger) {
+                new_opts.logger = current_logger;
+            }
+            masks = log_masks.values() ?? ();
+        }
+        HttpClientConnectionManager rv(new_opts);
+        # the copy is the owner's, and is bound to the target of the client for the code that the manager is lent to,
+        # as the manager is
+        rv.owner_pgm_id = owner_pgm_id;
+        rv.lent_proof = lent_proof;
+        foreach code<string(string)> mask in (masks) {
+            rv.addLogMaskIntern(mask);
+        }
+        return rv;
     }
 
     #! Returns the cookie jar (NOTHING if cookies are disabled)
@@ -3070,8 +3175,23 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         cleanupIdleConnectionsIntern();
     }
 
-    #! Removes idle connections older than the idle timeout; the manager does so for its own, whoever's code runs
-    private:internal cleanupIdleConnectionsIntern() {
+    #! Closes the connections that are not in use, without shutting the manager down
+    /** Unlike @ref closeAll(), which shuts the manager down for good, the manager can be used afterwards: the next
+        requests open new connections.  A connection that is leased or that has requests in progress is not closed;
+        it is closed when it is idle, by @ref cleanupIdleConnections() or by the next call of this method.
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
+
+        @since %HttpClientIo 1.0 (qore#8723)
+    */
+    closeIdleConnections() {
+        checkStateCaller("close the connections of");
+        cleanupIdleConnectionsIntern(True);
+    }
+
+    #! Removes idle connections older than the idle timeout, or all idle connections with @a all; the manager does
+    #! so for its own, whoever's code runs
+    private:internal cleanupIdleConnectionsIntern(bool all = False) {
         # monotonic, not wall clock — see isConnectionAlive() for why
         int now_mono_us = clock_get_monotonic_us();
         int idle_limit_us = opts.idle_timeout * 1000;
@@ -3091,9 +3211,11 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
                     # a leased connection is its session's, and a reserved one its request's: neither is closed
                     # for its idle time here; the write lock excludes new reservations (#6194)
                     if (!conn.isLeased() && conn.getOutstandingStreamCount() == 0
-                            && (now_mono_us - conn.getLastActivityMonotonicUs()) > idle_limit_us) {
+                            && (all || (now_mono_us - conn.getLastActivityMonotonicUs()) > idle_limit_us)) {
                         log(LoggerLevel::DEBUG, "closing idle connection to %s", key);
-                        recordClose(conn, "it was idle for longer than the idle timeout");
+                        recordClose(conn, all
+                            ? "the idle connections of the manager were closed"
+                            : "it was idle for longer than the idle timeout");
                         push to_close, conn;
                         continue;
                     }

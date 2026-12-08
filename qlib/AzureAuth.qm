@@ -70,10 +70,12 @@ module AzureAuth {
     @ref RestClient::rest_service_tls_options() "rest_service_tls_options()").  There is no opt-out for the token
     exchange, which carries the client secret: of \a trust it takes the options of
     @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()", so that a setting that turns
-    verification on (\c ssl_verify_cert @ref True "True") makes the exchange verify the endpoint also under the
-    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode, and an opt-out, a pinned certificate or a
-    client certificate in it is ignored; without such a setting, the exchange follows the process-wide TLS verification
-    mode (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies by default.
+    verification on (\c ssl_verify_cert @ref True "True") or a pinned certificate (\c ssl_pinned_cert, which is that
+    of the client's own server and is not applied to the token endpoint) makes the exchange verify the endpoint also
+    under the @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode, and an opt-out or a client
+    certificate in it is ignored; without such a setting or a pin, the exchange follows the process-wide TLS
+    verification mode (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies by
+    default.
     The managed-identity endpoint is reached with plain HTTP.
 
     @par Example: client credentials for Azure OpenAI
@@ -232,7 +234,8 @@ sub checkEndpointAccess(string endpoint) {
     @param trust the trust options that verify the TLS certificate of the token endpoint: \c ssl_trust_store,
         \c ssl_ca_file or \c ssl_ca_path (see @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions");
         without them, the system's default CA certificates are used; \c ssl_verify_cert @ref True "True" verifies
-        the token endpoint also under the Tolerant process-wide TLS verification mode, and there is no opt-out
+        the token endpoint also under the Tolerant process-wide TLS verification mode, as does a pinned certificate
+        (\c ssl_pinned_cert, which is not applied to the token endpoint), and there is no opt-out
 
     @return the bearer access token (without the \c "Bearer " prefix)
 
