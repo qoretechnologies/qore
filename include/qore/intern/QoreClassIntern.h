@@ -7079,6 +7079,8 @@ public:
     }
 
     DLLLOCAL int initMembers(QoreObject& o, bool& need_scan, ExceptionSink* xsink) const;
+    //! initializes local transient members of \a o during deserialization in object and declaring-class context
+    DLLLOCAL int initTransientMembers(QoreObject& o, ExceptionSink* xsink) const;
     //! initializes the members of the member initialization list \a mig; called by initMembers() with the object
     //! context set
     DLLLOCAL int initMemberList(const MemberInitGen& mig, QoreObject& o, bool& need_scan, ExceptionSink* xsink) const;

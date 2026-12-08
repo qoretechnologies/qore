@@ -3874,6 +3874,10 @@
       and schemes as by @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
 
+    - deserializing an object of a class with a @ref transient "transient" member whose initializer references
+      another member, \c self, or a method now evaluates the initializer in the deserialized object's context
+      instead of crashing (<a href="https://github.com/qoretechnologies/qore/issues/8794">issue 8794</a>)
+
     - @ref Qore::ReadOnlyFile::getchar() "ReadOnlyFile::getchar()" returned the byte order mark at the start of a file
       or a pipe as a character, and in \c "UTF-16" read the text after a little-endian mark in the wrong byte order
       (see @ref utf16_byte_order) (<a href="https://github.com/qoretechnologies/qore/issues/8779">issue 8779</a>)
