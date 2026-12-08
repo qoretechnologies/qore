@@ -142,7 +142,6 @@ class RecordRequest inherits AbstractStreamRequest {
     }
 }
 
-#! a stream request handler whose factory does what the test asks for
 #! an authenticator that consumes credentials and accepts nothing
 class ConsumingAuthenticator inherits AbstractAuthenticator {
     bool requiresAuthentication() {
@@ -160,12 +159,21 @@ class ConsumingAuthenticator inherits AbstractAuthenticator {
 
 #! a handler that sets an authenticator in preprocessRequest(), after the request started without one
 class AuthSettingStreamHandler inherits TestStreamHandler {
+    private {
+        *AbstractAuthenticator replacement;
+    }
+
+    constructor(*AbstractAuthenticator replacement) {
+        self.replacement = replacement;
+    }
+
     *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
             reference<hash<auto>> cx) {
-        auth = new ConsumingAuthenticator();
+        auth = replacement ?? new ConsumingAuthenticator();
     }
 }
 
+#! a stream request handler whose factory does what the test asks for
 class TestStreamHandler inherits AbstractHttpRequestHandler {
     public {
         #! what the factory got
@@ -830,6 +838,8 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("the trailer fields for trusted code", \trustedTrailerTest());
         addTestCase("the credential trailer fields use the authenticator that the request started with",
             \trailerAuthScopeTest());
+        addTestCase("the withheld trailer fields use the authenticator that the request started with",
+            \trailerWithheldScopeTest());
         addTestCase("a host's dispatch gives the handler the filtered request", \hostDispatchTest());
         addTestCase("the socket of the connection for trusted code only", \placeholderTest());
         addTestCase("the accessors of a stream request give the request as the platform filtered it",
@@ -1427,6 +1437,28 @@ l50Xb2GWQesIt9k5jF5IOw==
         hash<auto> rv = chunkedCall(h);
         assertEq("Bearer trailer", rv.trailers.authorization,
             "the trailer field of the request without an authenticator");
+    }
+
+    trailerWithheldScopeTest() {
+        # the trailer fields that the declaration of the authenticator withholds are those of the authenticator that
+        # the request started with (A); the authenticator that the member holds later (B) is not consulted for this
+        # request
+        PlatformHeaderAuth a(("x-session-token",));
+        PlatformHeaderAuth b(("x-api-key",));
+        TestStreamHandler h();
+        h.setAuthenticator(a);
+        object request = host().beginRequest(h);
+        on_exit {
+            request.endRequest();
+            delete request;
+        }
+        h.auth = b;
+        hash<auto> raw = rawContext(71);
+        raw.trailers += {"X-Api-Key": "k", "x-SESSION-token": "t", "x-other": "o"};
+        hash<HttpFilteredRequestInfo> f = AbstractStreamRequest::filterRequest(raw, header());
+        serve(h, raw, header(), f.cx, f.hdr, NOTHING, True, binary("hello"));
+        assertEq({"X-Api-Key": "k", "x-checksum": "1", "x-other": "o"}, h.made[0].trailers,
+            "only the field that the authenticator of the request start declares is withheld");
     }
 
     trustedTrailerTest() {
