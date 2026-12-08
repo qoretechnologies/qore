@@ -10160,6 +10160,13 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             ? inline_capability.beginRequest(handler)
             : NOTHING;
         on_exit delete request_scope;
+        # a request is answered inline only by a handler that requires no authentication: the inline path does not
+        # authenticate (a handler of restricted code could otherwise make the server serve unauthenticated requests
+        # that the handler's authenticator would refuse; qore#9041), so a handler that has an authenticator when the
+        # request starts, also a deleted one, gets the request on the full path, which authenticates it
+        if (handler && (request_scope ? request_scope.hasAuthenticator() : exists handler.auth)) {
+            handler = NOTHING;
+        }
         if (handler && (handler.handlerCodeIsRestricted()
                 ? handler.canHandleInline(handler.withholdCredentialsForDispatch(cx, hdr).cx,
                     handler.withholdCredentialsForDispatch(cx, hdr).hdr)
