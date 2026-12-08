@@ -5446,6 +5446,32 @@ public:
         pub_host = host;
     }
 
+    //! Returns true if \a obj itself passes the test that the check makes of every object, not of what it holds
+    /** Refused: an object that records the provenance of a sandbox (or the restrictions of the code that created it),
+        that runs the code of a class of a sandboxed Program, which that Program's sandbox governs whoever calls it, or
+        that describes a class (a reflection object of a class) declared by sandboxed code, whose code a registry that
+        creates objects of it runs for every later user (fails closed for one whose class is not known).  Allocates
+        nothing.  The marking walk of a publication of host code applies it to each object before it marks it, so that
+        a refused publication never marks an object that it refuses itself (qore#9012)
+    */
+    static bool objectPassesSelfTest(const QoreObject* obj) {
+        if (qore_object_private::get(*obj)->sandbox_provenance || qore_object_program_is_sandboxed(obj)
+                || !qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj))).empty()) {
+            return false;
+        }
+        if (q_sandbox_described_class_t fn = sandbox_class_descriptor_fn.load(std::memory_order_acquire)) {
+            qore_classid_t cid = sandbox_class_descriptor_cid.load(std::memory_order_relaxed);
+            if (obj->getClass()->getClass(cid)) {
+                const QoreClass* described = fn(obj);
+                if (!described || qore_class_declared_by_sandboxed_code(*qore_class_private::get(*described),
+                        nullptr)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     //! true if a walk of code that no sandbox governs skips the object \a obj that the call reference \a ref is bound
     //! to (the host's own state, which a registration of the callback does not make the registered graph's): the
     //! rule of QoreRegisteredGraphMarker::skipsBoundObject() (qore#7882)
@@ -5755,23 +5781,8 @@ private:
             return false;
         }
         collectObject(obj);
-        // the provenance of a sandbox (or the restrictions of the code that created it), or the code of a class of a
-        // sandboxed Program, which that Program's sandbox governs whoever calls it
-        if ((qore_object_private::get(*obj)->sandbox_provenance || qore_object_program_is_sandboxed(obj)
-                || !qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj))).empty())) {
+        if (!objectPassesSelfTest(obj)) {
             return failObject(obj);
-        }
-        // an object that describes a class (a reflection object of a class): the class's code, which a registry that
-        // creates objects of it runs for every later user; fails closed for one whose class is not known
-        if (q_sandbox_described_class_t fn = sandbox_class_descriptor_fn.load(std::memory_order_acquire)) {
-            qore_classid_t cid = sandbox_class_descriptor_cid.load(std::memory_order_relaxed);
-            if (obj->getClass()->getClass(cid)) {
-                const QoreClass* described = fn(obj);
-                if (!described || qore_class_declared_by_sandboxed_code(*qore_class_private::get(*described),
-                        nullptr)) {
-                    return failObject(obj);
-                }
-            }
         }
         if (!deep) {
             return true;
@@ -6297,8 +6308,11 @@ public:
     //! that it marks or reads (not one that is done), and every call reference that it finds, must pass the tests that
     //! a governed registration makes (see qore_registered_mark_walk_new())
     //! \a what and \a class_name: the registration or change that the walk is made for, for the mark trace
+    //! \a publication: the walk of a publication of host code, which marks no object that fails the publication's
+    //! test of the object itself (QoreDetachedValueCheck::objectPassesSelfTest(); qore#9012)
     QoreRegisteredGraphMarker(bool governed, bool checked, const char* what = nullptr,
-            const char* class_name = nullptr) : governed(governed), checked(checked) {
+            const char* class_name = nullptr, bool publication = false) : governed(governed), checked(checked),
+            publication(publication) {
         if (qore_registered_mark_trace) [[unlikely]] {
             if (what) {
                 trace_what = what;
@@ -6490,6 +6504,9 @@ private:
     bool governed;
     //! true for a walk that applies the tests of a governed registration to what it newly marks
     bool checked;
+    //! true for the walk of a publication of host code, which applies the publication's test of an object itself to
+    //! each object before it marks it (qore#9012)
+    bool publication;
     //! for a checked walk: the check of the contents of the queues that it reads, created when the first one is read
     std::unique_ptr<QoreDetachedValueCheck> queue_check;
     //! the description of the value that queue_check refused
@@ -6757,6 +6774,15 @@ private:
         // a checked walk marks or reads no object that a governed registration would refuse, also one that another
         // walk marked and left pending, which it would make done (qore#7882)
         if (checked && !passesRegistrationTest(QoreValue(obj), obj)) {
+            return false;
+        }
+        // the walk of a publication of host code marks no object that the publication refuses itself (one that
+        // governed code attached between the publication's first check and this walk): the walk stops before it marks
+        // it, and the publication is refused, so that a refused publication leaves no mark on a sandbox's object or on
+        // what it holds; the objects marked before stay marked (over-marking, fails closed), and none is unmarked, as
+        // another thread can rely on a mark once it is set (qore#9012)
+        if (publication && !QoreDetachedValueCheck::objectPassesSelfTest(obj)) {
+            setFailure(QRMR_NOT_DETACHED, obj);
             return false;
         }
         // an object that holds nothing that the walk reads (no members, and private data whose contents it does not
@@ -8061,12 +8087,14 @@ void qore_registered_raise_mark_error(const QoreRegisteredMarkFailure& fail, con
     }
 }
 
-int qore_sandbox_mark_registered_values(const QoreValue* values, size_t count, bool governed,
+namespace {
+//! The body of qore_sandbox_mark_registered_values(); \a publication: see QoreRegisteredGraphMarker (qore#9012)
+int qore_mark_registered_values_intern(const QoreValue* values, size_t count, bool governed,
         QoreRegisteredMarkFailure& fail, ExceptionSink* xsink, bool no_wait, bool checked, const char* what,
-        const char* class_name) noexcept {
+        const char* class_name, bool publication) noexcept {
     try {
-        std::unique_ptr<QoreRegisteredMarkWalk> walk(qore_registered_mark_walk_new(governed, checked, what,
-            class_name));
+        std::unique_ptr<QoreRegisteredMarkWalk> walk(new QoreRegisteredGraphMarker(governed, checked, what,
+            class_name, publication));
         for (size_t i = 0; i < count; ++i) {
             walk->addValue(values[i]);
         }
@@ -8085,6 +8113,14 @@ int qore_sandbox_mark_registered_values(const QoreValue* values, size_t count, b
         fail.reason = QRMR_OUT_OF_MEMORY;
         return -1;
     }
+}
+}
+
+int qore_sandbox_mark_registered_values(const QoreValue* values, size_t count, bool governed,
+        QoreRegisteredMarkFailure& fail, ExceptionSink* xsink, bool no_wait, bool checked, const char* what,
+        const char* class_name) noexcept {
+    return qore_mark_registered_values_intern(values, count, governed, fail, xsink, no_wait, checked, what,
+        class_name, false);
 }
 
 int qore_registered_mark_before_store(const QoreValue* values, size_t count, bool governed, const char* what,
@@ -8395,12 +8431,23 @@ int qore_publication_host(const char* what, const QoreValue* values, size_t coun
         return -1;
     }
 #endif
+    // the marking walk tests each object that it would mark as the check does (the object itself), and stops before
+    // it marks one that fails: an object that the publication refuses, attached since the check, is never marked, nor
+    // what it holds (qore#9012)
     QoreRegisteredMarkFailure fail;
-    if (qore_sandbox_mark_registered_values(values, count, false, fail, xsink, true, false, what, nullptr)) {
+    if (qore_mark_registered_values_intern(values, count, false, fail, xsink, true, false, what, nullptr, true)) {
         if (*xsink) {
             return -1;
         }
         switch (fail.reason) {
+            case QRMR_NOT_DETACHED:
+                // refused as by the check: an object that the publication does not accept
+                try {
+                    qore_registration_raise(3, what, "an object of class '" + fail.class_name + "'", true, xsink);
+                } catch (...) {
+                    xsink->outOfMemory();
+                }
+                break;
             case QRMR_BUSY:
             case QRMR_PRIVATE_DATA_BUSY:
             case QRMR_CONCURRENT:

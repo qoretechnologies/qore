@@ -147,6 +147,16 @@ check and the marking walk is marked as registered by that walk (which checks no
 the publication. That leaves the registered mark (never the shared mark) on the attaching tenant's own object, the same
 over-mark as #7882's host store; a governed publication checks before every mark and has no such window.
 
+The host-mode marking walk of a publication closes that window (qore#9012): `qore_publication_host()` runs it with
+the `publication` flag of `QoreRegisteredGraphMarker`, whose `markObject()` applies the check's test of the object
+itself (`QoreDetachedValueCheck::objectPassesSelfTest()`, the test that `checkObject()` makes; it allocates nothing)
+before it marks each object. An object that fails it stops the walk before it is marked (`QRMR_NOT_DETACHED`), and the
+publication is refused as by the check (`SANDBOX-REGISTRATION-ERROR`), so a refused publication never marks a sandbox's
+object, nor anything that only such an object holds, whatever stops the walk (a refusal, a busy lock, a stop or the
+node limit). Marks are never reverted: the objects that the walk marked before it stopped stay marked (the #7882
+over-mark), as does an object that an earlier registration marked, because another thread can rely on a registered
+mark as soon as it is set (a host marking walk does not read the contents of a registered object that is done).
+
 ## LazySharedValue (`lib/QoreLazyShared.cpp`)
 
 `QoreLazySharedValue::setPublicationClasses()` stores the class IDs (an empty list turns the publication off) in `QoreLazySharedBase::publication_cids` under the
