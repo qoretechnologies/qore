@@ -2225,10 +2225,11 @@ string get_http_accept_charset(*string accept_charset) [flags=RET_VALUE_ONLY,NAM
     the scheme in lower case and without a port 0); a \c "#" in a password must be given as \c "%23"; a URL whose
     text before the first \c "://" outside the fragment is not a valid URL scheme cannot be parsed (see
     @ref parse_url()); a URL whose first \c "://" is in its fragment is returned as @ref get_masked_url() returns it,
-    as %Qore 2 took the text before it, which can hold user information, for the scheme, and so is a URL in which the
-    parser finds no password while a raw \c '#' or \c '?' can hide one: one that the parser reads as a path from its
-    start while a \c ':' and a raw \c '#' come before an \c '@', or one with a raw \c '#' or \c '?' followed by a
-    \c ':' before an \c '@'; such a URL can be returned masked although it has no password
+    as %Qore 2 took the text before it, which can hold user information, for the scheme, and so is a URL with a
+    \c ':' before its last \c '@' that the parser's reading does not account for (see @ref get_masked_url()), as a
+    raw delimiter can hide a password there from the parser; such a URL is returned masked although it can have no
+    password, as a fail-safe: the result is for display only, and code that needs the parts of a URL uses
+    @ref parse_url()
 
     @see get_masked_url() for a function that never throws, for messages and logs
 
@@ -2251,10 +2252,11 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
     // a URL whose first "://" is in its fragment had the text before it taken for the scheme by release 2.2.1, with
     // any user information in it: the URL is returned as get_masked_url() returns it (qore#8827); the parser refuses a
     // URL whose text before a "://" outside the fragment is not a scheme (qore#8959)
-    // a URL in which the parser finds no password while one can be hidden by a raw '#' or '?' (read as a path from
-    // its start while a ':' and a raw '#' come before an '@', or with a raw '#' or '?' followed by a ':' before an
-    // '@') is returned as get_masked_url() returns it (qore#8827)
-    if (q_url_legacy_password_differs(raw) || q_url_misreads_scheme(raw) || q_url_path_hides_user_info(raw)) {
+    // a URL with a ':' before its last '@' that the parser's reading does not account for, where a raw delimiter can
+    // hide a password from the parser, is returned as get_masked_url() returns it: a fail-safe rule for display only
+    // (qore#8827)
+    size_t hidden;
+    if (q_url_legacy_password_differs(raw) || q_url_misreads_scheme(raw) || q_url_may_hide_password(raw, hidden)) {
         return new QoreStringNode(q_mask_url_password(raw), url->getEncoding());
     }
     if (!qurl.getPassword()) {
@@ -2312,14 +2314,18 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
     @ref url_refusal_messages).  In a URL that can be parsed, the password that the parser finds is replaced with
     \c "<masked>" where it appears, and so is a password that %Qore 2 read in it where the parser finds none (as in
     the text after an empty authority); when the two differ, all text from the first to the last character of
-    either is masked.  A URL that the parser reads as a path from its start, with no host and no user
-    information, while a \c ':' and a raw \c '#' come before an \c '@', has the text between the first \c ':' and
-    the last \c '@' masked, as the text before the \c '#' can be a user name and a password with a raw \c '/' or
-    \c '?' (a text with an \c '@', also one after a \c '#', is not read as a Windows drive or UNC path), and so has
-    a URL in which the parser finds no password while a raw \c '#' or \c '?' is followed by a \c ':' before an
-    \c '@', as the text around them can be a user name (also with a raw \c '/' or \c '@') and a password; such a URL
-    can be masked although it has no password.  Any other
-    URL in which the parser finds no password is returned unchanged
+    either is masked.
+
+    As a fail-safe, a URL with a \c ':' before its last \c '@' (after any scheme) that the parser's reading does
+    not account for also has the text between that \c ':' and the last \c '@' masked, as the \c ':' can end a
+    user name whose password a raw \c '#', \c '?' or \c '/' hides from the parser.  The \c ':' characters that
+    the parser's reading accounts for are those of the password that it finds (also an empty one), those in a host
+    in brackets (an IPv6 address), and the one before the port of the host that it finds; a \c ':' in a path, a
+    query or a fragment that comes before an \c '@' is not, so such a URL is masked although it can have no
+    password.  A URL without an \c '@', or without a \c ':' before its last \c '@', is never masked when the parser
+    finds no password in it.  The result is for display only: code that needs the parts of a URL (its host, its path
+    or its user information) uses @ref parse_url(), as the masked text can be masked more than the user information
+    of the URL.  Any other URL in which the parser finds no password is returned unchanged
 
     @param url the URL to process
 

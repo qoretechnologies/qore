@@ -3564,20 +3564,23 @@ DLLLOCAL bool q_url_authority_is_ambiguous(const std::string& url, size_t author
 */
 DLLLOCAL bool q_url_parser_reads_user_info(const std::string& url);
 
-//! Returns true if a password in a URL in which the parser finds none can be hidden by a raw '#' or '?'
-/** That is when the parser finds no password, an '@' follows, and either:
-    - the parser reads the URL as a path from its start (no host and no user name) while a ':' and a raw '#' come
-      before the '@': the text before the '#' can be a user name and a password with a raw '/' or '?' that neither the
-      parser nor release 2.2.1 reads as such (as with a UNC-like path with an empty authority), or
-    - a raw '#' or '?' is followed by a ':' before the '@': the '#' or '?' ends the host or the path, and the text
-      before and after it can be a user name (also with a raw '/' or '@') and a password, which release 2.2.1 did not
-      read either when the text after the ':' starts like a port or has a raw '?' or '#'
-
-    Such a URL is masked as one that cannot be parsed (qore#8827).
+//! Returns true if a URL that can be parsed has a ':' before its last '@' that can start a password that is not found
+/** Every ':' after the scheme and before the last '@' must be accounted for by the parser's own reading of the URL:
+    the ':' before the password that the parser finds (or before an empty one) and any ':' in that password, a ':' in
+    an IPv6 address in brackets, and the ':' before a port (digits up to the end of the authority) where release 2.2.1
+    read no password.  Any other ':' can start a password that neither the parser nor release 2.2.1 reads as such (as
+    after a raw '#', '?', '/' or '@' in a user name, in a UNC-like path, or in a second user name and password), so
+    that the URL is masked as one that cannot be parsed, from that ':' to the last '@' (qore#8827).  This is a
+    fail-safe rule for display only: it also masks URLs without a password, such as a URL with a ':' and a later '@'
+    in its path, query or fragment.
 
     @param url the URL as given, without a NUL character
+    @param colon set to the offset of the first ':' that is not accounted for when the function returns true
+
+    @return true if the URL can be parsed and has a ':' before its last '@' that the parser's reading does not account
+    for
 */
-DLLLOCAL bool q_url_path_hides_user_info(const std::string& url);
+DLLLOCAL bool q_url_may_hide_password(const std::string& url, size_t& colon);
 
 //! Returns true if a URL has a "://" whose preceding text is not a scheme (RFC 3986 section 3.1)
 /** Release 2.2.1 took all text before the first "://" for the scheme, also user information and a host before a

@@ -819,34 +819,102 @@ static int q_url_parser_password_span(const std::string& str, size_t& pos, size_
     return 0;
 }
 
-bool q_url_path_hides_user_info(const std::string& url) {
+bool q_url_may_hide_password(const std::string& url, size_t& colon) {
     size_t start = q_url_scheme_end(url);
     size_t at = url.rfind('@');
     if (at == std::string::npos || at < start) {
         return false;
     }
-    // a ':' that can start a password before a raw '#' that comes before the '@': the text before the '#' can be user
-    // information when the parser reads the URL as a path from its start (checked below)
-    size_t hash = url.find('#', start);
-    size_t colon = q_url_first_colon(url, start);
-    bool path_form = hash != std::string::npos && hash < at && colon != std::string::npos && colon < hash;
-    // a raw '#' or '?' with a ':' after it and before the '@': the '#' or '?' ends the host or the path, so text
-    // before it and after it, which can be a user name with a raw '#', '?', '/' or '@' and a password, is not read
-    // as user information with a password; release 2.2.1 read no password here either when the text after the ':'
-    // starts like a port or has a raw '?' or '#', so that no password is found to be masked
-    size_t delim = url.find_first_of("#?", start);
-    bool delimiter_form = delim != std::string::npos && delim < at && url.find(':', delim + 1) < at;
-    if (!path_form && !delimiter_form) {
+    colon = url.find(':', start);
+    if (colon == std::string::npos || colon > at) {
         return false;
     }
     qore_url_private url_priv;
     url_priv.parse(url.c_str());
-    // any password that the parser finds is masked where it appears
-    if (!url_priv.isValid() || (url_priv.password && !url_priv.password->empty())) {
+    if (!url_priv.isValid()) {
+        // a URL that cannot be parsed is masked as such by the caller
         return false;
     }
-    // the path form only where the parser reads no host and no user name
-    return delimiter_form || (!url_priv.host && !url_priv.username);
+
+    // the ':' characters that the parser's own reading accounts for: the one before the password that it finds and
+    // any in that password, any in an IPv6 address in brackets, and the one before the port
+    size_t pw_begin = std::string::npos;
+    size_t pw_end = std::string::npos;
+    // the offset of the host, if it is known
+    size_t host_start = std::string::npos;
+    size_t authority = start;
+    if (!start && url.compare(0, 2, "//") == 0) {
+        authority = 2;
+    }
+    if (url_priv.password && !url_priv.password->empty()) {
+        size_t pos, len;
+        if (q_url_parser_password_span(url, pos, len) || !len) {
+            // the password is not found as given: no ':' is accounted for
+            return true;
+        }
+        pw_begin = pos - 1;
+        pw_end = pos + len;
+        host_start = pw_end + 1;
+    } else if (url_priv.username) {
+        // a user name and an empty password or none
+        std::string user_info = std::string(url_priv.username->c_str()) + (url_priv.password ? ":" : "") + "@";
+        if (url.compare(authority, user_info.size(), user_info) == 0) {
+            if (url_priv.password) {
+                pw_begin = authority + url_priv.username->size();
+                pw_end = pw_begin + 1;
+            }
+            host_start = authority + user_info.size();
+        }
+    } else {
+        // a ':' that release 2.2.1 read as the start of a password is not accounted for as a port
+        size_t legacy_pw_pos, legacy_pw_len;
+        if (!q_url_legacy_password_span(url, legacy_pw_pos, legacy_pw_len) || !legacy_pw_len) {
+            host_start = authority;
+        }
+    }
+    size_t bracket_end = std::string::npos;
+    size_t port_colon = std::string::npos;
+    if (host_start != std::string::npos && url_priv.host && host_start < url.size()) {
+        size_t host_end;
+        if (url[host_start] == '[') {
+            bracket_end = url.find(']', host_start);
+            host_end = bracket_end == std::string::npos ? std::string::npos : bracket_end + 1;
+        } else {
+            host_end = url.find_first_of(":/?#", host_start);
+        }
+        // a port: digits up to the end of the authority
+        if (host_end != std::string::npos && host_end < url.size() && url[host_end] == ':') {
+            size_t port_end = url.find_first_of("/?#", host_end + 1);
+            if (port_end == std::string::npos) {
+                port_end = url.size();
+            }
+            bool digits = true;
+            for (size_t i = host_end + 1; i < port_end; ++i) {
+                if (url[i] < '0' || url[i] > '9') {
+                    digits = false;
+                    break;
+                }
+            }
+            if (digits) {
+                port_colon = host_end;
+            }
+        }
+    }
+
+    // any other ':' before the last '@' can start a password that the parser does not find
+    for (; colon != std::string::npos && colon < at; colon = url.find(':', colon + 1)) {
+        if (pw_begin != std::string::npos && colon >= pw_begin && colon < pw_end) {
+            continue;
+        }
+        if (bracket_end != std::string::npos && colon > host_start && colon < bracket_end) {
+            continue;
+        }
+        if (colon == port_colon) {
+            continue;
+        }
+        return true;
+    }
+    return false;
 }
 
 bool q_url_legacy_password_differs(const std::string& url) {
@@ -920,12 +988,15 @@ std::string q_mask_url_password(const std::string& url) {
         valid = false;
     }
 
-    // a URL in which the parser finds no password while one can be hidden by a raw '#' or '?' (a URL read as a path
-    // from its start while a ':' and a raw '#' come before an '@', as with a UNC-like path with an empty authority, or
-    // a raw '#' or '?' followed by a ':' before an '@'): the text can be a user name and a password that neither the
-    // parser nor release 2.2.1 reads as such, so it is masked as a URL that cannot be parsed (qore#8827)
-    if (valid && q_url_path_hides_user_info(str)) {
+    // a URL with a ':' before its last '@' that the parser's own reading does not account for (as the start of the
+    // password that it finds, in it, in an IPv6 address in brackets or before the port): the text after it can be a
+    // password that neither the parser nor release 2.2.1 reads as such (after a raw '#', '?', '/' or '@' in the user
+    // name, or a second user name and password), so it is masked as a URL that cannot be parsed, from that ':' to the
+    // last '@' (qore#8827)
+    size_t hidden;
+    if (valid && q_url_may_hide_password(str, hidden)) {
         valid = false;
+        add(hidden + 1, str.rfind('@') - hidden - 1);
     }
 
     // a URL that cannot be parsed (or whose password is not found as given): any text between the first ':' and the
