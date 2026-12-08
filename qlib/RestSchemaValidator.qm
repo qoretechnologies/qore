@@ -102,9 +102,10 @@ module RestSchemaValidator {
       reader; a schema that code restricted by a sandbox created is not shared, and if host code registers it
       process-wide (@ref sandbox_registered_objects), its type builds cannot store the restricted code's schema
       objects in it: a typed read of such a schema raises \c SANDBOX-REGISTRATION-ERROR, also for host code, as its
-      methods run as the code of the restricted Program
-      (<a href="https://github.com/qoretechnologies/qore/issues/8934">issue 8934</a>); create the schema with host
-      code to share it, or use it without registering it
+      methods run as the code of the restricted Program, and code under an isolation domain cannot write any of its
+      caches (<a href="https://github.com/qoretechnologies/qore/issues/8934">issue 8934</a>); create the schema with
+      code that is not restricted (and that does not act for restricted code) to share it, or use it without
+      registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
 
@@ -402,7 +403,7 @@ public namespace RestSchemaValidator {
             return update();
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SANDBOX-REGISTRATION-ERROR" && ex.desc !~ /^an object of class '[^']*' cannot store a cache/) {
-                throw ex.err, sprintf("an object of class '%s' cannot store a cache that it builds for this caller: it is registered by a process-wide registration but not shared, as code that a sandbox restricts created it, so its class code gets no update scope and the cache is stored with the checks of a registered object (qore#8934); create or share the object with host code (or publish it with SandboxManager::freezePublishedObjects()), or use it without registering it: %s", obj.className(), ex.desc), ex.arg;
+                throw ex.err, sprintf("an object of class '%s' cannot store a cache that it builds for this caller: a process-wide registration accepted the object, but it is not shared, so the code of its class gets no update scope and the cache is checked as a change of a registered object, which refuses it (qore#8934); the module shares the objects that code that is not restricted (and that does not act for restricted code) creates, so create the document with such code, or do not register it: %s", obj.className(), ex.desc), ex.arg;
             }
             rethrow;
         }

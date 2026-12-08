@@ -830,12 +830,6 @@ public:
         return write_gate.load(std::memory_order_relaxed) & WG_SHARED;
     }
 
-    //! Returns true if the object is shared or registered (qore#7882); a watched object is neither (see
-    //! hasMemberWriteGate() for the test of the member-write fast paths)
-    DLLLOCAL bool isSharedOrRegistered() const {
-        return write_gate.load(std::memory_order_relaxed) & WG_SHARE_BITS;
-    }
-
     //! Returns true if a member write must take the checked path: the object is shared, watched or registered; see
     //! write_gate
     DLLLOCAL bool hasMemberWriteGate() const {

@@ -2083,6 +2083,8 @@ QoreValue qore_object_private::runSharedUpdateNative(q_shared_object_update_t up
     // the code that changes the object in the scope: the code of the object's Program; for an object that no Program
     // owns (an object of a builtin class that C++ code created), the code that calls, if it may share objects
     // (fails closed)
+    // isShared() here is defence in depth: checkOpenSharedUpdateScope() opens no scope for an object that is not
+    // shared (qore#8934)
     const QoreProgram* scope_pgm = pgm;
     if (!scope_pgm && isShared() && qore_caller_may_share_objects()) {
         scope_pgm = getProgram();
@@ -2131,7 +2133,8 @@ bool qore_caller_may_share_objects() {
         return true;
     }
     // in an update scope of a shared object only, as the class code of a shared object decides there what it shares
-    // (qore#8934); fails closed
+    // (qore#8934); fails closed.  The isShared() test is defence in depth, as checkOpenSharedUpdateScope() opens no
+    // scope for an object that is not shared
     return !qore_shared_update_scopes.empty()
         && qore_shared_update_scopes.back().obj->isShared()
         && !qore_thread_sandboxed_entered_since(qore_shared_update_scopes.back().marker);

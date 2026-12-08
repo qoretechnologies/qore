@@ -1,12 +1,15 @@
 # Update scopes of shared objects (qore#8245)
 
 A shared object (`SandboxManager::shareObject()`, the mark that a publication sets with
-`SandboxManager::freezePublishedObjects()`) and a registered object (the mark of a process-wide registration) cannot
-be changed by restricted code, also not through the methods of their own class.  A class whose objects keep state
-that they build on first use, also in a call for restricted code, changes them in an update scope:
-`SandboxManager::updateSharedObject(obj, closure)` in Qore and `qore_update_shared_object(obj, update, arg, xsink)` in
-C++ (`include/qore/QoreSharedObject.h`).  The scope is the one sanctioned way past the freeze: the marks are never
-cleared.
+`SandboxManager::freezePublishedObjects()`) cannot be changed by restricted code, also not through the methods of its
+own class.  A class whose shared objects keep state that they build on first use, also in a call for restricted code,
+changes them in an update scope: `SandboxManager::updateSharedObject(obj, closure)` in Qore and
+`qore_update_shared_object(obj, update, arg, xsink)` in C++ (`include/qore/QoreSharedObject.h`).  The scope is the one
+sanctioned way past the freeze: the marks are never cleared.
+
+Only a shared object gets a scope (qore#8934).  A registered object (the mark of a process-wide registration) that is
+not shared gets none: code that a sandbox governs changes it with the checks of a registered object, which allow plain
+data and refuse an object that no registration accepted, and code under an isolation domain cannot change it at all.
 
 User documentation: the API documentation of `SandboxManager::updateSharedObject()` (`lib/QC_SandboxManager.qpp`) and
 of `qore_update_shared_object()`, and `@ref sandbox_shared_objects` / `@ref sandbox_registered_objects` in

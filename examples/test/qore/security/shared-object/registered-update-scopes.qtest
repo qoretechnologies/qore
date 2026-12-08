@@ -11,6 +11,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires OpenApi3
+%requires Swagger
 %requires DataProvider
 %requires json
 %requires reflection
@@ -39,8 +40,10 @@ class RegisteredUpdateScopesTest inherits QUnit::Test {
 %require-types
 %strict-args
 %requires OpenApi3
+%requires Swagger
 %requires DataProvider
 %requires json
+%requires reflection
 %requires cppapiuser
 
 our list<auto> keep = ();
@@ -51,8 +54,61 @@ object sub make_doc() {
         \"info\": {\"title\": \"x\", \"version\": \"1\"},
         \"paths\": {},
         \"components\": {\"schemas\": {\"Thing\": {\"type\": \"object\",
-            \"properties\": {\"name\": {\"type\": \"string\"}}}}},
+            \"properties\": {\"name\": {\"type\": \"string\"}}},
+            \"Str\": {\"type\": \"string\", \"maxLength\": 5}}},
     }), True);
+}
+
+object sub make_swagger() {
+    return SwaggerLoader::fromString(make_json({
+        \"swagger\": \"2.0\",
+        \"info\": {\"title\": \"x\", \"version\": \"1\"},
+        \"paths\": {},
+    }), True);
+}
+
+# the tenant reads a value with a type
+string sub accepts(object t, auto v) {
+    try {
+        t.acceptsValue(v);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+auto sub default_value(object t) {
+    return t.getDefaultValue();
+}
+
+# the tenant's own type and field
+object sub make_type() {
+    return AbstractDataProviderType::get(\"string\").copyWithConstraints(<DataTypeConstraintInfo>{
+        \"pattern\": \"^[a-z]+$\",
+    });
+}
+
+object sub make_field() {
+    return new QoreDataField(\"b\", \"a field\", AbstractDataProviderType::get(\"string\"));
+}
+
+string sub freeze_type(object t) {
+    try {
+        t.freeze();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+
+# the tenant asks a sandbox check whether it may use an object of the given classes
+string sub check_access(object chk, list<Class> classes) {
+    try {
+        chk.check(\"connection\", \"x\", classes, True);
+        return \"allowed\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
 }
 
 object sub make_unowned_probe() {
@@ -101,13 +157,31 @@ string sub change_ref_type(object doc) {
         addTestCase("an unregistered schema document built by the tenant reads normally (control)",
             \unregisteredDocumentTest());
         addTestCase("a shared object gets an update scope (control)", \sharedScopeTest());
+        addTestCase("a registered Swagger document that is not shared refuses its cache with the remedy",
+            \registeredSwaggerTest());
+        addTestCase("a registered schema object that is not shared writes its cache without an update scope",
+            \registeredSchemaObjectTest());
+        addTestCase("a registered host type that is not shared reads values for every reader", \registeredTypeTest());
+        addTestCase("a registered host type's plain-data caches do not fail readers under an isolation domain",
+            \registeredPlainDataTest());
+        addTestCase("freeze() of a registered type or field that the tenant created is refused under an isolation "
+            "domain", \registeredTenantFreezeTest());
+        addTestCase("a registered sandbox check that is not shared decides for every reader",
+            \registeredSandboxCheckTest());
         set_return_value(main());
     }
 
-    private Program tenant() {
+    #! returns a tenant Program: \c "restricted" (the default), \c "governed" (trusted) or \c "isolated" (under an
+    #! isolation domain)
+    private Program tenant(string mode = "restricted") {
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
+        if (mode == "governed") {
+            sm.setUncontrolledApiPolicy(True);
+        } else if (mode == "isolated") {
+            sm.setIsolationDomain(sprintf("qore-8934-%d", getpid()));
+        }
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(sm);
         p.parse(TenantCode, "tenant");
@@ -126,6 +200,18 @@ string sub change_ref_type(object doc) {
         assertTrue(SandboxManager::isRegisteredObject(doc));
         assertFalse(SandboxManager::isSharedObject(doc));
         return doc;
+    }
+
+    #! the remedy that the refusal of a cache of a registered object that is not shared names (qore#8934)
+    private static string cacheRefusal(string cls) {
+        return sprintf("^an object of class '%s' cannot store a cache that it builds for this caller: a "
+            "process-wide registration accepted the object, but it is not shared.*create the document with such "
+            "code, or do not register it", cls);
+    }
+
+    #! a host value that a registration accepted: the objects that it holds are registered, not shared
+    private registerHostValue(auto v) {
+        SandboxManager::checkProcessWideRegistrationOf(registry(), v);
     }
 
     private list<string> typemapKeys(object doc) {
@@ -149,8 +235,8 @@ string sub change_ref_type(object doc) {
         # tenant's schema objects in it is refused also when the host reads it (fails closed), and nothing that a
         # tenant added is there to be read
         # the refusal names the cause and the remedy
-        assertThrows("SANDBOX-REGISTRATION-ERROR", "registered by a process-wide registration but not shared.*"
-            "create or share the object with host code", sub () { doc.getTypeForReference("Thing"); });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", cacheRefusal("OpenApi3Schema"),
+            sub () { doc.getTypeForReference("Thing"); });
         foreach string k in (typemapKeys(doc)) {
             assertFalse(k =~ /^\/tenant/, k);
         }
@@ -214,5 +300,117 @@ string sub change_ref_type(object doc) {
         assertTrue(SandboxManager::isSharedObject(probe));
         hash<auto> h = Qore::CppApiTest::SharedObjectProbe::updateObject(probe);
         assertTrue(h.can_share);
+    }
+
+    registeredSwaggerTest() {
+        Program p = tenant();
+        object doc = p.callFunction("make_swagger");
+        SandboxManager::checkProcessWideRegistrationOf(registry(), doc);
+        assertTrue(SandboxManager::isRegisteredObject(doc));
+        assertFalse(SandboxManager::isSharedObject(doc));
+        # the document's methods run as the tenant's code, which cannot store a type that it builds in the registered
+        # document: no update scope is opened for it (qore#8934)
+        assertThrows("SANDBOX-REGISTRATION-ERROR", cacheRefusal("SwaggerSchema"),
+            sub () { doc.getType("/", "boolean"); });
+    }
+
+    registeredSchemaObjectTest() {
+        Program p = tenant();
+        object doc = registeredDoc(p);
+        object str = doc.components.schemas.Str;
+        assertTrue(SandboxManager::isRegisteredObject(str));
+        assertFalse(SandboxManager::isSharedObject(str));
+        # the alternative type of a schema object is built in a type build of its document, whose record of the build
+        # (the code that undoes it) is refused first, with the remedy
+        assertThrows("SANDBOX-REGISTRATION-ERROR", cacheRefusal("OpenApi3Schema"),
+            sub () { str.getAlternativeDataType(); });
+        # outside a type build, the schema object releases its cache without an update scope: a removal is plain data,
+        # which the checks of a registered object allow (an update scope would be refused: the object is not shared)
+        str.releaseTypeCachesFor(doc);
+        assertFalse(SandboxManager::isSharedObject(str));
+    }
+
+    registeredTypeTest() {
+        # a host type with a pattern, whose compiled pattern is not cached yet (a deserialized type compiles it on
+        # first use), registered with a host value: registered, not shared, not frozen
+        AbstractDataProviderType t = Serializable::deserialize(Serializable::serialize(
+            AbstractDataProviderType::get("string").copyWithConstraints(<DataTypeConstraintInfo>{
+                "pattern": "^[a-z]+$",
+            })));
+        registerHostValue({"t": t});
+        assertTrue(SandboxManager::isRegisteredObject(t));
+        assertFalse(SandboxManager::isSharedObject(t));
+        foreach string mode in (("restricted", "governed", "isolated")) {
+            Program p = tenant(mode);
+            # the cache of the compiled pattern is skipped where the checks of a registered object refuse it, and
+            # the read does not fail (qore#8934)
+            assertEq("ok", p.callFunction("accepts", t, "abc"), mode);
+            assertEq("TYPE-VALUE-ERROR", p.callFunction("accepts", t, "ABC"), mode);
+        }
+        # the host reads it too
+        t.acceptsValue("abc");
+        assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), "ABC");
+    }
+
+    registeredPlainDataTest() {
+        HashDataType ht();
+        ht.addField(new QoreDataField("a", "a field", AbstractDataProviderType::get("string"), "x"));
+        AbstractDataProviderType ft = Serializable::deserialize(Serializable::serialize(
+            AbstractDataProviderType::get("string").copyWithConstraints(<DataTypeConstraintInfo>{
+                "pattern": "^[a-z]+$",
+            })));
+        registerHostValue({"ht": ht, "ft": ft});
+        assertTrue(SandboxManager::isRegisteredObject(ht));
+        assertFalse(SandboxManager::isSharedObject(ht));
+        Program p = tenant("isolated");
+        # code under an isolation domain cannot change a registered object at all: the result of the check of the
+        # default value is not kept, and the value is returned
+        assertEq({"a": "x"}, p.callFunction("default_value", ht));
+        assertEq({"a": "x"}, p.callFunction("default_value", ht));
+        # a freeze() that cannot set the flags of the registered type leaves it as it is
+        assertEq("ok", p.callFunction("freeze_type", ft));
+        assertFalse(SandboxManager::isSharedObject(ft));
+        # the host gets the same value
+        assertEq({"a": "x"}, ht.getDefaultValue());
+    }
+
+    registeredTenantFreezeTest() {
+        Program p = tenant("isolated");
+        object t = p.callFunction("make_type");
+        object f = p.callFunction("make_field");
+        registerHostValue({"t": t, "f": f});
+        assertTrue(SandboxManager::isRegisteredObject(t));
+        assertFalse(SandboxManager::isSharedObject(t));
+        # freeze() sets the flag that guards a type or field against changes: code under an isolation domain cannot
+        # set it on the tenant's registered type or field, which do not have it yet, so it does not report success
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: a data provider type of class '[^']+' that a process-wide "
+            "registration accepted and that is not shared cannot be frozen", p.callFunction("freeze_type", t));
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: a data field of class 'QoreDataField' that a process-wide "
+            "registration accepted and that is not shared cannot be frozen", p.callFunction("freeze_type", f));
+        assertFalse(SandboxManager::isSharedObject(t));
+        # a governed tenant creates types that have the flag: its freeze() passes
+        Program g = tenant("governed");
+        object gt = g.callFunction("make_type");
+        registerHostValue({"gt": gt});
+        assertEq("ok", g.callFunction("freeze_type", gt));
+    }
+
+    registeredSandboxCheckTest() {
+        load_module(normalize_dir(get_script_dir() + "/../../../qlib/ConnectionProvider")
+            + "/ExternalIoConnectionFixture.qm");
+        # a class of a module that registers an app with uncontrolled external I/O
+        list<Class> classes = (Class::forName("ExternalIoFixtureConnection"),);
+        foreach string mode in (("isolated", "restricted", "governed")) {
+            DataProviderSandboxCheck chk();
+            registerHostValue({"chk": chk});
+            assertTrue(SandboxManager::isRegisteredObject(chk), mode);
+            assertFalse(SandboxManager::isSharedObject(chk), mode);
+            Program p = tenant(mode);
+            # the check decides from the modules of the hierarchy also when it cannot cache them (qore#8934)
+            assertEq("APP-SANDBOX-ACCESS-DENIED", p.callFunction("check_access", chk, classes), mode);
+            assertEq("APP-SANDBOX-ACCESS-DENIED", p.callFunction("check_access", chk, classes), mode + " again");
+            assertThrows("APP-SANDBOX-ACCESS-DENIED", \chk.check(), ("connection", "x", classes, True), mode
+                + " host");
+        }
     }
 }

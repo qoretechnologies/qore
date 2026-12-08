@@ -126,11 +126,14 @@ public final class DataProviderSandboxCheck {
     check(string what, string name, list<Class> classes, *bool sandboxed) {
         hash<DataProviderSandboxDecision> d = decision;
         if (d.generation != DataProviderSandboxState::generation) {
-            if (!exists modules) {
-                list<string> hierarchy_modules = DataProviderSandboxState::getHierarchyModules(classes);
+            *list<string> hierarchy_modules = modules;
+            if (!exists hierarchy_modules) {
+                hierarchy_modules = DataProviderSandboxState::getHierarchyModules(classes);
                 cache(sub () { modules = hierarchy_modules; });
             }
-            d = decide();
+            # decided from the modules computed here: a cache write that the checks of a registered object refuse is
+            # skipped, and the check must not then decide from no modules (qore#8934)
+            d = decide(hierarchy_modules);
         }
         if (!d.refused && !d.pending) {
             return;
@@ -142,7 +145,7 @@ public final class DataProviderSandboxCheck {
             # the declarations of a deferred app are known once it is initialized; for a sandboxed reader, the
             # initialization that trusted code registered runs on the catalog worker
             DataProviderActionCatalog::initLoadedApps(keys DataProviderSandboxState::getPendingApps(d.pending));
-            d = decide();
+            d = decide(modules ?? DataProviderSandboxState::getHierarchyModules(classes));
             if (d.pending && !d.refused) {
                 throw "APP-SANDBOX-ACCESS-DENIED", sprintf("%s %y belongs to module(s) %y, whose deferred "
                     "application(s) %y could not be initialized, so whether sandboxed code may use it cannot be "
@@ -155,12 +158,12 @@ public final class DataProviderSandboxCheck {
         DataProviderActionCatalog::checkModuleSandboxAccess(what, name, d.refused, True);
     }
 
-    #! Decides from the current state, caches the decision and returns it
-    private:internal hash<DataProviderSandboxDecision> decide() {
+    #! Decides from the current state and the modules of the hierarchy, caches the decision and returns it
+    private:internal hash<DataProviderSandboxDecision> decide(list<string> hierarchy_modules) {
         # the generation is read before the state: a change made meanwhile makes the next call decide again
         hash<DataProviderSandboxDecision> d({"generation": DataProviderSandboxState::generation});
         list<string> pending = ();
-        foreach string module_name in (modules) {
+        foreach string module_name in (hierarchy_modules) {
             if (DataProviderSandboxState::uncontrolled_modules{module_name}) {
                 d.refused = module_name;
                 break;
@@ -180,7 +183,8 @@ public final class DataProviderSandboxCheck {
     /** A check that a process-wide registration accepted with the object that holds it caches its state for every
         caller, also a restricted one; the cache holds only what the check computes from the catalog.  A check that is
         registered but not shared gets no update scope: code that a sandbox governs stores it with the checks of a
-        registered object (qore#8934)
+        registered object, and a write that they refuse is skipped: the check then decides again at its next call
+        (qore#8934)
     */
     private:internal cache(code c) {
         if (SandboxManager::isSharedObject(self)) {
