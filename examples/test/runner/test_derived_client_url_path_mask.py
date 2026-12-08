@@ -14,8 +14,10 @@ that returns them.  It fails for each method with such a creation that ALLOWED d
 an argument of the creation has the option at that point of the method (a variable that the option is set in and not
 removed from, a hash literal that sets it, or a method that returns options with it), the class of the object sets the
 option in its constructor (with the source argument given, for a class that sets it only when a source is given), or
-the object is created in a variable that inheritUrlPathMaskFrom() is called on; the option set to NOTHING is no
-source, and takes the option away from the options that it is added to or set in.  It also fails if a client class has a
+the object is created in a variable that inheritUrlPathMaskFrom() is called on; the option set to NOTHING (also in
+parentheses) is no source, and takes the option away from the options that it is added to or set in.  A static scan
+cannot tell the value of an expression: the option set to a variable or a call whose value is NOTHING counts as a
+source, so a source is given as an object, never as a value that can be NOTHING.  It also fails if a client class has a
 method that gives the mask out, and if the constructor body of a subclass of RestClientIo makes a call that
 CONSTRUCTOR_CALLS does not list by the class that defines the method that it runs (a call of another method of the
 class hierarchy is followed into each method with that name), or creates a client whose options do not have the
@@ -50,7 +52,7 @@ MECHANISM_RE = re.compile(r"\b" + OPTION_TOKEN + r"\b|\binheritUrlPathMaskFrom\s
 # the option set to no source (NOTHING), which gives no mask: a token of its own, which is not the mechanism, and which
 # takes the option away from the options that it is added to or set in
 NO_SOURCE_TOKEN = "URL_PATH_MASK_SOURCE_NONE"
-NO_SOURCE_RE = re.compile(r"\b" + OPTION_TOKEN + r"(?=\s*(?::|=(?!=))\s*(?:NOTHING|nothing|NULL)\b)")
+NO_SOURCE_RE = re.compile(r"\b" + OPTION_TOKEN + r"(?=\s*(?::|=(?!=))\s*(?:\(\s*)*(?:NOTHING|nothing|NULL)\b)")
 # a copy of a client, which has its mask (RestClientIo::copyWithUrl(), RestClient::copyWithUrl())
 COPY_RE = re.compile(r"\bcopyWithUrl\s*\(")
 
@@ -1047,6 +1049,43 @@ public class NCtorNothingIo inherits RestClientIo {
                               "qlib/N.qc:77: NCtorNothingIo::constructor(): NCtorNothingIo::createControl -> "
                               "new NClientIo(options without url_path_mask_source)"],
                              find_constructor_requests(files, root, allowed={}))
+
+    def test_detects_parenthesized_no_source_option(self):
+        # a fail-first check of the option set to NOTHING in parentheses, which is no source either; the option set
+        # to a variable is a source to a static scan, whatever its value (the documented limit)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "P.qc").write_text("""
+public class RestClientIo {
+    constructor(hash<auto> opts) {
+    }
+}
+
+public class PClientIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+}
+
+public class PProvider {
+    static PClientIo badLiteral(PClientIo rest) {
+        return new PClientIo(rest.getConstructorOptions() + {"url_path_mask_source": (NOTHING)});
+    }
+
+    static PClientIo badSet(PClientIo rest) {
+        hash<auto> opts = rest.getConstructorOptions() + {"url_path_mask_source": rest};
+        opts.url_path_mask_source = ( (NOTHING) );
+        return new PClientIo(opts);
+    }
+
+    static PClientIo variable(PClientIo rest, *PClientIo src) {
+        return new PClientIo(rest.getConstructorOptions() + {"url_path_mask_source": src});
+    }
+}
+""")
+            files = qlib_sources(root)
+            found, stale = find_unmasked(files, root, {})
+            self.assertEqual(["qlib/P.qc:13: PProvider::badLiteral()", "qlib/P.qc:17: PProvider::badSet()"], found)
+            self.assertEqual([], stale)
 
     def test_mask_not_given_out(self):
         # no method copies the mask to another object, and the getter of RestClientIo is private:internal
