@@ -1,0 +1,424 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) WebSocket connections and async I/O delivery
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# WebSocketConnection::gotRawMessage() receives ping, pong, and close control frames on HTTP/1.1, HTTP/2, and HTTP/3
+# in the 2.2.1 hash<WsMsgInfo> shape (qore#9048).  The control frame is handled first (the C++ layer auto-pongs a ping
+# and the close response is queued for a close frame), the return value of gotRawMessage() is ignored for control
+# frames, and any exception other than OBJECT-ALREADY-DELETED is logged without closing the connection or dropping
+# subsequent frames.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketHandlerRawControlFramesTest
+
+#! Hang guard for blocking waits
+const HangGuard = 30s;
+
+#! Long heartbeat interval so spontaneous pings do not interfere with test assertions
+const HeartbeatInterval = 3600;
+
+#! Distinct error code thrown by gotRawMessage() in throw mode
+const ControlError = "TEST-RAW-CONTROL-ERROR";
+
+#! Return/exception modes exercised for control frames
+const ControlModes = ("process", "continue", "break", "throw");
+
+#! Captures ERROR log messages from the handler logger
+class HandlerErrorAppender inherits LoggerAppenderWithLayout {
+    private {
+        list<string> errors = ();
+        Mutex lck();
+        Condition cond();
+    }
+
+    constructor() : LoggerAppenderWithLayout("handler-raw-control-errors", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        AutoLock al(lck);
+        push errors, params;
+        cond.broadcast();
+    }
+
+    clear() {
+        AutoLock al(lck);
+        errors = ();
+    }
+
+    list<string> getErrors() {
+        AutoLock al(lck);
+        return errors;
+    }
+
+    list<string> waitForErrors(int n) {
+        date deadline = now_us() + HangGuard;
+        AutoLock al(lck);
+        while (errors.size() < n) {
+            date left = deadline - now_us();
+            if (left <= 0s || cond.wait(lck, left)) {
+                break;
+            }
+        }
+        return errors;
+    }
+}
+
+class RawControlWsConnection inherits WebSocketConnection {
+    public {
+        Queue raw_control();
+        Queue lifecycle();
+    }
+
+    private {
+        RawControlWsHandler raw_handler;
+        Mutex mode_lock();
+        string control_mode = "process";
+    }
+
+    constructor(RawControlWsHandler h) : WebSocketConnection(h) {
+        raw_handler = h;
+    }
+
+    setControlMode(string mode) {
+        AutoLock al(mode_lock);
+        control_mode = mode;
+    }
+
+    registered() {
+        raw_handler.registered_queue.push(self);
+    }
+
+    gotMessage(string msg) {
+        send("ECHO:" + msg);
+    }
+
+    int gotRawMessage(hash<WsMsgInfo> msg) {
+        if (msg.op == WSOP_Ping || msg.op == WSOP_Pong || msg.op == WSOP_Close) {
+            raw_control.push(msg);
+            if (msg.op == WSOP_Close) {
+                lifecycle.push("raw-close");
+            }
+            string mode;
+            {
+                AutoLock al(mode_lock);
+                mode = control_mode;
+            }
+            if (mode == "throw") {
+                throw ControlError, "gotRawMessage() control frame error";
+            }
+            if (mode == "continue") {
+                return WSC_Continue;
+            }
+            if (mode == "break") {
+                return WSC_Break;
+            }
+            return WSC_Process;
+        }
+        return WSC_Process;
+    }
+
+    connectionClosed() {
+        lifecycle.push("closed");
+    }
+}
+
+class RawControlWsHandler inherits WebSocketHandler {
+    public {
+        Queue registered_queue();
+    }
+
+    constructor(Logger logger) : WebSocketHandler(NOTHING, {"logger": logger, "heartbeat": HeartbeatInterval}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new RawControlWsConnection(self);
+    }
+}
+
+public class WebSocketHandlerRawControlFramesTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RawControlWsHandler handler;
+        HandlerErrorAppender error_appender;
+        int port;
+    }
+
+    constructor() : QUnit::Test("WebSocketHandlerRawControlFrames", "1.0") {
+        foreach string ver in (("1.1", "2.0", "3.0")) {
+            addTestCase(sprintf("HTTP/%s: gotRawMessage() receives ping frames and ignores return/exceptions", ver),
+                \testPingControlFrame(), ver);
+            addTestCase(sprintf("HTTP/%s: gotRawMessage() receives pong frames and ignores return/exceptions", ver),
+                \testPongControlFrame(), ver);
+            addTestCase(sprintf("HTTP/%s: gotRawMessage() receives close frames with code and reason", ver),
+                \testCloseControlFrame(), ver);
+            addTestCase(sprintf("HTTP/%s: gotRawMessage() receives close frames without reason or status code", ver),
+                \testCloseDetails(), ver);
+            addTestCase(sprintf("HTTP/%s: gotRawMessage() receives client close echo on server-initiated close", ver),
+                \testServerInitiatedClose(), ver);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger server_logger("ws-raw-control-server", LoggerLevel::getLevelError());
+        error_appender = new HandlerErrorAppender();
+        server_logger.addAppender(error_appender);
+
+        handler = new RawControlWsHandler(server_logger);
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("http-test", LoggerLevel::getLevelError())});
+        server.setDefaultHandler("ws", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    private hash<auto> connectClient(string ver) {
+        Queue msgs();
+        Queue pongs();
+        hash<auto> opts = {
+            "url": sprintf("wss://127.0.0.1:%d", port),
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            "heartbeat": HeartbeatInterval * 1000,
+            "pong_callback": sub (*data msg) {
+                pongs.push(msg);
+            },
+        };
+        if (ver == "3.0") {
+            opts.http3_mode = "required";
+        } else {
+            opts.http_version = ver;
+        }
+        WebSocketClient wsc(sub (*data msg) {
+            msgs.push(msg);
+        }, opts);
+        wsc.connect();
+        assertEq(ver == "2.0", wsc.isHttp2(), "HTTP/2 negotiation for " + ver);
+        assertEq(ver == "3.0", wsc.isHttp3(), "HTTP/3 negotiation for " + ver);
+        RawControlWsConnection conn = handler.registered_queue.get(HangGuard);
+        return {
+            "wsc": wsc,
+            "conn": conn,
+            "msgs": msgs,
+            "pongs": pongs,
+        };
+    }
+
+    private checkControlErrorLogged(string mode) {
+        if (mode == "throw") {
+            list<string> errs = error_appender.waitForErrors(1);
+            assertEq(1, errs.size(), sprintf("gotRawMessage() exception logged once: %y", errs));
+            assertRegex(ControlError, errs[0], "error log contains thrown error code");
+        } else {
+            assertEq((), error_appender.getErrors(), "no error logged in mode " + mode);
+        }
+    }
+
+    #! Resets connection mode, disconnects cleanly, and waits for server-side connectionClosed() so no late
+    #! gotRawMessage()/logError() from a torn-down connection can overlap the next test iteration
+    private closeConnectionCleanly(hash<auto> ctx) {
+        ctx.conn.setControlMode("process");
+        try {
+            ctx.wsc.disconnect();
+        } catch () {
+        }
+        while (True) {
+            string ev = ctx.conn.lifecycle.get(HangGuard);
+            if (ev == "closed") {
+                break;
+            }
+        }
+    }
+
+    testPingControlFrame(string ver) {
+        foreach string mode in (ControlModes) {
+            error_appender.clear();
+            hash<auto> ctx = connectClient(ver);
+            on_exit closeConnectionCleanly(ctx);
+            ctx.conn.setControlMode(mode);
+
+            ctx.wsc.ping("probe-" + mode);
+            # Auto-pong must still be sent by the server regardless of gotRawMessage() return/exception
+            *data pong_data = ctx.pongs.get(HangGuard);
+            assertEq("probe-" + mode, pong_data.toString(), "auto-pong received in mode " + mode);
+
+            # Connection must stay open even for WSC_Break or thrown exception; the subsequent echo also synchronizes
+            # server-side frame dispatch before checking raw_control
+            ctx.wsc.send("after-" + mode);
+            assertEq("ECHO:after-" + mode, ctx.msgs.get(HangGuard), "subsequent data message echoed in mode " + mode);
+
+            assertEq(1, ctx.conn.raw_control.size(), "gotRawMessage() saw ping frame in mode " + mode);
+            hash<WsMsgInfo> raw = ctx.conn.raw_control.get(HangGuard);
+            assertEq(WSOP_Ping, raw.op, "gotRawMessage() received WSOP_Ping in mode " + mode);
+            assertTrue(raw.fin, "ping fin is True");
+            assertTrue(raw.masked, "ping masked is True");
+            assertEq(0, raw.close, "ping close is 0");
+            assertEq(binary("probe-" + mode), raw.msg, "ping payload matches in mode " + mode);
+            assertFalse(raw.rsv1 || raw.rsv2 || raw.rsv3, "ping RSV bits are False");
+
+            if (mode == "process") {
+                # Also exercise empty ping payload
+                ctx.wsc.ping(binary());
+                *data empty_pong = ctx.pongs.get(HangGuard);
+                assertEq(0, empty_pong.size(), "empty auto-pong received");
+                ctx.wsc.send("after-empty-ping");
+                assertEq("ECHO:after-empty-ping", ctx.msgs.get(HangGuard), "echo after empty ping");
+                assertEq(1, ctx.conn.raw_control.size(), "gotRawMessage() saw empty ping frame");
+                hash<WsMsgInfo> empty_raw = ctx.conn.raw_control.get(HangGuard);
+                assertEq(WSOP_Ping, empty_raw.op, "empty ping opcode");
+                assertTrue(empty_raw.fin && empty_raw.masked, "empty ping fin and masked");
+                assertEq(0, empty_raw.msg.size(), "empty ping payload size is 0");
+            }
+
+            checkControlErrorLogged(mode);
+            assertTrue(ctx.wsc.isOpen(), "connection stays open after ping in mode " + mode);
+        }
+    }
+
+    testPongControlFrame(string ver) {
+        foreach string mode in (ControlModes) {
+            error_appender.clear();
+            hash<auto> ctx = connectClient(ver);
+            on_exit closeConnectionCleanly(ctx);
+            ctx.conn.setControlMode(mode);
+
+            ctx.wsc.pong("reply-" + mode);
+            # Connection must stay open even for WSC_Break or thrown exception; the subsequent echo also synchronizes
+            # server-side frame dispatch before checking raw_control
+            ctx.wsc.send("after-pong-" + mode);
+            assertEq("ECHO:after-pong-" + mode, ctx.msgs.get(HangGuard),
+                "subsequent data message echoed after pong in mode " + mode);
+
+            assertEq(1, ctx.conn.raw_control.size(), "gotRawMessage() saw pong frame in mode " + mode);
+            hash<WsMsgInfo> raw = ctx.conn.raw_control.get(HangGuard);
+            assertEq(WSOP_Pong, raw.op, "gotRawMessage() received WSOP_Pong in mode " + mode);
+            assertTrue(raw.fin, "pong fin is True");
+            assertTrue(raw.masked, "pong masked is True");
+            assertEq(0, raw.close, "pong close is 0");
+            assertEq(binary("reply-" + mode), raw.msg, "pong payload matches in mode " + mode);
+            assertFalse(raw.rsv1 || raw.rsv2 || raw.rsv3, "pong RSV bits are False");
+
+            if (mode == "process") {
+                # Also exercise empty pong payload
+                ctx.wsc.pong(binary());
+                ctx.wsc.send("after-empty-pong");
+                assertEq("ECHO:after-empty-pong", ctx.msgs.get(HangGuard), "echo after empty pong");
+                assertEq(1, ctx.conn.raw_control.size(), "gotRawMessage() saw empty pong frame");
+                hash<WsMsgInfo> empty_raw = ctx.conn.raw_control.get(HangGuard);
+                assertEq(WSOP_Pong, empty_raw.op, "empty pong opcode");
+                assertTrue(empty_raw.fin && empty_raw.masked, "empty pong fin and masked");
+                assertEq(0, empty_raw.msg.size(), "empty pong payload size is 0");
+            }
+
+            checkControlErrorLogged(mode);
+            assertTrue(ctx.wsc.isOpen(), "connection stays open after pong in mode " + mode);
+        }
+    }
+
+    testCloseControlFrame(string ver) {
+        foreach string mode in (ControlModes) {
+            error_appender.clear();
+            hash<auto> ctx = connectClient(ver);
+            on_exit try { ctx.wsc.disconnect(); } catch () {}
+            ctx.conn.setControlMode(mode);
+
+            object op = ctx.wsc.getPollOperation();
+            op.sendClose(WSCC_GoingAway, "bye-" + mode);
+
+            # gotRawMessage() for the close frame must run before connectionClosed()
+            assertEq("raw-close", ctx.conn.lifecycle.get(HangGuard),
+                "gotRawMessage(WSOP_Close) runs before connectionClosed() in mode " + mode);
+            assertEq("closed", ctx.conn.lifecycle.get(HangGuard),
+                "connectionClosed() runs after gotRawMessage(WSOP_Close) in mode " + mode);
+
+            hash<WsMsgInfo> raw = ctx.conn.raw_control.get(HangGuard);
+            assertEq(WSOP_Close, raw.op, "gotRawMessage() received WSOP_Close in mode " + mode);
+            assertTrue(raw.fin, "close fin is True");
+            assertTrue(raw.masked, "close masked is True");
+            assertEq(WSCC_GoingAway, raw.close, "close code matches in mode " + mode);
+            assertEq("bye-" + mode, raw.msg, "close reason matches in mode " + mode);
+            assertFalse(raw.rsv1 || raw.rsv2 || raw.rsv3, "close RSV bits are False");
+
+            # Client must still receive the server's close answer
+            assertFalse(exists ctx.msgs.get(HangGuard), "client receives close notification in mode " + mode);
+            assertEq(WSCC_GoingAway, op.getCloseCode(), "client receives echoed close code in mode " + mode);
+            checkControlErrorLogged(mode);
+        }
+    }
+
+    testCloseDetails(string ver) {
+        foreach hash<auto> tc in ((
+            {"name": "no-reason", "code": WSCC_NormalClosure, "reason": ""},
+            {"name": "no-status", "code": WSCC_NoStatusRcvd, "reason": ""},
+        )) {
+            error_appender.clear();
+            hash<auto> ctx = connectClient(ver);
+            on_exit try { ctx.wsc.disconnect(); } catch () {}
+
+            object op = ctx.wsc.getPollOperation();
+            op.sendClose(tc.code, tc.reason);
+
+            assertEq("raw-close", ctx.conn.lifecycle.get(HangGuard), "raw-close before closed for " + tc.name);
+            assertEq("closed", ctx.conn.lifecycle.get(HangGuard), "closed after raw-close for " + tc.name);
+            hash<WsMsgInfo> raw = ctx.conn.raw_control.get(HangGuard);
+            assertEq(WSOP_Close, raw.op, "gotRawMessage() received WSOP_Close for " + tc.name);
+            assertTrue(raw.fin, "close fin is True for " + tc.name);
+            assertTrue(raw.masked, "close masked is True for " + tc.name);
+            assertEq(tc.code, raw.close, "close code matches for " + tc.name);
+            assertEq(NOTHING, raw.msg, "empty close reason produces NOTHING for " + tc.name);
+            assertFalse(exists ctx.msgs.get(HangGuard), "client closed for " + tc.name);
+        }
+    }
+
+    testServerInitiatedClose(string ver) {
+        error_appender.clear();
+        hash<auto> ctx = connectClient(ver);
+        on_exit try { ctx.wsc.disconnect(); } catch () {}
+
+        ctx.conn.stop();
+
+        assertEq("raw-close", ctx.conn.lifecycle.get(HangGuard), "raw-close before closed on server stop");
+        assertEq("closed", ctx.conn.lifecycle.get(HangGuard), "closed after raw-close on server stop");
+        hash<WsMsgInfo> raw = ctx.conn.raw_control.get(HangGuard);
+        assertEq(WSOP_Close, raw.op, "gotRawMessage() received client close echo");
+        assertTrue(raw.fin, "client close echo fin is True");
+        assertTrue(raw.masked, "client close echo masked is True");
+        assertEq(WSCC_GoingAway, raw.close, "client close echo code is WSCC_GoingAway");
+        assertEq(NOTHING, raw.msg, "client close echo has no reason");
+        assertFalse(exists ctx.msgs.get(HangGuard), "client received close notification");
+        assertEq((), error_appender.getErrors(), "no errors logged on server stop");
+    }
+}

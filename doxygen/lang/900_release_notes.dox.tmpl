@@ -677,6 +677,12 @@
     the whole message, and for a close frame after the close was processed, where 2.3 called it before
     (@ref WebSocketClient::WebSocketClient::constructor(); issue #8795).
 
+    @par WebSocketHandler gotRawMessage() Ignores Control-Frame Return Values and Joins Fragments
+    @ref WebSocketHandler::WebSocketConnection::gotRawMessage() "WebSocketConnection::gotRawMessage()" is called for
+    ping, pong, and close frames after handling with its return value ignored, and once per reassembled fragmented
+    message with \c fin set, where 2.x called it per frame before handling and honored its return value
+    (@ref websockethandler_v2_8; issue #9048).
+
     @par Error Responses Give No Exception Location Unless Debugging Is Enabled
     The error responses for an exception of @ref httpserverintro "HttpServer", @ref resthandlerintro "RestHandler"
     (its \c 409 body), \c DataStreamRequestHandler and \c YamlRpcHandler no longer give the location of the exception
@@ -3523,6 +3529,10 @@
         message validation
       - the handler applies its configured \c max_message_size to incoming messages on HTTP/2 and HTTP/3
         as well as HTTP/1.1 (@ref websockethandler_v2_8)
+      - @ref WebSocketHandler::WebSocketConnection::gotRawMessage() "WebSocketConnection::gotRawMessage()" receives
+        ping, pong, and close control frames on HTTP/1.1, HTTP/2, and HTTP/3 with its return value ignored, and
+        receives fragmented data messages once reassembled (@ref websockethandler_v2_8;
+        <a href="https://github.com/qoretechnologies/qore/issues/9048">issue 9048</a>)
       - see @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
