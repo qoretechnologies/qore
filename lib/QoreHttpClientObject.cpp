@@ -2772,8 +2772,15 @@ struct qore_httpclient_priv {
         QoreURL url(str);
 
         if (!url.isValid()) {
-            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL '%s' cannot be parsed",
-                q_mask_url_password(str).c_str());
+            // a URL whose text before "://" is not a scheme is refused without its text, which can hold the user
+            // information before the "://"; it is not read as a URL without a scheme, which would connect without
+            // TLS to the host after the "://" (qore#8959)
+            if (q_url_has_invalid_scheme(str)) {
+                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL cannot be parsed: %s", q_url_invalid_scheme_text);
+            } else {
+                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL '%s' cannot be parsed",
+                    q_mask_url_password(str).c_str());
+            }
             return -1;
         }
 
@@ -2787,16 +2794,11 @@ struct qore_httpclient_priv {
         if (tmp) {
             prot_map_t::const_iterator i = prot_map.find(tmp->c_str());
             if (i == prot_map.end()) {
-                // the protocol is the text before the first "://", which can be in the path or the query of a URL
-                // without a scheme, so that it holds the user information; it is given only if it is a scheme
-                // (qore#8912)
-                if (QoreUriReference::isValidScheme(tmp->c_str(), tmp->size())) {
-                    xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "protocol '%s' is not supported",
-                        tmp->c_str());
-                } else {
-                    xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "the protocol of the URL is not a "
-                        "valid scheme");
-                }
+                // the parser refuses a URL whose text before "://" is not a scheme, so the protocol is a scheme and
+                // cannot hold the user information (qore#8912, qore#8959)
+                assert(QoreUriReference::isValidScheme(tmp->c_str(), tmp->size()));
+                xsink->raiseException("HTTP-CLIENT-UNKNOWN-PROTOCOL", "protocol '%s' is not supported",
+                    tmp->c_str());
                 return -1;
             }
 
@@ -2836,8 +2838,15 @@ struct qore_httpclient_priv {
         QoreURL url(pstr);
 
         if (!url.isValid()) {
-            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL '%s' cannot be parsed",
-                q_mask_url_password(pstr).c_str());
+            // a proxy URL whose text before "://" is not a scheme is refused without its text, as for setUrlUnlocked()
+            // (qore#8959)
+            if (q_url_has_invalid_scheme(pstr)) {
+                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL cannot be parsed: %s",
+                    q_url_invalid_scheme_text);
+            } else {
+                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL '%s' cannot be parsed",
+                    q_mask_url_password(pstr).c_str());
+            }
             return -1;
         }
 
@@ -2851,14 +2860,11 @@ struct qore_httpclient_priv {
         const QoreString *tmp = url.getProtocol();
         if (tmp) {
             if (strcasecmp(tmp->c_str(), "http") && strcasecmp(tmp->c_str(), "https")) {
-                // the protocol is given only if it is a scheme: it can hold the user information (qore#8912)
-                if (QoreUriReference::isValidScheme(tmp->c_str(), tmp->size())) {
-                    xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "protocol '%s' is not supported for "
-                        "proxies, only 'http' and 'https'", tmp->c_str());
-                } else {
-                    xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "the protocol of the proxy URL is not "
-                        "a valid scheme; only 'http' and 'https' are supported for proxies");
-                }
+                // the parser refuses a URL whose text before "://" is not a scheme, so the protocol is a scheme and
+                // cannot hold the user information (qore#8912, qore#8959)
+                assert(QoreUriReference::isValidScheme(tmp->c_str(), tmp->size()));
+                xsink->raiseException("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "protocol '%s' is not supported for "
+                    "proxies, only 'http' and 'https'", tmp->c_str());
                 return -1;
             }
 

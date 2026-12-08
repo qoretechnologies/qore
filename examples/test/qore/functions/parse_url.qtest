@@ -658,11 +658,6 @@ public class parseUrlTest inherits QUnit::Test {
                 "exp": <UrlInfo>{"path": "c:\u00e9/dir"},
             },
             {
-                "name": "UTF-8 high-byte scheme",
-                "url": "h\u00e9llo://host:80/p",
-                "exp": <UrlInfo>{"protocol": "h\u00e9llo", "host": "host", "port": 80, "path": "/p"},
-            },
-            {
                 "name": "socket= with UTF-8 high bytes after % (QoreString.cpp:3537 isxdigit arg 1)",
                 "url": "http://socket=%\u00e9\u00e9/path",
                 "exp": <UrlInfo>{"protocol": "http", "host": "%\u00e9\u00e9", "path": "/path"},
@@ -677,6 +672,11 @@ public class parseUrlTest inherits QUnit::Test {
             assertEq("UTF-8", c.url.encoding(), c.name + " premise: UTF-8 encoding");
             assertEq(c.exp, parse_url(c.url), c.name);
         }
+
+        # a scheme with a UTF-8 high byte is not a valid scheme (RFC 3986 section 3.1 allows only ASCII letters, digits,
+        # '+', '-' and '.'), so the URL is refused with a fixed message (qore#8959)
+        assertThrows("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", \parse_url(),
+            "h\u00e9llo://host:80/p");
 
         # Schemeless UTF-8 high-byte drive candidate (QoreURL.cpp:209 isalpha): not a Windows drive letter, so ':' starts an empty port
         {

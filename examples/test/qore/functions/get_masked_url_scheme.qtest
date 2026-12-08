@@ -50,11 +50,18 @@ class GetMaskedUrlSchemeTest inherits QUnit::Test {
     }
 
     parseUrlTest() {
-        # the text before the first "://" of a string without a scheme is not a scheme
+        # the text before the first "://" of a string without a scheme is not a scheme: parse_url() refuses the
+        # string, so the protocol it returns is always a valid scheme (qore#8959)
         string pw = "pw-" + get_random_string();
-        hash<UrlInfo> h = parse_url("user:" + pw + "@host/p?u=x://y");
-        assertNeq(-1, h.protocol.find(pw.lwr()));
-        assertEq("<masked>", get_masked_url_scheme(h.protocol));
+        try {
+            parse_url("user:" + pw + "@host/p?u=x://y");
+            fail("expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-URL-ERROR", ex.err);
+            assertEq(-1, ex.desc.find(pw));
+        }
+        # the same text is masked by this function when given from another source
+        assertEq("<masked>", get_masked_url_scheme("user:" + pw + "@host/p?u=x"));
         assertEq("https", get_masked_url_scheme(parse_url("https://user:" + pw + "@host/p?u=x://y").protocol));
     }
 

@@ -1754,6 +1754,12 @@
     from every such read; UTF-32 text was read a byte at a time, and no mark was removed from it (see
     @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>).
 
+    @par URLs Whose Scheme Is Not Valid Are Refused
+    @ref Qore::parse_url() "parse_url()", @ref Qore::get_safe_url() "get_safe_url()" and the builtin clients refuse a URL
+    whose text before the first \c "://" is not a valid RFC 3986 scheme, which was returned as its \c protocol;
+    @ref Qore::parseURL() "parseURL()" returns @ref nothing for it
+    (<a href="https://github.com/qoretechnologies/qore/issues/8959">issue 8959</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()

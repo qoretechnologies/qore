@@ -263,9 +263,22 @@ private:
         // be masked (qore#8827)
         bool has_at = strchr(buf, '@');
 
+        // the text before the first "://" must be a valid scheme (RFC 3986 section 3.1); any other text was taken for
+        // the scheme, so that the protocol could hold the user information, and the rest of the URL was read as the
+        // host and the path: a client that has a default for a URL without a scheme could then connect to that host
+        // without TLS and send it the user information; such a URL is refused, with a fixed message that gives no text
+        // of it (qore#8959)
+        if (q_url_has_invalid_scheme(sbuf)) {
+            if (xsink) {
+                xsink->raiseException("PARSE-URL-ERROR", "URL cannot be parsed: %s", q_url_invalid_scheme_text);
+            }
+            return -1;
+        }
+
         // look for the scheme, move 'pos' after the scheme (protocol) specification
-        size_t protocol_separator = sbuf.find("://");
-        if (protocol_separator != std::string::npos) {
+        size_t scheme_end = q_url_scheme_end(sbuf);
+        if (scheme_end) {
+            size_t protocol_separator = scheme_end - 3;
             protocol = new QoreStringNode(sbuf.c_str(), protocol_separator);
             if (!(options & QURL_MAINTAIN_CASE)) {
                 // convert to lower case
@@ -611,17 +624,33 @@ std::string q_mask_url_password(const char* url) {
     return q_mask_url_password(std::string(url ? url : ""));
 }
 
-// returns the offset after the "://" of the scheme of a URL, or 0 if it has none
-static size_t q_url_scheme_end(const std::string& str) {
-    // the text before a "://" is a scheme only if it has only the characters of a scheme (RFC 3986 section 3.1): a
-    // "://" after the password of a URL without a scheme would otherwise leave the password before the text that is
-    // masked (qore#8827)
+const char q_url_invalid_scheme_text[] = "the text before \"://\" is not a valid URL scheme; a scheme is a letter "
+    "followed by letters, digits, '+', '-' or '.' (RFC 3986 section 3.1)";
+
+size_t q_url_scheme_end(const std::string& str) {
+    // the text before a "://" is a scheme only if it is a valid scheme (RFC 3986 section 3.1), with the check of
+    // QoreUriReference and get_masked_url_scheme(): a "://" after the password of a URL without a scheme would
+    // otherwise leave the password before the text that is masked (qore#8827), and be given as the scheme
+    // (qore#8959)
     size_t start = str.find("://");
-    if (start == std::string::npos || !start || !qore_isalpha(str[0])
-            || strspn(str.c_str(), "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.") != start) {
+    if (start == std::string::npos || !QoreUriReference::isValidScheme(str.data(), start)) {
         return 0;
     }
     return start + 3;
+}
+
+bool q_url_has_invalid_scheme(const std::string& url) {
+    size_t start = url.find("://");
+    if (start == std::string::npos) {
+        return false;
+    }
+    // the fragment is all from the first '#' (RFC 3986 section 3.5), and the parser sets it aside before it looks for
+    // the scheme: a "://" in it is not a scheme separator
+    size_t hash = url.find('#');
+    if (hash != std::string::npos && hash < start) {
+        return false;
+    }
+    return !q_url_scheme_end(url);
 }
 
 bool q_url_misreads_scheme(const std::string& url) {
@@ -863,10 +892,10 @@ std::string q_mask_url_password(const std::string& url) {
         }
     }
 
-    // the parser and release 2.2.1 take all text before the first "://" for the scheme, also text that is not a
-    // scheme (RFC 3986 section 3.1), such as the user information and the host of a URL without a scheme that has a
-    // "://" later in its path or query: neither then finds the password in it, so such a URL is masked as one that
-    // cannot be parsed (qore#8827)
+    // release 2.2.1 took all text before the first "://" for the scheme, also text that is not a scheme (RFC 3986
+    // section 3.1), such as the user information and the host of a URL without a scheme that has a "://" later in its
+    // path, query or fragment, and found no password in it; the parser refuses such a URL unless the "://" is in the
+    // fragment (qore#8959), so such a URL is masked as one that cannot be parsed (qore#8827)
     if (valid && q_url_misreads_scheme(str)) {
         valid = false;
     }

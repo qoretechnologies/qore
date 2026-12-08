@@ -126,8 +126,9 @@ class GetMaskedUrlTest inherits QUnit::Test {
         assertEq("no hostname given in URL 'ftp://user:<masked>@/x'", ex.desc);
     }
 
-    # the parser takes all text before the first "://" for the scheme, also user information and a host before a
-    # "://" in the path or the query of a URL without a scheme, so that the password in it was not masked (qore#8827)
+    # release 2.2.1 took all text before the first "://" for the scheme, also user information and a host before a
+    # "://" in the path or the query of a URL without a scheme, so that the password in it was not masked (qore#8827);
+    # parse_url() and get_safe_url() refuse such a URL (qore#8959)
     nonSchemeTest() {
         string secret = "SEC" + "RET";
         # (URL, URL with the password masked)
@@ -184,7 +185,8 @@ class GetMaskedUrlTest inherits QUnit::Test {
         assertEq("a://b:<masked>@host/c://d", get_safe_url("a://b:" + secret + "@host/c://d"));
         # without user information, nothing is masked
         assertEq("host/a://b", get_masked_url("host/a://b"));
-        assertEq("host/a://b", get_safe_url("host/a://b"));
+        assertThrows("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", \get_safe_url(),
+            "host/a://b");
         assertEq("h:80/a:b://c", get_masked_url("h:80/a:b://c"));
         # the ':' of an IPv6 address in brackets that ends the host does not start a password
         assertEq("[::1]:80/a://b", get_masked_url("[::1]:80/a://b"));

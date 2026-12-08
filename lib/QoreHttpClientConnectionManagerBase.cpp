@@ -125,17 +125,17 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
             return;
         }
         const char* url = opts_.proxy_url.c_str();
-        // a scheme is a letter followed by letters, digits, '+', '-' or '.' (RFC 3986 section 3.1); a "://" later in
-        // the URL, as in a URL without a scheme with "://" in its path or query, is no scheme separator, and the
-        // text before it, which can contain the password for the proxy, is no scheme to give in an error
-        // (qore#8674)
-        const char* scheme_end = nullptr;
-        if ((*url >= 'a' && *url <= 'z') || (*url >= 'A' && *url <= 'Z')) {
-            size_t scheme_len = strspn(url, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.");
-            if (!strncmp(url + scheme_len, "://", 3)) {
-                scheme_end = url + scheme_len;
-            }
+        // the text before the first "://" outside the fragment must be a valid scheme, with the rule of parse_url():
+        // that text can contain the password for the proxy, and the URL is refused with a fixed message that gives no
+        // text of it, as parse_url() refuses it, and not read as a URL without a scheme, which would connect without
+        // TLS to the host after the "://" (qore#8674, qore#8959)
+        if (q_url_has_invalid_scheme(opts_.proxy_url)) {
+            xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL cannot be parsed: %s",
+                q_url_invalid_scheme_text);
+            return;
         }
+        size_t scheme_len = q_url_scheme_end(opts_.proxy_url);
+        const char* scheme_end = scheme_len ? url + scheme_len - 3 : nullptr;
         bool ssl = false;
         const char* host_start;
         if (scheme_end) {

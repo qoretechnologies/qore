@@ -28938,6 +28938,59 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         xsink.clear();
     }
 
+    // a URL whose text before the first "://" outside the fragment is not a valid scheme is refused, as parse_url()
+    // refuses it, with a fixed message that gives no text of the URL: it is not read as a URL without a scheme, which
+    // would connect without TLS to the host after the "://" (qore#8959)
+    {
+        const char* bad_cases[] = {
+            // a "://" after the authority of a URL without a scheme
+            "proxy.example.com:3128/a://b",
+            "proxy.example.com?u=http://x",
+            // characters that are not in a scheme
+            "my_x://proxy.example.com:3128",
+            "a b://proxy.example.com",
+            "1http://proxy.example.com",
+            "://proxy.example.com",
+            // user information before the "://"
+            "user:secret@proxy.example.com/p?u=x://y",
+        };
+        int i = 0;
+        for (const char* url : bad_cases) {
+            ++i;
+            // the case is named by its index: a URL can hold a password, which is not printed
+            std::string label = "proxy URL with an invalid scheme case " + std::to_string(i) + ": ";
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = url;
+            ReferenceHolder<HttpClientConnectionManagerBase> mgr(
+                new HttpClientConnectionManagerBase(opts, &xsink), &xsink);
+            UT_ASSERT(c, xsink.isException(), (label + "the URL is refused").c_str());
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                    (label + "the URL raises HTTPCLIENT-OPTION-ERROR").c_str());
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                std::string expect = std::string("the proxy URL cannot be parsed: ") + q_url_invalid_scheme_text;
+                UT_ASSERT(c, expect == desc->c_str(), (label + "the message is fixed").c_str());
+            }
+            xsink.clear();
+        }
+    }
+
+    // the scheme rule is the one of QoreUriReference::isValidScheme() and get_masked_url_scheme() (qore#8959)
+    {
+        UT_ASSERT(c, q_url_scheme_end("svn+ssh://h") == 10, "a scheme with '+' ends after its \"://\"");
+        UT_ASSERT(c, q_url_scheme_end("Z39.50s-X://h") == 12, "a scheme with '.' and '-' in mixed case");
+        UT_ASSERT(c, !q_url_scheme_end("my_x://h"), "'_' is not in a scheme");
+        UT_ASSERT(c, !q_url_scheme_end("://h"), "an empty scheme is not a scheme");
+        UT_ASSERT(c, !q_url_scheme_end("1x://h"), "a scheme starts with a letter");
+        UT_ASSERT(c, !q_url_scheme_end("host"), "no \"://\"");
+        UT_ASSERT(c, q_url_has_invalid_scheme("a b://h"), "a space before \"://\" is refused");
+        UT_ASSERT(c, q_url_has_invalid_scheme("h/p?u=x://y"), "a \"://\" in the query of a URL without a scheme");
+        UT_ASSERT(c, !q_url_has_invalid_scheme("h/p#u=x://y"), "a \"://\" in the fragment is not refused");
+        UT_ASSERT(c, !q_url_has_invalid_scheme("http://h/p?u=x_y://z"), "a valid scheme before a later \"://\"");
+        UT_ASSERT(c, !q_url_has_invalid_scheme("user:pw@host:80/p"), "no \"://\" is not refused");
+    }
+
     // an invalid scheme is quoted only up to 16 characters; a longer one is not given (qore#8674)
     {
         struct {
@@ -29135,9 +29188,10 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"https://[::1]:3128/path@x", "::1", 3128},
             {"proxy.example.com:3128", "proxy.example.com", 3128},
             {"http://proxy.example.com:65535", "proxy.example.com", 65535},
-            // a "://" after the authority of a URL without a scheme is not a scheme separator
-            {"proxy.example.com:3128/a://b", "proxy.example.com", 3128},
-            {"proxy.example.com?u=http://x", "proxy.example.com", 80},
+            // a "://" in the fragment is not a scheme separator
+            {"proxy.example.com:3128#a_b://c", "proxy.example.com", 3128},
+            // valid schemes in any case (RFC 3986 section 3.1)
+            {"hTtP://proxy.example.com:3128", "proxy.example.com", 3128},
             // a trailing '/' only is an empty path
             {"http://proxy.example.com/", "proxy.example.com", 80},
             // a scheme is case-insensitive (RFC 3986 section 3.1)
@@ -29189,6 +29243,9 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         static constexpr const char* BadIpv6 = "invalid IPv6 address literal in the proxy URL";
         const std::string ambiguous_msg = std::string("the proxy URL ") + q_url_ambiguous_authority_text;
         const char* Ambiguous = ambiguous_msg.c_str();
+        const std::string invalid_scheme_msg = std::string("the proxy URL cannot be parsed: ")
+            + q_url_invalid_scheme_text;
+        const char* InvalidScheme = invalid_scheme_msg.c_str();
         struct {
             const char* url;
             const char* expect;
@@ -29200,8 +29257,10 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
             {"http://@[::1]:3128", UserInfo},
             {"user:secret@proxy.example.com:3128", UserInfo},
             {"http://proxy.example.com@other.example.com/", UserInfo},
-            {"user:secret@proxy.example.com:3128/x://y", UserInfo},
-            {"user:secret@proxy.example.com?u=http://x", UserInfo},
+            // the text before the "://" is not a scheme: the URL is refused before its user information is read
+            // (qore#8959)
+            {"user:secret@proxy.example.com:3128/x://y", InvalidScheme},
+            {"user:secret@proxy.example.com?u=http://x", InvalidScheme},
             {"http://::1", Colons},
             {"http://::1:3128", Colons},
             {"http://2001:db8::1", Colons},

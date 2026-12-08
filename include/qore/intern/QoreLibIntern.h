@@ -3569,11 +3569,31 @@ DLLLOCAL bool q_url_parser_reads_user_info(const std::string& url);
 DLLLOCAL bool q_url_path_hides_user_info(const std::string& url);
 
 //! Returns true if a URL has a "://" whose preceding text is not a scheme (RFC 3986 section 3.1)
-/** The URL parser takes all text before the first "://" for the scheme, also user information and a host before a
-    "://" in a path or a query of a URL without a scheme, so that such a URL is masked as one that cannot be parsed
-    (qore#8827).
+/** Release 2.2.1 took all text before the first "://" for the scheme, also user information and a host before a
+    "://" in a path, a query or a fragment of a URL without a scheme, so that such a URL is masked as one that cannot be
+    parsed (qore#8827); unlike q_url_has_invalid_scheme(), a "://" in the fragment counts too.
 */
 DLLLOCAL bool q_url_misreads_scheme(const std::string& url);
+
+//! Returns the offset after the "://" that ends the scheme of a URL, or 0 if it has no "://" or if the text before its
+//! first "://" is not a valid scheme
+/** This is the scheme rule of all URL parsers and masking helpers of the library: the text before the first "://" is
+    a scheme only if QoreUriReference::isValidScheme() accepts it (RFC 3986 section 3.1: a letter followed by letters,
+    digits, '+', '-' or '.'), as for get_masked_url_scheme() (qore#8827, qore#8959).
+*/
+DLLLOCAL size_t q_url_scheme_end(const std::string& url);
+
+//! Returns true if the text before the first "://" outside the fragment of a URL is not a valid scheme
+/** parse_url() and the URL parsers of the library refuse such a URL (with q_url_invalid_scheme_text), as that text
+    can hold the user information of the URL and the rest of it would be read as another host (qore#8959); a "://"
+    after the first '#' is part of the fragment.
+
+    @param url the URL as given
+*/
+DLLLOCAL bool q_url_has_invalid_scheme(const std::string& url);
+
+//! The fixed text of the error for a URL refused by q_url_has_invalid_scheme(); it gives no text of the URL
+DLLLOCAL extern const char q_url_invalid_scheme_text[];
 
 //! The fixed text of the error for a URL with an ambiguous authority (see q_url_authority_is_ambiguous()); it follows
 //! the name of the URL ("URL ", "the proxy URL ") and gives no text of the URL

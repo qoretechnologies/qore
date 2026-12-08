@@ -22,9 +22,10 @@
     FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
 
-    The URL errors of HTTPClient and FtpClient never give the password of a URL (qore#8912): the "protocol" of a URL
-    is the text before the first "://", which can follow the password in a URL without a scheme, and is given only if
-    it is a scheme, and a credential origin, which can have a password, is not given at all
+    The URL errors of HTTPClient and FtpClient never give the password of a URL (qore#8912): a URL whose text before
+    the first "://" is not a scheme, which can follow the password in a URL without a scheme, is refused with a fixed
+    message (qore#8959), a scheme is given only if it is a valid one, and a credential origin, which can have a
+    password, is not given at all
 */
 
 %modern
@@ -52,12 +53,13 @@ public class HttpClientUrlMaskedMessagesTest inherits QUnit::Test {
     }
 
     httpUrlTest() {
-        checkError("HTTP-CLIENT-UNKNOWN-PROTOCOL", "protocol of the URL is not a valid scheme", sub () {
+        checkError("HTTP-CLIENT-URL-ERROR", "^URL cannot be parsed: the text before \"://\" is not a valid URL scheme",
+            sub () {
             new HTTPClient({"url": NoSchemeUrl});
         });
         HTTPClient hc();
-        checkError("HTTP-CLIENT-UNKNOWN-PROTOCOL", "protocol of the URL is not a valid scheme", \hc.setURL(),
-            NoSchemeUrl);
+        checkError("HTTP-CLIENT-URL-ERROR", "^URL cannot be parsed: the text before \"://\" is not a valid URL scheme",
+            \hc.setURL(), NoSchemeUrl);
         # a protocol that is a scheme is still given
         checkError("HTTP-CLIENT-UNKNOWN-PROTOCOL", "protocol 'gopher' is not supported", \hc.setURL(),
             "gopher://user:" + Secret + "@host/");
@@ -65,18 +67,20 @@ public class HttpClientUrlMaskedMessagesTest inherits QUnit::Test {
 
     proxyUrlTest() {
         HTTPClient hc({"url": "http://127.0.0.1:1"});
-        checkError("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "protocol of the proxy URL is not a valid scheme",
-            \hc.setProxyURL(), NoSchemeUrl);
+        checkError("HTTP-CLIENT-URL-ERROR", "^proxy URL cannot be parsed: the text before \"://\" is not a valid URL "
+            "scheme", \hc.setProxyURL(), NoSchemeUrl);
         checkError("HTTP-CLIENT-PROXY-PROTOCOL-ERROR", "protocol 'socks5' is not supported for proxies",
             \hc.setProxyURL(), "socks5://user:" + Secret + "@host/");
     }
 
     ftpUrlTest() {
-        checkError("UNSUPPORTED-PROTOCOL", "protocol of the URL is not a valid scheme", sub () {
+        checkError("FTP-URL-ERROR", "^URL cannot be parsed: the text before \"://\" is not a valid URL scheme",
+            sub () {
             new FtpClient(NoSchemeUrl);
         });
         FtpClient fc();
-        checkError("UNSUPPORTED-PROTOCOL", "protocol of the URL is not a valid scheme", \fc.setURL(), NoSchemeUrl);
+        checkError("FTP-URL-ERROR", "^URL cannot be parsed: the text before \"://\" is not a valid URL scheme",
+            \fc.setURL(), NoSchemeUrl);
         checkError("UNSUPPORTED-PROTOCOL", "'gopher' not supported", \fc.setURL(),
             "gopher://user:" + Secret + "@host/");
     }

@@ -22,9 +22,9 @@
     FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
 
-    The errors of user modules give the scheme of a URL only if it is a valid scheme (qore#8912): parse_url()
-    returns the text before the first "://" as the scheme, which for a string without a scheme that has a "://"
-    later holds the user information of the URL
+    The errors of user modules give the scheme of a URL only if it is a valid scheme (qore#8912); a string without a
+    scheme that has a "://" later, whose text before the "://" holds the user information of the URL, is refused by
+    parse_url(), and so by the user modules, with a message that does not give that text (qore#8959)
 */
 
 %modern
@@ -76,20 +76,20 @@ public class QlibUrlSchemeMaskedTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    #! the premise of the other cases: the scheme that parse_url() returns has the password
+    #! the premise of the other cases: parse_url() refuses the string, whose text before the "://" has the password,
+    #! so that no client takes that text for the scheme (qore#8959)
     parseUrlTest() {
-        hash<UrlInfo> h = parse_url(Url);
-        assertNeq(-1, h.protocol.find(Secret), "the scheme holds the password");
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, \parse_url(), Url);
     }
 
     webSocketClientTest() {
-        checkError("WEBSOCKET-ERROR", "schema \"<masked>\" is unknown", get_masked_url(Url), sub () {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
             new WebSocketClient(sub (*data msg) {}, {"url": Url});
         });
     }
 
     serverSentEventClientTest() {
-        checkError("SSE-ERROR", "schema \"<masked>\" is unknown", get_masked_url(Url), sub () {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
             new ServerSentEventClient({"url": Url});
         });
     }
@@ -97,75 +97,72 @@ public class QlibUrlSchemeMaskedTest inherits QUnit::Test {
     connectionManagerRequestUrlTest() {
         HttpClientConnectionManager mgr();
         on_exit mgr.closeAll();
-        # the URL is not given in this error
-        checkError("HTTP-CLIENT-UNKNOWN-PROTOCOL", "URL scheme \"<masked>\" is not supported", NOTHING,
+        # the URL is given with its password masked
+        checkError("HTTPCLIENT-URL-ERROR", "the text before \"://\" is not a valid URL scheme", get_masked_url(Url),
             \mgr.request(), Url, "GET", "/");
     }
 
     connectionManagerProxyUrlTest() {
-        checkError("HTTPCLIENT-OPTION-ERROR", "unsupported scheme \"<masked>\"", get_safe_url(Url), sub () {
+        # parse_url() refuses the proxy URL, and the error gives no text of it
+        checkError("HTTPCLIENT-OPTION-ERROR", "^the proxy URL cannot be parsed$", NOTHING, sub () {
             new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"proxy_url": Url});
         });
     }
 
     smtpClientTest() {
-        checkError("SMTPCLIENT-UNKNOWN-PROTOCOL", "unsupported scheme \"<masked>\"", get_masked_url(Url), sub () {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
             new SmtpClient(Url, {});
         });
     }
 
     pop3ClientTest() {
-        checkError("POP3-URL-ERROR", "unknown scheme \"<masked>\"", get_safe_url(Url), sub () {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
             new Pop3Client(Url);
         });
     }
 
     imapClientTest() {
-        checkError("IMAP-URL-ERROR", "unknown scheme \"<masked>\"", get_safe_url(Url), sub () {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
             new ImapClient(Url);
         });
     }
 
     getFileFromUrlTest() {
-        checkError("GET-FILE-FROM-URL-ERROR", "with scheme \"<masked>\"", get_safe_url(Url), \get_file_from_url(),
-            Url);
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, \get_file_from_url(), Url);
     }
 
     mllpClientTest() {
-        # the URL is not given in this error
-        checkError("MLLP-URL-ERROR", "invalid MLLP URL protocol \"<masked>\"", NOTHING, sub () {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
             new MllpClient(Url, False);
         });
     }
 
     redisClientTest() {
-        # the URL is not given in this error
-        checkError("REDIS-URL-ERROR", "invalid Redis URL protocol: \"<masked>\"", NOTHING, sub () {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
             new RedisClient(Url, False);
         });
     }
 
     telnetClientTest() {
-        # the client takes a string as a URL only if there is no ':' before its "://", so that the text before it
-        # cannot have a password; it is not given either, as it is not a scheme
+        # the client takes a string as a URL only if there is no ':' before its "://", and parse_url() refuses it
         string url = "user@host-" + Secret + "/p?u=x://y";
-        checkError("INVALID-TARGET", "contains invalid scheme \"<masked>\"", get_masked_url(url), sub () {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
             new TelnetClient(url);
         });
     }
 
     invalidConnectionTest() {
+        # the connection takes a URL that parse_url() refuses as one without parts, so it has no scheme, and its URL is
+        # given with the password masked
         InvalidConnection conn("test", "test", Url);
-        # the connection's URL without its password
         assertEq(-1, conn.safe_url.find(Secret), conn.safe_url);
-        assertEq("<masked>://y", conn.safe_url);
-        checkError("INVALID-CONNECTION", "type \"<masked>\" url \"<masked>://y\"", NOTHING, \conn.get());
+        assertEq(get_masked_url(Url), conn.safe_url);
+        checkError("INVALID-CONNECTION", "is invalid", get_masked_url(Url), \conn.get());
     }
 
-    #! the data provider merges the parsed URL into the options of its poller, whose constructor checks the scheme
+    #! the data provider parses the URL before it merges it into the options of its poller
     ftpPollerTest() {
-        # the URL is not given in this error
-        checkError("FTPPOLLER-CONSTRUCTOR-ERROR", "invalid URL scheme \"<masked>\"", NOTHING, sub () {
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
             new FtpPollerDataProvider({"url": Url});
         });
     }
@@ -173,9 +170,9 @@ public class QlibUrlSchemeMaskedTest inherits QUnit::Test {
     filesystemConnectionTest() {
         # a directory that does not exist
         string url = "user:" + Secret + "@host/p?u=x://" + get_random_string(20, 1);
-        FilesystemConnection conn("test", "test", url);
-        assertEq(-1, conn.safe_url.find(Secret), conn.safe_url);
-        checkError("CONNECTION-ERROR", "type \"<masked>\" url", NOTHING, \conn.get());
+        checkError("PARSE-URL-ERROR", "the text before \"://\" is not a valid URL scheme", NOTHING, sub () {
+            new FilesystemConnection("test", "test", url);
+        });
     }
 
     #! a valid scheme is given as it is
