@@ -1131,6 +1131,13 @@ struct QoreNetworkRules : public QoreSandboxRulesBase {
     //! the state is shared with the copies of the manager and with the lease object, so a revocation applies to all
     std::vector<std::shared_ptr<const QoreNetworkLeaseState>> leases;
 
+    //! Returns true if the policy holds a lease grant, active or not, so that a check without one can skip the lease
+    //! path (qore#8854)
+    bool hasLeases() const {
+        readCheck();
+        return !leases.empty();
+    }
+
     //! Returns true if an active lease allows a connection to the (normalized) address and port with the protocol
     bool leaseAllows(const struct sockaddr* addr, int port, int proto) const {
         readCheck();
@@ -2126,7 +2133,7 @@ bool QoreNetworkSecurityManager::checkConnect(const char* hostname, const struct
     QoreNetDecision decision;
     {
         auto rules = priv->read();
-        if (!rules->leases.empty()
+        if (rules->hasLeases()
             && rules->leaseAllows(qore_net_security_private::leaseAddr(orig, lease_storage), port, proto)) {
             // an active network fixture lease allows its one address, port and protocol, and nothing else (qore#8854)
             decision = QoreNetDecision::Allowed;
@@ -2209,7 +2216,7 @@ bool QoreNetworkSecurityManager::checkHostname(const char* hostname, int port, i
     // which checkConnect() then compares with the leases.  The host is parsed only when the rules hold a lease, in
     // the read (inet_pton() does not allocate), so that a check without one costs nothing for them
     auto rules = priv->read();
-    if (!rules->leases.empty() && hostname && port > 0) {
+    if (rules->hasLeases() && hostname && port > 0) {
         struct sockaddr_storage numeric;
         if (qore_net_security_private::parseNumericAddr(hostname, numeric)) {
             struct sockaddr_storage lease_storage;
