@@ -4534,12 +4534,27 @@ static void qore_append_refused_origin(std::string& desc, bool provenance, bool 
     } else if (sandboxed_code) {
         desc += " that runs the code of a sandboxed Program or is of a class that sandboxed code declared (create the "
             "value with code and classes that no sandbox governs)";
+    } else if (restrictions.empty()) {
+        // restricted code whose restrictions are not recorded as parse options
+        desc += " that records the provenance of restricted code (create the value, and declare its class, in code "
+            "that is not restricted: a module's classes are declared by the code that loads the module first, unless "
+            "it is in a directory of library code)";
     } else {
         desc += " that records the restrictions of the code that created it or declared its class (";
         qore_append_parse_option_names(desc, restrictions);
         desc += "; create the value, and declare its class, in code without these restrictions: a module's classes "
             "are declared by the code that loads the module first, unless it is in a directory of library code)";
     }
+}
+
+//! Returns true if the provenance that a value records names a sandbox, false if it records only the restrictions of
+//! the code that created it (qore#8245)
+/** Restricted code without a sandbox that creates an object of a library class, or a call reference to library code,
+    records a provenance with its restrictions and no sandbox (QoreSandboxContext::origin_restrictions, qore#6520)
+*/
+static bool qore_provenance_names_sandbox(const QoreSandboxContext& ctx) {
+    return ctx.manager || ctx.policy_manager || ctx.provenance_manager || ctx.provenance_policy_manager
+        || ctx.origin_sandboxed || ctx.capturer_sandboxed || !ctx.program_ids.empty();
 }
 
 class QoreDetachedValueCheck {
@@ -4858,13 +4873,18 @@ private:
         // the provenance of a sandbox (or the restrictions of the code that created it), or the code of a class of a
         // sandboxed Program, which that Program's sandbox governs whoever calls it
         {
-            bool provenance = qore_object_private::get(*obj)->sandbox_provenance;
+            const QoreSandboxContext* prov_ctx = qore_object_private::get(*obj)->sandbox_provenance;
+            // a provenance that records only the restrictions of the creating code is refused for them
+            bool provenance = prov_ctx && qore_provenance_names_sandbox(*prov_ctx);
             bool sandboxed_code = !provenance && qore_object_program_is_sandboxed(obj);
             QoreParseOptions restrictions;
             if (!provenance && !sandboxed_code) {
                 restrictions = qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj)));
+                if (prov_ctx) {
+                    restrictions = restrictions | prov_ctx->origin_restrictions;
+                }
             }
-            if (provenance || sandboxed_code || !restrictions.empty()) {
+            if (prov_ctx || sandboxed_code || !restrictions.empty()) {
                 return failObjectOrigin(obj, provenance, sandboxed_code, restrictions);
             }
         }
@@ -5068,12 +5088,18 @@ private:
                 || static_cast<const RunTimePseudoMethodReferenceNode*>(ref)->getValue().getType() != NT_OBJECT);
         }
         QoreSandboxContext* creation = qore_get_call_reference_provenance(ref);
+        // whether the provenance names a sandbox, and the restrictions that it records, read before it is released
+        // (qore#8245)
+        bool creation_sandbox = false;
+        QoreParseOptions creation_restrictions;
         if (creation) {
             // the host attestation's tag alone is not a provenance for this check (qore#8257)
             if (creation->isAttestTagOnly()) {
                 creation->deref();
                 creation = nullptr;
             } else {
+                creation_sandbox = qore_provenance_names_sandbox(*creation);
+                creation_restrictions = creation->origin_restrictions;
                 creation->deref();
             }
         }
@@ -5084,15 +5110,16 @@ private:
         // one that created its callback, not the one whose code it runs)
         const QoreProgram* code_pgm = bound && deep ? nullptr : qore_call_reference_code_program(ref);
         {
-            bool sandboxed_code = !creation && code_pgm && qore_program_is_sandboxed(code_pgm);
+            // a provenance that records only the restrictions of the creating code is refused for them
+            bool sandboxed_code = !creation_sandbox && code_pgm && qore_program_is_sandboxed(code_pgm);
             QoreParseOptions restrictions;
-            if (!creation && !sandboxed_code) {
-                restrictions = qore_callable_origin_restrictions_po(v);
+            if (!creation_sandbox && !sandboxed_code) {
+                restrictions = qore_callable_origin_restrictions_po(v) | creation_restrictions;
             }
             if (creation || sandboxed_code || !restrictions.empty()) {
                 if (desc) {
                     *desc = v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference";
-                    qore_append_refused_origin(*desc, creation != nullptr, sandboxed_code, restrictions);
+                    qore_append_refused_origin(*desc, creation_sandbox, sandboxed_code, restrictions);
                 }
                 return false;
             }
