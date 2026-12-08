@@ -1309,13 +1309,17 @@ public hash<auto> sub rest_tls_options_for_other_server(*hash<auto> opts) {
       value: one with an empty string gives no trust, as for
       @ref RestClient::rest_service_tls_options() "rest_service_tls_options()"
     - \c ssl_verify_cert @ref True "True" if the client has a setting that turns verification on (a
-      \c ssl_verify_mode other than \c SSL_VERIFY_NONE, or a \c ssl_verify_cert that is true as a boolean value: a
-      \c bool, an \c int or a string that @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts, as
-      for @ref RestClient::rest_service_tls_options() "rest_service_tls_options()") or a pinned certificate
-      (\c ssl_pinned_cert): the servers of a pinned client are never accepted without a check, so its credential
-      exchange is always verified, as its other servers are (see
-      @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()"); otherwise the
-      exchange follows the process-wide TLS verification mode (see set_global_tls_verify_mode())
+      \c ssl_verify_mode other than \c SSL_VERIFY_NONE, or a \c ssl_verify_cert that is true) or a pinned
+      certificate (\c ssl_pinned_cert): the servers of a pinned client are never accepted without a check, so its
+      credential exchange is always verified, as its other servers are (see
+      @ref RestClient::rest_tls_options_for_other_server() "rest_tls_options_for_other_server()"); \c ssl_verify_cert
+      must be a boolean value (a \c bool, an \c int or a string that
+      @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts), as for
+      @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and for a pinned client in
+      @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" (qore#8875), so that a string such as
+      \c "false" or \c "no" is an opt-out, which is not given to the exchange, and a value that is not a boolean
+      value (also an empty string) raises an exception, also with a pin; without a setting that turns verification
+      on, the exchange follows the process-wide TLS verification mode (see set_global_tls_verify_mode())
     - never the pinned certificate, the client certificate and key, or a setting that turns verification off, which
       are those of the client's own server
 
@@ -1336,7 +1340,9 @@ public hash<auto> sub rest_tls_options_for_other_server(*hash<auto> opts) {
     @return the TLS options for the client of the credential exchange, if any
 
     @throw RESTCLIENT-ERROR \c ssl_verify_cert is not a boolean value (a \c bool, an \c int or a string that
-    @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts)
+    @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts), also with \c ssl_pinned_cert, as for
+    @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and for a pinned client in
+    @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"
 
     @since RestClient 2.7 (qore#8724)
 */
@@ -1352,7 +1358,9 @@ public *hash<auto> sub rest_credential_tls_options(*hash<auto> opts) {
     }
     # a pinned client's credential exchange is always verified, whatever the process-wide mode, as are the other
     # servers of a pinned client (rest_tls_options_for_other_server(), qore#8723); ssl_verify_cert is read as a
-    # boolean value, as by rest_service_tls_options() (qore#8875)
+    # boolean value, as by rest_service_tls_options() (qore#8875), so that "false" or "no" is an opt-out, which is
+    # not given, and a value that is not a boolean value is refused, also with a pin or a ssl_verify_mode, as it is
+    # converted before either is checked
     bool verify_cert = exists opts.ssl_verify_cert && rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
     if (verify_cert || exists opts.ssl_pinned_cert
             || (exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE)) {
