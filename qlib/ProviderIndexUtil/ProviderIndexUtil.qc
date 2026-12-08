@@ -6244,9 +6244,22 @@ foreach hash<ProviderIndexDiagnosticInfo> record in (inspection.diagnostics.reco
         }
     }
 
-    #! Returns the inspection of the current thread, if there is one
-    static private *ProviderIndexDiagnosticScope getDiagnosticScope() {
-        return active_diagnostic_scope;
+    #! Adds the diagnostics that an index worker returned to the current inspection; never raises an exception
+    /** For the code of the modules that index data providers (\c ProviderIndex).  The records are checked as if they
+        were reported in this thread (see @ref ProviderIndexDiagnosticScope::merge()).  The scope itself is not given
+        to a subclass: code of a subclass that runs in the thread of an inspection can neither read its records nor
+        end it.
+
+        @param diagnostics the diagnostics of the worker, as plain data
+    */
+    static private mergeDiagnostics(auto diagnostics) {
+        try {
+            if (*ProviderIndexDiagnosticScope scope = active_diagnostic_scope) {
+                scope.merge(diagnostics);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the diagnostics of a worker never fail the build
+        }
     }
 
     #! Reports the module's own diagnostic while it handles a lookup

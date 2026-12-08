@@ -29,8 +29,8 @@ class ProviderIndexRestrictedSubclassTest inherits QUnit::Test {
         #! ProviderIndex module and the tests of the index format use
         const SubclassHelpers = {
             "ProviderIndexUtil::ProviderIndexUtil": ("addDiagnostic", "addTypeRefs", "checkPublishedIndexChange",
-                "checkWritableIndexDir", "getDiagnosticScope", "getStoredAppActions", "packIndexData", "packStoredMetadataCacheChunk",
-                "refersToTypeGraph", "restoreIndexedAction", "unpackIndexData", "unpackMetadataCacheChunk",
+                "checkWritableIndexDir", "getStoredAppActions", "mergeDiagnostics", "packIndexData",
+                "packStoredMetadataCacheChunk", "refersToTypeGraph", "restoreIndexedAction", "unpackIndexData", "unpackMetadataCacheChunk",
                 "writeFileAtomic"),
             "ProviderIndex::ProviderIndex": (),
         };

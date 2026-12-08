@@ -1957,12 +1957,8 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
             }
             *hash<auto> result = run.result;
             # the diagnostics that the worker reported travel back with its result
-            if (result.diagnostics && (*ProviderIndexDiagnosticScope scope = ProviderIndexUtil::getDiagnosticScope())) {
-                try {
-                    scope.merge(result.diagnostics);
-                } catch (hash<ExceptionInfo> ex) {
-                    # the diagnostics of a worker never fail the build
-                }
+            if (result.diagnostics) {
+                ProviderIndexUtil::mergeDiagnostics(result.diagnostics);
             }
             list<string> items = map $1.name, batch.items;
             worker_summary += {
