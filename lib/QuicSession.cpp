@@ -1641,8 +1641,9 @@ const char* QuicSession::raiseSettingsWaitCloseError(ExceptionSink* xsink) const
                 "acknowledge a request before its HTTP/3 SETTINGS were received; the request was not sent");
             return "HTTP3-PEER-UNRESPONSIVE";
         case CloseReason::PeerClose:
+            // the peer's error tells a refused client certificate (a TLS alert) from other closes (qore#8896)
             xsink->raiseException("HTTP3-PEER-CLOSE", "QUIC connection closed by the server before its HTTP/3 "
-                "SETTINGS were received; the request was not sent");
+                "SETTINGS were received (%s); the request was not sent", describeCloseError().c_str());
             return "HTTP3-PEER-CLOSE";
         case CloseReason::StatelessReset:
             xsink->raiseException("HTTP3-STATELESS-RESET", "QUIC connection reset by the server (stateless reset): "
@@ -3647,8 +3648,9 @@ bool QuicSession::refuseRequestOnClosedLocked(ExceptionSink* xsink) {
                 "sent; the request was not sent");
             break;
         case CloseReason::PeerClose:
+            // the peer's error tells a refused client certificate (a TLS alert) from other closes (qore#8896)
             xsink->raiseException("HTTP3-PEER-CLOSE", "QUIC connection closed by the peer before the request was "
-                "sent; the request was not sent");
+                "sent (%s); the request was not sent", describeCloseError().c_str());
             break;
         case CloseReason::StatelessReset:
             xsink->raiseException("HTTP3-STATELESS-RESET", "QUIC connection reset by the server (stateless reset): "
