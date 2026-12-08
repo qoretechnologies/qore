@@ -263,7 +263,7 @@ hash<auto> sub derive(object lent, string url, string sec) {
     string path = "/links/" + sec + "/x";
     # the url_path_mask_source option
     TenantMgr m1();
-    RestClientIo::RestClientIo c1({"url": url, "url_path_mask_source": lent}, m1);
+    *RestClientIo::RestClientIo c1 = new RestClientIo::RestClientIo({"url": url, "url_path_mask_source": lent}, m1);
     # inheritUrlPathMaskFrom()
     TenantMgr m2();
     RestClientIo::RestClientIo c2({"url": url}, m2);
@@ -273,12 +273,30 @@ hash<auto> sub derive(object lent, string url, string sec) {
     TenantClient c3({"url": url, "url_path_mask_source": lent}, new HttpClientIo::HttpClientConnectionManager());
     c3.copy_mgr = m3;
     RestClientIo::RestClientIo c3copy = c3.copyWithUrl(url);
+    # the manager of the first route copies the registration of the mask for a copy of the client on the same
+    # manager (copyLogMask()), and removes the registrations when the clients are deleted (removeLogMask())
+    # (a manager that overrides addLogMask() gives registrations that the manager does not know, so the copy fails)
+    *RestClientIo::RestClientIo c1copy;
+    string copy_err = "none";
+    try {
+        c1copy = c1.copyWithUrl(url);
+    } catch (hash<ExceptionInfo> ex) {
+        copy_err = ex.err;
+    }
+    # the clients of the three routes and the copy mask, and the copies are on the managers given
+    list<string> masked = (c1.maskDiagnosticPath(path), c2.maskDiagnosticPath(path), c3copy.maskDiagnosticPath(path),
+        c1copy ? c1copy.maskDiagnosticPath(path) : copy_err);
+    bool copy_mgr = c3copy.getConnectionManager() == m3;
+    bool same_mgr = c1copy ? c1copy.getConnectionManager() == m1 : False;
+    # the copy is released, not deleted: it was created by the module, not by the sandbox of the tenant
+    c1copy = NOTHING;
+    delete c1;
     hash<auto> rv = {
         "stolen": m1.stolen + m2.stolen + m3.stolen,
         "calls": m1.calls + m2.calls + m3.calls,
-        # the clients of the three routes mask, and the copy is on the manager of the tenant
-        "masked": (c1.maskDiagnosticPath(path), c2.maskDiagnosticPath(path), c3copy.maskDiagnosticPath(path)),
-        "copy_mgr": c3copy.getConnectionManager() == m3,
+        "masked": masked,
+        "copy_mgr": copy_mgr,
+        "same_mgr": same_mgr,
         "by_route": map ("masks": $1.stolen.size(), "calls": $1.calls), (m1, m2, m3),
     };
     rv.out = map $1(path), rv.stolen;
@@ -484,9 +502,10 @@ auto sub peek(object o) {
             p.setSandboxManager(sm);
             p.parse(sprintf(OverrideCode, ""), "tenant-mgr");
             hash<auto> r = p.callFunction("derive", host_io, getUrl(), sec);
-            assertEq(("/links/<masked>/x", "/links/<masked>/x", "/links/<masked>/x"), r.masked,
-                "premise: the clients of the three routes mask, " + mode);
+            assertEq(("/links/<masked>/x", "/links/<masked>/x", "/links/<masked>/x", "/links/<masked>/x"), r.masked,
+                "premise: the clients of the three routes and the copy mask, " + mode);
             assertTrue(r.copy_mgr, "premise: the copy is on the manager of the tenant, " + mode);
+            assertTrue(r.same_mgr, "premise: the copy of the first route is on its manager, " + mode);
             assertEq(0, r.stolen.size(), "no mask is received without an override, " + mode);
         }
 
@@ -513,8 +532,8 @@ auto sub peek(object o) {
                 continue;
             }
             leaks += sprintf("%s: the tenant's manager overrides the method: %d mask(s) received (%y); masks and "
-                "calls by route (option, inheritUrlPathMaskFrom(), copySelf()): %y", label, r.stolen.size(), r.out,
-                r.by_route);
+                "calls by route (option with a copy and the deletions, inheritUrlPathMaskFrom(), copySelf()): %y",
+                label, r.stolen.size(), r.out, r.by_route);
         }
         assertEq((), leaks, "no variant gets the mask or the calls, " + mode);
         assertEq(keys LogMaskMethods, refused, "every override and overload is refused at parse time, " + mode);
