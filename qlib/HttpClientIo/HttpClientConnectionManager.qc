@@ -4902,12 +4902,15 @@ printf("%d connection(s) migrated\n", migrated);
         race early, for every caller that waits for it.
 
         A failure of the first step, also with a cancellation of the calling thread, ends the race: its candidates are
-        closed (except a winner that the step already pooled) and its claim is released.
+        closed (except a winner that the step already pooled) and its claim is released.  A call made again with the
+        candidate of a race that failed in \a conn_out raises the race's error, as the call whose step ended the race
+        did when the callers drove the race; \a conn_out is cleared then, so that a call made after it starts a new
+        race.
 
         @param url the target URL (only scheme, host, and port are used)
-        @param conn_out set to the connection the caller should track for
-        failure detection (the H3 candidate while a race is in progress, or the
-        resolved/pooled connection)
+        @param conn_out the connection that the caller tracks, if any (a candidate of a race that failed raises the
+        race's error); set to the connection the caller should track for failure detection (the H3 candidate while a
+        race is in progress, or the resolved/pooled connection)
 
         @return an @ref Qore::EventNotifier to poll for readiness, or
         @ref NOTHING if a usable connection is already available (caller should
@@ -4920,12 +4923,13 @@ printf("%d connection(s) migrated\n", migrated);
         @throw HTTPCLIENT-URL-ERROR the URL is invalid
         @throw HTTPCLIENT-SHUTDOWN the manager is shutting down
         @throw SOCKET-CONNECT-ERROR the TCP connection of HTTP/2 or HTTP/1.1 was refused and no other protocol
-        connected either (identical to the synchronous race), when the first step ends the race
-        @throw SOCKET-SSL-ERROR a protocol refused the server certificate (see @ref heThrowConnectError()), when the
-        first step ends the race
-        @throw NETWORK-ACCESS-DENIED the sandbox denied a protocol's connection (see @ref heThrowConnectError()), when
-        the first step ends the race
-        @throw HTTPCLIENT-CONNECT-ERROR no protocol connected, when the first step ends the race
+        connected either (identical to the synchronous race), when the first step ends the race or \a conn_out is a
+        candidate of a race that failed
+        @throw SOCKET-SSL-ERROR a protocol refused the server certificate (see @ref heThrowConnectError()), as above
+        @throw NETWORK-ACCESS-DENIED the sandbox denied a protocol's connection (see @ref heThrowConnectError()), as
+        above
+        @throw HTTPCLIENT-CONNECT-ERROR no protocol connected, or the race was abandoned or a step of the manager
+        failed, as above
 
         @note Winner / error / cache semantics are identical to the synchronous
         race (both paths share @ref hePickReady() / @ref heCommitWinner() /
@@ -4948,8 +4952,10 @@ printf("%d connection(s) migrated\n", migrated);
         calls
 
         @param url the target URL (only scheme, host, and port are used)
-        @param status_out set to the state of the connection that the caller should track for failure detection (see
-        acquireConnectionAsync() for \a conn_out)
+        @param status_out the state of the connection that the caller tracks, if any (the state of a candidate of a
+        race that failed raises the race's error and is cleared, as \a conn_out of acquireConnectionAsync()); set to
+        the state of the connection that the caller should track for failure detection (see acquireConnectionAsync()
+        for \a conn_out)
 
         @return as acquireConnectionAsync()
 
@@ -4964,6 +4970,13 @@ printf("%d connection(s) migrated\n", migrated);
         @since HttpClientIo 1.0
     */
     *EventNotifier acquireConnectionStatusAsync(string url, reference<*HttpClientConnectionStatus> status_out) {
+        # the state of a candidate of a race that failed gives the race's error, as in acquireConnectionAsyncIntern()
+        if (status_out) {
+            if (*hash<ExceptionInfo> race_err = status_out.getRaceError()) {
+                remove status_out;
+                throw race_err.err, race_err.desc, race_err.arg;
+            }
+        }
         *HttpClientConnection conn;
         *EventNotifier rv = acquireConnectionAsyncIntern(url, \conn);
         status_out = conn ? HttpClientIoSocketAccess::newStatus(conn) : NOTHING;
@@ -4995,6 +5008,15 @@ printf("%d connection(s) migrated\n", migrated);
     #! The body of acquireConnectionAsync(), for the callers that were checked
     private:internal *EventNotifier acquireConnectionAsyncIntern(string url,
             reference<*HttpClientConnection> conn_out) {
+        # a caller that calls again with the connection that it tracked, a candidate of a race that failed, gets the
+        # race's error, as the caller whose step ended a race did when the callers drove the race; the connection is
+        # no longer tracked, so a caller that tries again starts a new race (qore#8913)
+        if (conn_out) {
+            if (*hash<ExceptionInfo> race_err = conn_out.getRaceError()) {
+                remove conn_out;
+                throw race_err.err, race_err.desc, race_err.arg;
+            }
+        }
         # Pin @c pool_lock across this method: see @ref pool_lock_pin.
         RWLock pool_lock_pin = pool_lock;
         # Register as an in-flight caller so the destructor drains us: see @ref in_flight_drain.

@@ -387,9 +387,11 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
     #! Every request that waited for a race that failed gets the race's error, here a refused certificate
     /** The certificate of the server is refused and the HTTP/3 datagrams are refused, so the race fails with
         \c SOCKET-SSL-ERROR, which is never retried.  The first request (a synchronous operation, so that the test
-        decides when it runs) started the race and tracks its HTTP/3 candidate; another request waits for the race
-        too.  Before the fix, the request that did not take the race's last step counted the closed HTTP/3 candidate
-        as a failed attempt and failed with \c HTTPCLIENT-CONNECT-ERROR instead
+        decides when it runs) started the race and tracks its HTTP/3 candidate; another request and a caller of
+        acquireConnectionAsync() (which calls again with the connection that it tracks when its notifier is signaled)
+        wait for the race too.  Before the fix, the request that did not take the race's last step counted the closed
+        HTTP/3 candidate as a failed attempt and failed with \c HTTPCLIENT-CONNECT-ERROR instead, and a caller whose
+        call did not end the race started a new race when it called again
     */
     testRaceError() {
         GatedHttp1Server server(GuardMs, True);
@@ -405,9 +407,17 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         *hash<SocketPollInfo> info = op.continuePoll();
         assertTrue(exists info, "the request waits for its connection");
 
+        *HttpClientConnection tracked;
+        *EventNotifier n = mgr.acquireConnectionAsync(url, \tracked);
+        assertTrue(exists n, "the caller waits for the race");
         HttpCancellableFuture other = newOp(mgr, url).startAsync();
         assertThrows("SOCKET-SSL-ERROR", \other.get(), GuardMs);
         assertThrows("SOCKET-SSL-ERROR", sub () { drive(mgr, op, info); });
+        # the caller is woken when the race ends, and its next call raises the race's error
+        assertTrue(mgr.getController().waitForNotifier(n, GuardMs, GuardMs), "the caller is woken");
+        n.acknowledge();
+        assertThrows("SOCKET-SSL-ERROR", sub () { mgr.acquireConnectionAsync(url, \tracked); });
+        assertEq(NOTHING, tracked, "the connection that failed is no longer tracked");
 
         assertTrue(mgr.waitReleased(key, GuardMs), "the race's claim is released");
         assertFalse(mgr.hasAsyncRace(key), "the race has ended");

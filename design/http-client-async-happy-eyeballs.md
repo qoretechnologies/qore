@@ -64,7 +64,11 @@ that wakes finds the race's work done.
 - **Failed.**  The race's error (`heThrowConnectError()`: a refused certificate is `SOCKET-SSL-ERROR`, a sandbox
   denial `NETWORK-ACCESS-DENIED`, a refused TCP connection `SOCKET-CONNECT-ERROR`, otherwise
   `HTTPCLIENT-CONNECT-ERROR`) is recorded as the outcome of each candidate, and the candidates are closed.  When the
-  first step (in the caller's call) fails, the error is also raised to that caller.
+  first step (in the caller's call) fails, the error is also raised to that caller.  A caller that calls
+  `acquireConnectionAsync()` (or `acquireConnectionStatusAsync()`) again with a candidate of a failed race as the
+  connection it tracks gets the race's error, and the connection is no longer tracked, so that a caller that re-enters
+  on each wake (as the callers did when they drove the race) sees the error once and does not start a new race by
+  accident.
 - **Abandoned.**  `abandonAsyncHEForUrl()`/`abandonAsyncHEByKey()` are an optional early teardown: they end the
   race with `HTTPCLIENT-CONNECT-ERROR` ("abandoned before a protocol connected") for every waiter.  No caller has to
   call them; RestClientIo's ping no longer does.
