@@ -206,7 +206,7 @@ caller gets the completed action for itself, and the callback stays registered.
 ### Publication once per action set (qore#6947)
 
 `DataProviderActionCatalog::registerActions()` registers a list of actions (a `RestSchemaActionSet` and the
-hand-written and event actions of its module) with one `publishForCatalog()` per app instead of one per action:
+hand-written and event actions of its module) with one publication walk for the list instead of one per action:
 
 - the whole list is checked (`checkPublication()`) before `prepareAction()` validates it. Outside a deferred
   initialization the admission check (`checkRegistrationAdmission(..., publication=True)`) makes that check; in a
@@ -215,9 +215,22 @@ hand-written and event actions of its module) with one `publishForCatalog()` per
   `prepareAction()` calls `get_output_type` and `get_dynamic_options` at once for code that a sandbox governs (and
   `get_output_type` when there is no catalog worker), and a deferred initialization can run a value that a governed
   Program passed to library code; the check refuses a closure that runs the code of a sandboxed Program before it is
-  called (the qore#7745 rule). It also makes a list that spans several apps all or nothing: the apps are published
-  one after the other.
+  called (the qore#7745 rule).
 - a duplicated action of the list is refused (`ACTION-ERROR`) before anything is registered.
+- the list is registered all or nothing, also when it spans several apps, in three steps: (1) under the catalog lock,
+  the destination checks of every app (the app exists, an action class is allowed, no conflict with a registered
+  action; an equal registered action only adds the module as an owner); (2) one `publishAppsForCatalog()` of
+  everything that the list adds, which reserves every app of the list (`publishing{app}`) and releases the lock for
+  the walk: the walk checks all of it before it marks anything, so a refusal that its check finds (a value, a busy
+  lock, a stop, a limit) marks nothing; other writers of the apps wait for the reservation, so the checks of (1) still
+  hold after the walk; (3) the stores, which are hash and list assignments under the lock that run no code of a
+  caller, so that they cannot fail, and run with the cancellation of the thread deferred (`defer_thread_cancel()`), so
+  that an interrupt cannot stop them halfway. A refusal in (1) or (2) leaves nothing of the list registered for any
+  app. A walk refused after it marked (its last check finds a change made meanwhile) leaves marked values that nothing
+  stores, as a refused output-type batch does.
+- `waitForPublications()` waits until no publication reserves any app of the list before (1), and checks the list
+  again from its start after each wait (each wait releases the lock); a list is reserved only as a whole, under the
+  lock, so that two registrations of lists that share apps cannot wait for each other.
 
 `resolveOutputTypes()` calls the callbacks of the pending output types without the catalog lock, then publishes the
 results of each app in one walk:
@@ -239,7 +252,8 @@ results of each app in one walk:
   walk (`TransientFailures`: interrupt, cancellation, limit) and `SANDBOX-REGISTRATION-BUSY` are raised: the actions
   stay pending for the next reader.
 
-Tests: `examples/test/qlib/DataProvider/ActionPublicationBatch.qtest`,
+Tests: `examples/test/qlib/DataProvider/ActionPublicationBatch.qtest` (with the multi-app cases: a conflicting
+action, a refused publication, direct and deferred),
 `examples/test/qlib/RestSchemaActions/PublishedObjectsFu3.qtest` (walk counts).
 
 ### REST schema type builds

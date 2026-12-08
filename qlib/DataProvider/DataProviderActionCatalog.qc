@@ -4362,13 +4362,18 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             action.app, action.action);
     }
 
-    #! Registers a list of data provider actions in one publication pass per application
-    /** Publishes all actions belonging to the same application together as one list so that a shared schema or type
-        graph is walked once per action set rather than once per action (qore#6947).
+    #! Registers a list of data provider actions in one publication walk
+    /** Publishes all actions of the list together, so that a shared schema or type graph is walked once per list
+        rather than once per action (qore#6947).
 
         The whole list is checked for publication before any action of it is validated or registered, also in a
         deferred initialization (see @ref registerLazyAppActions()): a value that cannot be published refuses the
         list, and no callback of the list is called first; the admission rules are those of @ref registerAction().
+
+        The list is registered all or nothing, also when its actions belong to several applications: the checks of
+        every application (a missing application, a conflict with a registered action) are made before anything of
+        the list is published, and its actions are stored only after all of it has been published, so that an
+        exception raised by any of these steps leaves nothing of the list registered.
 
         @param actions the list of action definitions to register
 
@@ -4376,7 +4381,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         with an already registered action
         @throw APP-ERROR an action name is illegal
         @throw DATA-PROVIDER-REGISTRATION-DENIED the caller or a value in \a actions cannot be published
-        @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the publication walk
+        @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the publication walk; nothing of the list
+        is registered, and the call can be repeated
 
         @since DataProvider 3.14
     */
@@ -4394,8 +4400,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         # checkRegistrationAdmission() ran checkPublication(actions) unless in a deferred initialization that trusted
         # code registered or in an already-checked registration, where it returns at once: the list is checked here,
         # before prepareAction() calls its callbacks (get_output_type and get_dynamic_options, which it runs at once
-        # for code that a sandbox governs), and before anything of it is published, so that a list that spans
-        # several apps is refused as a whole (qore#6947, qore#7745)
+        # for code that a sandbox governs), and before anything of it is published (qore#6947, qore#7745)
         if (Priv::_trusted_deferred_init || DataProviderSandboxState::inCheckedRegistration()) {
             DataProvider::checkPublication(actions);
         }
@@ -4429,17 +4434,28 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProviderActionCatalog::initPending(app_name, InitPendingApp);
         }
 
+        # The list is registered in three steps, so that a refusal anywhere leaves nothing of it registered for any
+        # of its apps (qore#6947): (1) the destination checks of every app under lck, which no writer of the apps can
+        # change until (3), as the apps stay reserved; (2) one publication of everything that the list adds, with
+        # lck released; (3) the stores, under lck, which run no code of a caller and cannot be interrupted
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        DataProviderActionCatalog::waitForPublications(app_order);
+
+        # (1) destination checks: nothing is changed before all of them have passed
+        hash<string, hash<DataProviderAppInfo>> apps = {};
+        hash<string, list<hash<auto>>> to_publish = {};
+        hash<string, list<hash<auto>>> duplicates = {};
+        list<hash<DataProviderActionInfo>> pub_list = ();
         foreach string app_name in (app_order) {
-            DataProviderActionCatalog::waitForPublication(app_name);
             *hash<DataProviderAppInfo> app = appcache{app_name};
             if (!app) {
                 throw "ACTION-ERROR", sprintf("Application %y not registered (action %y)", app_name,
                     by_app{app_name}[0].action);
             }
 
-            list<hash<auto>> to_publish = ();
-            list<hash<auto>> duplicates = ();
+            apps{app_name} = app;
+            to_publish{app_name} = ();
+            duplicates{app_name} = ();
             foreach hash<auto> entry in (by_app{app_name}) {
                 hash<DataProviderActionInfo> action = entry.action;
                 if (app.scheme && exists action.cls) {
@@ -4450,7 +4466,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 if (*hash<DataProviderActionInfo> act = app_actionmap{action.app}{action.action}) {
                     if (exists _lazy_reg_id && lazy_action_regs{action.app}{action.action} == _lazy_reg_id) {
                         entry.replace = True;
-                        to_publish += entry;
+                        to_publish{app_name} += entry;
                         continue;
                     }
                     hash<DataProviderActionInfo> registered = action;
@@ -4460,7 +4476,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         registered.output_type = act.output_type;
                     }
                     if (!DataProviderActionCatalog::compareActions(registered, act)) {
-                        duplicates += entry;
+                        duplicates{app_name} += entry;
                         continue;
                     }
                     list<string> diff = ();
@@ -4473,55 +4489,64 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                         act.app, act.action, diff);
                 }
                 entry.replace = False;
-                to_publish += entry;
+                to_publish{app_name} += entry;
             }
-
-            if (to_publish) {
-                list<hash<DataProviderActionInfo>> pub_list = map $1.action, to_publish;
-                DataProviderActionCatalog::publishForCatalog(app_name, pub_list);
-            }
-
-            foreach hash<auto> entry in (duplicates) {
-                hash<DataProviderActionInfo> action = entry.action;
-                DataProviderActionCatalog::recordActionRegistration(action);
-                if (module_path) {
-                    bool new_owner = !actionmodmap{action.app}{action.action}{module_path};
-                    actionmodmap{action.app}{action.action}{module_path} = True;
-                    if (new_owner) {
-                        ++catalog_revision;
-                    }
-                }
-                DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action);
-            }
-
-            foreach hash<auto> entry in (to_publish) {
-                hash<DataProviderActionInfo> action = entry.action;
-                DataProviderActionCatalog::recordActionRegistration(action);
-                if (entry.replace) {
-                    DataProviderActionCatalog::replaceAction(app, entry.key, action, entry.has_get_output_type);
-                    continue;
-                }
-                top_actionmap{entry.key} = action;
-                app_actionmap{action.app}{action.action} = action;
-                ++catalog_revision;
-                if (exists _lazy_reg_id) {
-                    lazy_action_regs{action.app}{action.action} = _lazy_reg_id;
-                }
-                if (module_path) {
-                    actionmodmap{action.app}{action.action}{module_path} = True;
-                }
-                if (app.scheme) {
-                    if (!smap{app.scheme}) {
-                        smap{app.scheme} = ();
-                    }
-                    smap{app.scheme} += action;
-                }
-                if (entry.has_get_output_type) {
-                    resolve_output_types{action.app}{action.action} = True;
-                }
-                DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action);
-            }
+            pub_list += map $1.action, to_publish{app_name};
         }
+
+        # (2) everything that the list adds is published at once: the walk checks all of it before it marks any of
+        # it, so a value of any app that cannot be published refuses the list before anything is marked
+        if (pub_list) {
+            DataProviderActionCatalog::publishAppsForCatalog(app_order, pub_list);
+        }
+
+        # (3) the stores: hash and list assignments under lck, with no callback or other code of a caller, so that
+        # they cannot fail; a cancellation or interrupt of the thread is deferred until all of them are made
+        defer_thread_cancel(sub () {
+            foreach string app_name in (app_order) {
+                foreach hash<auto> entry in (duplicates{app_name}) {
+                    hash<DataProviderActionInfo> action = entry.action;
+                    DataProviderActionCatalog::recordActionRegistration(action);
+                    if (module_path) {
+                        bool new_owner = !actionmodmap{action.app}{action.action}{module_path};
+                        actionmodmap{action.app}{action.action}{module_path} = True;
+                        if (new_owner) {
+                            ++catalog_revision;
+                        }
+                    }
+                    DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action);
+                }
+
+                foreach hash<auto> entry in (to_publish{app_name}) {
+                    hash<DataProviderActionInfo> action = entry.action;
+                    DataProviderActionCatalog::recordActionRegistration(action);
+                    if (entry.replace) {
+                        DataProviderActionCatalog::replaceAction(apps{app_name}, entry.key, action,
+                        entry.has_get_output_type);
+                        continue;
+                    }
+                    top_actionmap{entry.key} = action;
+                    app_actionmap{action.app}{action.action} = action;
+                    ++catalog_revision;
+                    if (exists _lazy_reg_id) {
+                        lazy_action_regs{action.app}{action.action} = _lazy_reg_id;
+                    }
+                    if (module_path) {
+                        actionmodmap{action.app}{action.action}{module_path} = True;
+                    }
+                    if (apps{app_name}.scheme) {
+                        if (!smap{apps{app_name}.scheme}) {
+                            smap{apps{app_name}.scheme} = ();
+                        }
+                        smap{apps{app_name}.scheme} += action;
+                    }
+                    if (entry.has_get_output_type) {
+                        resolve_output_types{action.app}{action.action} = True;
+                    }
+                    DataProviderActionCatalog::clearSuccessfulInitializationState(action.app, action.action);
+                }
+            }
+        });
     }
 
     #! Validates and normalizes one action definition before destination checks and publication
@@ -4701,6 +4726,14 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProvider::freezePublishedObjects(value);
             return;
         }
+        DataProviderActionCatalog::publishAppsForCatalog((app,), value);
+    }
+
+    #! Publishes a value for several applications in one walk; lck is held, and none of the applications is reserved
+    /** The applications stay reserved, so that other writers of them wait, until the walk has ended and lck is held
+        again: the destination checks that the caller made under lck before the call still hold after it
+    */
+    private:internal static publishAppsForCatalog(list<string> apps, auto value) {
         Counter done(1);
         *bool prior = Priv::_publishing_catalog_entry;
         bool unlocked = False;
@@ -4709,14 +4742,36 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 lck.lock();
             }
             Priv::_publishing_catalog_entry = prior;
-            remove publishing{app};
+            map remove publishing{$1}, apps;
             done.dec();
         });
-        publishing{app} = {"pid": getpid(), "done": done};
+        hash<auto> reservation = {"pid": getpid(), "done": done};
+        map publishing{$1} = reservation, apps;
         Priv::_publishing_catalog_entry = True;
         lck.unlock();
         unlocked = True;
         DataProvider::freezePublishedObjects(value);
+    }
+
+    #! Waits until no publication reserves any of the given applications; lck is held
+    /** waitForPublication() releases lck while it waits, and another application of the list can be reserved
+        meanwhile: the list is checked again from its start after each wait, so that the call returns with lck held
+        and none of the applications reserved
+    */
+    private:internal static waitForPublications(list<string> apps) {
+        while (True) {
+            *string reserved;
+            foreach string app in (apps) {
+                if (publishing{app}) {
+                    reserved = app;
+                    break;
+                }
+            }
+            if (!exists reserved) {
+                return;
+            }
+            DataProviderActionCatalog::waitForPublication(reserved);
+        }
     }
 
     #! Records capability and pending state once the destination has accepted the action
