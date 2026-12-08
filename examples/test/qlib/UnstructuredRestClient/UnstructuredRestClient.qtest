@@ -759,11 +759,17 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
         # configured is one of the known deployments (with a different scheme/trailing slash to
         # exercise URL normalization), so adoptWorkingApiUrl() retries the other known deployment
         string configured_known = replace(configured.getUrl(), "http://", "unstructuredhttp://") + "/";
+        # the servers are stopped, not waited for: a server that the ping does not reach ends at once
+        on_exit {
+            configured.stop();
+            working.stop();
+        }
         TestUnstructuredConnection conn = getTestConnection(configured, NOTHING,
             (configured_known, working.getUrl()));
         hash<auto> ping = conn.ping(True);
-        configured.wait();
-        working.wait();
+        configured.stop();
+        working.stop();
+        assertEq((1, 1), (configured.requests, working.requests), "premise: both deployments are pinged");
         assertEq(NOTHING, configured.error);
         assertEq(NOTHING, working.error);
 
@@ -806,6 +812,11 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
         CaptureServer working("[]", "200 OK", "127.0.0.1");
         string configured_url = replace(configured.getUrl(), "http://", "http://fake-user:" + Pass + "@");
         string working_url = replace(working.getUrl(), "http://", "http://fake-user:" + Pass + "@");
+        # the servers are stopped, not waited for: a server that the ping does not reach ends at once
+        on_exit {
+            configured.stop();
+            working.stop();
+        }
         TestUnstructuredConnection pconn(configured_url, {"apikey": "ping-key", "http_version": "1.1"},
             (configured_url, working_url));
         StringOutputStream out();
@@ -815,8 +826,9 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
         logger.addAppender(appender);
         pconn.setLogger(logger);
         hash<auto> ping = pconn.ping(True);
-        configured.wait();
-        working.wait();
+        configured.stop();
+        working.stop();
+        assertEq((1, 1), (configured.requests, working.requests), "premise: both deployments are pinged");
         assertTrue(ping.ok, sprintf("premise: the ping moves the connection: %s", ping.info ?? "no info"));
         string log = out.getData();
         assertRegex("is not accepted by .* but is accepted by", log, "premise: the move is logged");
@@ -833,6 +845,10 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
             CaptureServer other("{\"detail\": \"API key is invalid\"}", "401 Unauthorized", "127.0.0.1");
             string rejecting_url = replace(rejecting.getUrl(), "http://", "http://fake-user:" + ConfiguredPass + "@");
             string other_url = replace(other.getUrl(), "http://", "http://fake-user:" + CandidatePass + "@");
+            on_exit {
+                rejecting.stop();
+                other.stop();
+            }
             TestUnstructuredConnection rconn(rejecting_url, {"apikey": "ping-key", "http_version": "1.1"},
                 (rejecting_url, other_url));
             StringOutputStream rout();
@@ -842,8 +858,9 @@ public class UnstructuredRestClientTest inherits QUnit::Test {
             rlogger.addAppender(rappender);
             rconn.setLogger(rlogger);
             hash<auto> rping = rconn.ping();
-            rejecting.wait();
-            other.wait();
+            rejecting.stop();
+            other.stop();
+            assertEq((1, 1), (rejecting.requests, other.requests), "premise: both deployments are pinged");
             assertFalse(rping.ok, "premise: no deployment accepts the key");
             string rlog = rout.getData();
             assertRegex("or by any other known deployment", rlog, "premise: the rejections are logged");
