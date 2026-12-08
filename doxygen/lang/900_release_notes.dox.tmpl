@@ -1936,6 +1936,11 @@
     API 2.4; see @ref interruptible_io_descriptors;
     <a href="https://github.com/qoretechnologies/qore/issues/8639">issue 8639</a>).
 
+    @par Close-On-Exec Sockets for Binary Modules
+    Binary modules create their sockets with the new <tt>q_socket_cloexec()</tt> (\c qore/QoreLib.h, POSIX; additive
+    in module API 2.4), close-on-exec also on systems without \c SOCK_CLOEXEC (macOS); see
+    @ref interruptible_io_descriptors (<a href="https://github.com/qoretechnologies/qore/issues/8844">issue 8844</a>).
+
     @par Locale-Independent Float Text in the C++ API
     Binary modules that write a data format append a float as \c "%.*g" writes it in the C locale, whatever numeric
     locale is set, with \c q_concat_float_g() (\c QORE_HAS_CONCAT_FLOAT_G;
@@ -3939,10 +3944,6 @@
       programs that other threads start while the command runs: the descriptors that the library creates are not
       inherited (<a href="https://github.com/qoretechnologies/qore/issues/8567">issue 8567</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/8641">issue 8641</a>)
-    - a program that another thread starts no longer inherits the line editor's history file while it is open,
-      nor, on macOS, a socket that the library or the \c mongodb module is creating; modules create sockets with
-      <tt>q_socket_cloexec()</tt> (see @ref interruptible_io_descriptors;
-      <a href="https://github.com/qoretechnologies/qore/issues/8844">issue 8844</a>)
 
     - arbitrary-precision numbers in @ref Qore::Serializable::serialize() "serialized data", from
       @ref Qore::sprintf() "sprintf()" and parsed from strings no longer depend on a numeric locale that an

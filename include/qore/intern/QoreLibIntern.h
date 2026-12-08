@@ -2163,6 +2163,15 @@ DLLLOCAL int qore_socket_cloexec_fallback(int family, int type, int protocol);
     standard descriptor numbers; the callers do that.
 */
 DLLLOCAL int qore_accept_cloexec_fallback(int fd, struct sockaddr* addr, socklen_t* size);
+
+//! Duplicates \a fd onto the number \a target, which is close-on-exec afterwards; returns \a target, or -1 with errno
+//! set and nothing changed (qore#8844)
+/** \c dup2() clears the close-on-exec flag of \a target: on Linux \c dup3() sets it in the same call; elsewhere
+    (macOS) \c fcntl() sets it right after \c dup2(), within the close-on-exec window (see
+    QoreCloexecWindowSpawnHelper).  Retried on \c EINTR.  A failure of the \c fcntl() call leaves \a target as
+    \c dup2() made it (the number is the caller's, so it is not closed).
+*/
+DLLLOCAL int qore_dup2_cloexec(int fd, int target);
 #endif
 
 #ifndef _Q_WINDOWS

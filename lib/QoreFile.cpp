@@ -1959,10 +1959,48 @@ int qore_socket_cloexec_fallback(int family, int type, int protocol) {
 }
 
 int qore_accept_cloexec_fallback(int fd, struct sockaddr* addr, socklen_t* size) {
+#ifdef DEBUG
     // the window must never be held while accept() waits for a connection, which fork() would wait for: the library
     // accepts only on non-blocking sockets (OptionalNonBlockingHelper, qore_socket_hold_port_by_connection())
-    assert(fcntl(fd, F_GETFL) & O_NONBLOCK);
+    int fl = fcntl(fd, F_GETFL);
+    assert(fl != -1 && (fl & O_NONBLOCK));
+#endif
     return q_cloexec_window_create([fd, addr, size] () { return ::accept(fd, addr, size); });
+}
+
+int qore_dup2_cloexec(int fd, int target) {
+    int rc;
+#ifdef __linux__
+#ifdef DEBUG
+    if (!qore_dbg_sock_cloexec_fallback.load(std::memory_order_relaxed))
+#endif
+    {
+        while ((rc = ::dup3(fd, target, O_CLOEXEC)) < 0 && errno == EINTR) {
+        }
+        return rc;
+    }
+#endif
+    int lrc = pthread_rwlock_rdlock(&qore_cloexec_window);
+    if (lrc) {
+        // EAGAIN: too many shared holders; nothing is changed
+        errno = lrc;
+        return -1;
+    }
+    while ((rc = ::dup2(fd, target)) < 0 && errno == EINTR) {
+    }
+    if (rc >= 0) {
+#ifdef DEBUG
+        if (void (*hook)(const int*) = qore_dbg_cloexec_window_hook.load(std::memory_order_acquire)) {
+            const int fds[2] = {target, -1};
+            hook(fds);
+        }
+#endif
+        ::fcntl(target, F_SETFD, FD_CLOEXEC);
+    }
+    int err = errno;
+    pthread_rwlock_unlock(&qore_cloexec_window);
+    errno = err;
+    return rc;
 }
 
 //! creates a pipe whose ends are close-on-exec (and non-blocking) when they are created, if the running system has

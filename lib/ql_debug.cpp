@@ -14378,26 +14378,33 @@ public:
         With @p inert_fails, no inert socket can be made (qore_dbg_inert_socket_fails, as when the process has no
         free descriptor), or with @p dup_fails it cannot take the number (qore_dbg_inert_dup_fails): the descriptor is
         then only shut down, and its number must still be kept by the attempt and nothing adopted.  Without them, the
-        inert socket keeps the close-on-exec flag of the number.
+        inert socket keeps the close-on-exec flag of the number; with @p cloexec_fallback, also where the system has
+        no \c SOCK_CLOEXEC and no \c dup3() (qore_dbg_sock_cloexec_fallback: \c dup2() and \c fcntl() in the
+        close-on-exec window, qore#8844).
     */
     static void runConnectCloseInProgress(UnitTestCounters& c, ConnectCloseMode mode, bool inert_fails = false,
-            bool dup_fails = false) {
+            bool dup_fails = false, bool cloexec_fallback = false) {
         std::string when = mode == CCM_DESTROY ? " (closed, then destroyed"
             : (mode == CCM_POLL_AFTER ? " (closed, then stepped" : " (closed in a step");
-        when += inert_fails ? ", no inert socket)" : (dup_fails ? ", inert socket not taken)" : ")");
+        when += inert_fails ? ", no inert socket" : (dup_fails ? ", inert socket not taken" : "");
+        when += cloexec_fallback ? ", without SOCK_CLOEXEC and dup3())" : ")";
         auto msg = [&when](const char* text) {
             return std::string(text) + when;
         };
         struct InertFailHelper {
-            explicit InertFailHelper(bool fail, bool dup) {
+            bool old_cloexec_fallback;
+
+            explicit InertFailHelper(bool fail, bool dup, bool cloexec_fallback)
+                    : old_cloexec_fallback(qore_dbg_sock_cloexec_fallback.exchange(cloexec_fallback)) {
                 qore_dbg_inert_socket_fails.store(fail, std::memory_order_relaxed);
                 qore_dbg_inert_dup_fails.store(dup, std::memory_order_relaxed);
             }
             ~InertFailHelper() {
                 qore_dbg_inert_socket_fails.store(false, std::memory_order_relaxed);
                 qore_dbg_inert_dup_fails.store(false, std::memory_order_relaxed);
+                qore_dbg_sock_cloexec_fallback.store(old_cloexec_fallback);
             }
-        } ifh(inert_fails, dup_fails);
+        } ifh(inert_fails, dup_fails, cloexec_fallback);
         const bool fallback = inert_fails || dup_fails;
         unsigned fallbacks = qore_dbg_inert_socket_fallbacks.load(std::memory_order_relaxed);
         ExceptionSink xsink;
@@ -32968,7 +32975,6 @@ static QoreValue f_dbg_pipe_cloexec(const QoreListNode* params, RuntimeConfig& r
 namespace {
 //! the state of dbg_cloexec_window_check() (qore#8595)
 struct DbgCloexecWindowState {
-    std::mutex m;
     std::condition_variable cv;
     //! the thread whose descriptor is held in its close-on-exec window
     std::thread::id holder;
@@ -32986,31 +32992,38 @@ struct DbgCloexecWindowState {
     bool start_waited = false;
 };
 
-//! the state of the running check, or nullptr
-std::atomic<DbgCloexecWindowState*> dbg_cloexec_window_state{nullptr};
+//! the lock of the state of the running check: the hooks run in any thread (the fallbacks are process-wide), and
+//! reach the state only with it held, so never after the check has ended; never destroyed: code run at exit can
+//! use it (qore#8450)
+QoreNeverDestroyed<std::mutex> dbg_cloexec_window_m_storage;
+std::mutex& dbg_cloexec_window_m = dbg_cloexec_window_m_storage.value;
 
-//! holds the pipe of the holder thread in its close-on-exec window until it is released
+//! the state of the running check, or nullptr; changed with dbg_cloexec_window_m held
+DbgCloexecWindowState* dbg_cloexec_window_state = nullptr;
+
+//! holds the descriptor of the holder thread in its close-on-exec window until it is released
 void dbg_cloexec_window_hold(const int* fds) {
-    DbgCloexecWindowState* s = dbg_cloexec_window_state.load(std::memory_order_acquire);
-    if (!s) {
-        return;
-    }
-    std::unique_lock<std::mutex> l(s->m);
-    if (std::this_thread::get_id() != s->holder) {
+    std::unique_lock<std::mutex> l(dbg_cloexec_window_m);
+    DbgCloexecWindowState* s = dbg_cloexec_window_state;
+    if (!s || std::this_thread::get_id() != s->holder) {
         return;
     }
     s->entered = true;
     s->cv.notify_all();
+    // the holder is the thread of the check, so the state lives until it returns
     s->cv.wait(l, [s] () { return s->release; });
 }
 
 //! counts the threads that start waiting for the window exclusively
 void dbg_cloexec_window_waiting(bool waiting) {
-    DbgCloexecWindowState* s = dbg_cloexec_window_state.load(std::memory_order_acquire);
-    if (!s || !waiting) {
+    if (!waiting) {
         return;
     }
-    std::lock_guard<std::mutex> l(s->m);
+    std::lock_guard<std::mutex> l(dbg_cloexec_window_m);
+    DbgCloexecWindowState* s = dbg_cloexec_window_state;
+    if (!s) {
+        return;
+    }
     ++s->waiting;
     s->cv.notify_all();
 }
@@ -33146,76 +33159,99 @@ static QoreValue f_dbg_cloexec_window_check(const QoreListNode* params, RuntimeC
     DbgCloexecWindowState s;
     s.holder = std::this_thread::get_id();
     std::atomic<bool>& fallback = kind == "pipe" ? qore_dbg_pipe2_fallback : qore_dbg_sock_cloexec_fallback;
-    bool old_fallback = fallback.exchange(true);
-    dbg_cloexec_window_state.store(&s, std::memory_order_release);
-    qore_dbg_cloexec_window_hook.store(dbg_cloexec_window_hold, std::memory_order_release);
-    qore_dbg_cloexec_window_wait_hook.store(dbg_cloexec_window_waiting, std::memory_order_release);
     int list_err = 0;
+    int fds[2] = {-1, -1};
     // starts the listing once this thread holds its descriptor (or is done), and releases the descriptor once the
     // listing waits for the window (or was started)
     std::thread coordinator;
-    try {
-        coordinator = std::thread([&s, &method, &dir, &list_err] () {
-            {
-                // the bound only ends a failed check
-                std::unique_lock<std::mutex> l(s.m);
-                s.cv.wait_for(l, std::chrono::seconds(30), [&s] () { return s.entered || s.done; });
-            }
-            std::thread starter;
-            try {
-                starter = std::thread([&s, &method, &dir, &list_err] () {
-                    list_err = dbg_cloexec_window_list_fds(method, dir + "/during");
-                    std::lock_guard<std::mutex> l(s.m);
-                    s.started = true;
+    {
+        // ends the check on every path, also a C++ exception: this thread is done, the coordinator is joined, and
+        // the hooks, the state and the switch are reset
+        struct CheckGuard {
+            DbgCloexecWindowState& s;
+            std::thread& coordinator;
+            std::atomic<bool>& fallback;
+            bool old_fallback;
+
+            ~CheckGuard() {
+                {
+                    // this thread is done also if it created no descriptor
+                    std::lock_guard<std::mutex> l(dbg_cloexec_window_m);
+                    s.done = true;
                     s.cv.notify_all();
-                });
-            } catch (const std::system_error& e) {
-                std::lock_guard<std::mutex> l(s.m);
-                list_err = e.code().value() ? e.code().value() : EAGAIN;
-                s.started = true;
+                }
+                if (coordinator.joinable()) {
+                    coordinator.join();
+                }
+                qore_dbg_cloexec_window_hook.store(nullptr, std::memory_order_release);
+                qore_dbg_cloexec_window_wait_hook.store(nullptr, std::memory_order_release);
+                {
+                    std::lock_guard<std::mutex> l(dbg_cloexec_window_m);
+                    dbg_cloexec_window_state = nullptr;
+                }
+                fallback.store(old_fallback);
             }
-            {
-                // the bound only ends a failed check: the starting thread waits for the window, or starts the program
-                std::unique_lock<std::mutex> l(s.m);
-                s.cv.wait_for(l, std::chrono::seconds(30), [&s] () { return s.waiting > 0 || s.started; });
-                s.start_waited = s.waiting > 0 && !s.started;
-                s.release = true;
-                s.cv.notify_all();
-            }
-            if (starter.joinable()) {
-                starter.join();
-            }
-        });
-    } catch (const std::system_error& e) {
-        xsink->raiseException("DBG-CLOEXEC-WINDOW-ERROR", "cannot start a thread: %s", e.what());
-    }
-    int fds[2] = {-1, -1};
-    if (coordinator.joinable()) {
-        if (kind == "pipe") {
-            int f[2];
-            if (!qore_pipe_cloexec(f, false)) {
-                fds[0] = f[0];
-                fds[1] = f[1];
-            }
-        } else if (kind == "socket") {
-            fds[0] = qore_socket_cloexec(AF_INET, SOCK_STREAM, 0);
-        } else if (kind == "accept") {
-            fds[0] = qore_accept_cloexec(pending.lfd, nullptr, nullptr);
-        } else {
-            ValueHolder rv(code->invoke(nullptr, xsink), xsink);
-        }
+        } guard{s, coordinator, fallback, fallback.exchange(true)};
         {
-            // this thread is done also if it created no descriptor
-            std::lock_guard<std::mutex> l(s.m);
-            s.done = true;
-            s.cv.notify_all();
+            std::lock_guard<std::mutex> l(dbg_cloexec_window_m);
+            dbg_cloexec_window_state = &s;
         }
-        coordinator.join();
+        qore_dbg_cloexec_window_hook.store(dbg_cloexec_window_hold, std::memory_order_release);
+        qore_dbg_cloexec_window_wait_hook.store(dbg_cloexec_window_waiting, std::memory_order_release);
+        try {
+            coordinator = std::thread([&s, &method, &dir, &list_err] () {
+                {
+                    // the bound only ends a failed check
+                    std::unique_lock<std::mutex> l(dbg_cloexec_window_m);
+                    s.cv.wait_for(l, std::chrono::seconds(30), [&s] () { return s.entered || s.done; });
+                }
+                std::thread starter;
+                try {
+                    starter = std::thread([&s, &method, &dir, &list_err] () {
+                        int err = dbg_cloexec_window_list_fds(method, dir + "/during");
+                        std::lock_guard<std::mutex> l(dbg_cloexec_window_m);
+                        list_err = err;
+                        s.started = true;
+                        s.cv.notify_all();
+                    });
+                } catch (const std::exception&) {
+                    std::lock_guard<std::mutex> l(dbg_cloexec_window_m);
+                    list_err = EAGAIN;
+                    s.started = true;
+                }
+                {
+                    // the bound only ends a failed check: the starting thread waits for the window, or starts the
+                    // program
+                    std::unique_lock<std::mutex> l(dbg_cloexec_window_m);
+                    s.cv.wait_for(l, std::chrono::seconds(30), [&s] () { return s.waiting > 0 || s.started; });
+                    s.start_waited = s.waiting > 0 && !s.started;
+                    s.release = true;
+                    s.cv.notify_all();
+                }
+                if (starter.joinable()) {
+                    starter.join();
+                }
+            });
+        } catch (const std::exception& e) {
+            xsink->raiseException("DBG-CLOEXEC-WINDOW-ERROR", "cannot start a thread: %s", e.what());
+        }
+        // no descriptor is held in its window without the coordinator, which releases it
+        if (coordinator.joinable()) {
+            if (kind == "pipe") {
+                int f[2];
+                if (!qore_pipe_cloexec(f, false)) {
+                    fds[0] = f[0];
+                    fds[1] = f[1];
+                }
+            } else if (kind == "socket") {
+                fds[0] = qore_socket_cloexec(AF_INET, SOCK_STREAM, 0);
+            } else if (kind == "accept") {
+                fds[0] = qore_accept_cloexec(pending.lfd, nullptr, nullptr);
+            } else {
+                ValueHolder rv(code->invoke(nullptr, xsink), xsink);
+            }
+        }
     }
-    qore_dbg_cloexec_window_hook.store(nullptr, std::memory_order_release);
-    qore_dbg_cloexec_window_wait_hook.store(nullptr, std::memory_order_release);
-    dbg_cloexec_window_state.store(nullptr, std::memory_order_release);
-    fallback.store(old_fallback);
     for (int fd : fds) {
         if (fd >= 0) {
             ::close(fd);
@@ -41820,6 +41856,8 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_DESTROY, true);
     AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_POLL_AFTER, true);
     AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_IN_STEP, true);
+    AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_DESTROY, false, false, true);
+    AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_POLL_AFTER, false, false, true);
     AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_DESTROY, false, true);
     AsyncIoDescriptorHoldTest::runConnectCloseInProgress(c, AsyncIoDescriptorHoldTest::CCM_POLL_AFTER, false, true);
     AsyncIoDescriptorHoldTest::runConnectCloseRegistered(c, false);

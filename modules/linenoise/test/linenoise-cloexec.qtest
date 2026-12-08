@@ -55,6 +55,11 @@ class LinenoiseCloexecTest inherits QUnit::Test {
                 loaded.push("OK");
             } catch (hash<ExceptionInfo> ex) {
                 loaded.push(ex.err);
+                # a load that failed before it opened the FIFO: its reader is taken here, so that the test's open and
+                # write end and the test fails on its assertions instead of waiting
+                File r();
+                r.open2(fifo, O_RDONLY);
+                r.read(-1);
             }
         }();
         list<string> during;
@@ -102,10 +107,14 @@ class LinenoiseCloexecTest inherits QUnit::Test {
                 saved.push("OK");
             } catch (hash<ExceptionInfo> ex) {
                 saved.push(ex.err);
+                # a save that failed before it opened the FIFO: its writer is taken here, so that the test's open and
+                # read end and the test fails on its assertions instead of waiting
+                File w();
+                w.open2(fifo, O_WRONLY);
             }
         }();
         list<string> during;
-        string data;
+        *string data;
         {
             File r();
             # returns once the save has opened the FIFO

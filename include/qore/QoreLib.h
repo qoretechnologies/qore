@@ -877,9 +877,9 @@ DLLEXPORT int q_move_from_standard_descriptor_intern(int fd);
 
     @par Example:
     @code{.cpp}
-int fd = q_move_from_standard_descriptor(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
+int fd = q_move_from_standard_descriptor(::open(path, O_RDONLY | O_CLOEXEC));
 if (fd < 0) {
-    return xsink->raiseErrnoException("MY-MODULE-SOCKET-ERROR", errno, "cannot create a socket");
+    return xsink->raiseErrnoException("MY-MODULE-OPEN-ERROR", errno, "cannot open '%s'", path);
 }
     @endcode
 

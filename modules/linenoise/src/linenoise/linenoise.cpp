@@ -2383,7 +2383,9 @@ static void filenameCompletionCallback(const char* input, linenoiseCompletions* 
   std::string openDir = dirPath.empty() ? "." : dirPath;
   // close-on-exec, so that no program that another thread starts meanwhile inherits it (qore#8844)
   int dfd = open(openDir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  if (dfd < 0) return;
+  if (dfd < 0) {
+    return;
+  }
   DIR* dir = fdopendir(dfd);
   if (!dir) {
     close(dfd);

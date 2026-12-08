@@ -13,7 +13,7 @@
 
 %exec-class SocketCloexecTest
 
-#! The sockets that the library creates and accepts are close-on-exec also without SOCK_CLOEXEC and accept4() (qore#8844)
+#! The sockets that the library creates and accepts are close-on-exec without SOCK_CLOEXEC and accept4() (qore#8844)
 /** Where the system has no SOCK_CLOEXEC and no accept4() (macOS), the library creates the socket with socket() or
     accept() and makes it close-on-exec with fcntl() right after, within the close-on-exec window that fork() and the
     library's own program starts wait for, as for a pipe without pipe2() (qore#8595).  A debug switch

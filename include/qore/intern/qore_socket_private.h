@@ -3650,35 +3650,22 @@ public:
             errno = EMFILE;
         } else
 #endif
-#ifdef SOCK_CLOEXEC
-        inert = qore_move_internal_descriptor(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
-#else
-        inert = qore_move_internal_descriptor(::socket(AF_UNIX, SOCK_STREAM, 0));
-#endif
+        inert = qore_socket_cloexec_internal(AF_UNIX, SOCK_STREAM, 0);
         if (inert < 0) {
             inertFallback(fd, "no inert socket");
             return false;
         }
-        // the number keeps the close-on-exec flag of the socket's descriptors, which dup2() clears
+        // the number keeps the close-on-exec flag of the socket's descriptors, which dup2() clears: set again without
+        // a window in which a program that another thread starts inherits it (qore#8844)
         int rc;
-        while (true) {
 #ifdef DEBUG
-            if (qore_dbg_inert_dup_fails.load(std::memory_order_relaxed)) {
-                // as if the number could not be taken: nothing is replaced
-                rc = -1;
-                errno = EBADF;
-                break;
-            }
+        if (qore_dbg_inert_dup_fails.load(std::memory_order_relaxed)) {
+            // as if the number could not be taken: nothing is replaced
+            rc = -1;
+            errno = EBADF;
+        } else
 #endif
-#ifdef __linux__
-            rc = ::dup3(inert, fd, O_CLOEXEC);
-#else
-            rc = ::dup2(inert, fd);
-#endif
-            if (rc >= 0 || errno != EINTR) {
-                break;
-            }
-        }
+        rc = qore_dup2_cloexec(inert, fd);
         if (rc < 0) {
             int err = errno;
             ::close(inert);
@@ -3686,9 +3673,6 @@ public:
             inertFallback(fd, "the inert socket cannot take the number");
             return false;
         }
-#ifndef __linux__
-        ::fcntl(fd, F_SETFD, FD_CLOEXEC);
-#endif
         ::close(inert);
         return true;
     }
