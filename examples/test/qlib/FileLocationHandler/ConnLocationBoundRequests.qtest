@@ -154,6 +154,23 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
             "X-Rewrite-URL": "zqvrewrite",
             "X-Host": "zqvxhost",
             "X-Original-Host": "zqvorighost",
+            "Proxy": "zqvproxy",
+            "proxy": "zqvproxy2",
+            "PROXY": "zqvproxy3",
+            "X-Original-URI": "zqvoriguri",
+            "X-Original-Forwarded-For": "zqvorigfwd",
+            "X-HTTP-Host-Override": "zqvhostoverride",
+            "True-Client-IP": "zqvip1",
+            "X-Client-IP": "zqvip2",
+            "X-Cluster-Client-IP": "zqvip3",
+            "Client-IP": "zqvip4",
+            "X-Originating-IP": "zqvip5",
+            "X-Remote-Addr": "zqvip6",
+            "X-ProxyUser-Ip": "zqvip7",
+            "Via": "zqvvia",
+            "Max-Forwards": "zqvmaxfwd",
+            # a name that lwr() maps to an ASCII token (with a Kelvin sign) is not a token
+            "X-Key": "zqvkelvin",
         };
         HTTPClient hc({"url": sprintf("http://httpuser:httppass@127.0.0.1:%d", port)});
         AbstractFileLocationHandler h = FileLocationHandler::getHttpHandlerForClient(hc);
@@ -194,6 +211,10 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
             assertEq("LOCATION-ERROR", ex.err, name + " (http, write): " + ex.desc);
         }
         assertEq(start, handler.getRequests().size(), "a request reached the server");
+
+        # a "." is part of a header name: X.Forwarded.For is another header than X-Forwarded-For, and is sent
+        assertEq("data", h.getTextFile("http", "/f.txt", {"headers": {"X.Forwarded.For": "1"}}));
+        assertEq(start + 1, handler.getRequests().size());
     }
 
     restMethodTest() {
