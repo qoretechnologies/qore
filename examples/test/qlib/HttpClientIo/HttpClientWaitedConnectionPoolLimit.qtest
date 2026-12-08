@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - background happy-eyeballs races over QUIC and TLS connections on I/O controller watches, and the cancellation of a thread in a Queue wait while it creates a TLS connection
+# test-platform: macos - background happy-eyeballs races over QUIC and TLS connections on I/O controller watches, async connection acquisition beside them, and the cancellation of a thread in a Queue wait while it creates a TLS connection
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -39,6 +39,15 @@
     Also tested: every check of the limit counts the open connections that can take requests (a draining connection
     does not block the creation of a connection), and a pending cancellation of the thread does not leave a new
     connection or the winner of a race open outside the pool.
+
+    The async path for a protocol that is set (acquireConnectionAsync(), qore#8964) never blocks, so it does not wait
+    for the claim of a synchronous request or of a background race: its connection is checked against the limit when
+    it is pooled.  The test holds the async caller in the creation of its connection (a createConnection() hook) while
+    the other connection is pooled, in each order: when the pool is full, the async caller's connection is closed and
+    the caller is given the pooled connection, or gets HTTPCLIENT-CAPACITY-ERROR when that connection is busy.  Before
+    the fix, the async caller pooled its connection beyond the limit.  The async caller claims the creation when it is
+    free, so a synchronous request that starts meanwhile waits for its connection, and the dead connections that the
+    async caller finds in the pool are evicted, so that they do not count against the limit.
 */
 
 %modern
@@ -61,14 +70,14 @@ class WaitedConnectionManager inherits HttpClientConnectionManager {
     }
 
     private:internal {
-        #! guards @ref made, @ref created_hook and @ref created_tid
+        #! guards @ref made, @ref created_hooks and @ref dead
         Mutex m();
         #! connection ID -> every connection that the manager created with createConnection() or submitted
         hash<string, HttpClientConnection> made = {};
-        #! called with the connection that createConnection() created in the thread @ref created_tid, once
-        *code created_hook;
-        #! the thread whose connection @ref created_hook is called with
-        int created_tid;
+        #! thread ID -> the hook called with the next connection that createConnection() creates in the thread, once
+        hash<string, code> created_hooks = {};
+        #! connection ID -> True: the connections that isConnectionAlive() reports dead
+        hash<string, bool> dead = {};
     }
 
     constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
@@ -109,8 +118,7 @@ class WaitedConnectionManager inherits HttpClientConnectionManager {
     #! Sets the hook called with the next connection that createConnection() creates in the given thread
     setCreatedHook(int tid, code hook) {
         AutoLock al(m);
-        created_tid = tid;
-        created_hook = hook;
+        created_hooks{string(tid)} = hook;
     }
 
     #! Records the connection, and calls the hook if it is set for the thread
@@ -120,14 +128,29 @@ class WaitedConnectionManager inherits HttpClientConnectionManager {
         {
             AutoLock al(m);
             made{string(conn.getConnectionId())} = conn;
-            if (created_hook && gettid() == created_tid) {
-                hook = remove created_hook;
-            }
+            hook = remove created_hooks{string(gettid())};
         }
         if (hook) {
             hook(conn);
         }
         return conn;
+    }
+
+    #! Makes isConnectionAlive() report the connection dead, as a connection whose idle time or age has expired
+    markDead(HttpClientConnection conn) {
+        AutoLock al(m);
+        dead{string(conn.getConnectionId())} = True;
+    }
+
+    #! Reports a connection marked with markDead() dead
+    private bool isConnectionAlive(HttpClientConnection conn) {
+        {
+            AutoLock al(m);
+            if (dead{string(conn.getConnectionId())}) {
+                return False;
+            }
+        }
+        return HttpClientConnectionManager::isConnectionAlive(conn);
     }
 
     #! Records a connection when it is submitted (the race candidates and the connections pooled), then submits it
@@ -231,6 +254,9 @@ class HttpClientWaitedConnectionPoolLimitTest inherits QUnit::Test {
 
         #! the close reason of a winner of a race that was not pooled
         const WinnerFullReason = "pool .* was full when it won its protocol race";
+
+        #! the close reason of the new connection of an async caller that found the pool full
+        const AsyncFullReason = "pool .* was full when it was created for an async caller";
     }
 
     constructor() : Test("HttpClientWaitedConnectionPoolLimitTest", "1.0") {
@@ -249,6 +275,30 @@ class HttpClientWaitedConnectionPoolLimitTest inherits QUnit::Test {
             \testDrainingNotCounted());
         addTestCase("a cancellation before the pooling of a new connection closes it", \testCancelBeforePooling());
         addTestCase("a cancellation does not leave an unpooled race winner open", \testCloseUnpooledWinnerCancel());
+        # the async path for a protocol that is set (qore#8964): its connection is pooled second
+        addTestCase("an async caller is given the pooled connection of a request at the limit",
+            \testAsyncAfterSync(), (1, False));
+        addTestCase("an async caller gets the capacity error when the request's pooled connection is busy",
+            \testAsyncAfterSync(), (1, True));
+        addTestCase("an async caller pools its connection beside a request's under the limit", \testAsyncAfterSync(),
+            (2, False));
+        addTestCase("an async caller pools its connection beside a request's with no limit", \testAsyncAfterSync(),
+            (0, False));
+        addTestCase("an async caller is given the pooled winner of a background race at the limit",
+            \testAsyncAfterRaceWinner(), False);
+        addTestCase("an async caller gets the capacity error when the pooled winner of a background race is busy",
+            \testAsyncAfterRaceWinner(), True);
+        # its connection is pooled first, or the async caller claims the creation
+        addTestCase("a request that pools its connection after an async caller's takes the async caller's",
+            \testSyncAfterAsync());
+        addTestCase("a request that starts while an async caller creates its connection waits for it",
+            \testAsyncClaim());
+        addTestCase("an async caller that starts while another creates its connection gets that connection",
+            \testAsyncAfterAsync());
+        addTestCase("a dead connection does not count against the limit of an async caller",
+            \testAsyncDeadNotCounted());
+        addTestCase("a draining connection does not count against the limit of an async caller",
+            \testAsyncDrainingNotCounted());
         set_return_value(main());
     }
 
@@ -538,6 +588,424 @@ class HttpClientWaitedConnectionPoolLimitTest inherits QUnit::Test {
         list<hash<auto>> closes = (select mgr.getStats().recent_closes,
             $1.connection_id == winner.getConnectionId()) ?? ();
         assertEq(1, closes.size(), "the close is recorded once");
+    }
+
+    #! An async caller creates its connection while a synchronous request that holds the claim creates its own
+    /** The synchronous request claims the creation and is held in the creation of its connection until the async
+        caller, which does not wait for the claim, has created its own connection, where it is held; the synchronous
+        request then pools its connection and is answered, and the async caller goes on and pools its connection
+        second.  Before the fix, the async caller pooled its connection beside the request's, beyond the limit.
+
+        @param max the max_connections_per_host option (0: unlimited)
+        @param busy @ref True if the request's connection is reserved by another request before the async caller pools
+        its connection
+    */
+    testAsyncAfterSync(int max, bool busy) {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        WaitedConnectionManager mgr = newManager("h1", max);
+        on_exit mgr.closeAll();
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        Queue async_reached();
+        Queue async_go();
+        Queue sync_finished();
+        Queue async_finished();
+        Counter done(1);
+        *HttpClientConnection sync_conn;
+        *HttpClientConnection async_conn;
+        *int sync_claim;
+        *int claim_in_async;
+        *hash<auto> resp;
+        *hash<ExceptionInfo> sync_err;
+        *hash<auto> async_rv;
+        background sub () {
+            on_exit done.dec();
+            on_exit sync_finished.push(True);
+            mgr.setCreatedHook(gettid(), sub (HttpClientConnection conn) {
+                sync_conn = conn;
+                sync_claim = mgr.getClaim(key);
+                # the async caller creates its connection while this request creates its own
+                done.inc();
+                background sub () {
+                    on_exit done.dec();
+                    on_exit async_finished.push(True);
+                    # a thread that ends before it reaches its hook wakes the synchronous request
+                    on_exit async_reached.push(False);
+                    mgr.setCreatedHook(gettid(), sub (HttpClientConnection conn) {
+                        async_conn = conn;
+                        claim_in_async = mgr.getClaim(key);
+                        async_reached.push(True);
+                        async_go.get(GuardMs);
+                    });
+                    async_rv = acquireAsync(mgr, url);
+                }();
+                async_reached.get(GuardMs);
+            });
+            try {
+                resp = mgr.request(url, "GET", "/");
+            } catch (hash<ExceptionInfo> ex) {
+                sync_err = ex;
+            }
+        }();
+        on_exit {
+            async_go.push(True);
+            done.waitForZero();
+        }
+
+        # the synchronous request pools its connection and is answered while the async caller is held
+        assertTrue(sync_finished.get(GuardMs), "the synchronous request ends");
+        assertEq(NOTHING, sync_err, "the synchronous request succeeds");
+        assertEq(200, resp.status_code, "the synchronous request is answered");
+        assertTrue(exists sync_conn, "the synchronous request created a connection");
+        assertTrue(exists async_conn, "the async caller created a connection while the request created its own");
+        assertTrue(sync_claim && claim_in_async == sync_claim, "the async caller does not wait for the claim of the "
+            "synchronous request, nor take it over");
+        bool reserved;
+        on_exit if (reserved) {
+            sync_conn.releaseStreamReservation();
+        }
+        if (busy) {
+            reserved = sync_conn.tryReserveStream();
+            assertTrue(reserved, "the request's connection is reserved for another request");
+        }
+        # the async caller pools its connection second
+        async_go.push(True);
+        assertTrue(async_finished.get(GuardMs), "the async caller ends");
+        assertEq(0, done.waitForZero(GuardMs), "the threads end");
+
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        if (max == 1) {
+            assertAsyncNewClosed(mgr, async_conn, in_pool);
+            assertEq(1, in_pool.size(), "the pool holds the request's connection only");
+            assertTrue(inlist_hard(sync_conn, in_pool), "the pool holds the request's connection");
+            if (busy) {
+                assertEq("HTTPCLIENT-CAPACITY-ERROR", async_rv.err.err, sprintf("the async caller gets the error of "
+                    "a full pool; got: %y", async_rv.err));
+            } else {
+                assertEq(NOTHING, async_rv.err, "the async caller gets a connection");
+                assertTrue(async_rv.conn === sync_conn, "the async caller is given the pooled connection");
+                assertEq(NOTHING, async_rv.notifier, "the pooled connection is ready");
+            }
+        } else {
+            assertEq(NOTHING, async_rv.err, "the async caller gets a connection");
+            assertTrue(async_rv.conn === async_conn, "the async caller gets its own connection");
+            assertTrue(async_conn.waitForReady(GuardMs), "the async caller's connection becomes ready");
+            assertEq(2, in_pool.size(), "the pool holds both connections");
+            assertTrue(inlist_hard(sync_conn, in_pool), "the pool holds the request's connection");
+            assertTrue(inlist_hard(async_conn, in_pool), "the pool holds the async caller's connection");
+        }
+        if (reserved) {
+            sync_conn.releaseStreamReservation();
+            reserved = False;
+        }
+        checkEnd(mgr, url, key, max, in_pool);
+    }
+
+    #! An async caller creates its connection while a background race that holds the claim pools its winner
+    /** As testTakeover(), but the caller is an async caller, which does not take the claim over: it does not wait for
+        the claim of the race, and creates its connection at once; the race ends and pools its winner while the
+        connection is created.  Before the fix, the async caller pooled its connection beside the winner, beyond the
+        limit.
+
+        @param busy @ref True if the pooled winner is reserved by another request before the async caller pools its
+        connection
+    */
+    testAsyncAfterRaceWinner(bool busy) {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        WaitedConnectionManager mgr = newManager("auto", 1);
+        on_exit mgr.closeAll();
+        if (!mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+        }
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        hash<ExceptionInfo> err = mgr.startBackgroundRace(url);
+        assertEq("HTTPCLIENT-TIMEOUT", err.err, "the caller's deadline ends its part of the race: " + err.desc);
+        *int race_claim = mgr.getClaim(key);
+        assertTrue(exists race_claim, "the race in the background keeps the claim of the key");
+        # the async caller does not race
+        mgr.cacheProtocolOf(key, "h1");
+
+        *HttpClientConnection new_conn;
+        *hash<auto> winner_info;
+        *hash<ExceptionInfo> hook_err;
+        *int claim_in_creation;
+        bool reserved = False;
+        mgr.setCreatedHook(gettid(), sub (HttpClientConnection conn) {
+            try {
+                new_conn = conn;
+                claim_in_creation = mgr.getClaim(key);
+                # the race ends, and pools its winner, while the async caller creates its connection
+                server.open();
+                winner_info = mgr.winners.get(GuardMs);
+                if (busy) {
+                    reserved = winner_info.conn.tryReserveStream();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                hook_err = ex;
+            }
+        });
+        hash<auto> rv = acquireAsync(mgr, url);
+        on_exit if (reserved) {
+            winner_info.conn.releaseStreamReservation();
+        }
+        assertEq(NOTHING, hook_err, "the hook ran without an error");
+        assertTrue(exists new_conn, "the async caller created a connection");
+        assertEq(race_claim, claim_in_creation, "the async caller neither waited for the race's claim nor took it "
+            "over");
+        assertTrue(winner_info.pooled, "the race pooled its winner, as the pool had room then");
+        HttpClientConnection winner = winner_info.conn;
+        assertEq("h1", winner.getProtocol(), "the winner is the race's HTTP/1.1 candidate");
+        if (busy) {
+            assertTrue(reserved, "the winner was reserved for another request");
+        }
+
+        assertTrue(mgr.waitInFlightDone(GuardMs), "the race and the async caller end");
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        assertAsyncNewClosed(mgr, new_conn, in_pool);
+        assertEq(1, in_pool.size(), "the pool holds the winner only");
+        assertTrue(inlist_hard(winner, in_pool), "the pool holds the winner");
+        if (busy) {
+            assertEq("HTTPCLIENT-CAPACITY-ERROR", rv.err.err, sprintf("the async caller gets the error of a full "
+                "pool; got: %y", rv.err));
+            winner.releaseStreamReservation();
+            reserved = False;
+        } else {
+            assertEq(NOTHING, rv.err, "the async caller gets a connection");
+            assertTrue(rv.conn === winner, "the async caller is given the pooled winner");
+        }
+        assertEq(HttpClientConnectionState::Ready, winner.getConnectionState(), "the winner stays usable");
+        checkEnd(mgr, url, key, 1, in_pool);
+    }
+
+    #! An async caller pools its connection while a synchronous request that holds the claim creates its own
+    /** The request's own check when it pools its connection second closes the request's connection (qore#8960), and
+        the request is answered on the async caller's connection
+    */
+    testSyncAfterAsync() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        WaitedConnectionManager mgr = newManager("h1", 1);
+        on_exit mgr.closeAll();
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        *HttpClientConnection sync_conn;
+        *hash<auto> async_rv;
+        *int sync_claim;
+        *int claim_after_async;
+        mgr.setCreatedHook(gettid(), sub (HttpClientConnection conn) {
+            sync_conn = conn;
+            sync_claim = mgr.getClaim(key);
+            # the async caller does not wait for the request's claim: it creates and pools its connection first
+            async_rv = acquireAsync(mgr, url);
+            claim_after_async = mgr.getClaim(key);
+        });
+        hash<auto> resp = mgr.request(url, "GET", "/");
+        assertEq(200, resp.status_code, "the request is answered");
+        assertTrue(sync_claim && claim_after_async == sync_claim, "the async caller leaves the request's claim alone");
+        assertEq(NOTHING, async_rv.err, "the async caller gets a connection");
+        HttpClientConnection async_conn = async_rv.conn;
+        assertTrue(async_conn !== sync_conn, "the async caller created its own connection");
+
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        assertEq(HttpClientConnectionState::Closed, sync_conn.getConnectionState(),
+            "the request's new connection is closed");
+        assertRegex(FullReason, sync_conn.getCloseReason() ?? "", "the close reason names the full pool");
+        assertEq(1, in_pool.size(), "the pool holds the async caller's connection only");
+        assertTrue(inlist_hard(async_conn, in_pool), "the pool holds the async caller's connection");
+        assertEq(HttpClientConnectionState::Ready, async_conn.getConnectionState(),
+            "the request was answered on the async caller's connection");
+        checkEnd(mgr, url, key, 1, in_pool);
+    }
+
+    #! An async caller claims the creation of the key, so a synchronous request that starts meanwhile waits for its
+    #! connection
+    /** With no limit, nothing but the claim keeps the request from creating a connection of its own: the request
+        started while the async caller creates its connection takes that connection from the pool.  Before the fix,
+        the async caller did not claim the creation.
+    */
+    testAsyncClaim() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        WaitedConnectionManager mgr = newManager("h1", 0);
+        on_exit mgr.closeAll();
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        Counter done();
+        *hash<auto> resp;
+        *hash<ExceptionInfo> sync_err;
+        *int claim_in_async;
+        mgr.setCreatedHook(gettid(), sub (HttpClientConnection conn) {
+            claim_in_async = mgr.getClaim(key);
+            # the request starts while the async caller holds the claim
+            done.inc();
+            background sub () {
+                on_exit done.dec();
+                try {
+                    resp = mgr.request(url, "GET", "/");
+                } catch (hash<ExceptionInfo> ex) {
+                    sync_err = ex;
+                }
+            }();
+        });
+        on_exit done.waitForZero();
+        hash<auto> rv = acquireAsync(mgr, url);
+        assertEq(0, done.waitForZero(GuardMs), "the request ends");
+        assertTrue(exists claim_in_async, "the async caller claims the creation of the key");
+        assertEq(NOTHING, rv.err, "the async caller gets a connection");
+        assertEq(NOTHING, sync_err, "the request succeeds");
+        assertEq(200, resp.status_code, "the request is answered");
+        assertEq(1, mgr.getMade().size(), "the request created no connection: it waited for the async caller's");
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        assertEq(1, in_pool.size(), "the pool holds the async caller's connection");
+        assertTrue(inlist_hard(rv.conn, in_pool), "the pool holds the async caller's connection");
+        checkEnd(mgr, url, key, 0, in_pool);
+    }
+
+    #! An async caller that starts while another creates its connection gets that connection
+    /** The async callers are serialized by the lock of the races: the second gets the pooled connection of the first
+    */
+    testAsyncAfterAsync() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        WaitedConnectionManager mgr = newManager("h1", 1);
+        on_exit mgr.closeAll();
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        Counter done();
+        *hash<auto> second_rv;
+        mgr.setCreatedHook(gettid(), sub (HttpClientConnection conn) {
+            # the second async caller starts while the first creates its connection
+            done.inc();
+            background sub () {
+                on_exit done.dec();
+                second_rv = acquireAsync(mgr, url);
+            }();
+        });
+        on_exit done.waitForZero();
+        hash<auto> rv = acquireAsync(mgr, url);
+        assertEq(0, done.waitForZero(GuardMs), "the second async caller ends");
+        assertEq(NOTHING, rv.err, "the first async caller gets a connection");
+        assertEq(NOTHING, second_rv.err, "the second async caller gets a connection");
+        assertTrue(second_rv.conn === rv.conn, "the second async caller gets the first one's connection");
+        assertEq(1, mgr.getMade().size(), "one connection was made");
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        assertEq(1, in_pool.size(), "the pool holds the connection");
+        checkEnd(mgr, url, key, 1, in_pool);
+    }
+
+    #! A dead connection does not count against the limit of an async caller: it is evicted
+    /** The pooled connection is reported dead, as a connection whose idle time or age has expired, but is not
+        closed.  Before the fix, the async caller pooled its connection beside it, beyond the limit; without the
+        eviction, the full pool would give the async caller the dead connection.
+    */
+    testAsyncDeadNotCounted() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        WaitedConnectionManager mgr = newManager("h1", 1);
+        on_exit mgr.closeAll();
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        HttpClientConnection dead = mgr.addPooledHttp1(url);
+        assertTrue(dead.waitForReady(GuardMs), "the pooled connection is ready");
+        mgr.markDead(dead);
+
+        hash<auto> rv = acquireAsync(mgr, url);
+        assertEq(NOTHING, rv.err, "the async caller gets a connection");
+        assertTrue(rv.conn !== dead, "the async caller is not given the dead connection");
+        assertEq(HttpClientConnectionState::Closed, dead.getConnectionState(), "the dead connection is evicted");
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        assertEq(1, in_pool.size(), "the pool holds the new connection only");
+        assertTrue(inlist_hard(rv.conn, in_pool), "the pool holds the new connection");
+        assertTrue(rv.conn.waitForReady(GuardMs), "the new connection becomes ready");
+        checkEnd(mgr, url, key, 1, in_pool);
+    }
+
+    #! A draining connection does not count against the limit of an async caller
+    testAsyncDrainingNotCounted() {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        WaitedConnectionManager mgr = newManager("h1", 1);
+        on_exit mgr.closeAll();
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        HttpClientConnection draining = mgr.addPooledHttp1(url);
+        assertTrue(draining.waitForReady(GuardMs), "the pooled connection is ready");
+        # a request in progress keeps it in the pool until it completes
+        assertTrue(draining.tryReserveStream(), "a stream of the pooled connection is reserved");
+        draining.setDraining();
+
+        hash<auto> rv = acquireAsync(mgr, url);
+        assertEq(NOTHING, rv.err, "the async caller gets a connection");
+        assertTrue(rv.conn !== draining, "the async caller is not given the draining connection");
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        assertEq(2, in_pool.size(), "the pool holds the draining connection and the new one");
+        assertTrue(inlist_hard(rv.conn, in_pool), "the pool holds the new connection");
+        assertTrue(rv.conn.waitForReady(GuardMs), "the new connection becomes ready");
+        draining.releaseStreamReservation();
+        checkEnd(mgr, url, key, 1, mgr.getPooled(key));
+    }
+
+    #! Calls acquireConnectionAsync() and returns its result: the connection, the notifier and the error, if any
+    private hash<auto> acquireAsync(WaitedConnectionManager mgr, string url) {
+        *HttpClientConnection conn;
+        try {
+            *EventNotifier n = mgr.acquireConnectionAsync(url, \conn);
+            return {"conn": conn, "notifier": n};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"conn": conn, "err": ex};
+        }
+    }
+
+    #! Checks that the async caller's new connection was closed, not pooled, as the pool was full
+    private assertAsyncNewClosed(WaitedConnectionManager mgr, HttpClientConnection conn,
+            list<HttpClientConnection> in_pool) {
+        assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(), "the async caller's new connection is "
+            "closed");
+        assertRegex(AsyncFullReason, conn.getCloseReason() ?? "", "the close reason names the full pool");
+        list<hash<auto>> closes = (select mgr.getStats().recent_closes,
+            $1.connection_id == conn.getConnectionId()) ?? ();
+        assertEq(1, closes.size(), "the close of the new connection is recorded once");
+        assertRegex(AsyncFullReason, closes[0].reason ?? "", "the recorded close names the full pool");
+        assertFalse(inlist_hard(conn, in_pool), "the new connection is not pooled");
+    }
+
+    #! Checks that nothing is left behind: no claim, nothing in flight, the pool within the limit and counted by the
+    #! statistics, and that a later request uses a pooled connection
+    private checkEnd(WaitedConnectionManager mgr, string url, string key, int max, list<HttpClientConnection> in_pool) {
+        assertTrue(mgr.waitInFlightDone(GuardMs), "nothing is in flight");
+        assertEq(0, mgr.getInFlight(), "nothing is in flight");
+        assertEq(NOTHING, mgr.getClaim(key), "every claim is released");
+        int open_in_pool = (select in_pool, !$1.isClosed() && !$1.isDraining()).size();
+        if (max) {
+            assertTrue(open_in_pool <= max, sprintf("the pool holds %d open connections, at most the limit of %d",
+                open_in_pool, max));
+        }
+        hash<auto> stats = mgr.getStats();
+        assertEq(in_pool.size(), stats.total_connections, "the statistics count the connections of the pool");
+        assertEq(open_in_pool, stats.total_usable_connections, "the statistics count the open connections");
+
+        # a later request is made on a pooled connection; no other connection is made
+        int made = mgr.getMade().size();
+        hash<auto> resp = mgr.request(url, "GET", "/");
+        assertEq(200, resp.status_code);
+        assertEq(made, mgr.getMade().size(), "no other connection was made");
+        assertEq(NOTHING, mgr.getClaim(key), "no claim is left");
     }
 
     #! Returns a manager with the given protocol and limit of connections per host

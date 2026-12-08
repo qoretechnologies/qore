@@ -1355,6 +1355,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @return an EventNotifier to poll for readiness, or NOTHING if the connection is
         already ready
 
+        @throw HTTPCLIENT-CAPACITY-ERROR as acquireConnectionAsync() (qore#8964)
     */
     *EventNotifier ensureConnectionAsync(string url) {
         # Delegate to the V2 cancelable non-blocking entry so pre-warm uses the
@@ -3511,11 +3512,13 @@ printf("%d connection(s) migrated\n", migrated);
         @par The limit of connections per host (qore#8960)
         \c max_connections_per_host counts the open connections of the pool that can take requests (neither closed
         nor draining, see countOpenPooledLocked()).  It is checked before a connection is created and again when the
-        new connection is added to the pool, as the lock of the pool is not held while it is created: a
-        happy-eyeballs race that went on in the background can pool its winner meanwhile (its claim taken over by a
-        waiter whose wait timed out).  A new connection that finds the pool full is closed before it carries a
-        request, and the request starts again from the pool, where it takes a pooled connection or gets the error of
-        a full pool; it is never handed out outside the pool, where nothing would close it.
+        new connection is added to the pool, as the lock of the pool is not held while it is created: other
+        connections can be pooled meanwhile, for example the winner of a happy-eyeballs race that went on in the
+        background (its claim taken over by a waiter whose wait timed out), the winner of an async race or the
+        connection of an async caller (startSingleConnectionAsync(), which does not wait for the claim; qore#8964).
+        A new connection that finds the pool full is closed before it carries a request, and the request starts again
+        from the pool, where it takes a pooled connection or gets the error of a full pool; it is never handed out
+        outside the pool, where nothing would close it.
     */
     private HttpClientConnection getConnection(hash<auto> url_info, reference<bool> from_pool,
             *bool non_blocking, *reference<bool> unreserved, *int deadline,
@@ -3713,53 +3716,11 @@ printf("%d connection(s) migrated\n", migrated);
 
                 # Check capacity (but don't create connection under lock)
                 # Skip cap when max_connections_per_host == 0 (unlimited); the limit counts the open connections
-                # that can take requests, as every check of it does (see countOpenPooledLocked(); qore#8960)
-                int current_count = countOpenPooledLocked(key);
-                if (opts.max_connections_per_host
-                        && current_count >= opts.max_connections_per_host) {
-                    # Pick connection with fewest streams; a closed or draining connection takes no request, a leased
-                    # connection belongs to its session, and a connection is handed only to code whose network
-                    # sandbox allows it
-                    list<HttpClientConnection> candidates;
-                    *HttpClientConnection sandbox_refused;
-                    int min_streams = MAXINT;
-                    foreach HttpClientConnection conn in (pool{key}) {
-                        if (conn.isClosed() || conn.isDraining() || conn.isLeased()) {
-                            continue;
-                        }
-                        if (!conn.sandboxAllowsUse()) {
-                            if (!sandbox_refused) {
-                                sandbox_refused = conn;
-                            }
-                            continue;
-                        }
-                        int streams = conn.getActiveStreamCount();
-                        if (streams < min_streams) {
-                            min_streams = streams;
-                            candidates = (conn,);
-                        } else if (streams == min_streams) {
-                            push candidates, conn;
-                        }
-                    }
-                    if (candidates) {
-                        HttpClientConnection best = candidates.size() == 1
-                            ? candidates[0]
-                            : candidates[rand() % candidates.size()];
-                        if (best.tryReserveStream()) {
-                            from_pool = True;
-                            log(LoggerLevel::DEBUG, "using %s connection %d with %d streams "
-                                "to %s (at connection limit)", best.getProtocol(),
-                                best.getConnectionId(), min_streams, key);
-                            return best;
-                        }
-                    } else if (sandbox_refused) {
-                        # no further connection can be opened, and the sandbox does not allow the open ones: raise
-                        # its denial
-                        sandbox_refused.checkSandboxUse();
-                    }
-                    throw "HTTPCLIENT-CAPACITY-ERROR",
-                        sprintf("all %d connections to %s have reached the concurrent "
-                            "stream limit", current_count, key);
+                # that can take requests, as every check of it does (see atConnectionLimitLocked(); qore#8960)
+                if (atConnectionLimitLocked(key)) {
+                    HttpClientConnection best = reserveAtLimitLocked(key);
+                    from_pool = True;
+                    return best;
                 }
             }
             foreach HttpClientConnection conn in (checkout_evictions) {
@@ -3807,14 +3768,16 @@ printf("%d connection(s) migrated\n", migrated);
                 }
 
                 # The capacity was checked before the connection was created, without the lock held while it was
-                # created: a happy-eyeballs race that went on in the background, whose claim this request took over
-                # when its wait timed out, can have pooled its winner since (qore#8956), so the limit is checked again
-                # here (qore#8960).  When the pool is full, the new connection, which carries no request yet, is
-                # closed, and the request starts again from the pool: it takes a pooled connection that can take it,
-                # or gets the error of a full pool, as a request that finds the pool full before it creates a
-                # connection does.  The new connection is not handed to the request outside the pool: such a
-                # connection would be closed by neither closeAll() nor the pool's eviction and idle cleanup, would
-                # not be counted in getStats(), and could not be released to the pool after a lease.
+                # created: other connections can have been pooled since, for example the winner of a happy-eyeballs
+                # race that went on in the background, whose claim this request took over when its wait timed out
+                # (qore#8956), the winner of an async race, or the connection of an async caller, which does not wait
+                # for the claim (qore#8964), so the limit is checked again here (qore#8960).  When the pool is full,
+                # the new connection, which carries no request yet, is closed, and the request starts again from the
+                # pool: it takes a pooled connection that can take it, or gets the error of a full pool, as a request
+                # that finds the pool full before it creates a connection does.  The new connection is not handed to
+                # the request outside the pool: such a connection would be closed by neither closeAll() nor the pool's
+                # eviction and idle cleanup, would not be counted in getStats(), and could not be released to the pool
+                # after a lease.
                 if (!atConnectionLimitLocked(key)) {
                     if (!pool.hasKey(key)) {
                         pool{key} = ();
@@ -3837,8 +3800,6 @@ printf("%d connection(s) migrated\n", migrated);
                     return conn;
                 }
             }
-            log(LoggerLevel::DEBUG, "the pool of %s is full: closing the new %s connection %d; the request goes back "
-                "to the pool", key, conn.getProtocol(), conn.getConnectionId());
             closeOutsidePool(conn, sprintf("the pool of %s was full when it was created (max_connections_per_host "
                 "%d), so its request went back to the pool", key, opts.max_connections_per_host));
             # the end of this iteration releases the request's claim (see above), and the next one scans the pool
@@ -4977,6 +4938,8 @@ printf("%d connection(s) migrated\n", migrated);
         (@ref requestAsync()) does not need this method
         @throw HTTPCLIENT-URL-ERROR the URL is invalid
         @throw HTTPCLIENT-SHUTDOWN the manager is shutting down
+        @throw HTTPCLIENT-CAPACITY-ERROR the protocol of the origin is set (no race), the pool of the origin holds
+        \c max_connections_per_host open connections, and none of them can take a request (qore#8964)
         @throw SOCKET-CONNECT-ERROR the TCP connection of HTTP/2 or HTTP/1.1 was refused and no other protocol
         connected either (identical to the synchronous race), when the first step ends the race or \a conn_out is a
         candidate of a race that failed
@@ -5016,6 +4979,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         @throw HTTPCLIENT-URL-ERROR the URL is invalid
         @throw HTTPCLIENT-SHUTDOWN the manager is shutting down
+        @throw HTTPCLIENT-CAPACITY-ERROR as acquireConnectionAsync()
         @throw SOCKET-CONNECT-ERROR the TCP connection of HTTP/2 or HTTP/1.1 was refused and no other protocol
         connected either
         @throw SOCKET-SSL-ERROR a protocol refused the server certificate
@@ -5088,6 +5052,7 @@ printf("%d connection(s) migrated\n", migrated);
         # acquire its own stream later via the normal request path.
         {
             *HttpClientConnection reuse;
+            list<HttpClientConnection> dead_conns = ();
             {
                 AutoReadLock al(pool_lock);
                 if (shutdown) {
@@ -5099,6 +5064,7 @@ printf("%d connection(s) migrated\n", migrated);
                             continue;
                         }
                         if (!isConnectionAlive(conn)) {
+                            push dead_conns, conn;
                             continue;
                         }
                         # a connection is handed only to code whose network sandbox allows it
@@ -5112,14 +5078,12 @@ printf("%d connection(s) migrated\n", migrated);
             }
             if (reuse) {
                 conn_out = reuse;
-                if (reuse.isReady()) {
-                    return NOTHING;
-                }
-                EventNotifier n();
-                if (!reuse.registerReadyNotifier(n)) {
-                    return NOTHING;
-                }
-                return n;
+                return getAsyncReadyNotifier(reuse);
+            }
+            # dead connections are evicted outside the read lock, as in getConnection()'s first scan, so that they do
+            # not count against max_connections_per_host when a connection is created below (qore#8964)
+            if (dead_conns) {
+                evictConnections(key, dead_conns, True);
             }
         }
 
@@ -5294,20 +5258,65 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Internal: starts a single non-blocking connection (cached/forced protocol)
-    /** Mirrors the synchronous @ref getConnection() tail (pool-insert + submit)
-        minus the held stream reservation (the
-        async caller holds no StreamHandle).  @note Caller holds async_race_lock.
+    /** Mirrors the synchronous @ref getConnection() (a creation claim, a check of \c max_connections_per_host when the
+        connection is pooled, pool-insert + submit) minus the held stream reservation (the async caller holds no
+        StreamHandle) and minus any wait: the call never blocks (qore#8964).  It is called when the pooled fast path of
+        @ref acquireConnectionAsync() found no connection that the caller can use.
+
+        The creation of the key is claimed when no other request claims it, so that a synchronous request that
+        starts meanwhile waits for this connection (on @ref create_cond) and takes it from the pool instead of
+        creating its own; the claim is released when the call ends.  When another request holds the claim (a
+        synchronous request that creates a connection, or a happy-eyeballs race that went on in the background), the
+        call does not wait for it, as it cannot block: the limit is checked again under the pool's lock when the new
+        connection is pooled, whichever connection is pooled first.  If the other connection was pooled first and
+        filled the pool, the new connection, which carries no request, is closed (@ref closeOutsidePool()), and the
+        caller is given the pooled connection that can take a request, as a synchronous request at the limit would be
+        (see @ref reserveAtLimitLocked()), or gets the error of a full pool; if the new connection was pooled first,
+        the second check of the synchronous request closes the request's own connection instead (qore#8960).
+
+        @param url_info the parsed URL
+        @param key the pool key
+        @param protocol the protocol of the connection
+        @param conn_out set to the connection that the caller tracks: the new connection, or the pooled connection
+        that the caller is given when the pool is full
+
+        @return the caller's notifier, or @ref nothing if the connection is ready
+
+        @throw HTTPCLIENT-SHUTDOWN the manager is shutting down
+        @throw HTTPCLIENT-CAPACITY-ERROR the pool of the origin holds \c max_connections_per_host open connections and
+        none can take a request
+        @throw NETWORK-ACCESS-DENIED the pool of the origin is full, and the sandbox of the calling code allows the use
+        of none of its connections
+
+        @note Caller holds async_race_lock.
     */
     private *EventNotifier startSingleConnectionAsync(hash<auto> url_info, string key,
             string protocol, reference<*HttpClientConnection> conn_out) {
+        # the claim is released when the call ends, with the cancellation of the thread deferred (see
+        # releaseCreation()); the release is set up before the claim is taken, so that no cancellation point lies
+        # between them (as in getConnection())
+        int claim;
+        on_exit if (claim) {
+            releaseCreation(key, claim);
+        }
+        {
+            AutoLock cl(create_mutex);
+            if (!creating{key}) {
+                claim = claimCreationLocked(key);
+            }
+        }
+
         HttpClientConnection conn = createConnection(url_info, key, protocol);
         # a connection that a failure leaves outside the pool, also with a cancellation in the wait for the pool's lock,
-        # is closed: it belongs to nobody (one that the shutdown closed keeps its reason; qore#8891)
+        # is closed: it belongs to nobody (one that the shutdown closed keeps its reason; qore#8891); one that the full
+        # pool leaves outside it, also when no pooled connection can take a request, is closed with that reason
         bool pooled;
+        string unpooled_reason = "its creation failed";
         on_error if (!pooled && !conn.isClosed()) {
-            closeOutsidePool(conn, "its creation failed");
+            closeOutsidePool(conn, unpooled_reason);
         }
         callAsyncRaceStepHook(key, "single");
+        *HttpClientConnection pooled_conn;
         {
             AutoWriteLock al(pool_lock);
             if (shutdown) {
@@ -5315,28 +5324,70 @@ printf("%d connection(s) migrated\n", migrated);
                 try { conn.close(); } catch () {}
                 throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
             }
-            if (!pool.hasKey(key)) {
-                pool{key} = ();
-            }
-            push pool{key}, conn;
-            pooled = True;
-            conn.setControllerRef(controller);
-            submitConnectionToController(key, conn);
-            # Reserve+release under the same lock so the pool-scan path can't
-            # grab the sole slot mid-insert (mirrors the sync tail); released
-            # immediately because the async caller holds no StreamHandle —
-            # net-zero, like ensureConnectionAsync().
-            if (conn.tryReserveStream()) {
-                conn.releaseStreamReservation();
+            # the lock of the pool was not held while the connection was created: another request, or the winner of a
+            # race, can have filled the pool meanwhile (qore#8964); the reason is that of the close of a connection that
+            # is not pooled from here on
+            unpooled_reason = sprintf("the pool of %s was full when it was created for an async caller "
+                "(max_connections_per_host %d)", key, opts.max_connections_per_host);
+            pooled_conn = takeAtLimitForAsyncLocked(key);
+            if (!pooled_conn) {
+                if (!pool.hasKey(key)) {
+                    pool{key} = ();
+                }
+                push pool{key}, conn;
+                pooled = True;
+                conn.setControllerRef(controller);
+                submitConnectionToController(key, conn);
+                # Reserve+release under the same lock so the pool-scan path can't
+                # grab the sole slot mid-insert (mirrors the sync tail); released
+                # immediately because the async caller holds no StreamHandle —
+                # net-zero, like ensureConnectionAsync().
+                if (conn.tryReserveStream()) {
+                    conn.releaseStreamReservation();
+                }
             }
         }
+        if (pooled_conn) {
+            closeOutsidePool(conn, unpooled_reason);
+            conn = pooled_conn;
+        }
         conn_out = conn;
+        return getAsyncReadyNotifier(conn);
+    }
+
+    #! Internal: gives an async caller a pooled connection of a full pool (qore#8964)
+    /** @param key the pool key
+
+        @return @ref nothing if the pool of the key holds fewer than \c max_connections_per_host open connections that
+        can take requests (see @ref atConnectionLimitLocked()), otherwise the pooled connection that can take a request
+        (see @ref reserveAtLimitLocked()); its stream is not kept reserved, as the async caller holds no StreamHandle
+
+        @throw HTTPCLIENT-CAPACITY-ERROR the pool is full and no pooled connection can take a request
+        @throw NETWORK-ACCESS-DENIED the pool is full, and the sandbox of the calling code allows the use of none of
+        its connections
+
+        @note Caller holds pool_lock for writing.
+    */
+    private *HttpClientConnection takeAtLimitForAsyncLocked(string key) {
+        if (!atConnectionLimitLocked(key)) {
+            return;
+        }
+        HttpClientConnection conn = reserveAtLimitLocked(key);
+        conn.releaseStreamReservation();
+        return conn;
+    }
+
+    #! Internal: returns the notifier with which an async caller waits for a connection to become ready
+    /** @return @ref nothing if the connection is ready, or settled already (closed or failed), otherwise a notifier
+        that the connection signals when it settles
+    */
+    private static *EventNotifier getAsyncReadyNotifier(HttpClientConnection conn) {
         if (conn.isReady()) {
-            return NOTHING;
+            return;
         }
         EventNotifier n();
         if (!conn.registerReadyNotifier(n)) {
-            return NOTHING;
+            return;
         }
         return n;
     }
@@ -6034,6 +6085,62 @@ printf("%d connection(s) migrated\n", migrated);
     private bool atConnectionLimitLocked(string key) {
         int max = opts.max_connections_per_host;
         return max && countOpenPooledLocked(key) >= max;
+    }
+
+    #! Internal: reserves a stream of the pooled connection with the fewest streams, for a request at the limit
+    /** Called when the pool of the key holds \c max_connections_per_host open connections (see
+        @ref atConnectionLimitLocked()), so that no connection can be created: a closed or draining connection takes no
+        request, a leased connection belongs to its session, and a connection is handed only to code whose network
+        sandbox allows it; of the others, one with the fewest active streams is picked.  The synchronous requests
+        (@ref getConnection()) and the async callers (@ref takeAtLimitForAsyncLocked()) share it (qore#8964).
+
+        @param key the pool key
+
+        @return the connection, with a stream reserved for the caller
+
+        @throw HTTPCLIENT-CAPACITY-ERROR no pooled connection can take a request
+        @throw NETWORK-ACCESS-DENIED no pooled connection can take a request, and the sandbox of the calling code
+        allows the use of none of the open ones (the denial of the first)
+
+        @note Caller holds pool_lock for writing.
+    */
+    private HttpClientConnection reserveAtLimitLocked(string key) {
+        list<HttpClientConnection> candidates;
+        *HttpClientConnection sandbox_refused;
+        int min_streams = MAXINT;
+        foreach HttpClientConnection conn in (pool{key}) {
+            if (conn.isClosed() || conn.isDraining() || conn.isLeased()) {
+                continue;
+            }
+            if (!conn.sandboxAllowsUse()) {
+                if (!sandbox_refused) {
+                    sandbox_refused = conn;
+                }
+                continue;
+            }
+            int streams = conn.getActiveStreamCount();
+            if (streams < min_streams) {
+                min_streams = streams;
+                candidates = (conn,);
+            } else if (streams == min_streams) {
+                push candidates, conn;
+            }
+        }
+        if (candidates) {
+            HttpClientConnection best = candidates.size() == 1
+                ? candidates[0]
+                : candidates[rand() % candidates.size()];
+            if (best.tryReserveStream()) {
+                log(LoggerLevel::DEBUG, "using %s connection %d with %d streams to %s (at connection limit)",
+                    best.getProtocol(), best.getConnectionId(), min_streams, key);
+                return best;
+            }
+        } else if (sandbox_refused) {
+            # no further connection can be opened, and the sandbox does not allow the open ones: raise its denial
+            sandbox_refused.checkSandboxUse();
+        }
+        throw "HTTPCLIENT-CAPACITY-ERROR", sprintf("all %d connections to %s have reached the concurrent stream limit",
+            countOpenPooledLocked(key), key);
     }
 
     #! Internal: returns the number of open connections in the pool of a key that can take new requests

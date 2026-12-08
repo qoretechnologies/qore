@@ -117,7 +117,9 @@ pending cancellation of the worker is raised by the next cancellation point of t
 failed step.  The callback workers clear the cancellation of the thread after each callback.  Every release of
 the claim and every end of a race run with the cancellation deferred (qore#8891).
 
-The pooled fast path of `acquireConnectionAsync()` returns before `async_race_lock` and is not changed.
+The pooled fast path of `acquireConnectionAsync()` returns before `async_race_lock`; the dead connections that it
+finds are evicted, as in the first scan of `getConnection()` (qore#8964).  A single connection for a protocol that is
+set is checked against `max_connections_per_host` when it is pooled (see [HttpClientIo.md](HttpClientIo.md)).
 
 ## Tests
 

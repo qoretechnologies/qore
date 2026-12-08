@@ -539,18 +539,34 @@ and `closeUnpooledRaceWinner()`, which the unwaited winner of an async race shar
 recorded and made with the cancellation of the thread deferred (`closeOutsidePool()`), so a pending cancellation
 cannot leave the winner open (qore#8960).
 
-Every check of `max_connections_per_host` counts the same connections, the open connections of the pool that can
-take requests (`countOpenPooledLocked()`, `atConnectionLimitLocked()`), and `getConnection()` checks the limit twice:
+Every check of `max_connections_per_host` counts the same connections, the open connections of the pool that can take
+requests (`countOpenPooledLocked()`, `atConnectionLimitLocked()`), and `getConnection()` checks the limit twice:
 before it creates a connection and again, under the pool's lock, when it adds the new connection to the pool, as the
-lock is not held while the connection is created (qore#8960).  The second check matters when a waiter's wait for the
-creation claim times out while a background race still runs: the waiter takes the claim over and creates its own
-connection, and the background race can pool its winner meanwhile.  A new connection that finds the pool full is
-closed before it carries a request, and the request starts again from the pool, where it takes the pooled connection
-(or gets `HTTPCLIENT-CAPACITY-ERROR` when no pooled connection can take it, as a request that finds the pool full
-before it creates a connection does).  The new connection is never handed to the request outside the pool: nothing
-would close it then (neither `closeAll()` nor the pool's eviction and idle cleanup), `getStats()` would not count it,
-and a lease (`leaseConnection()`) could not be released back to the pool.  A new connection that a failure, also a
-cancellation in the wait for the pool's lock, leaves outside the pool is closed, as in the asynchronous path.
+lock is not held while the connection is created (qore#8960).  The second check matters whenever another connection
+can be pooled meanwhile, for example when a waiter's wait for the creation claim times out while a background race
+still runs (the waiter takes the claim over and creates its own connection, and the background race can pool its
+winner meanwhile), when the winner of an async race is pooled, or when an async caller pools its connection.  A new
+connection that finds the pool full is closed before it carries a request, and the request starts again from the pool,
+where it takes the pooled connection (or gets `HTTPCLIENT-CAPACITY-ERROR` when no pooled connection can take it, as a
+request that finds the pool full before it creates a connection does).  The new connection is never handed to the
+request outside the pool: nothing would close it then (neither `closeAll()` nor the pool's eviction and idle cleanup),
+`getStats()` would not count it, and a lease (`leaseConnection()`) could not be released back to the pool.  A new
+connection that a failure, also a cancellation in the wait for the pool's lock, leaves outside the pool is closed, as
+in the asynchronous path.
+
+The asynchronous path for a protocol that is set (`startSingleConnectionAsync()`, called by `acquireConnectionAsync()`
+when its pooled fast path finds no connection that the caller can use) checks the limit under the pool's lock when it
+pools its connection (qore#8964).  It claims the creation when no other request claims it, so a synchronous request
+that starts meanwhile waits for its connection and takes it from the pool, and releases the claim when the call ends.
+It never blocks, so it does not wait for a claim that another request holds (a synchronous request that creates a
+connection, or a background race); whichever connection is pooled second is checked against the limit.  When the async
+connection is second and the pool is full, it is closed before it carries a request (`closeOutsidePool()`), and the
+async caller is given the pooled connection that can take a request, chosen as a synchronous request at the limit
+chooses it (`reserveAtLimitLocked()`, without keeping the stream reserved, as the async caller holds no stream), or
+gets `HTTPCLIENT-CAPACITY-ERROR` when none can.  When the synchronous request's connection is second, its own second
+check closes it.  The async callers are serialized by `async_race_lock`, so a second async caller finds the first
+one's connection in the pool.  The pooled fast path of `acquireConnectionAsync()` evicts the dead connections that it
+finds, as the first scan of `getConnection()` does, so they do not count against the limit.
 
 Deadlines are on
 the monotonic clock (`clock_get_monotonic_us()`), and waits are rounded up to milliseconds; whether a

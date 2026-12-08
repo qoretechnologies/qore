@@ -623,6 +623,11 @@ public namespace HttpClientIo {
     #! Unified connection manager options
     public hashdecl HttpClientConnectionManagerOptions {
         #! Maximum connections per host
+        /** Counts the open connections of the pool of a host that can take requests: neither closed nor draining (a
+            draining connection finishes its requests and takes no new one).  When a host has this many, a request
+            uses one of them or gets \c HTTPCLIENT-CAPACITY-ERROR if none can take it, and no connection is created;
+            0 means no limit
+        */
         int max_connections_per_host = DefaultMaxConnectionsPerHost;
 
         #! Maximum streams per connection
