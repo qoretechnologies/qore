@@ -13,6 +13,16 @@
 
 %exec-class LlmCallbackPassThroughTest
 
+hashdecl CustomCallbackErrorArg {
+    string detail;
+    int code;
+}
+
+hashdecl PassThroughHashdeclArg {
+    bool llm_callback_pass_through;
+    int id;
+}
+
 #! A callback's exception marked as pass-through reaches the code that called the backend unchanged
 /** CallbackLlmProvider raises every exception of its callback as LLM-ERROR, so a gateway callback could not stop a
     call with a signal of its own (for example that it hands the call over to another thread) and have its caller
@@ -36,6 +46,10 @@ class LlmCallbackPassThroughTest inherits QUnit::Test {
         addTestCase("other callback exceptions are still raised as LLM-ERROR with the callback's exception",
             \otherExceptionsWrapped());
         addTestCase("only an argument hash with the key set to True passes through", \onlyDeclaredPassThrough());
+        addTestCase("callback raising a Qore runtime error (RuntimeDiagnosticInfo arg) is not masked",
+            \runtimeErrorNotMasked());
+        addTestCase("callback raising an exception with a hashdecl arg is not masked",
+            \hashdeclArgNotMasked());
         set_return_value(main());
     }
 
@@ -101,7 +115,9 @@ class LlmCallbackPassThroughTest inherits QUnit::Test {
     }
 
     onlyDeclaredPassThrough() {
-        foreach auto arg in ((NOTHING, "llm_callback_pass_through", {CallbackLlmProvider::PassThroughKey: "true"},
+        hash<string, int> typed_int_hash = {"a": 1};
+        foreach auto arg in ((NOTHING, "llm_callback_pass_through", typed_int_hash,
+                {CallbackLlmProvider::PassThroughKey: "true"},
                 {CallbackLlmProvider::PassThroughKey: 1}, {CallbackLlmProvider::PassThroughKey: False})) {
             LlmBackend llm = backend(throwing(arg));
             hash<ExceptionInfo> ex = caught(sub () { llm.chat(userMessage()); });
@@ -109,6 +125,121 @@ class LlmCallbackPassThroughTest inherits QUnit::Test {
         }
         assertTrue(CallbackLlmProvider::isPassThrough(<ExceptionInfo>{"err": Handover, "desc": "",
             "arg": passThroughArg()}));
+    }
+
+    runtimeErrorNotMasked() {
+        # Reproducer from qore#8916: a callback that triggers RUNTIME-TYPE-ERROR
+        # (whose ex.arg is a typed hash<RuntimeDiagnosticInfo> hashdecl)
+        code trigger_runtime_error = sub () {
+            hash<auto> h = {"a": "b"};
+            auto v = (1, 2);
+            h.x = v;
+        };
+        list<hash<LlmTelemetryEvent>> telemetry_events = ();
+        hash<LlmRequestOptions> opts = <LlmRequestOptions>{
+            "telemetry_observer": <LlmTelemetryObserver>{
+                "event_callback": sub (hash<LlmTelemetryEvent> ev) {
+                    push telemetry_events, ev;
+                },
+            },
+        };
+        LlmBackend llm = backend(hash<auto> sub (string m, string p, hash<auto> body) {
+            trigger_runtime_error();
+            return OkResponse;
+        });
+
+        foreach hash<auto> entry in ((
+            {"name": "chat", "call": sub () { llm.chat(userMessage(), NOTHING, opts); }},
+            {"name": "complete", "call": sub () { llm.complete("system", "user", NOTHING, opts); }},
+            {"name": "stream-fallback", "call": sub () {
+                llm.chatStream(userMessage(), sub (hash<ChatStreamEvent> e) {}, NOTHING, opts);
+            }},
+        )) {
+            hash<ExceptionInfo> ex = caught(entry.call);
+            assertEq("LLM-ERROR", ex.err, entry.name + ": runtime error wrapped as LLM-ERROR, not INVALID-MEMBER");
+            assertEq("RUNTIME-TYPE-ERROR", ex.arg.err, entry.name + ": original RUNTIME-TYPE-ERROR preserved");
+            assertEq("hash<RuntimeDiagnosticInfo>", ex.arg.arg.fullType(),
+                entry.name + ": original RuntimeDiagnosticInfo arg preserved");
+        }
+
+        LlmBackend stream_llm(<LlmBackendConfig>{
+            "mode": "callback",
+            "api_callback": hash<auto> sub (string m, string p, hash<auto> body) { return OkResponse; },
+            "api_stream_callback": sub (string m, string p, hash<auto> body, code<nothing(hash<auto>)> delta_cb) {
+                trigger_runtime_error();
+            },
+        });
+        hash<ExceptionInfo> sex = caught(sub () {
+            stream_llm.chatStream(userMessage(), sub (hash<ChatStreamEvent> e) {}, NOTHING, opts);
+        });
+        assertEq("LLM-ERROR", sex.err, "stream: runtime error wrapped as LLM-ERROR, not INVALID-MEMBER");
+        assertEq("RUNTIME-TYPE-ERROR", sex.arg.err, "stream: original RUNTIME-TYPE-ERROR preserved");
+        assertEq("hash<RuntimeDiagnosticInfo>", sex.arg.arg.fullType(),
+            "stream: original RuntimeDiagnosticInfo arg preserved");
+        list<hash<LlmTelemetryEvent>> err_events = select telemetry_events, $1.type == "error";
+        assertEq(4, err_events.size(), "all 4 calls emitted error telemetry cleanly on hashdecl exception args");
+        foreach hash<LlmTelemetryEvent> ev in (err_events) {
+            assertEq("LLM-ERROR", ev.error.err, "telemetry recorded LLM-ERROR, not INVALID-MEMBER");
+        }
+    }
+
+    hashdeclArgNotMasked() {
+        hash<CustomCallbackErrorArg> custom_arg = <CustomCallbackErrorArg>{"detail": "upstream rejected", "code": 422};
+        assertFalse(CallbackLlmProvider::isPassThrough(<ExceptionInfo>{
+            "err": "CUSTOM-ERROR",
+            "desc": "custom failure",
+            "arg": custom_arg,
+        }));
+        # Built-in hashdecl arg (ExceptionInfo) must also return False without INVALID-MEMBER
+        assertFalse(CallbackLlmProvider::isPassThrough(<ExceptionInfo>{
+            "err": "WRAPPED-ERROR",
+            "desc": "wrapped",
+            "arg": <ExceptionInfo>{"err": "INNER", "desc": "inner"},
+        }));
+
+        LlmBackend llm = backend(throwing(custom_arg, "CUSTOM-ERROR"));
+        foreach hash<auto> entry in ((
+            {"name": "chat", "call": sub () { llm.chat(userMessage()); }},
+            {"name": "complete", "call": sub () { llm.complete("system", "user"); }},
+            {"name": "stream-fallback", "call": sub () {
+                llm.chatStream(userMessage(), sub (hash<ChatStreamEvent> e) {});
+            }},
+        )) {
+            hash<ExceptionInfo> ex = caught(entry.call);
+            assertEq("LLM-ERROR", ex.err, entry.name + ": custom hashdecl error wrapped as LLM-ERROR");
+            assertEq("CUSTOM-ERROR", ex.arg.err, entry.name + ": original CUSTOM-ERROR preserved");
+            assertEq(custom_arg, ex.arg.arg, entry.name + ": original CustomCallbackErrorArg preserved");
+        }
+
+        LlmBackend stream_llm(<LlmBackendConfig>{
+            "mode": "callback",
+            "api_callback": hash<auto> sub (string m, string p, hash<auto> body) { return OkResponse; },
+            "api_stream_callback": sub (string m, string p, hash<auto> body, code<nothing(hash<auto>)> delta_cb) {
+                throw "CUSTOM-ERROR", "stream custom failure", custom_arg;
+            },
+        });
+        hash<ExceptionInfo> sex = caught(sub () {
+            stream_llm.chatStream(userMessage(), sub (hash<ChatStreamEvent> e) {});
+        });
+        assertEq("LLM-ERROR", sex.err, "stream: custom hashdecl error wrapped as LLM-ERROR");
+        assertEq("CUSTOM-ERROR", sex.arg.err, "stream: original CUSTOM-ERROR preserved");
+        assertEq(custom_arg, sex.arg.arg, "stream: original CustomCallbackErrorArg preserved");
+
+        # A hashdecl that declares llm_callback_pass_through works cleanly for both True and False
+        hash<PassThroughHashdeclArg> pt_true = <PassThroughHashdeclArg>{"llm_callback_pass_through": True, "id": 9};
+        hash<PassThroughHashdeclArg> pt_false = <PassThroughHashdeclArg>{"llm_callback_pass_through": False, "id": 10};
+        assertTrue(CallbackLlmProvider::isPassThrough(<ExceptionInfo>{"err": Handover, "desc": "", "arg": pt_true}));
+        assertFalse(CallbackLlmProvider::isPassThrough(<ExceptionInfo>{"err": Handover, "desc": "", "arg": pt_false}));
+
+        LlmBackend llm_pt = backend(throwing(pt_true));
+        hash<ExceptionInfo> pex = caught(sub () { llm_pt.chat(userMessage()); });
+        assertEq(Handover, pex.err, "hashdecl with PassThroughKey=True passes through");
+        assertEq(pt_true, pex.arg, "hashdecl pass-through arg preserved");
+
+        LlmBackend llm_nopt = backend(throwing(pt_false));
+        hash<ExceptionInfo> npex = caught(sub () { llm_nopt.chat(userMessage()); });
+        assertEq("LLM-ERROR", npex.err, "hashdecl with PassThroughKey=False is wrapped");
+        assertEq(Handover, npex.arg.err, "wrapped hashdecl original err preserved");
     }
 
     private assertPassedThrough(hash<ExceptionInfo> ex) {
