@@ -26,6 +26,14 @@
 
 %exec-class SqlUtilSandboxTableNamesTest
 
+#! the Program of a service that a trusted sandbox governs, which the host calls for restricted code
+our *Program g_service;
+
+#! a function of the host that calls a function of the service for its caller
+auto sub host_service_call(string func, auto arg) {
+    return g_service.callFunction(func, arg);
+}
+
 class SqlUtilSandboxTableNamesTest inherits QUnit::Test {
     public {
         #! the functions of the code that a sandbox governs; each gets what the host gives it
@@ -81,6 +89,14 @@ auto sub call_code(code c, auto a, auto b) {
     return c(a, b);
 }
 
+# the code's own connection, given to a service as a table object with the name of another table of it
+auto sub own_with_service(code service, string connstr) {
+    Datasource ds(connstr);
+    on_exit ds.close();
+    AbstractTable t = (new Table(ds, \"own_pub\")).getTable();
+    return service(t, \"own_other\");
+}
+
 # the code's own connection: a sub-select by name of another table of it
 list<auto> sub own_connection(string connstr) {
     Datasource ds(connstr);
@@ -91,6 +107,34 @@ list<auto> sub own_connection(string connstr) {
         \"orderby\": \"id\",
     });
 }
+";
+    }
+
+    public {
+        #! the code of a deputy: a Program that a trusted sandbox governs, which resolves names for its caller
+        const DeputySource = "# the service's own connection: a sub-select by name and a join of another table of it
+string sub own_resolve(string connstr) {
+    Datasource ds(connstr);
+    on_exit ds.close();
+    AbstractTable t = (new Table(ds, \"svc_pub\")).getTable();
+    string name = t.getSubtableFromString(\"svc_other\").getName();
+    list<auto> ids = map $1.id.toInt(), t.selectRows({
+        \"where\": {\"id\": op_in_select(\"svc_other\", {\"columns\": \"id\"})},
+        \"orderby\": \"id\",
+    });
+    list<auto> joined = map $1.id.toInt(), t.selectRows({
+        \"columns\": \"id\",
+        \"join\": join_inner(\"svc_other\", \"o\", {\"id\": \"id\"}),
+    });
+    return sprintf(\"%s:%y:%y\", name, ids, joined);
+}
+code sub make_subtable_closure() {
+    return string sub (AbstractTable tab, string name) { return tab.getSubtableFromString(name).getName(); };
+}
+class Deputy {
+    string subtable(AbstractTable tab, string name) { return tab.getSubtableFromString(name).getName(); }
+}
+object sub make_deputy() { return new Deputy(); }
 ";
     }
 
@@ -122,6 +166,8 @@ list<auto> sub own_connection(string connstr) {
             \trustedGovernedNoDatabaseTest());
         addTestCase("trusted code that acts for restricted code is confined", \actsForRestrictedTest());
         addTestCase("the in_select expression takes a table object", \inSelectExpObjectTest());
+        addTestCase("a service on the restricted code's own connection", \ownConnectionServiceTest());
+        addTestCase("a service on its own connection for restricted code", \serviceOwnConnectionTest());
         set_return_value(main());
     }
 
@@ -172,7 +218,7 @@ list<auto> sub own_connection(string connstr) {
     }
 
     #! a SandboxManager as a host attaches to trusted code only to interrupt it: it restricts nothing and trusts
-    #! uncontrolled APIs (as a Qorus server does for its trusted interfaces)
+    #! uncontrolled APIs (as an application server does for the trusted code that it runs)
     private static SandboxManager trustedManager() {
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
@@ -181,8 +227,8 @@ list<auto> sub own_connection(string connstr) {
         return sm;
     }
 
-    #! a Program that a trusted sandbox governs, with the given parse options in addition to those of a Qorus
-    #! interface
+    #! a Program that a trusted sandbox governs, with the given parse options in addition to those that an
+    #! application server gives the trusted code that it runs
     private static Program trustedGoverned(int po = 0, string extra = "") {
         Program p(PO_NEW_STYLE | PO_REQUIRE_OUR | PO_NO_TOP_LEVEL_STATEMENTS | PO_NO_THREAD_CONTROL
             | PO_NO_PROCESS_CONTROL | PO_NO_INHERIT_USER_FUNC_VARIANTS | PO_NO_INHERIT_GLOBAL_VARS
@@ -335,6 +381,76 @@ list<auto> sub own_connection(string connstr) {
         # the host's resolver resolves the host's names
         assertEq("secret_t", pub.getSubtableFromString("secret_t").getName());
         assertEq(1, resolved);
+    }
+
+    ownConnectionServiceTest() {
+        skipNoDb();
+        string own_dir = dir + DirSep + "own-service";
+        mkdir(own_dir);
+        string own_file = own_dir + DirSep + "own.db";
+        {
+            Datasource own(sprintf("sqlite3:x/x@%s", own_file));
+            own.exec("create table own_pub (id integer)");
+            own.exec("create table own_other (id integer)");
+            own.commit();
+            own.close();
+        }
+        SandboxManager sm();
+        sm.setRawDatasourcePolicy(True);
+        sm.setFilesystemSandboxRoot(own_dir);
+        Program restricted = tenant(sm);
+        string connstr = sprintf("sqlite3:x/x@%s", own_file);
+        # the host's code, called by the restricted code: the restricted code's sandbox created the connection
+        code host_subtable = string sub (AbstractTable tab, string name) {
+            return tab.getSubtableFromString(name).getName();
+        };
+        assertEq("own_other", restricted.callFunction("own_with_service", host_subtable, connstr));
+        # the code of a Program that a trusted sandbox governs, called by the restricted code
+        Program trusted = trustedGoverned(0, DeputySource);
+        assertEq("own_other", restricted.callFunction("own_with_service", trusted.getCallReference("subtable"),
+            connstr));
+        assertEq("own_other", restricted.callFunction("own_with_service",
+            trusted.callFunction("make_subtable_closure"), connstr));
+        # another owner's connection: a table of the host's connection is refused to both
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \restricted.callFunction(),
+            ("call_code", host_subtable, pub, "secret_t"));
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \restricted.callFunction(),
+            ("call_code", trusted.getCallReference("subtable"), pub, "secret_t"));
+    }
+
+    #! restricted code calls a function of the host, which calls a function of a Program that a trusted sandbox governs
+    #! for it: the service resolves table names on a connection of its own
+    serviceOwnConnectionTest() {
+        skipNoDb();
+        string svc_dir = dir + DirSep + "service";
+        mkdir(svc_dir);
+        string svc_file = svc_dir + DirSep + "svc.db";
+        {
+            Datasource svc(sprintf("sqlite3:x/x@%s", svc_file));
+            svc.exec("create table svc_pub (id integer)");
+            svc.exec("insert into svc_pub values (1)");
+            svc.exec("insert into svc_pub values (2)");
+            svc.exec("create table svc_other (id integer)");
+            svc.exec("insert into svc_other values (2)");
+            svc.commit();
+            svc.close();
+        }
+        string connstr = sprintf("sqlite3:x/x@%s", svc_file);
+        g_service = trustedGoverned(0, DeputySource);
+        on_exit remove g_service;
+        Program restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        restricted.importFunction("host_service_call");
+        restricted.parse(TenantSource, "tenant");
+        restricted.setSandboxManager(new SandboxManager());
+        string expected = "svc_other:[2]:[2]";
+        assertEq(expected, restricted.callFunction("host_service_call", "own_resolve", connstr), "through the host");
+        assertEq(expected, restricted.callFunction("call_code", g_service.getCallReference("own_resolve"), connstr,
+            NOTHING), "call reference");
+        # the same for trusted code
+        assertEq(expected, host_service_call("own_resolve", connstr), "the host");
+        # the service still resolves no name of the host's connection for the restricted code
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \restricted.callFunction(),
+            ("call_code", g_service.getCallReference("subtable"), pub, "secret_t"));
     }
 
     noDatabaseTest() {
@@ -516,14 +632,7 @@ list<auto> sub select(object t, hash<auto> sh) {
         Program restricted = tenant();
         # the code of a Program that a trusted sandbox governs (a deputy), called by restricted code with a name: a
         # call reference, a closure that it created and a method of an object of one of its classes
-        Program trusted = trustedGoverned(0, "code sub make_subtable_closure() {
-    return string sub (AbstractTable tab, string name) { return tab.getSubtableFromString(name).getName(); };
-}
-class Deputy {
-    string subtable(AbstractTable tab, string name) { return tab.getSubtableFromString(name).getName(); }
-}
-object sub make_deputy() { return new Deputy(); }
-");
+        Program trusted = trustedGoverned(0, DeputySource);
         assertThrows("TABLE-ACCESS-DENIED", "secret_t", \restricted.callFunction(),
             ("call_code", trusted.getCallReference("subtable"), pub, "secret_t"));
         assertThrows("TABLE-ACCESS-DENIED", "secret_t", \restricted.callFunction(),

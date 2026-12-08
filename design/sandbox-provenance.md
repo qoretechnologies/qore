@@ -65,7 +65,11 @@ that created it no privileges in the Program. A manager that code a sandbox gove
 (`qore_program_private::own_manager_additive`): the walk visits it and goes on to the callers, as for the kept sandbox,
 because a Program's own manager otherwise governs its code alone and a laxer manager would govern the calling code's own
 calls into the Program; the host's own calls are governed by that manager alone, as before. A manager that trusted code
-that no sandbox governs sets, and one set with the C++ API, governs alone. The kept managers of a Program are released
+that no sandbox governs sets, and one set with the C++ API, governs alone, except for the restriction of the code: the
+uncontrolled-API walk (`qore_thread_sandbox_allows_uncontrolled_apis()`, `past_trusting`) goes on past an own manager
+that allows uncontrolled APIs, so code that a trusted manager governs and that runs for restricted code is restricted
+(qore#8947), and the owner checks (`qore_sandbox_current_code_created()`) then compare the restricting managers of the
+callers in place of the trusted ones. The kept managers of a Program are released
 with its own manager when the Program is cleared, or when it is destroyed without being cleared. The Program constructor
 throws `std::bad_alloc` if the creator's sandbox cannot be resolved (no Program is created); the parse entry points
 raise an out-of-memory exception and do not parse.

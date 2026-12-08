@@ -1754,10 +1754,15 @@ DLLLOCAL QoreStringNode* qore_get_caller_temp_dir();
     @param policy resolve the policy managers (true) or the governing ones (false)
     @param found if not nullptr, set to true if any manager was visited, so that the caller can tell a policy that
     allows uncontrolled APIs from one that cannot be resolved (issue #6942)
+    @param past_trusting true (the default) to resolve the restriction of the code: a trusted manager of a Program
+    does not end the walk, so code that it governs and that runs for restricted code is refused them (qore#8947);
+    false for the sandbox of the calling code alone, where the first Program with a manager of its own that governs
+    alone ends the walk (the caller-judged APIs; see check_sandbox_restricted_builtin())
 
     @since Qore 3.0
 */
-DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found = nullptr);
+DLLLOCAL bool qore_thread_sandbox_allows_uncontrolled_apis(bool policy, bool* found = nullptr,
+        bool past_trusting = true);
 //! returns true if every sandbox that governs the code of the thread allows raw datasources (qore#8320); see
 //! qore_thread_sandbox_allows_uncontrolled_apis()
 DLLLOCAL bool qore_thread_sandbox_allows_raw_datasources(bool policy, bool* found = nullptr);
@@ -3639,6 +3644,15 @@ DLLLOCAL bool qore_calling_code_is_untrusted_besides(const QoreProgram* trusted)
     Unlike qore_caller_is_sandboxed(), only the code that calls the builtin is looked at, not the code that it serves.
 */
 DLLLOCAL bool qore_calling_code_is_sandboxed();
+
+//! Returns true if the sandbox of the calling code allows uncontrolled APIs, not counting its restricted callers
+/** As qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy), where the first Program with a manager
+    of its own that governs alone ends the walk also if the manager allows uncontrolled APIs (a trusted manager): the
+    code that a trusted manager governs is judged by that manager for the caller-judged APIs, also while it runs for
+    restricted code, which makes it restricted for every other API of the domain (qore#8947; see
+    check_sandbox_restricted_builtin())
+*/
+DLLLOCAL bool qore_calling_code_sandbox_allows_uncontrolled_apis();
 
 //! Records that code that is not trusted (see qore_calling_code_is_untrusted()) in the current Program created \a sm
 /** Called by the SandboxManager constructors that %Qore code calls; see qore_sandbox_manager_check_change()

@@ -4232,16 +4232,10 @@ QoreSandboxManager* qore_sandbox_policy_fail_closed(QoreSandboxManager* sm) {
     return qore_find_thread_unresolved_policy_manager_ref();
 }
 
-bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Purpose purpose) {
-    // the governing managers are resolved as QoreSandboxManagerHelper(purpose) resolves them, without combining them
-    // (which would allocate a composition on every call of an uncontrolled API): the composition allows them only if
-    // every member does
-    assert(purpose == QoreSandboxManagerHelper::Policy || purpose == QoreSandboxManagerHelper::All);
-    if (purpose != QoreSandboxManagerHelper::Policy) {
-        return qore_thread_sandbox_allows_uncontrolled_apis(false);
-    }
+//! the policy lookup of qore_sandbox_allows_uncontrolled_apis(), with the walk's \a past_trusting
+static bool qore_sandbox_policy_allows_uncontrolled_apis(bool past_trusting) {
     bool found = false;
-    bool allows = qore_thread_sandbox_allows_uncontrolled_apis(true, &found);
+    bool allows = qore_thread_sandbox_allows_uncontrolled_apis(true, &found, past_trusting);
 #ifdef DEBUG
     if (qore_sandbox_dbg_drop_policy) {
         allows = true;
@@ -4255,6 +4249,23 @@ bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Purpose pur
         return false;
     }
     return allows;
+}
+
+bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Purpose purpose) {
+    // the governing managers are resolved as QoreSandboxManagerHelper(purpose) resolves them, without combining them
+    // (which would allocate a composition on every call of an uncontrolled API): the composition allows them only if
+    // every member does
+    assert(purpose == QoreSandboxManagerHelper::Policy || purpose == QoreSandboxManagerHelper::All);
+    if (purpose != QoreSandboxManagerHelper::Policy) {
+        return qore_thread_sandbox_allows_uncontrolled_apis(false);
+    }
+    return qore_sandbox_policy_allows_uncontrolled_apis(true);
+}
+
+bool qore_calling_code_sandbox_allows_uncontrolled_apis() {
+    // as qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::Policy), where a Program's own manager that
+    // governs alone ends the walk also if it allows uncontrolled APIs: the restricted callers of the code do not count
+    return qore_sandbox_policy_allows_uncontrolled_apis(false);
 }
 
 bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Purpose purpose) {
