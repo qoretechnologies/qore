@@ -2231,6 +2231,9 @@ string get_http_accept_charset(*string accept_charset) [flags=RET_VALUE_ONLY,NAM
     password, as a fail-safe: the result is for display only, and code that needs the parts of a URL uses
     @ref parse_url()
 
+    @note The URL is read as text, in any encoding (see @ref get_masked_url()); a URL returned as
+    @ref get_masked_url() returns it is in the encoding of the argument, one rebuilt from its parts is in UTF-8
+
     @see get_masked_url() for a function that never throws, for messages and logs
 
     @since %Qore 1.13
@@ -2248,7 +2251,14 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
     // a password that release 2.2.1 read in the URL and the parser does not find there, as with a raw '#', which ends
     // the authority now (qore#8827): the URL is returned as given with the passwords masked, not rebuilt from the
     // parts that the parser found, as they do not have that password
-    std::string raw(url->c_str(), url->size());
+    // the text of the URL in UTF-8, as the parser read it: the bytes of a string in an encoding such as EBCDIC or
+    // UTF-16 are not its text (qore#9022)
+    std::string raw;
+    bool converted;
+    if (!q_url_utf8_text(*url, raw, converted)) {
+        // not expected, as the parser read the string in UTF-8; nothing of it is given
+        return new QoreStringNode("<masked>", QCS_UTF8);
+    }
     // a URL whose first "://" is in its fragment had the text before it taken for the scheme by release 2.2.1, with
     // any user information in it: the URL is returned as get_masked_url() returns it (qore#8827); the parser refuses a
     // URL whose text before a "://" outside the fragment is not a scheme (qore#8959)
@@ -2257,7 +2267,9 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
     // (qore#8827)
     size_t hidden;
     if (q_url_legacy_password_differs(raw) || q_url_misreads_scheme(raw) || q_url_may_hide_password(raw, hidden)) {
-        return new QoreStringNode(q_mask_url_password(raw), url->getEncoding());
+        return converted
+            ? q_url_text_to_encoding(q_mask_url_password(raw), url->getEncoding())
+            : new QoreStringNode(q_mask_url_password(raw), url->getEncoding());
     }
     if (!qurl.getPassword()) {
         url->ref();
@@ -2327,10 +2339,17 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
     or its user information) uses @ref parse_url(), as the masked text can be masked more than the user information
     of the URL.  Any other URL in which the parser finds no password is returned unchanged
 
+    The URL is read as text, in any encoding: a string in an encoding in which the delimiters of a URL are not the
+    same bytes as in UTF-8 (such as UTF-16, UTF-32, UTF-7 or an EBCDIC encoding), and a string in an encoding other
+    than UTF-8 with characters other than ASCII, is masked in UTF-8, and the result is given in the encoding of the
+    argument; a string that cannot be converted to UTF-8, as it is not valid in its encoding, is returned as
+    \c "<masked>"
+
     @param url the URL to process
 
-    @return the URL with any password replaced with \c "<masked>", or \c "<masked>" for a URL that
-    @ref parse_url() refuses; a URL without a password, and an empty string, is returned unchanged
+    @return the URL with any password replaced with \c "<masked>", in the encoding of the argument, or
+    \c "<masked>" for a URL that @ref parse_url() refuses or a string that is not valid in its encoding; a URL
+    without a password, and an empty string, is returned unchanged
 
     @par Example:
     @code{.py}
@@ -2344,8 +2363,9 @@ logger.info("connecting to %s", get_masked_url(url));
     @since %Qore 3.0
 */
 string get_masked_url(string url) [flags=CONSTANT,NAMED_ARGS] {
-    // a URL that the parser refuses is not given in any form (qore#8959)
-    return new QoreStringNode(q_url_message_text(std::string(url->c_str(), url->size())), url->getEncoding());
+    // a URL that the parser refuses is not given in any form (qore#8959); the text of the URL is masked in UTF-8, and
+    // the result given in the encoding of the argument (qore#9022)
+    return q_get_masked_url(url);
 }
 
 //! Returns the scheme of a URL for messages and logs: the scheme if it is a valid URL scheme, otherwise \c "<masked>"
@@ -2358,8 +2378,9 @@ string get_masked_url(string url) [flags=CONSTANT,NAMED_ARGS] {
 
     @param scheme the scheme to check, normally the \c protocol of the hash that @ref parse_url() returns
 
-    @return the scheme as given if it is a valid scheme, @ref nothing if the argument is @ref nothing, otherwise
-    (also for an empty string) \c "<masked>"
+    @return the scheme as given if it is a valid scheme (the scheme is read as text, in any encoding; see
+    @ref get_masked_url()), @ref nothing if the argument is @ref nothing, otherwise (also for an empty string)
+    \c "<masked>"
 
     @par Example:
     @code{.py}
@@ -2378,7 +2399,11 @@ if (h.protocol && h.protocol != "https") {
     if (!scheme) {
         return QoreValue();
     }
-    if (QoreUriReference::isValidScheme(scheme->c_str(), scheme->size())) {
+    // the scheme is checked in UTF-8: the bytes of a string in an encoding such as EBCDIC or UTF-16 are not its text
+    // (qore#9022)
+    std::string utf8;
+    bool converted;
+    if (q_url_utf8_text(*scheme, utf8, converted) && QoreUriReference::isValidScheme(utf8.c_str(), utf8.size())) {
         scheme->ref();
         return scheme;
     }

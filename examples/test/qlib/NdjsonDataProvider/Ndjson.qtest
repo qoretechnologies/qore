@@ -66,6 +66,7 @@ null
         addTestCase("NdjsonReadDataProvider from string", \testNdjsonReadDataProviderFromString());
         addTestCase("NdjsonDataProviderFactory", \testNdjsonDataProviderFactory());
         addTestCase("the name and description give no password", \nameUserInfoTest());
+        addTestCase("a location in an encoding that is not ASCII-compatible", \encodedNameTest());
         set_return_value(main());
     }
 
@@ -449,6 +450,52 @@ null
         } catch (hash<ExceptionInfo> ex) {
             assertEq(-1, get_exception_string(ex).find(secret), "the error gives no password: " + ex.desc);
             assertRegex("usr:<masked>@hostx/", ex.desc);
+        }
+    }
+
+    #! the names, descriptions and errors of the providers give no password of a location in an encoding that is
+    #! not compatible with ASCII (qore#9022)
+    encodedNameTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        # a writer can create its file, and the bytes of such a location have no '/', so the file would be made in
+        # the working directory: the test works in a directory of its own
+        TmpDir tmp("qore-name-encoding-");
+        string cwd = getcwd();
+        chdir(tmp.path);
+        on_exit chdir(cwd);
+        foreach string enc in (("IBM037", "IBM500", "CP1026")) {
+            string path = convert_encoding("/nodir/usr:" + secret + "@hostx/f.ndjson", enc);
+            foreach hash<auto> i in (getEncodedProviders().pairIterator()) {
+                string label = enc + ": " + i.key;
+                AbstractDataProvider p;
+                try {
+                    p = i.value(path);
+                } catch (hash<ExceptionInfo> ex) {
+                    checkNoSecret(get_exception_string(ex), secret, enc, label + ": error");
+                    continue;
+                }
+                checkNoSecret(p.getName(), secret, enc, label + ": name");
+                assertRegex("usr:<masked>@hostx/f\\.", convert_encoding(p.getName(), "UTF-8"), label + ": name");
+                checkNoSecret(p.getDesc() ?? "", secret, enc, label + ": description");
+            }
+        }
+    }
+
+    #! Returns the providers checked with a location in another encoding
+    private hash<string, code> getEncodedProviders() {
+        return {
+            "NDJSON read": AbstractDataProvider sub (string path) {
+                return new NdjsonReadDataProvider({"path": path});
+            },
+        };
+    }
+
+    #! Checks that a text gives no password as is, in the given encoding or in UTF-16
+    private checkNoSecret(string text, string secret, string enc, string label) {
+        binary b = binary(text);
+        foreach string form in (secret, convert_encoding(secret, enc), convert_encoding(secret, "UTF-16LE")) {
+            assertEq(-1, b.find(binary(form)), label + ": no password");
         }
     }
 }

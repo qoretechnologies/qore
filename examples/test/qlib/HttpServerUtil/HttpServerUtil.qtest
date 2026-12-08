@@ -131,6 +131,24 @@ public class HttpServerUtilTest inherits QUnit::Test {
                 assertEq(-1, sprintf("%y", ex.arg).find(secret), label + ": the argument gives no password");
             }
         }
+
+        # a location in an encoding that is not compatible with ASCII (qore#9022)
+        foreach string enc in (("IBM037", "IBM500", "CP1026")) {
+            string loc = convert_encoding("/nodir/usr:" + secret + "@hostx/x.pem", enc);
+            foreach list<auto> args in ((loc, NOTHING, "certificate"), (cert, loc, "private key")) {
+                string label = enc + ": " + args[2];
+                try {
+                    http_get_ssl_objects(args[0], args[1]);
+                    fail(label + ": expected an exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("HTTPSERVER-SSL-SETUP-ERROR", ex.err, label);
+                    binary b = binary(get_exception_string(ex));
+                    foreach string form in (secret, convert_encoding(secret, enc)) {
+                        assertEq(-1, b.find(binary(form)), label + ": the error gives no password");
+                    }
+                }
+            }
+        }
     }
 
     funcTests() {

@@ -36,6 +36,7 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
         addTestCase("local file paths from environment variables", \localFileEnvTest());
         addTestCase("locations that cannot be file paths", \unusablePathTest());
         addTestCase("masking of file errors", \maskTest());
+        addTestCase("locations in an encoding that is not ASCII-compatible", \asciiIncompatibleTest());
         set_return_value(main());
     }
 
@@ -323,6 +324,52 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
         foreach hash<auto> i in (getCalls(invalid).pairIterator()) {
             hash<ExceptionInfo> iex = getError(i.value, "invalid encoding: " + i.key);
             checkNoText("invalid encoding: " + i.key, iex);
+        }
+    }
+
+    #! a location in an encoding that is not compatible with ASCII (EBCDIC), which has no NUL byte and is valid in
+    #! its encoding, is used, and no error gives its password (qore#9022)
+    asciiIncompatibleTest() {
+        string loc = user + ":" + secret + "@" + host + "/nodir/f";
+        # the bytes of such a location have no '/', so a write creates a file in the working directory: the test works
+        # in a directory of its own, and removes the file after each call, so that the next call does not read it
+        TmpDir tmp("qore-flh-encoding-");
+        string cwd = getcwd();
+        chdir(tmp.path);
+        on_exit chdir(cwd);
+        foreach string enc in (("IBM037", "IBM500", "CP1026")) {
+            foreach string form in (loc, "file://" + loc, "/nodir/" + loc) {
+                string path = convert_encoding(form, enc);
+                string label = sprintf("%s case %d", enc, $#);
+                foreach hash<auto> i in (getCalls(path).pairIterator()) {
+                    if (i.key == "getLocationCallerDomains" || i.key == "checkCallerLocation") {
+                        continue;
+                    }
+                    removeFiles(tmp.path);
+                    if (i.key == "writeFileToLocation" || i.key == "getOutputStreamForLocation") {
+                        # a write succeeds: it creates a file named with the bytes of the location
+                        i.value();
+                        continue;
+                    }
+                    hash<ExceptionInfo> ex = getError(i.value, label + ": " + i.key);
+                    assertNeq("LOCATION-ERROR", ex.err, label + ": " + i.key + ": the location is used");
+                    binary b = binary(get_exception_string(ex));
+                    foreach string form0 in (secret, convert_encoding(secret, enc),
+                            convert_encoding(secret, "UTF-16LE")) {
+                        assertEq(-1, b.find(binary(form0)), label + ": " + i.key + ": no password");
+                    }
+                }
+                removeFiles(tmp.path);
+            }
+        }
+    }
+
+    #! Removes the files in a directory
+    private static removeFiles(string dir) {
+        Dir d();
+        d.chdir(dir);
+        foreach string f in (d.listFiles()) {
+            unlink(dir + DirSep + f);
         }
     }
 

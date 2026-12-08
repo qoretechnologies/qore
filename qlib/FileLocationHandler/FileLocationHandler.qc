@@ -813,16 +813,22 @@ public class AbstractFileLocationHandler {
     }
 
     #! Returns the texts that callMasked() masks: those of the location and the path that may hold a password
-    /** A text that get_masked_url() cannot check is masked too
+    /** A text that get_masked_url() cannot check is masked too, and each text is checked in UTF-8 as well, so that
+        a text in an encoding whose bytes are not those of its characters in UTF-8 (such as EBCDIC or UTF-16) is
+        masked even if get_masked_url() read its bytes
     */
     private:internal static list<string> getHiddenTexts(string location, string path) {
         list<string> hidden = ();
         foreach string text in (location == path ? (location,) : (location, path)) {
             bool hide;
             try {
-                hide = get_masked_url(text) != text;
+                # get_masked_url() reads a URL in any encoding as text; the check in UTF-8 is a defence in depth
+                # (qore#9022)
+                string utf8 = convert_encoding(text, "UTF-8");
+                hide = get_masked_url(text) != text || get_masked_url(utf8) != utf8;
             } catch (hash<ExceptionInfo> ex) {
-                # a fail-safe: get_masked_url() raises no error for a location that the module can reach here
+                # a fail-safe: get_masked_url() raises no error, and a location that the module can reach here can
+                # be converted to UTF-8, as it is valid in its encoding
                 hide = True;
             }
             if (hide) {

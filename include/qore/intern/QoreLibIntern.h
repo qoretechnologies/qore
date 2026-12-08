@@ -3528,6 +3528,32 @@ DLLLOCAL std::string q_mask_url_password(const std::string& url);
 //! as is; this is also what get_masked_url() returns
 DLLLOCAL std::string q_url_message_text(const std::string& url);
 
+//! Gives the text of a URL string in UTF-8, for parsing and masking it (qore#9022)
+/** The bytes of a string are the text of the URL only in an encoding in which every ASCII character is the same
+    byte as in UTF-8 and in which no byte of another character is an ASCII byte; otherwise (ex: UTF-16, UTF-32,
+    EBCDIC, UTF-7, ISO-2022-JP), and for any string other than UTF-8 with a character other than ASCII (ex: the trail
+    bytes of Shift_JIS can be ASCII delimiters), the string is converted to UTF-8.
+
+    @param url the URL string
+    @param utf8 set to the text of the URL in UTF-8
+    @param converted set to true if the string was converted
+
+    @return false if the string cannot be converted to UTF-8 (it is not valid in its encoding); \a utf8 is then not
+    set
+*/
+DLLLOCAL bool q_url_utf8_text(const QoreString& url, std::string& utf8, bool& converted);
+
+//! Returns a URL string with any password masked, in the encoding of the argument: what get_masked_url() returns
+/** The text of the URL in UTF-8 (see q_url_utf8_text()) is masked as q_url_message_text() masks it; a string that
+    was converted to UTF-8 is returned as given if nothing is masked, otherwise the result is converted back to its
+    encoding; \c "<masked>" is returned for a string that cannot be converted to UTF-8 (qore#9022); never fails
+*/
+DLLLOCAL QoreStringNode* q_get_masked_url(const QoreStringNode* url);
+
+//! Returns the text of a URL in UTF-8, as q_mask_url_password() or q_url_message_text() gives it, in the given
+//! encoding, or \c "<masked>" in UTF-8 if it cannot be converted to it (qore#9022); never fails
+DLLLOCAL QoreStringNode* q_url_text_to_encoding(const std::string& utf8, const QoreEncoding* enc);
+
 //! Returns true if release 2.2.1 read a non-empty password in a URL that the parser does not find where it read it
 /** That is, the parser finds no password, another one, or none at all, as the URL cannot be parsed; a URL with a NUL
     character gives false.  q_mask_url_password() masks the password that release 2.2.1 read too.
