@@ -84,8 +84,11 @@ module AzureAuth {
     the same options of \a trust as the client-credentials exchange: a setting that turns verification on or a pinned
     certificate makes the request verify the endpoint also under the @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant"
     process-wide mode, so that the token request is not sent to a server that fails verification, and without them
-    the request follows the process-wide TLS verification mode.  The managed-identity request does not follow
-    redirects, so that it is never moved to another server or to plain HTTP.
+    the request follows the process-wide TLS verification mode.
+
+    Neither the client-credentials exchange nor the managed-identity request follows HTTP redirects: a redirect
+    response fails the request with \c AZURE-AUTH-ERROR, so that the client secret or the token request is never
+    sent to another server or over plain HTTP.
 
     @par Example: client credentials for Azure OpenAI
 
@@ -284,6 +287,8 @@ public string sub getEntraTokenClientCredentials(string tenant, string client_id
     hash<auto!> rest_opts = {
         "url": url,
         "data": "url",  # form-encoded bodies
+        # a redirect is not followed, so that the client secret is never sent to another server or over plain HTTP
+        "max_redirects": 0,
     };
     # the token endpoint's TLS certificate and host name are verified with the trust options of the caller; a
     # setting of the caller that turns verification on is kept, an opt-out is never taken (qore#8724)

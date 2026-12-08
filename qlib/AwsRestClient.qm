@@ -125,8 +125,9 @@ printf("%Y\n", ans.body);
     verified, also under the @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode, and the request is
     not sent to a server that fails verification; it never takes the pin, the client certificate or an opt-out, which
     are those of the client's own server.  A client without such a setting or a pin follows the process-wide TLS
-    verification mode for the credential endpoint.  The credential endpoints do not follow redirects, so that a
-    request and the IMDSv2 session token are never moved to another server or to plain HTTP.
+    verification mode for the credential endpoint.  The credential endpoints and the STS \c AssumeRole exchange do
+    not follow redirects, so that a request, the IMDSv2 session token and the signed STS request with the base
+    credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
 
@@ -533,7 +534,7 @@ public class AwsRestClientBase {
         - \c expires: absolute date when the credentials expire
 
         @throw AWSRESTCLIENT-STS-ERROR the AssumeRole call failed or the
-        response could not be parsed
+        response could not be parsed, or the STS endpoint answered with a redirect, which is not followed
     */
     static hash<auto> assumeRole(hash<auto> opts) {
         foreach string field in (("aws_keyid", "aws_secret", "aws_role_arn")) {
@@ -574,6 +575,9 @@ public class AwsRestClientBase {
             "aws_service": "sts",
             "data": "url",
             "allow_any_response": True,
+            # a redirect is not followed, so that the signed request with the base credentials' session token is
+            # never sent to another server or over plain HTTP
+            "max_redirects": 0,
         };
         if (opts.aws_token.val()) {
             sts_opts.aws_token = opts.aws_token;
