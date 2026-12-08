@@ -1,0 +1,112 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - the Valgrind child runs in IR in every parent execution mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class EnumDeclCopyOutlivesOriginalTest
+
+#! Regression test for issue #7347: a copy of an enum declaration in the namespace of a Program reads no declaration
+#! that another Program owns
+/** The namespaces of a Program enumerate their enums in the order of their declaration (#7171).  The order of an enum
+    declaration was read through a pointer to the original declaration, which a copy in the namespace of another Program
+    keeps: when the Program that owns the original is deleted first, the namespace of the other Program read freed
+    memory during teardown (\c QoreTypeOwnerBatch -> \c qore_ns_private::getTypeOwners() ->
+    \c EnumList::getInDeclarationOrder()).  The order is now stored by value in the copy.
+
+    To trigger that teardown order deterministically and quickly under valgrind (#8978), \c EnumCycleA statically
+    requires \c EnumCycleB and declares three public enums, while \c EnumCycleB imports \c EnumCycleA at run time via
+    \c load_module().  Because \c EnumCycleA depends on \c EnumCycleB at parse time, \c QoreModuleManager::delUser()
+    deletes \c EnumCycleA first (freeing its original enum declarations) and \c EnumCycleB second (iterating its
+    imported copies).  Without the #7347 fix, valgrind reports invalid reads of size 8 in
+    \c EnumList::getInDeclarationOrder(); with the fix, valgrind reports no error.
+
+    The separate \c enum-declaration-order-in-process.qtest checks the declaration order in each execution mode
+    selected by the runner.
+*/
+class EnumDeclCopyOutlivesOriginalTest inherits QUnit::Test {
+    constructor() : QUnit::Test("EnumDeclCopyOutlivesOriginal", "1.0", \ARGV) {
+        addTestCase("a user module that imports enums from another module deleted before it", \valgrindTest());
+        set_return_value(main());
+    }
+
+    private static string shellQuote(string s) {
+        s =~ s/'/'\\''/g;
+        return "'" + s + "'";
+    }
+
+    valgrindTest() {
+        string valgrind = trim(backquote("command -v valgrind 2>/dev/null"));
+        if (!valgrind) {
+            testSkip("valgrind is not available");
+        }
+        string qore_bin = TestInterpreter::qore_interpreter();
+        TmpDir tmp("enum-decl-copy-outlives-");
+
+        {
+            File f();
+            f.open2(tmp.path + DirSep + "EnumCycleB.qm", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\n"
+                "module EnumCycleB {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test module B for enum declaration copy outliving original\";\n"
+                "    author = \"Qore Technologies, s.r.o.\";\n"
+                "    url = \"http://qore.org\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "public namespace EnumCycleB {\n"
+                "    public sub importA() {\n"
+                "        load_module(\"EnumCycleA\");\n"
+                "    }\n"
+                "}\n");
+        }
+        {
+            File f();
+            f.open2(tmp.path + DirSep + "EnumCycleA.qm", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\n"
+                "module EnumCycleA {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test module A for enum declaration copy outliving original\";\n"
+                "    author = \"Qore Technologies, s.r.o.\";\n"
+                "    url = \"http://qore.org\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "%requires EnumCycleB\n"
+                "public namespace EnumCycleA {\n"
+                "    public enum A1 : int { V = 1 }\n"
+                "    public enum A2 : int { V = 2 }\n"
+                "    public enum A3 : int { V = 3 }\n"
+                "}\n");
+        }
+        string script = tmp.path + DirSep + "run.qr";
+        {
+            File f();
+            f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\n"
+                "%requires EnumCycleA\n"
+                "%requires EnumCycleB\n"
+                "EnumCycleB::importA();\n"
+                "print(\"ENUM_OUTLIVES_OK\\n\");\n");
+        }
+
+        string mod_dir = tmp.path;
+        if (ENV.QORE_MODULE_DIR.val()) {
+            mod_dir += ":" + ENV.QORE_MODULE_DIR;
+        }
+        string cmd = sprintf("QORE_MODULE_DIR=%s QORE_PCRE2_NO_JIT=1 %s -q --error-exitcode=99 %s -b "
+            "--exec-mode=ir --enable-debug %s 2>&1; echo EXIT=$?",
+            shellQuote(mod_dir), shellQuote(valgrind), shellQuote(qore_bin), shellQuote(script));
+        string out = backquote(cmd);
+        assertFalse(out =~ /Invalid read|Invalid write|uninitialised|Conditional jump/,
+            "valgrind reports no memory error: " + out.substr(0, 1500));
+        assertTrue(out =~ /EXIT=0/, "the script and valgrind end without error: " + out.substr(-300));
+        assertTrue(out =~ /ENUM_OUTLIVES_OK/, "the child script completed");
+    }
+}

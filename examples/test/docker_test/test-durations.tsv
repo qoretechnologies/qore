@@ -2572,10 +2572,7 @@ examples/test/qore/classes/deleted-program-type-arg-holders.qtest	1.0	2.0	-	-	-	
 examples/test/qore/classes/deleted-program-types.qtest	23.0	14.0	-	-	-	8.0	-	-	-	18.0	13.0
 examples/test/qore/classes/deleted-subclass-method-call/deleted-subclass-method-call.qtest	1.0	2.0	-	-	-	-	-	-	-	1.0	1.0
 examples/test/qore/classes/diamond-hierarchy-steps/diamond-hierarchy-steps.qtest	4.0	4.0	3.0	3.0	7.0	-	-	3.0	-	5.0	3.0
-examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-1.qtest	0.0	0.0	1.0	0.0	0.0	-	-	0.0	-	0.0	0.0
-examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-2.qtest	0.0	0.0	0.0	0.0	0.0	-	-	0.0	-	0.0	0.0
-examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-3.qtest	0.0	0.0	0.0	0.0	0.0	-	-	0.0	-	0.0	0.0
-examples/test/qore/classes/enum-decl-copy-outlives-original/EnumDeclCopyOutlivesOriginal-4.qtest	0.0	0.0	0.0	0.0	0.0	-	-	0.0	-	0.0	0.0
+examples/test/qore/classes/enum-decl-copy-outlives-original/enum-decl-copy-outlives-original.qtest	0.0	0.0	-	-	-	-	-	-	-	20.0	15.0
 examples/test/qore/classes/explicit-special-method-calls.qtest	1.0	0.0	0.0	0.0	1.0	-	-	1.0	-	1.0	0.0
 examples/test/qore/classes/explicit-type-param-method-call.qtest	5.0	3.0	-	-	-	-	-	-	-	4.0	2.0
 examples/test/qore/classes/function-body-class-context.qtest	3.0	3.0	-	-	-	-	-	-	-	2.0	3.0
