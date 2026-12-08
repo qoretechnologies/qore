@@ -103,7 +103,15 @@ module GcpAuth {
     under the @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode, and an opt-out or a client
     certificate in it is ignored; without such a setting or a pin, the exchange follows the process-wide TLS
     verification mode (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies by
-    default.  The metadata server is reached with plain HTTP.
+    default.
+
+    The metadata server is reached with plain HTTP at its default endpoint, where TLS options do not apply.  When it is
+    reached over \c https, with the \c metadata_endpoint option of
+    @ref GcpAuth::getAccessTokenFromMetadataServer() "getAccessTokenFromMetadataServer()" (ex: a test or a proxy), it
+    takes the same options of \a trust as the token exchanges: a setting that turns verification on or a pinned
+    certificate makes the request verify the endpoint also under the @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant"
+    process-wide mode, so that the token request is not sent to a server that fails verification, and without them
+    the request follows the process-wide TLS verification mode.
 
     Credential types and the fields of token responses are validated, and authentication errors never include
     secrets. Token requests have bounded timeouts and do not follow redirects, metadata-server tokens are cached
@@ -357,6 +365,12 @@ public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
           \c http://metadata.google.internal (useful for tests with a fake
           IMDS server)
         - \c force_refresh (\c bool): bypass the cache
+    @param trust the TLS options of an \c https \c metadata_endpoint: of them, the options of
+        @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" are taken, as for the token
+        exchanges (see @ref gcpauthintro): the trust options (\c ssl_trust_store, \c ssl_ca_file, \c ssl_ca_path),
+        and \c ssl_verify_cert @ref True "True", or a pinned certificate (\c ssl_pinned_cert, which is not applied to
+        the endpoint), verifies the endpoint also under the Tolerant process-wide TLS verification mode; not used with
+        plain HTTP (the default endpoint)
 
     @return the bearer access token
 
@@ -366,7 +380,7 @@ public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
     host's identity
 */
 public string sub getAccessTokenFromMetadataServer(list<string> scopes,
-        *hash<auto> opts) {
+        *hash<auto> opts, *hash<auto> trust) {
     # the host's instance identity only for a caller that may receive it (qore#6844)
     if (!hostCredentialsAllowed()) {
         throw "GCP-AUTH-ERROR", "the metadata server's credentials of the host are not available to the calling "
@@ -385,8 +399,15 @@ public string sub getAccessTokenFromMetadataServer(list<string> scopes,
             return cached;
         }
     }
-    RestClientIo::RestClientIo rest({"url": endpoint, "timeout": 30s, "connect_timeout": 10s,
-        "max_redirects": 0});
+    hash<auto!> rest_opts = {"url": endpoint, "timeout": 30s, "connect_timeout": 10s, "max_redirects": 0};
+    # the default endpoint is plain HTTP, where TLS options do not apply; an https endpoint takes the options of a
+    # credential exchange, as the token exchanges do, so that a pinned client's request is always verified
+    # (qore#9007)
+    if ((parse_url(endpoint).protocol ?? "http").lwr() != "http") {
+        rest_opts += RestClient::rest_credential_tls_options(trust);
+        rest_opts = RestClient::rest_service_tls_options(rest_opts);
+    }
+    RestClientIo::RestClientIo rest(rest_opts);
     hash<auto> resp;
     try {
         resp = rest.restGet(MetadataTokenPath, {"Metadata-Flavor": "Google"});
@@ -429,8 +450,9 @@ public string sub getAccessTokenFromMetadataServer(list<string> scopes,
         \c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path (see
         @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions"); without them, the system's default CA
         certificates are used; \c ssl_verify_cert @ref True "True" verifies the token endpoint also under the
-        Tolerant process-wide TLS verification mode, and there is no opt-out; not used for the metadata server,
-        which is reached with plain HTTP
+        Tolerant process-wide TLS verification mode, and there is no opt-out; for the metadata server, they are used
+        only when it is reached over \c https (see
+        @ref GcpAuth::getAccessTokenFromMetadataServer() "getAccessTokenFromMetadataServer()")
 
     @return the bearer access token
 
@@ -451,7 +473,7 @@ public string sub getAccessToken(*string sa_json_path, list<string> scopes,
         }
         throw "GCP-AUTH-ERROR", "unsupported ADC credential type; use service_account or authorized_user";
     }
-    return getAccessTokenFromMetadataServer(scopes, opts);
+    return getAccessTokenFromMetadataServer(scopes, opts, trust);
 }
 
 #! Returns @ref True "True" if the calling code may receive the host's GCP credentials (qore#6844)

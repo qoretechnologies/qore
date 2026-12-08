@@ -110,8 +110,20 @@ printf("%Y\n", ans.body);
     The STS \c AssumeRole exchange verifies the STS endpoint with the client's trust options; the opt-out of the
     client does not apply to it, while its \c ssl_verify_cert @ref True "True" (or an \c ssl_verify_mode other
     than \c SSL_VERIFY_NONE) does, so that the exchange is verified also under the
-    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode.  The instance and container metadata
-    endpoints are reached with plain HTTP.
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode.
+
+    The instance metadata (IMDSv2) and container (ECS task-role) credential endpoints are reached with plain HTTP at
+    their default link-local addresses, where TLS options do not apply.  When one is reached over \c https, with the
+    \c aws_imds_url option or the \c AWS_CONTAINER_CREDENTIALS_FULL_URI environment variable (ex: a test or a
+    proxy), it takes the TLS options of a credential exchange, as the STS exchange does (see
+    @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()"): the client's trust options and
+    \c ssl_verify_cert @ref True "True" if the client has a setting that turns verification on or a pinned
+    certificate, also one of the shared connection manager of an
+    @ref AwsRestClient::AwsRestClientIo "AwsRestClientIo", so that the credential endpoint of a pinned client is always
+    verified, also under the @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" process-wide mode, and the request is
+    not sent to a server that fails verification; it never takes the pin, the client certificate or an opt-out, which
+    are those of the client's own server.  A client without such a setting or a pin follows the process-wide TLS
+    verification mode for the credential endpoint.
 
     @section Awsrestclientrelnotes Release Notes
 
@@ -712,6 +724,9 @@ public class AwsRestClientBase {
           @ref ImdsTokenTtlSeconds
         - \c aws_imds_timeout (\c int): connect and response timeout in
           milliseconds; overrides @ref ImdsTimeoutMs
+        - the TLS options of the client: an \c https \c aws_imds_url takes the options of
+          @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" of them (see
+          @ref awsrestclient_tls_verification); they are not used with plain HTTP
 
         @return hash with \c aws_keyid, \c aws_secret, \c aws_token, \c expires
 
@@ -728,12 +743,12 @@ public class AwsRestClientBase {
         # RestClientIo with data="text" is sufficient.  Both timeouts are set
         # explicitly: the default 60s would otherwise be spent in full on every
         # host where the link-local address is routed rather than rejected.
-        RestClientIo::RestClientIo imds({
+        RestClientIo::RestClientIo imds(AwsRestClientBase::credentialEndpointOptions({
             "url": endpoint,
             "data": "text",
             "connect_timeout": timeout_ms,
             "timeout": timeout_ms,
-        });
+        }, opts));
 
         # Step 1: obtain a session token via IMDSv2 PUT
         hash<auto> token_resp;
@@ -800,11 +815,15 @@ public class AwsRestClientBase {
         the credential).  Triggered when the
         \c AWS_CONTAINER_CREDENTIALS_RELATIVE_URI env var is set.
 
+        @param opts the TLS options of the client, if any: an \c https \c AWS_CONTAINER_CREDENTIALS_FULL_URI takes
+        the options of @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" of them (see
+        @ref awsrestclient_tls_verification); they are not used with plain HTTP
+
         @return hash with \c aws_keyid, \c aws_secret, \c aws_token, \c expires
         @throw AWSRESTCLIENT-IMDS-ERROR endpoint unreachable or response unparseable, or the calling code may not
         receive the host's secrets (see hostCredentialsAllowed()): the task's credentials are the host's
     */
-    static hash<auto> getEcsCredentials() {
+    static hash<auto> getEcsCredentials(*hash<auto> opts) {
         AwsRestClientBase::checkAmbientCredentials("container (task-role)");
         *string rel = getenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI");
         *string full = getenv("AWS_CONTAINER_CREDENTIALS_FULL_URI");
@@ -824,7 +843,8 @@ public class AwsRestClientBase {
         string base = sprintf("%s://%s", url_info.protocol ?? "http",
             format_url_host(url_info.host) + (url_info.port ? ":" + url_info.port : ""));
         string path = url_info.path ?? "/";
-        RestClientIo::RestClientIo client({"url": base, "data": "text"});
+        RestClientIo::RestClientIo client(AwsRestClientBase::credentialEndpointOptions({"url": base, "data": "text"},
+            opts));
         hash<auto> resp;
         try {
             resp = client.restGet(path);
@@ -834,6 +854,25 @@ public class AwsRestClientBase {
                     get_masked_url(url), ex.desc), ex;
         }
         return AwsRestClientBase::parseImdsCredentialsBody(resp.body);
+    }
+
+    #! Returns the options of the client of an instance or container credential endpoint
+    /** A credential endpoint reached with plain HTTP (the default link-local endpoints) takes no TLS options; one
+        reached over \c https takes the options of a credential exchange of the client, as the STS exchange does:
+        its trust options and \c ssl_verify_cert @ref True "True" if it has a setting that turns verification on or a
+        pinned certificate, never the pin, the client certificate or an opt-out (qore#9007)
+
+        @param client_opts the options of the client of the credential endpoint, with its \c url
+        @param tls the TLS options of the AWS client, if any
+
+        @return the options of the client of the credential endpoint
+    */
+    private:internal static hash<auto> credentialEndpointOptions(hash<auto> client_opts, *hash<auto> tls) {
+        if ((parse_url(client_opts.url).protocol ?? "http").lwr() == "http") {
+            return client_opts;
+        }
+        client_opts += RestClient::rest_credential_tls_options(tls);
+        return RestClient::rest_service_tls_options(client_opts);
     }
 
     #! Parses the JSON credentials body returned by IMDSv2 or the ECS endpoint
@@ -957,6 +996,10 @@ public class AwsRestClientBase {
         For code that may not receive the host's secrets (see hostCredentialsAllowed()), neither endpoint is queried
         and \a opts is returned unchanged: the task's and the instance's credentials are the host's, and such code
         gives its own
+
+        An endpoint reached over \c https takes the options of
+        @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" of the TLS options in \a opts
+        (see @ref awsrestclient_tls_verification)
     */
     static hash<auto> applyInstanceCredentials(hash<auto> opts) {
         if (opts.aws_keyid.val()) {
@@ -974,7 +1017,7 @@ public class AwsRestClientBase {
         if (getenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI").val()
                 || getenv("AWS_CONTAINER_CREDENTIALS_FULL_URI").val()) {
             try {
-                hash<auto> creds = AwsRestClientBase::getEcsCredentials();
+                hash<auto> creds = AwsRestClientBase::getEcsCredentials(opts);
                 opts.aws_keyid = creds.aws_keyid;
                 opts.aws_secret = creds.aws_secret;
                 if (creds.aws_token.val()) {
@@ -1682,16 +1725,17 @@ public class AwsRestClientIo inherits RestClientIo::RestClientIo, AwsRestClientB
 
         # fill missing credential/region keys from standard AWS environment variables
         opts = AwsRestClientBase::applyEnvCredentials(opts);
+        # the credential endpoints (an https ECS or IMDS endpoint and the STS exchange) take the TLS options of a
+        # credential exchange of this client, with the pin of its connection manager, also of a shared one, so that
+        # the credential endpoint of a pinned client is always verified (qore#8723, qore#9007)
+        if (!opts.aws_keyid.val() || opts.aws_role_arn.val()) {
+            opts += getCredentialTlsOptions() ?? {};
+        }
         # if no static credentials are available, try ECS task-role and
         # IMDSv2 in that order (no-op when aws_imds_disabled is True)
         opts = AwsRestClientBase::applyInstanceCredentials(opts);
         # if aws_role_arn is set, perform a one-shot STS AssumeRole and
-        # overlay the temporary credentials onto opts; the STS exchange takes the TLS options of a credential
-        # exchange of this client, with the pin of its connection manager, also of a shared one, so that the exchange
-        # of a pinned client is always verified (qore#8723)
-        if (opts.aws_role_arn.val()) {
-            opts += getCredentialTlsOptions() ?? {};
-        }
+        # overlay the temporary credentials onto opts
         opts = AwsRestClientBase::applyAssumeRole(opts);
 
         # check required options

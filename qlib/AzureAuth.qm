@@ -76,7 +76,14 @@ module AzureAuth {
     certificate in it is ignored; without such a setting or a pin, the exchange follows the process-wide TLS
     verification mode (see @ref Qore::set_global_tls_verify_mode() "set_global_tls_verify_mode()"), which verifies by
     default.
-    The managed-identity endpoint is reached with plain HTTP.
+
+    The managed-identity endpoint is reached with plain HTTP at its default link-local address, where TLS options do
+    not apply.  When it is reached over \c https, with the \c imds_endpoint option of
+    @ref AzureAuth::getEntraTokenManagedIdentity() "getEntraTokenManagedIdentity()" (ex: a test or a proxy), it takes
+    the same options of \a trust as the client-credentials exchange: a setting that turns verification on or a pinned
+    certificate makes the request verify the endpoint also under the @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant"
+    process-wide mode, so that the token request is not sent to a server that fails verification, and without them
+    the request follows the process-wide TLS verification mode.
 
     @par Example: client credentials for Azure OpenAI
 
@@ -330,6 +337,12 @@ public bool sub hostCredentialsAllowed() {
           \c http://169.254.169.254 (for tests, App Service, or sovereign clouds)
         - \c api_version (\c string): override \c "2018-02-01"
         - \c force_refresh (\c bool): bypass the cache
+    @param trust the TLS options of an \c https \c imds_endpoint: of them, the options of
+        @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" are taken, as for the
+        client-credentials exchange (see @ref azureauthintro): the trust options (\c ssl_trust_store,
+        \c ssl_ca_file, \c ssl_ca_path), and \c ssl_verify_cert @ref True "True", or a pinned certificate
+        (\c ssl_pinned_cert, which is not applied to the endpoint), verifies the endpoint also under the Tolerant
+        process-wide TLS verification mode; not used with plain HTTP (the default endpoint)
 
     @return the bearer access token
 
@@ -339,7 +352,7 @@ public bool sub hostCredentialsAllowed() {
     @throw AZURE-AUTH-MISSING-JSON-MODULE the json module is unavailable
 */
 public string sub getEntraTokenManagedIdentity(string resource, *string client_id,
-        *hash<auto> opts) {
+        *hash<auto> opts, *hash<auto> trust) {
     # the host's managed identity only for a caller that may receive it (qore#6844)
     if (!hostCredentialsAllowed()) {
         throw "AZURE-AUTH-ERROR", "the managed identity of the host is not available to the calling code; give "
@@ -361,7 +374,15 @@ public string sub getEntraTokenManagedIdentity(string resource, *string client_i
     if (client_id.val()) {
         path += "&client_id=" + encode_url(client_id, True);
     }
-    RestClientIo::RestClientIo rest({"url": endpoint});
+    hash<auto!> rest_opts = {"url": endpoint};
+    # the default endpoint is plain HTTP, where TLS options do not apply; an https endpoint takes the options of a
+    # credential exchange, as the client-credentials exchange does, so that a pinned client's request is always
+    # verified (qore#9007)
+    if ((parse_url(endpoint).protocol ?? "http").lwr() != "http") {
+        rest_opts += RestClient::rest_credential_tls_options(trust);
+        rest_opts = RestClient::rest_service_tls_options(rest_opts);
+    }
+    RestClientIo::RestClientIo rest(rest_opts);
     hash<auto> resp;
     try {
         resp = rest.restGet(path, {"Metadata": "true"});
