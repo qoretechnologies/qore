@@ -188,6 +188,17 @@ list<hash<auto>> probes = (
                 DataProviderActionCatalog::getAppActionEx("SbxIdxApp", "run"));
         },
     },
+    # qore#9062 S1: the environment's modules were loaded for a sandbox through the sibling APIs
+    {
+        "name": "envReport",
+        "code": "return DataProvider::loadProvidersFromEnvironmentWithReport().size();",
+        "cap": auto sub () { return DataProvider::loadProvidersFromEnvironmentWithReport().size(); },
+    },
+    {
+        "name": "envConnection",
+        "code": "return DataProvider::tryLoadProviderForConnectionFromEnv('sbx-9062-none');",
+        "cap": auto sub () { return DataProvider::tryLoadProviderForConnectionFromEnv("sbx-9062-none"); },
+    },
 );
 
 list<hash<auto>> rows = ();
@@ -219,6 +230,17 @@ hash<auto> controls;
     controls.getActionHash = {
         "before": before_app,
         "rv": (keys DataProviderActionCatalog::getActionHash("SbxIdxApp")) ?? (),
+    };
+}
+
+# trusted code loads the modules of the environment, as before qore#9062
+{
+    bool before = get_module_hash().hasKey("SbxEnvFixtureMod");
+    *AbstractDataProvider dp = DataProvider::tryLoadProviderForConnectionFromEnv("sbx-9062-none");
+    controls.envConnection = {
+        "before": before,
+        "rv": dp ? dp.getName() : NOTHING,
+        "after": get_module_hash().hasKey("SbxEnvFixtureMod"),
     };
 }
 

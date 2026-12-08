@@ -1928,10 +1928,18 @@ if (errors) {
         the variable, or \c "QORE_DATA_PROVIDERS (nested)" for a provider module that such a module names), \c description is a generic text and \c argument is not set, as the module names, their paths
         and the texts of their errors are information about the host (see @ref sandbox_ambient_host_data)
 
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is governed by a sandbox, as for
+        @ref loadProvidersFromEnvironment() (qore#9062)
+
         @since DataProvider 3.8
     */
     static list<hash<DataProviderEnvironmentLoadFailureInfo>> loadProvidersFromEnvironmentWithReport(
             *LoggerInterface logger) {
+        if (SandboxManager::isSandboxed()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED",
+                "sandboxed code cannot load data providers from the environment; bulk environment module loading "
+                "is restricted to trusted host code";
+        }
         list<hash<DataProviderEnvironmentLoadFailureInfo>> failures
             = new list<hash<DataProviderEnvironmentLoadFailureInfo>>();
         DataProvider::loadFromEnvironment("get_data_provider_map", "data provider", NOTHING, logger,
@@ -1997,16 +2005,28 @@ if (errors) {
         gets a data provider only for a connection or datasource of a provider module that declares that it resolves
         names for the calling code (see the documentation of the provider modules in the ConnectionProvider and
         DatasourceProvider modules); for any other name, @ref nothing is returned as for an unknown name
+
+        @note For code that a sandbox governs, no module of \c QORE_DATA_PROVIDERS is loaded: if the variable is set,
+        the name is looked up once with the modules that are loaded already (qore#9062)
     */
     static *AbstractDataProvider tryLoadProviderForConnectionFromEnv(string name, *string subtype,
             *LoggerInterface logger) {
         load_module("ConnectionProvider");
         load_module("DatasourceProvider");
-        *object v = DataProvider::loadFromEnvironment("get_data_provider_map", "data provider", <SymbolInfo>{
+        hash<SymbolInfo> info = <SymbolInfo>{
             "type": "connection",
             "name": name,
             "subtype": subtype,
-        }, logger);
+        };
+        *object v;
+        if (SandboxManager::isSandboxed()) {
+            # sandboxed code loads no module of the environment (qore#9062)
+            if (DataProvider::envModuleList(DataProvider::envModulesLive())) {
+                v = DataProvider::checkSymbol(info, logger);
+            }
+        } else {
+            v = DataProvider::loadFromEnvironment("get_data_provider_map", "data provider", info, logger);
+        }
         if (v) {
             return cast<AbstractDataProvider>(v);
         }

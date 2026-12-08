@@ -1276,6 +1276,7 @@ authenticate();
       @ref DataProvider::DataProvider::registerKnownFactoriesWithReport() "DataProvider::registerKnownFactoriesWithReport()",
       @ref DataProvider::DataProvider::registerKnownTypes() "DataProvider::registerKnownTypes()",
       @ref DataProvider::DataProvider::loadProvidersFromEnvironment() "DataProvider::loadProvidersFromEnvironment()",
+      @ref DataProvider::DataProvider::loadProvidersFromEnvironmentWithReport() "DataProvider::loadProvidersFromEnvironmentWithReport()",
       and @ref DataProvider::DataProvider::loadTypesFromEnvironment() "DataProvider::loadTypesFromEnvironment()") are
       refused to all sandbox-governed callers (\c DATA-PROVIDER-REGISTRATION-DENIED, including uncontrolled-API and
       code-safety sandboxes and policy barriers);
@@ -1298,7 +1299,10 @@ authenticate();
       caller's lookup of an app that is not loaded from the index, and
       @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction() "getDataProviderForAction()" refuses
       such a caller a provider for an action of such an app (\c PROVIDER-ERROR): the host loads the apps that its
-      sandboxes use
+      sandboxes use;
+      @ref DataProvider::DataProvider::tryLoadProviderForConnectionFromEnv() "DataProvider::tryLoadProviderForConnectionFromEnv()"
+      loads no module of \c QORE_DATA_PROVIDERS for a sandbox-governed caller, and looks the name up with the modules
+      that are loaded already
     - type descriptors, constants and settings that hold no data of any caller can still be read, such as the types
       of the process-wide type cache of \c DataProvider and the global options of that module
     - a public static member of a standard module that the host sets cannot be hidden from sandboxed code: such a

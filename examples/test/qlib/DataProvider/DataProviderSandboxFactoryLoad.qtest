@@ -1024,13 +1024,16 @@ printf(\"%s\\n\", make_json({
 
         foreach *string idx_dir in ((NOTHING, idx.path)) {
             string mode_label = exists idx_dir ? "with-index" : "no-index";
+            # DataProvider::tryLoadProviderForConnectionFromEnv() loads ConnectionProvider and DatasourceProvider for
+            # every caller, so they are loaded first
             string script = "%modern\n%requires DataProvider\n%requires ProviderIndexUtil\n%requires ConnectionProvider\n"
-                "%requires json\n" + sandboxHarnessHelper() + child;
+                "%requires DatasourceProvider\n%requires json\n" + sandboxHarnessHelper() + child;
             hash<auto> r = runChild(script, idx_dir, {
                 "SbxIdxFixtureMod.qm": fixtureModSource("SbxIdxFixtureMod"),
                 "SbxSchemeFixtureMod.qm": bareModSource("SbxSchemeFixtureMod"),
                 "SbxLoadFixtureMod.qm": bareModSource("SbxLoadFixtureMod"),
-            });
+                "SbxEnvFixtureMod.qm": bareModSource("SbxEnvFixtureMod"),
+            }, {"QORE_DATA_PROVIDERS": "SbxEnvFixtureMod"});
             assertEq(0, r.rc, mode_label + " child stderr: " + r.err);
             hash<auto> data = parse_json(r.out);
             assertGt(0, data.rows.size(), mode_label + " premise: probes ran");
@@ -1046,6 +1049,9 @@ printf(\"%s\\n\", make_json({
             assertFalse(data.controls.checkSchemeModule.before, mode_label + " control premise: scheme fixture");
             assertEq(exists idx_dir, data.controls.checkSchemeModule.rv, mode_label + " control: checkSchemeModule()");
             assertEq(exists idx_dir, data.controls.checkSchemeModule.after, mode_label + " control: scheme fixture");
+            assertFalse(data.controls.envConnection.before, mode_label + " control premise: env fixture");
+            assertNothing(data.controls.envConnection.rv, mode_label + " control: no such connection");
+            assertTrue(data.controls.envConnection.after, mode_label + " control: trusted code loads the env module");
             assertFalse(data.controls.getActionHash.before, mode_label + " control premise: app fixture");
             # the module of the fixture registers the app's action
             assertEq(exists idx_dir ? ("run",) : (), data.controls.getActionHash.rv,
@@ -1150,6 +1156,14 @@ printf(\"%s\\n\", make_json({
                 } else {
                     assertEq("APP-ACTION-ERROR", row.res.err, lbl);
                 }
+                break;
+            case "envReport":
+                assertFalse(row.res.ok, lbl + " refused");
+                assertEq("DATA-PROVIDER-REGISTRATION-DENIED", row.res.err, lbl + " exact error code");
+                break;
+            case "envConnection":
+                assertTrue(row.res.ok, lbl + ": " + sprintf("%y", row.res));
+                assertNothing(row.res.val, lbl + " no connection");
                 break;
             default:
                 fail(lbl + ": unknown probe");
