@@ -1879,6 +1879,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::DpqlSandboxDenialErrorCodes "DataProvider::DpqlSandboxDenialErrorCodes" so callers can
       detect and inspect this contract
       (<a href="https://github.com/qoretechnologies/qore/issues/8594">issue 8594</a>)
+    - the record update and delete methods of
+      @ref DataProvider::AbstractDataProvider "AbstractDataProvider" raise a sandbox or security policy denial (one
+      of @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes" or a code that it describes,
+      such as \c TABLE-ACCESS-DENIED) with its own code, not wrapped in \c UPDATE-RECORDS-ERROR or
+      \c DELETE-RECORDS-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
     - fixed a bug where resolving the connection of an app action with a connection scheme
       (<tt>\@App/action{connection=...}</tt> in a @ref DataProvider::DpqlActionSession "DpqlActionSession") failed
       with \c NO-FUNCTION unless something else had loaded the ConnectionProvider module into the Program; the module
