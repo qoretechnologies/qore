@@ -52296,6 +52296,11 @@ namespace {
 struct DbgEmbedderThreadArg {
     const ResolvedCallReferenceNode* call;
     bool mark;
+    //! Optional fault injection after invoke() returns (qore#8973):
+    //! 0 = none, 1 = throw std::bad_alloc, 2 = throw non-std int,
+    //! 3 = throw std::bad_alloc + force error assignment throw (std::exception fallback),
+    //! 4 = throw non-std int + force error assignment throw (catch (...) fallback)
+    int throw_after = 0;
     int register_rc = -1;
     int mark_rc = -1;
     int mark_after_rc = -1;
@@ -52303,6 +52308,7 @@ struct DbgEmbedderThreadArg {
     int result = -1;
     std::string error;
     const char* fallback_error = nullptr;
+    bool dereg_failed = false;
 };
 
 // internal linkage via the unnamed namespace: a function with C language linkage is external even in an unnamed
@@ -52334,6 +52340,12 @@ void* dbg_embedder_thread(void* arg) {
                 }
             } clear_xsink{xsink};
             ValueHolder rv(a->call->invoke(nullptr, &xsink), &xsink);
+            if (a->throw_after == 1 || a->throw_after == 3) {
+                throw std::bad_alloc();
+            }
+            if (a->throw_after == 2 || a->throw_after == 4) {
+                throw 1;
+            }
             if (rv->getType() == NT_BOOLEAN) {
                 a->result = rv->getAsBool() ? 1 : 0;
             }
@@ -52350,12 +52362,18 @@ void* dbg_embedder_thread(void* arg) {
             msg = "std::exception";
         }
         try {
+            if (a->throw_after == 3) {
+                throw std::bad_alloc();
+            }
             a->error = msg;
         } catch (...) {
             a->fallback_error = "std::exception";
         }
     } catch (...) {
         try {
+            if (a->throw_after == 4) {
+                throw std::bad_alloc();
+            }
             a->error = "unknown exception";
         } catch (...) {
             a->fallback_error = "unknown exception";
@@ -52363,8 +52381,11 @@ void* dbg_embedder_thread(void* arg) {
     }
     if (registered) {
         try {
-            q_deregister_foreign_thread();
+            if (q_deregister_foreign_thread() != 0) {
+                a->dereg_failed = true;
+            }
         } catch (...) {
+            a->dereg_failed = true;
         }
     }
     return nullptr;
@@ -52374,12 +52395,16 @@ void* dbg_embedder_thread(void* arg) {
 //! Runs code on a new native thread of the "embedding application", registered as a foreign thread, optionally
 //! marked clean before any Qore code runs on it (qore_embedder_mark_thread_clean(); qore#8257)
 /** Returns a hash: \c register_rc, \c mark_rc (of the call before any Qore code ran, if \a mark), \c mark_after_rc
-    (of a second call after the code ran), \c result (the code's return value if it is a string or bool) and \c error
+    (of a second call after the code ran), \c result (the code's return value if it is a bool), \c error, and
+    \c dereg_failed (True if \c q_deregister_foreign_thread() failed or threw).  Optional \a throw_after injects a
+    C++ exception after \c invoke() returns (1: \c std::bad_alloc, 2: non-std \c int, 3: \c std::bad_alloc with
+    fallback error path, 4: non-std \c int with fallback error path)
 */
 static QoreValue f_dbg_attest_embedder_thread(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     DbgEmbedderThreadArg a;
     a.call = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
     a.mark = get_param_value(params, 1).getAsBool();
+    a.throw_after = static_cast<int>(get_param_value(params, 2).getAsBigInt());
     pthread_t t;
     if (pthread_create(&t, nullptr, dbg_embedder_thread, &a)) {
         xsink->raiseException("DBG-ERROR", "cannot create a thread");
@@ -52393,6 +52418,7 @@ static QoreValue f_dbg_attest_embedder_thread(const QoreListNode* params, Runtim
     h->setKeyValue("result", a.result < 0 ? QoreValue() : QoreValue(a.result == 1), xsink);
     const char* err_str = !a.error.empty() ? a.error.c_str() : a.fallback_error;
     h->setKeyValue("error", err_str ? QoreValue(new QoreStringNode(err_str)) : QoreValue(), xsink);
+    h->setKeyValue("dereg_failed", a.dereg_failed, xsink);
     return h.release();
 }
 
@@ -54118,8 +54144,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "defining_pgm", boolTypeInfo, QoreValue(false),
         "current");
     qns.addBuiltinVariant("dbg_attest_embedder_thread", f_dbg_attest_embedder_thread,
-        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 2, codeTypeInfo, QORE_PARAM_NO_ARG, "call",
-        boolTypeInfo, QORE_PARAM_NO_ARG, "mark");
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 3, codeTypeInfo, QORE_PARAM_NO_ARG, "call",
+        boolTypeInfo, QORE_PARAM_NO_ARG, "mark", bigIntTypeInfo, QoreValue(0LL), "throw_after");
     qns.addBuiltinVariant("dbg_attest_mark_current_thread_clean", f_dbg_attest_mark_current_thread_clean,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_attest_mark_library_thread_clean", f_dbg_attest_mark_library_thread_clean,
