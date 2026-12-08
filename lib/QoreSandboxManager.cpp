@@ -4763,7 +4763,7 @@ int qore_check_caller_terminal_io(const char* what, ExceptionSink* xsink) {
 
 namespace {
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
-    std::vector<QoreObject*>* collect = nullptr, bool* governed = nullptr, bool publication = false);
+    QoreRegisteredObjectList* collect = nullptr, bool* governed = nullptr, bool publication = false);
 }
 
 int qore_check_system_object_change(const char* what, ExceptionSink* xsink, bool shared_descriptor) {
@@ -4906,7 +4906,7 @@ public:
 
         @param collect the objects visited
     */
-    QoreDetachedValueCheck(std::vector<QoreObject*>& collect, std::string* desc = nullptr)
+    QoreDetachedValueCheck(QoreRegisteredObjectList& collect, std::string* desc = nullptr)
             : desc(desc), deep(true), collect(&collect) {
     }
 
@@ -5101,8 +5101,9 @@ private:
     size_t* shared_count = nullptr;
     //! see stopped()
     bool stopped_by_limit = false;
-    //! the objects visited, referenced, if the walk collects them (qore#7882)
-    std::vector<QoreObject*>* collect = nullptr;
+    //! the objects visited and the variables that closures captured, referenced, if the walk collects them
+    //! (qore#7882, qore#7937)
+    QoreRegisteredObjectList* collect = nullptr;
     //! more than 0 while the values that are visited are not collected (the contents of a Queue)
     int no_collect = 0;
     //! true for the check of a publication: no lock is waited for (see setPublication())
@@ -5149,8 +5150,24 @@ private:
     void collectObject(const QoreObject* obj) {
         if (collect && !no_collect) {
             // added before it is referenced, so that a failed allocation leaves no reference behind
-            collect->push_back(const_cast<QoreObject*>(obj));
+            collect->objects.push_back(const_cast<QoreObject*>(obj));
             obj->ref();
+        }
+    }
+
+    //! adds the variables that a closure captured to the ones that the walk collects; may throw std::bad_alloc
+    void collectCells(const QoreClosureBase* closure) {
+        if (!collect || no_collect) {
+            return;
+        }
+        const cvv_vec_t* cvec = closure->getCvec();
+        if (!cvec) {
+            return;
+        }
+        for (ClosureVarValue* cvv : *cvec) {
+            // added before it is referenced, so that a failed allocation leaves no reference behind
+            collect->cells.push_back(cvv);
+            cvv->ref();
         }
     }
 
@@ -5375,6 +5392,9 @@ private:
         // the values that a closure captured (and the object that it is bound to), which it runs with for every
         // later caller
         if (const QoreClosureBase* closure = dynamic_cast<const QoreClosureBase*>(ref)) {
+            // the variables that it captured are marked as registered with the objects, once the walk has passed: a
+            // later write to one of them is checked (qore#7937)
+            collectCells(closure);
             ValueList captured;
             // a publication waits for no lock, and one of host code follows no reference (qore#6945)
             const ClosureVarValue* busy_var = nullptr;
@@ -6261,6 +6281,13 @@ private:
             // a captured reference is not followed, as a reference is not anywhere else in the walk; with a lock held,
             // a variable whose lock another thread holds is waited for with no lock held
             const ClosureVarValue* busy = nullptr;
+            // the variables that the closure captured are registered before their values are read, so that a write
+            // that the read did not see is checked (qore#7937)
+            if (const cvv_vec_t* cvec = closure->getCvec()) {
+                for (const ClosureVarValue* cvv : *cvec) {
+                    cvv->setRegistered();
+                }
+            }
             // (a checked walk reads the references too, and refuses them)
             // the object that the closure is bound to is left out, and followed below by the rule of bound objects
             int rc = closure->getCapturedValuesForCheck(captured.values, !checked, no_wait ? &busy : nullptr, false);
@@ -6562,7 +6589,7 @@ bool qore_caller_under_isolation_domain() {
 //! qore#7882); with \a publication (qore_freeze_published_objects(), qore#6945) the check of the values waits for no
 //! lock: 7 a lock held by another thread (\a desc set), 8 the check was stopped (\a desc set)
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
-        std::vector<QoreObject*>* collect, bool* governed, bool publication) {
+        QoreRegisteredObjectList* collect, bool* governed, bool publication) {
     assert(values || !count);
     // restricted code, or code that acts for it, is refused whatever it registers; fails closed
     if (qore_caller_is_restricted()) {
@@ -6616,7 +6643,7 @@ bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool d
 }
 
 void QoreRegisteredObjectList::release(ExceptionSink* xsink) {
-    if (objects.empty()) {
+    if (objects.empty() && cells.empty()) {
         return;
     }
     ExceptionSink xs;
@@ -6624,11 +6651,20 @@ void QoreRegisteredObjectList::release(ExceptionSink* xsink) {
         o->deref(xsink ? xsink : &xs);
     }
     objects.clear();
+    for (ClosureVarValue* c : cells) {
+        c->deref(xsink ? xsink : &xs);
+    }
+    cells.clear();
     // an exception of a destructor that a released object runs is not the caller's when there is no sink
     xs.clear();
 }
 
 void QoreRegisteredObjectList::markPending() {
+    // a captured variable is registered from now on: a write that the second walk does not see is checked, as the
+    // write of a member of a pending object is (qore#7937)
+    for (const ClosureVarValue* c : cells) {
+        c->setRegistered();
+    }
     for (QoreObject* o : objects) {
         qore_object_private* opriv = qore_object_private::get(*o);
         // an object that is registered already keeps its state: one that is done holds only objects that are done
@@ -7344,7 +7380,7 @@ struct QorePublication {
 //! The check of a publication (qore#6945): returns 0 if \a values pass, else a code of
 //! qore_process_wide_registration_decision() (3, 5, 7, 8 or 4), with \a desc set; collects the objects that it visits
 //! in \a collect if not nullptr
-int qore_publication_check(const QoreValue* values, size_t count, bool governed, std::vector<QoreObject*>* collect,
+int qore_publication_check(const QoreValue* values, size_t count, bool governed, QoreRegisteredObjectList* collect,
         std::string& desc) {
     try {
         std::unique_ptr<QoreDetachedValueCheck> check(collect ? new QoreDetachedValueCheck(*collect, &desc)
@@ -7478,7 +7514,7 @@ int qore_publication_host(const char* what, const QoreValue* values, size_t coun
     // the graph is registered: what a sandbox governs can add only data and registered objects from now on, so this
     // check sees the graph that is published; it collects its objects for the selection
     QoreRegisteredObjectList walked;
-    rc = qore_publication_check(values, count, false, &walked.objects, desc);
+    rc = qore_publication_check(values, count, false, &walked, desc);
     if (!rc) {
         try {
             rc = pub.select(walked.objects, pub.governed_creator, desc);
@@ -7508,7 +7544,7 @@ int qore_process_wide_registration_of_intern(const char* what, const QoreValue* 
     // the process-shared commit of a lazy value is the trusted build's, whoever called get(): no admission of the
     // calling code (qore#6945)
     int rc = pub && pub->trusted_build ? 0
-        : qore_process_wide_registration_decision(values, count, &desc, &walked.objects, &governed, (bool)pub);
+        : qore_process_wide_registration_decision(values, count, &desc, &walked, &governed, (bool)pub);
     if (!rc) {
         if (!governed) {
             walked.release(xsink);
@@ -7554,7 +7590,7 @@ int qore_process_wide_registration_of_intern(const char* what, const QoreValue* 
             }
             for (int round = 0; ; ++round) {
                 again.release(xsink);
-                rc = qore_process_wide_registration_decision(values, count, &desc, &again.objects, nullptr,
+                rc = qore_process_wide_registration_decision(values, count, &desc, &again, nullptr,
                     (bool)pub);
                 if (rc) {
                     break;
@@ -7572,6 +7608,15 @@ int qore_process_wide_registration_of_intern(const char* what, const QoreValue* 
                 }
 #endif
                 size_t new_objects = 0;
+                // a variable that a closure of the value captured that the first walk did not see (governed code
+                // attached the closure between the walks) is marked now, and the values are walked again, as for a
+                // new object (qore#7937)
+                for (ClosureVarValue* c : again.cells) {
+                    if (!c->isRegistered()) {
+                        c->setRegistered();
+                        ++new_objects;
+                    }
+                }
                 for (QoreObject* o : again.objects) {
                     if (marked.insert(o).second) {
                         // kept referenced with the others until the end, so that its address is not reused
@@ -7684,7 +7729,7 @@ int qore_check_publication_intern(const QoreValue value, ExceptionSink* xsink) {
     std::string desc;
     QoreRegisteredObjectList walked;
     bool governed = false;
-    int rc = qore_process_wide_registration_decision(&value, 1, &desc, &walked.objects, &governed, true);
+    int rc = qore_process_wide_registration_decision(&value, 1, &desc, &walked, &governed, true);
     walked.release(xsink);
     if (!rc && !governed) {
         rc = qore_publication_check(&value, 1, false, nullptr, desc);
