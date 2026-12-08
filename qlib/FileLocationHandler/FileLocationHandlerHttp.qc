@@ -1133,8 +1133,9 @@ class HttpIoSupport {
         @param scheme the scheme of the location, for the error message
         @param hdr the \c headers option of the location
 
-        @throw LOCATION-ERROR the option is not a hash, or a header is not allowed; the error names the header but
-        not its value
+        @throw LOCATION-ERROR the option is not a hash, or a header is not allowed; the error names a header whose
+        name is an HTTP token, but never a value, and gives no character of a name that is not a token (only its length
+        and the offset of its first character that is not allowed)
     */
     static checkBoundHeaders(string scheme, auto hdr) {
         if (exists hdr && hdr.typeCode() != NT_HASH) {
@@ -1160,10 +1161,20 @@ class HttpIoSupport {
                 }
             }
             if (refused) {
-                throw "LOCATION-ERROR", sprintf("%s location of a handler bound to a client: the %y header cannot be "
-                    "given in the location's headers option, as it would change the target, the credentials, the "
-                    "identity, the client's address, the path, the scheme, the framing or the method of the client's "
-                    "requests", scheme, name);
+                # a name that is not a token is not given, as a value or a secret can be in it (a header given as
+                # "name: value"): only its length and the offset of its first character that is not allowed
+                string desc;
+                if (lname.val()) {
+                    desc = sprintf("the %y header", name);
+                } else {
+                    *string prefix = (name =~ x/^([!#$%&'*+.^_`|~0-9A-Za-z-]*)/)[0];
+                    desc = sprintf("the header whose name is not an HTTP token (length %d, first character that is "
+                        "not allowed at offset %d)", name.length(), (prefix ?? "").length());
+                }
+                throw "LOCATION-ERROR", sprintf("%s location of a handler bound to a client: %s cannot be given in the "
+                    "location's headers option, as it would change the target, the credentials, the identity, the "
+                    "client's address, the path, the scheme, the framing or the method of the client's requests",
+                    scheme, desc);
             }
         }
     }
