@@ -822,9 +822,10 @@ class HttpIoSupport {
         #! The lower-case names of the headers that a location of a bound handler cannot give (qore#8931)
         /** Headers that name the target or carry credentials, headers that name the client's address, headers that
             frame the message, apply to the connection or route the request through proxies (the client frames the
-            request, manages the connection and chooses the proxy itself), and headers that override the request
-            method (a read with one could change data on the server); the names that start with \c proxy- (and
-            \c proxy itself), \c x-forwarded or \c x-original- are refused by checkBoundHeaders() as well
+            request, manages the connection and chooses the proxy itself), headers that override the request
+            method (a read with one could change data on the server), and headers that assert the client's identity
+            to the server or ask it to act as another user; the names that start with one of
+            @ref BoundRefusedHeaderPrefixes (and \c proxy itself) are refused by checkBoundHeaders() as well
         */
         const BoundRefusedHeaders = {
             # the target and the credentials
@@ -843,13 +844,10 @@ class HttpIoSupport {
             "x-originating-ip": True,
             "x-proxyuser-ip": True,
             "x-real-ip": True,
-            "x-remote-addr": True,
             "cf-connecting-ip": True,
             "fastly-client-ip": True,
             "x-azure-clientip": True,
-            "x-envoy-external-address": True,
             # the path and the scheme of the request
-            "x-envoy-original-path": True,
             "front-end-https": True,
             "x-url-scheme": True,
             "x-scheme": True,
@@ -868,7 +866,25 @@ class HttpIoSupport {
             "x-http-method": True,
             "x-http-method-override": True,
             "x-method-override": True,
+            # the identity of the client, asserted by a trusted proxy or the TLS terminator, or another user that the
+            # request acts as
+            "remote-user": True,
+            "sudo": True,
+            "x-middleware-subrequest": True,
+            "ssl-client-cert": True,
+            "x-client-cert": True,
+            "x-arr-clientcert": True,
         };
+
+        #! The lower-case prefixes of the names of the headers that a location of a bound handler cannot give
+        /** Proxy routing and credentials (\c proxy-, \c x-forwarded, \c x-original-), the trusted control headers of
+            Envoy (\c x-envoy-, which can choose the upstream host or rewrite the path), the client's address or user
+            as set by a trusted proxy (\c x-remote-, \c x-auth-request-, \c x-webauth-, \c x-authenticated-), the
+            client certificate of a TLS terminator (\c x-ssl-client-) and the user to impersonate
+            (\c impersonate-); see checkBoundHeaders() (qore#8931)
+        */
+        const BoundRefusedHeaderPrefixes = ("proxy-", "x-forwarded", "x-original-", "x-envoy-", "x-remote-",
+            "x-auth-request-", "x-webauth-", "x-authenticated-", "x-ssl-client-", "impersonate-");
 
         #! The encoding assumed for text responses without a \c charset if no encoding is given
         /** ISO-8859-1, the default character set of text media types in HTTP/1.1 (RFC 2616), as assumed by
@@ -1027,18 +1043,36 @@ class HttpIoSupport {
         }
         *data cert = exists opts.ssl_cert_data
             ? opts.ssl_cert_data
-            : (opts.ssl_cert_path.val() ? ReadOnlyFile::readTextFile(opts.ssl_cert_path) : NOTHING);
+            : (opts.ssl_cert_path.val() ? readCredentialFile(opts.ssl_cert_path, "certificate") : NOTHING);
         if (exists cert) {
             mgr_opts.client_cert = new SSLCertificate(cert);
         }
         *data key = exists opts.ssl_key_data
             ? opts.ssl_key_data
-            : (opts.ssl_key_path.val() ? ReadOnlyFile::readTextFile(opts.ssl_key_path) : NOTHING);
+            : (opts.ssl_key_path.val() ? readCredentialFile(opts.ssl_key_path, "private key") : NOTHING);
         if (exists key) {
             mgr_opts.client_pk = new SSLPrivateKey(key, opts.ssl_key_password);
         }
         TypedHash th(ManagerOptionsType);
         return create_object(ManagerClass, th.doCast(mgr_opts));
+    }
+
+    #! Reads the client certificate or private key file of a location without giving its path in an error
+    /** The paths of a connection are secret
+        (\c ConnectionProvider::HttpConnection::HttpFileLocationSecretOptions), so an error that reads the file is
+        raised again with its code and error number, but without the path (qore#8931)
+
+        @param path the path of the file
+        @param what the credential in the file, for the error message
+    */
+    private static string readCredentialFile(string path, string what) {
+        try {
+            return ReadOnlyFile::readTextFile(path);
+        } catch (hash<ExceptionInfo> ex) {
+            *int err = ex.arg.typeCode() == NT_INT ? ex.arg : NOTHING;
+            throw ex.err, sprintf("the client %s file of the location cannot be read%s", what,
+                exists err ? ": " + strerror(err) : ""), err;
+        }
     }
 
     #! Returns @ref True if the object provides the API of an \c HttpClientIo::HttpClientConnectionManager
@@ -1083,43 +1117,49 @@ class HttpIoSupport {
     }
 
     #! Refuses the request headers of a location of a bound handler that could change the target, the credentials,
-    #! the framing or the method of the client's requests
+    #! the identity, the client's address, the path, the scheme, the framing or the method of the client's requests
     /** A handler bound to a client sends its requests with the client's target and credentials; a location's
-        \c headers option cannot give a header that names the target or carries credentials (\c Host,
-        \c Authorization, \c Cookie, \c Forwarded, \c X-Host, \c X-HTTP-Host-Override, \c X-Rewrite-URL,
-        \c Proxy, any \c Proxy-*, \c X-Forwarded*, \c X-Original-* or <tt>:</tt>-prefixed header), a header that
-        names the client's address (\c X-Real-IP, \c True-Client-IP, \c X-Client-IP, \c X-Cluster-Client-IP,
-        \c Client-IP, \c X-Originating-IP, \c X-Remote-Addr, \c X-ProxyUser-Ip, \c CF-Connecting-IP,
-        \c Fastly-Client-IP, \c X-Azure-ClientIP, \c X-Envoy-External-Address), a header that names the path or the
-        scheme of the request (\c X-Envoy-Original-Path, \c Front-End-Https, \c X-Url-Scheme, \c X-Scheme), a
-        header that frames the message,
-        applies to the connection or routes it through proxies (\c Transfer-Encoding, \c Content-Length, \c TE,
-        \c Connection, \c Upgrade, \c Expect, \c Keep-Alive, \c Trailer, \c Via, \c Max-Forwards), a header that
-        overrides the request method (\c X-HTTP-Method-Override, \c X-HTTP-Method, \c X-Method-Override), nor a
-        header name that is not an HTTP token (checked before it is lower-cased).  Names are compared without case,
-        and with \c "_" taken as \c "-", as servers that map header names to variables do; a \c "." is part of a
-        name, so \c X.Forwarded.For is another header than \c X-Forwarded-For (qore#8931)
+        \c headers option cannot give a header listed in @ref BoundRefusedHeaders or whose name starts with one of
+        @ref BoundRefusedHeaderPrefixes (or is \c Proxy), a <tt>:</tt>-prefixed header, nor a header name that is
+        not an HTTP token (checked before it is lower-cased).  Names are compared without case, and with every
+        character other than a letter or a digit (such as \c "_" or \c ".") taken as \c "-", as servers that map
+        header names to variables can fold them, so \c X.Forwarded.For and \c X_Forwarded_For are refused like
+        \c X-Forwarded-For (qore#8931)
 
         @param scheme the scheme of the location, for the error message
-        @param hdr the headers of the location's options
+        @param hdr the \c headers option of the location
 
-        @throw LOCATION-ERROR a header is not allowed; the error names the header but not its value
+        @throw LOCATION-ERROR the option is not a hash, or a header is not allowed; the error names the header but
+        not its value
     */
-    static checkBoundHeaders(string scheme, *hash<auto> hdr) {
+    static checkBoundHeaders(string scheme, auto hdr) {
+        if (exists hdr && hdr.typeCode() != NT_HASH) {
+            throw "LOCATION-ERROR", sprintf("%s location of a handler bound to a client: the headers option must be "
+                "a hash; got type %y instead", scheme, hdr.type());
+        }
         foreach string name in (keys hdr) {
             # the name is checked before it is lower-cased, as lwr() maps some non-ASCII characters (such as the
             # Kelvin sign) to ASCII letters (qore#8931)
             string lname;
             # "\z" and not "$", which also matches before a final newline
             if (name =~ /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
-                # a server can map "_" in a header name to "-" (qore#8931); a "." is a character of the name, not a
-                # separator, so "X.Forwarded.For" is another header than "X-Forwarded-For" and is not refused
-                lname = replace(name.lwr(), "_", "-");
+                lname = name.lwr();
+                lname =~ s/[^a-z0-9]/-/g;
             }
-            if (!lname.val() || BoundRefusedHeaders{lname} || lname =~ /^(proxy(-|$)|x-forwarded|x-original-)/) {
+            bool refused = !lname.val() || BoundRefusedHeaders{lname} || lname == "proxy";
+            if (!refused) {
+                foreach string prefix in (BoundRefusedHeaderPrefixes) {
+                    if (lname.startsWith(prefix)) {
+                        refused = True;
+                        break;
+                    }
+                }
+            }
+            if (refused) {
                 throw "LOCATION-ERROR", sprintf("%s location of a handler bound to a client: the %y header cannot be "
                     "given in the location's headers option, as it would change the target, the credentials, the "
-                    "framing or the method of the client's requests", scheme, name);
+                    "identity, the client's address, the path, the scheme, the framing or the method of the client's "
+                    "requests", scheme, name);
             }
         }
     }
