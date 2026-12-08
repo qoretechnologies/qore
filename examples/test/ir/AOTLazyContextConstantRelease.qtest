@@ -1,0 +1,323 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires Util
+
+%exec-class AOTLazyContextConstantReleaseTest
+
+#! Verifies that the code of an AOT module whose context is built on its first call does not keep its Program alive
+/** A function of an AOT image gets its context (the values and expressions of its native code) when it is first
+    called, after the constants of the module have their values.  A reference to a constant whose value the parser
+    put into the code is read from the image as a reference to the constant, as it is when the context is built while
+    the module is loaded; read as the constant's value, the context held the value, which the Program releases with
+    its constants, and a value that refers back to the code (a hash of closures, for example) kept the declarations
+    and the data of the module's Program until the process ended (qore#8972).
+
+    The check is made in a child process, which reports the declarations of Programs left after its cleanup
+    (QORE_TEARDOWN_REPORT, debug builds): none are left when the module is loaded from source, nor when it is loaded
+    from its AOT image.
+*/
+class AOTLazyContextConstantReleaseTest inherits QUnit::Test {
+    public {
+        const ModuleName = "AotLazyConstRelease";
+        const ConsumerModuleName = "AotLazyConstConsumer";
+
+        #! the probe prints this when its calls are made
+        const Sentinel = "PROBE-COMPLETE";
+
+        #! the calls of the probe and the results that they print
+        const Calls = {
+            "method": ("serialize", "a", "a:1"),
+            "static method": ("serializeStatic", "b", "b:1"),
+            "function": ("serializeFunction", "a", "a:1"),
+            "member default": ("handlers", "a", "a:1"),
+            "static member default": ("staticHandlers", "b", "b:1"),
+            "parameter default": ("withDefault", "a", "a:1"),
+        };
+
+        #! cross-module default calls: Consumer reads Release's already-initialized constant (has=1)
+        const CrossModuleCalls = {
+            "cross-module member default": ("handlers", "a", "a:1"),
+            "cross-module static member default": ("staticHandlers", "b", "b:1"),
+            "cross-module parameter default": ("withDefault", "a", "a:1"),
+        };
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("AOTLazyContextConstantReleaseTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("module loaded from source", \testSourceModule());
+        addTestCase("AOT image: no call", \testAotModule());
+        foreach string call in (keys Calls) {
+            addTestCase("AOT image: " + call, \testAotModule(), call);
+        }
+        addTestCase("cross-module defaults loaded from source", \testCrossModuleSource());
+        foreach string call in (keys CrossModuleCalls) {
+            addTestCase("AOT image: " + call, \testCrossModuleAot(), call);
+        }
+        set_return_value(main());
+    }
+
+    #! skips the test case if the interpreter does not report the declarations left at its cleanup (a release build)
+    private checkTeardownReport() {
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_TEARDOWN_REPORT=1 %s -ne 'int i = 1;' "
+            "2>&1", libqore_dir, libqore_dir, qore_bin));
+        if (!(out =~ /\[TEARDOWN\] declarations of Programs left after qore_cleanup\(\): [0-9]+/)) {
+            testSkip("the interpreter does not report the declarations left at its cleanup (not a debug build): "
+                + out);
+        }
+    }
+
+    #! The module under test: constants of hashes of closures that a method, a static method and a function read
+    private string moduleSource() {
+        return "%modern\n"
+            "\n"
+            "module " + ModuleName + " {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"constant reference release probe\";\n"
+            "    author = \"Qore Technologies, s.r.o.\";\n"
+            "    license = \"MIT\";\n"
+            "}\n"
+            "\n"
+            "public namespace " + ModuleName + " {\n"
+            "public const Serializers = {\n"
+            "    \"a\": string sub (auto v) { return sprintf(\"a:%y\", v); },\n"
+            "    \"b\": string sub (auto v) { return sprintf(\"b:%y\", v); },\n"
+            "};\n"
+            "\n"
+            "public string sub serializeFunction(string ct, auto v) {\n"
+            "    return Serializers{ct}(v);\n"
+            "}\n"
+            "\n"
+            "public class Codec {\n"
+            "    public {\n"
+            "        const Serializers = {\n"
+            "            \"a\": string sub (auto v) { return sprintf(\"a:%y\", v); },\n"
+            "            \"b\": string sub (auto v) { return sprintf(\"b:%y\", v); },\n"
+            "        };\n"
+            "        const SerializerList = keys Serializers;\n"
+            "\n"
+            "        hash<string, code> handlers = Serializers;\n"
+            "        static hash<string, code> staticHandlers = Serializers;\n"
+            "    }\n"
+            "\n"
+            "    string serialize(string ct, auto v) {\n"
+            "        return Serializers{ct}(v);\n"
+            "    }\n"
+            "\n"
+            "    static string serializeStatic(string ct, auto v) {\n"
+            "        return Serializers{ct}(v);\n"
+            "    }\n"
+            "\n"
+            "    string withDefault(string ct, auto v, hash<string, code> h = Serializers) {\n"
+            "        return h{ct}(v);\n"
+            "    }\n"
+            "}\n"
+            "}\n";
+    }
+
+    #! Second module whose member, static member, and parameter defaults read the first module's constant
+    /** Because the first module is already loaded and its constants already have their values when this
+        module's AOT image is loaded (has=1), reading these defaults exercises the wrap=true path in
+        read_expr_runtime_const_ref() (qore#8972).
+    */
+    private string consumerModuleSource() {
+        return "%modern\n"
+            "\n"
+            "%requires " + ModuleName + "\n"
+            "\n"
+            "module " + ConsumerModuleName + " {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"cross-module constant default probe\";\n"
+            "    author = \"Qore Technologies, s.r.o.\";\n"
+            "    license = \"MIT\";\n"
+            "}\n"
+            "\n"
+            "public namespace " + ConsumerModuleName + " {\n"
+            "public class Consumer {\n"
+            "    public {\n"
+            "        hash<string, code> handlers = " + ModuleName + "::Codec::Serializers;\n"
+            "        static hash<string, code> staticHandlers = " + ModuleName + "::Codec::Serializers;\n"
+            "    }\n"
+            "\n"
+            "    string withDefault(string ct, auto v,\n"
+            "            hash<string, code> h = (now() ? " + ModuleName + "::Codec::Serializers : {})) {\n"
+            "        return h{ct}(v);\n"
+            "    }\n"
+            "}\n"
+            "}\n";
+    }
+
+    #! A script that loads the module and makes the call given, or none
+    private string probeSource(string module_path, *string call) {
+        string code;
+        switch (call) {
+            case "method":
+                code = "printf(\"RESULT: %s\\n\", new " + ModuleName + "::Codec().serialize(\"a\", 1));\n";
+                break;
+            case "static method":
+                code = "printf(\"RESULT: %s\\n\", " + ModuleName + "::Codec::serializeStatic(\"b\", 1));\n";
+                break;
+            case "function":
+                code = "printf(\"RESULT: %s\\n\", " + ModuleName + "::serializeFunction(\"a\", 1));\n";
+                break;
+            case "member default":
+                code = "printf(\"RESULT: %s\\n\", new " + ModuleName + "::Codec().handlers{\"a\"}(1));\n";
+                break;
+            case "static member default":
+                code = "printf(\"RESULT: %s\\n\", " + ModuleName + "::Codec::staticHandlers{\"b\"}(1));\n";
+                break;
+            case "parameter default":
+                code = "printf(\"RESULT: %s\\n\", new " + ModuleName + "::Codec().withDefault(\"a\", 1));\n";
+                break;
+            case "cross-module member default":
+                code = "printf(\"RESULT: %s\\n\", new " + ConsumerModuleName
+                    + "::Consumer().handlers{\"a\"}(1));\n";
+                break;
+            case "cross-module static member default":
+                code = "printf(\"RESULT: %s\\n\", " + ConsumerModuleName
+                    + "::Consumer::staticHandlers{\"b\"}(1));\n";
+                break;
+            case "cross-module parameter default":
+                code = "printf(\"RESULT: %s\\n\", new " + ConsumerModuleName
+                    + "::Consumer().withDefault(\"a\", 1));\n";
+                break;
+        }
+        return "%modern\n"
+            "%requires " + module_path + "\n"
+            + (code ?? "")
+            + "printf(\"" + Sentinel + "\\n\");\n";
+    }
+
+    private write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(body);
+    }
+
+    #! Runs the probe in its own process and returns its output
+    private string runProbe(string dir, string module_path, *string call) {
+        string probe = dir + "/probe.q";
+        write(probe, probeSource(module_path, call));
+        string mdir = dir;
+        if (ENV.QORE_MODULE_DIR) {
+            mdir += ":" + ENV.QORE_MODULE_DIR;
+        }
+        return backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s QORE_TEARDOWN_REPORT=1 %s %s "
+            "2>&1", libqore_dir, libqore_dir, mdir, qore_bin, probe));
+    }
+
+    #! Checks that the probe made its call and that no declarations were left after its cleanup
+    private checkProbe(string label, string out, *string expected) {
+        if (expected) {
+            assertNeq(-1, out.find("RESULT: " + expected), label + ": the result of the call: " + out);
+        }
+        assertNeq(-1, out.find(Sentinel), label + ": the probe completed: " + out);
+        *list<string> m = (out =~ x/\[TEARDOWN\] declarations of Programs left after qore_cleanup\(\): ([0-9]+)/);
+        assertEq(1, m.size(), label + ": the teardown report: " + out);
+        assertEq("0", m[0], label + ": no declarations are left after the cleanup: " + out);
+    }
+
+    #! runs the probe without a call and with each call, or with the call given
+    private runChecks(string kind, string dir, string module_path, *string call) {
+        if (call) {
+            checkProbe(kind + ": " + call, runProbe(dir, module_path, call), Calls{call}[2]);
+            return;
+        }
+        checkProbe(kind + ": no call", runProbe(dir, module_path));
+        if (kind == "source") {
+            foreach hash<auto> i in (Calls.pairIterator()) {
+                checkProbe(kind + ": " + i.key, runProbe(dir, module_path, i.key), i.value[2]);
+            }
+        }
+    }
+
+    #! baseline: the module loaded from source
+    testSourceModule() {
+        checkTeardownReport();
+        TmpDir tmp("qore-aot-lazy-const-src-");
+        string src = tmp.path + "/" + ModuleName + ".qm";
+        write(src, moduleSource());
+        runChecks("source", tmp.path, src);
+    }
+
+    #! the module loaded from its AOT image, without a call or with the call given
+    testAotModule(*string call) {
+        checkTeardownReport();
+        TmpDir tmp("qore-aot-lazy-const-aot-");
+        string src = tmp.path + "/" + ModuleName + ".qm";
+        string qmod = tmp.path + "/" + ModuleName + ".qmod";
+        write(src, moduleSource());
+
+        string mdir = ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "";
+        string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s%s "
+            "%s --module --strip-source -o %s %s 2>&1",
+            libqore_dir, libqore_dir, tmp.path, mdir, TestInterpreter::require_qcc_compiler(), qmod, src));
+        if (!is_file(qmod)) {
+            testSkip("qcc could not compile the probe module: " + compile_out);
+        }
+        # remove the source so that only the AOT image can satisfy the module requirement
+        unlink(src);
+        assertEq(False, is_file(src));
+        runChecks("AOT", tmp.path, qmod, call);
+    }
+
+    #! baseline: cross-module defaults loaded from source
+    testCrossModuleSource() {
+        checkTeardownReport();
+        TmpDir tmp("qore-aot-lazy-const-xsrc-");
+        write(tmp.path + "/" + ModuleName + ".qm", moduleSource());
+        string consumer_src = tmp.path + "/" + ConsumerModuleName + ".qm";
+        write(consumer_src, consumerModuleSource());
+        foreach hash<auto> i in (CrossModuleCalls.pairIterator()) {
+            checkProbe("cross-module source: " + i.key, runProbe(tmp.path, consumer_src, i.key), i.value[2]);
+        }
+    }
+
+    #! cross-module defaults loaded from AOT images (first module's constant already has its value)
+    testCrossModuleAot(string call) {
+        checkTeardownReport();
+        TmpDir tmp("qore-aot-lazy-const-xaot-");
+        string base_src = tmp.path + "/" + ModuleName + ".qm";
+        string base_qmod = tmp.path + "/" + ModuleName + ".qmod";
+        string consumer_src = tmp.path + "/" + ConsumerModuleName + ".qm";
+        string consumer_qmod = tmp.path + "/" + ConsumerModuleName + ".qmod";
+        write(base_src, moduleSource());
+        write(consumer_src, consumerModuleSource());
+
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string mdir = ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "";
+        string base_out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s%s "
+            "%s --module --strip-source -o %s %s 2>&1",
+            libqore_dir, libqore_dir, tmp.path, mdir, qcc, base_qmod, base_src));
+        if (!is_file(base_qmod)) {
+            testSkip("qcc could not compile the base probe module: " + base_out);
+        }
+        string consumer_out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s%s "
+            "%s --module --strip-source -o %s %s 2>&1",
+            libqore_dir, libqore_dir, tmp.path, mdir, qcc, consumer_qmod, consumer_src));
+        if (!is_file(consumer_qmod)) {
+            testSkip("qcc could not compile the consumer probe module: " + consumer_out);
+        }
+        unlink(base_src);
+        unlink(consumer_src);
+        assertEq(False, is_file(base_src));
+        assertEq(False, is_file(consumer_src));
+        checkProbe("AOT: " + call, runProbe(tmp.path, consumer_qmod, call), CrossModuleCalls{call}[2]);
+    }
+}
