@@ -3832,15 +3832,15 @@
       SQL Server create-as-select are generated from their parts, so a value or a quoted name with an SQL keyword in
       the select list is given as in the select list
 
-    - security fix: errors of @ref Qore::HTTPClient "HTTPClient", @ref Qore::FtpClient "FtpClient" and some user
-      modules could give a URL with its password; URLs are masked as by @ref Qore::get_masked_url() "get_masked_url()"
-      and schemes as by @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()"
-      (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
-
     - security fix: an @ref Qore::FtpClient::constructor(string) "FtpClient" URL, or an @ref Qore::HTTPClient::setURL()
       "HTTPClient" URL option, in an encoding such as EBCDIC was not parsed, and connection errors gave it with its
       password as the host name; such a URL is now read as text
       (<a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
+
+    - security fix: errors of @ref Qore::HTTPClient "HTTPClient", @ref Qore::FtpClient "FtpClient" and some user
+      modules could give a URL with its password; URLs are masked as by @ref Qore::get_masked_url() "get_masked_url()"
+      and schemes as by @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
 
     - @ref Qore::ReadOnlyFile::getchar() "ReadOnlyFile::getchar()" returned the byte order mark at the start of a file
       or a pipe as a character, and in \c "UTF-16" read the text after a little-endian mark in the wrong byte order
