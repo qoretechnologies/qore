@@ -1409,15 +1409,22 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         @ref getPushConnectionManagerOptions(); see @ref A2aServerHandler_push_tls
 
         @throw A2A-SERVER-ERROR the handler already has a connection manager, whose options are set
+        @throw RESTCLIENT-ERROR \c ssl_verify_cert or \c accept_all_certs is not a boolean value (a \c bool, an
+        \c int or a boolean string; see @ref RestClient::rest_service_tls_options() "rest_service_tls_options()");
+        the options are checked when they are set, and the handler keeps its previous options
 
         @since A2aServerHandler 1.0
     */
     setPushTlsOptions(hash<auto> tls_opts) {
+        *hash<auto> opts = tls_opts{RestClient::ServiceTlsOptions};
+        # the options are checked here, not at the first delivery, so that the caller that sets them gets the error
+        # (qore#8875)
+        getPushConnectionManagerOptions(opts);
         AutoLock al(push_mgr_lock);
         if (push_mgr) {
             throw "A2A-SERVER-ERROR", "the handler already has a push notification connection manager";
         }
-        push_tls_opts = RestClient::rest_tls_options_for_other_server(tls_opts);
+        push_tls_opts = RestClient::rest_tls_options_for_other_server(opts);
     }
 
     #! Sets the connection manager that delivers push notifications

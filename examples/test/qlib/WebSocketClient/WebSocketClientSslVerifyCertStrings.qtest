@@ -1,0 +1,175 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - TLS verification of WebSocket client connections with OpenSSL
+
+%modern
+%enable-all-warnings
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketClientSslVerifyCertStringsTest
+
+#! The TLS verification options of WebSocketClient (issue #8875)
+/** \c ssl_verify_cert or \c accept_all_certs must be a bool, an int (True if it is not 0) or a string with a spelling
+    of Util::parse_boolean_strict(); any other string, including an empty or whitespace-only string, and a value of
+    any other type raise WEBSOCKET-ERROR, which names the option but not the value, when the client is created,
+    before any connection
+*/
+class WebSocketClientSslVerifyCertStringsTest inherits QUnit::Test {
+    public {
+        #! strings that are not boolean values
+        const BadStrings = (
+            "", " ", "  ", "\t", "ture", "verify", " true", "true ", "1.0", "maybe", "0x1", "true\n",
+        );
+
+        #! spellings of True
+        const TrueStrings = ("true", "on", "yes", "Y", "enabled", "1");
+
+        #! spellings of False
+        const FalseStrings = ("false", "off", "NO", "n", "disabled", "0");
+
+        #! the URL of the clients that are only created: nothing listens there
+        const NoServerUrl = "wss://127.0.0.1:1";
+
+        #! a string that the error must not show: it is in the values that can hold it
+        const Sentinel = "SENTINEL-8875-VALUE";
+    }
+
+    private {
+        *HttpServer server;
+        WebSocketHandler handler();
+        string url;
+    }
+
+    constructor() : QUnit::Test("WebSocketClientSslVerifyCertStrings", "1.0") {
+        addTestCase("strings that are not boolean values are refused", \badStrings());
+        addTestCase("values of other types are refused", \otherTypes());
+        addTestCase("the opt-out follows the value read", \optOut());
+        addTestCase("the verification follows the value read", \verification());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("ws-verify-strings", LoggerLevel::getLevelInfo()),
+        });
+        server.setDefaultHandler("ws", handler);
+        hash<auto> info = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        });
+        url = sprintf("wss://127.0.0.1:%d", info.port);
+    }
+
+    globalTearDown() {
+        remove server;
+    }
+
+    #! Returns the error of creating a client with the given options, or NOTHING
+    private static *hash<ExceptionInfo> createError(hash<auto> opts) {
+        try {
+            WebSocketClient ws(sub (*data msg) {}, {"url": NoServerUrl} + opts);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        return NOTHING;
+    }
+
+    badStrings() {
+        foreach string str in (BadStrings + (Sentinel, " " + Sentinel)) {
+            foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
+                *hash<ExceptionInfo> ex = createError({opt: str});
+                assertEq("WEBSOCKET-ERROR", ex.err, sprintf("%s: %y", opt, str));
+                assertEq(sprintf("option %y was passed with a string that is not a boolean value; expecting for "
+                    "example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", opt), ex.desc,
+                    sprintf("%s: %y", opt, str));
+                assertEq(-1, (ex.desc ?? "").find("SENTINEL"), sprintf("%s: %y", opt, str));
+            }
+        }
+    }
+
+    otherTypes() {
+        # 0.0, an empty list and an empty hash turned verification off before
+        foreach auto val in ((0.0, 1.5, -1.0, 0n, 1n, (), {}, (Sentinel,), (True,), {Sentinel: Sentinel},
+                {"a": True}, binary(), binary(Sentinel), 2026-12-07, 0s, NULL, new Mutex())) {
+            foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
+                *hash<ExceptionInfo> ex = createError({opt: val});
+                assertEq("WEBSOCKET-ERROR", ex.err, sprintf("%s: %y", opt, val));
+                assertEq(sprintf("option %y was passed with a value of type %y, which is not a boolean value; "
+                    "expecting a bool, an int or a string such as \"true\", \"false\", \"yes\", \"no\", \"1\" or "
+                    "\"0\"", opt, val.type()), ex.desc, sprintf("%s: %y", opt, val));
+                assertEq(-1, (ex.desc ?? "").find("SENTINEL"), sprintf("%s: %y", opt, val));
+            }
+        }
+    }
+
+    optOut() {
+        foreach string str in (TrueStrings) {
+            WebSocketClient ws(sub (*data msg) {}, {"url": NoServerUrl, "ssl_verify_cert": str});
+            assertFalse(ws.isAcceptAllCerts(), sprintf("%y", str));
+        }
+        foreach string str in (FalseStrings) {
+            WebSocketClient ws(sub (*data msg) {}, {"url": NoServerUrl, "ssl_verify_cert": str});
+            assertTrue(ws.isAcceptAllCerts(), sprintf("%y", str));
+        }
+        assertTrue(new WebSocketClient(sub (*data msg) {}, {"url": NoServerUrl, "ssl_verify_cert": False})
+            .isAcceptAllCerts());
+        # ints as for a bool location option (qore#8897)
+        assertTrue(new WebSocketClient(sub (*data msg) {}, {"url": NoServerUrl, "ssl_verify_cert": 0})
+            .isAcceptAllCerts());
+        assertFalse(new WebSocketClient(sub (*data msg) {}, {"url": NoServerUrl, "ssl_verify_cert": 1})
+            .isAcceptAllCerts());
+        assertFalse(new WebSocketClient(sub (*data msg) {}, {"url": NoServerUrl, "ssl_verify_cert": -1})
+            .isAcceptAllCerts());
+        # an option that is not set is no opt-out
+        assertFalse(new WebSocketClient(sub (*data msg) {}, {"url": NoServerUrl, "ssl_verify_cert": NOTHING})
+            .isAcceptAllCerts());
+        assertFalse(new WebSocketClient(sub (*data msg) {}, {"url": NoServerUrl, "ssl_verify_cert": True})
+            .isAcceptAllCerts());
+    }
+
+    #! Connects a client; returns the error, or NOTHING if it connects
+    private *string connect(hash<auto> opts) {
+        try {
+            WebSocketClient ws(sub (*data msg) {}, {"url": url, "connect_timeout": 10s, "timeout": 20s,
+                "max_request_retries": 0} + opts);
+            on_exit ws.disconnect();
+            ws.connect();
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    verification() {
+        # the server's certificate is self-signed: a client that verifies the server refuses it
+        foreach auto val in (("yes", "1", True, 1)) {
+            assertRegex("verif", connect({"ssl_verify_cert": val}) ?? "", sprintf("%y", val));
+            assertNothing(connect({"accept_all_certs": val}), sprintf("accept_all_certs %y", val));
+        }
+        foreach auto val in (("no", "0", "off", False, 0)) {
+            assertNothing(connect({"ssl_verify_cert": val}), sprintf("%y", val));
+            # a false value is not an opt-out
+            assertRegex("verif", connect({"accept_all_certs": val}) ?? "", sprintf("accept_all_certs %y", val));
+        }
+        # values that turned verification off before are refused: no connection is made without verification
+        foreach auto val in ((0.0, (), {}, NULL, "")) {
+            assertRegex("^WEBSOCKET-ERROR", connect({"ssl_verify_cert": val}) ?? "", sprintf("%y", val));
+        }
+        # an option that is not set: the process-wide TLS verification mode verifies the server
+        assertRegex("verif", connect({"ssl_verify_cert": NOTHING}) ?? "");
+    }
+}

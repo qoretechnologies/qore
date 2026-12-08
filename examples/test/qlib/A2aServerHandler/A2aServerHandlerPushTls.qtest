@@ -72,6 +72,7 @@ class A2aServerHandlerPushTlsTest inherits QUnit::Test {
         addTestCase("a configured CA and the system's CA certificates are accepted", \trustTest());
         addTestCase("an explicit opt-out delivers", \optOutTest());
         addTestCase("the TLS options are set before the manager is created", \setOrderTest());
+        addTestCase("verification options that are not boolean values are refused when set", \setInvalidTest());
         addTestCase("without a verification setting, deliveries follow the process-wide mode", \globalModeTest());
         addTestCase("an explicit verification setting wins over the process-wide mode", \explicitOverGlobalTest());
         addTestCase("a pinned certificate is not applied to the webhook servers", \pinnedCertTest());
@@ -394,5 +395,36 @@ class A2aServerHandlerPushTlsTest inherits QUnit::Test {
         handler.setPushConnectionManager(new HttpClientIo::HttpClientConnectionManager(
             A2aServerHandler::getPushConnectionManagerOptions()));
         assertThrows("A2A-SERVER-ERROR", "already has", \handler.setPushTlsOptions(), {"ssl_ca_file": "/ca.pem"});
+    }
+
+    #! The verification options are checked when they are set, not at the first delivery (qore#8875): a value that is
+    #! not a boolean value raises an error, which does not show the value, and leaves the handler without them
+    setInvalidTest() {
+        A2aServerHandler handler;
+        HttpServer server;
+        string url;
+        (handler, server, url) = newHandler();
+        on_exit server.stop();
+        foreach auto val in (("", "ture", "SENTINEL-8875-VALUE", NULL, 0.0, 0n, (), {}, ("SENTINEL-8875-VALUE",),
+                {"SENTINEL-8875-VALUE": True}, binary(), 2026-12-07)) {
+            foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
+                string label = sprintf("%s: %y", opt, val);
+                *hash<ExceptionInfo> ex;
+                try {
+                    handler.setPushTlsOptions({opt: val});
+                } catch (hash<ExceptionInfo> ex0) {
+                    ex = ex0;
+                }
+                assertEq("RESTCLIENT-ERROR", ex.err, label);
+                assertRegex(sprintf("^option \"%s\" was passed with a (string that|value of type)", opt),
+                    ex.desc ?? "", label);
+                assertEq(-1, (ex.desc ?? "").find("SENTINEL"), label);
+            }
+        }
+        # the refused options were not stored, and no manager was created: valid options can still be set, which
+        # raises an error once the handler has a manager
+        foreach auto val in ((True, False, "no", 0, 1)) {
+            handler.setPushTlsOptions({"ssl_verify_cert": val});
+        }
     }
 }
