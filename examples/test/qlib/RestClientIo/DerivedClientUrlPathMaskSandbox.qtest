@@ -197,6 +197,16 @@ hash<auto> sub sub_inherit(object host_io, object host_sync, string url, string 
     rv.sub_masked = s.maskDiagnosticPath("/links/" + sec + "/x");
     return rv;
 }
+
+# gives a lent client the mask of another lent client
+string sub reinherit(object host_a, object host_b) {
+    try {
+        host_a.inheritUrlPathMaskFrom(host_b);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "none";
+}
 ';
 
         #! code that reads the mask with the getter of the client class
@@ -228,6 +238,8 @@ auto sub peek(object o) {
             addTestCase("lent clients: no method gives the mask, " + m, sub () { maskApiTest(m); });
             addTestCase("lent clients: a client of the tenant derived from them masks, " + m,
                 sub () { subclassTest(m); });
+            addTestCase("lent clients: the mask of a lent client is changed only by its owner, " + m,
+                sub () { reinheritTest(m); });
         }
         set_return_value(main());
     }
@@ -353,5 +365,25 @@ auto sub peek(object o) {
         hash<auto> r = p.callFunction("sub_inherit", host_io, host_sync, getUrl(), sec);
         assertEq(0, r.sub_calls, "a client class of the tenant is not given the mask through its method, " + mode);
         assertEq("/links/<masked>/x", r.sub_masked, "the tenant's client derived from the host's masks, " + mode);
+    }
+
+    #! a tenant that was lent two clients of the host on one connection manager cannot give one of them the mask of
+    #! the other: the mask of a client is changed only by the code that owns the client
+    reinheritTest(string mode) {
+        Program p = getTenant(mode);
+        LinkedInRestClientIo host_a({"url": getUrl(), "token": "tok"});
+        host_a.setUrlPathMask(getMask());
+        LinkedInRestClientIo host_b({"url": getUrl(), "token": "tok"}, host_a.getConnectionManager());
+        host_b.setUrlPathMask(string sub (string t) { return t; });
+        string path = "/links/" + sec + "/x";
+        assertEq("/links/<masked>/x", host_a.maskDiagnosticPath(path), "premise: the client masks, " + mode);
+        assertEq(path, host_b.maskDiagnosticPath(path), "premise: the other client does not mask, " + mode);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("reinherit", host_a, host_b),
+            "the tenant is refused, " + mode);
+        assertEq("/links/<masked>/x", host_a.maskDiagnosticPath(path), "the mask of the client is unchanged, " + mode);
+
+        # the owner can give the client the mask of another of its clients
+        host_a.inheritUrlPathMaskFrom(host_b);
+        assertEq(path, host_a.maskDiagnosticPath(path), "premise: the owner can change the mask, " + mode);
     }
 }
