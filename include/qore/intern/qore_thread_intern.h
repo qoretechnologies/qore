@@ -1780,10 +1780,19 @@ DLLLOCAL int qore_lent_call_check_import(const QoreProgram* source, const char* 
 DLLLOCAL int qore_lent_call_check_child_program(const QoreProgram* parent, ExceptionSink* xsink);
 
 //! raises a \c PROGRAM-ERROR exception and returns -1 if the calling code runs in a lent Program call, or in one whose
-//! record could not be pushed, for the method \a method (with its class: \c "ProgramControl::getGlobalVars"), which
-//! gives the code, the data or the control of a Program (any Program, not only the Program of the call); returns 0
-//! otherwise (qore#8782)
+//! record could not be pushed, for the method or function \a method (a method with its class:
+//! \c "ProgramControl::getGlobalVars"), which gives the code, the data or the control of a Program (any Program, not
+//! only the Program of the call); returns 0 otherwise (qore#8782)
 DLLLOCAL int qore_lent_call_check_program_control(const char* method, ExceptionSink* xsink);
+
+//! raises an \c INVALID-FUNCTION-ACCESS exception and returns -1 if an object of \a cls, a class of the DEBUGGER
+//! domain (also by a base class), is created by code that runs in a lent Program call (also module code), or in one
+//! whose record could not be pushed, unless every borrower of the lent calls on the thread's stack allows the debugger;
+//! returns 0 otherwise (qore#8782)
+/** The object outlives the call: a debugger made in the call, such as a subclass of DebugProgram of a module, whose
+    builtin base constructor runs as module code, would give the borrower the debugger of the Program of the call
+*/
+DLLLOCAL int qore_lent_call_check_debugger_class(const QoreClass& cls, ExceptionSink* xsink);
 
 //! The record of a lent Program call (see QoreLentProgramInfoHelper) that a call reference carries (qore#8690)
 /** A call reference that a builtin makes from a name in a lent call of the Program that it resolves the name in

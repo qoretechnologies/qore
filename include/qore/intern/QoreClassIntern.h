@@ -1174,8 +1174,7 @@ public:
         build's CodeEvaluationHelper verifies), without the domains that the call decides (QORE_CALL_DECIDED_DOMAINS,
         which CodeEvaluationHelper checks against the sandbox and the borrower of a lent call, qore#8782), and public
         (so the access check of the variant search cannot refuse it); the functional domains are checked by the
-        caller (see
-        ConstructorMethodFunction::evalConstructor())
+        caller (see ConstructorMethodFunction::evalConstructor())
     */
     DLLLOCAL const BuiltinConstructorValueVariant* getDirectBuiltinConstructor() const override;
 

@@ -5279,9 +5279,16 @@ hash<auto> h = pgm.getThreadVars();
 
     @see @ref Qore::get_thread_vars()
 
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
+
     @since %Qore 3.0
  */
 hash<auto> Program::getThreadVars() [dom=DEBUGGER] {
+    // no variable of a Program is read or written in a lent call (qore#8782): see ProgramControl::getGlobalVars()
+    if (qore_lent_call_check_program_control("Program::getThreadVars", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5315,9 +5322,16 @@ pgm.setThreadVarValue("counter", 1);
 
     @see @ref Qore::set_thread_var_value()
 
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
+
     @since %Qore 3.0
  */
 nothing Program::setThreadVarValue(string variable_name, auto value) [dom=DEBUGGER;flags=NAMED_ARGS] {
+    // no variable of a Program is read or written in a lent call (qore#8782): see ProgramControl::getGlobalVars()
+    if (qore_lent_call_check_program_control("Program::setThreadVarValue", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();

@@ -13563,6 +13563,36 @@ bool qore_lent_program_refuses_debugger_builtin() {
     return false;
 }
 
+int qore_lent_call_check_debugger_class(const QoreClass& cls, ExceptionSink* xsink) {
+    if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
+        return 0;
+    }
+    ThreadData* td = thread_data.get();
+    // any code that runs for a lent call, also module code: the object outlives the call
+    if (!td || !qore_lent_program_record(td)) {
+        return 0;
+    }
+    // a record that could not be pushed: no borrower is known (fails closed)
+    if (!td->lent_program_info_failed) {
+        bool allowed = true;
+        for (const ThreadData::LentProgramInfo& i : td->lent_program_info) {
+            if (!i.borrower || !(qore_program_private::getParseOptions(*i.borrower).getLo() & PO_ALLOW_DEBUGGER)) {
+                allowed = false;
+                break;
+            }
+        }
+        if (allowed) {
+            return 0;
+        }
+    }
+    std::string class_path = cls.getNamespacePath(true);
+    xsink->raiseException("INVALID-FUNCTION-ACCESS", "cannot create an object of class '%s' in a call of a Program for "
+        "code that does not allow the debugger (see Program::callFunction()): the object would give the debugger to "
+        "the code of the call, also after it; functional domain: DEBUGGER (requires PO_ALLOW_DEBUGGER)",
+        class_path.c_str());
+    return -1;
+}
+
 bool qore_caller_may_read_external_info() {
     // the code of a host Program called for a borrower restricted from external information answers as the borrower
     // would (qore#7678)

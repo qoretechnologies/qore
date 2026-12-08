@@ -1685,7 +1685,8 @@ private:
 /** check_sandbox_uncontrolled_api() in Function.cpp: the uncontrolled API domain (by the sandbox that governs the
     calling code), and the external-information and debugger domains of the code of a Program called for a borrower
     (qore#7678, qore#8782).  A call made without a CodeEvaluationHelper, which makes that check, is never made for a
-    variant of any of them (BuiltinConstructorValueVariant::getDirectBuiltinConstructor())
+    variant of any of them (BuiltinConstructorValueVariant::getDirectBuiltinConstructor()), except for a destructor,
+    which the check exempts (the direct call of a builtin destructor leaves only the uncontrolled API domain to it)
 */
 static constexpr int64 QORE_CALL_DECIDED_DOMAINS = QDOM_UNCONTROLLED_API | QDOM_EXTERNAL_INFO | QDOM_DEBUGGER;
 

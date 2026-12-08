@@ -4804,6 +4804,12 @@ QORE_INTERN_ALWAYS_INLINE QoreObject* qore_class_private::execConstructorImpl(Le
 #endif
 
     const QoreClass* object_class = obj_cls ? obj_cls : cls;
+    // a debugger (a class of the DEBUGGER domain, also by a base class) is not made for a borrower that does not
+    // allow the debugger in a lent call, also by module code (qore#8782)
+    if ((qore_class_private::get(*object_class)->domain & QDOM_DEBUGGER)
+            && qore_lent_call_check_debugger_class(*object_class, xsink)) {
+        return nullptr;
+    }
     const QoreTypeInfo* instantiated_type = qore_get_instantiated_object_type_info(object_class, object_type_info,
         xsink);
     if (qore_constructor_has_event(xsink)) {

@@ -4631,9 +4631,16 @@ hash<auto> h = get_local_vars(0);
     a variable whose value only the native code has is returned with \c "unavailable" set instead of a value; see
     @ref aot_local_variables
 
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
+
     @since %Qore 0.8.13
  */
 hash<auto> get_local_vars(int frame) [dom=DEBUGGER;flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    // no variable of a Program is read or written in a lent call (qore#8782): see ProgramControl::getGlobalVars()
+    if (qore_lent_call_check_program_control("get_local_vars", xsink)) {
+        return QoreValue();
+    }
     return thread_get_local_vars(frame, xsink);
 }
 
@@ -4662,9 +4669,16 @@ set_local_var_value(0, "var", 1);
       otherwise, it raises \c AOT-FRAME-ERROR for a variable that the native code would not read again; see
       @ref aot_local_variables
 
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
+
     @since %Qore 0.8.13
 */
 nothing set_local_var_value(int frame, string name, auto value) [dom=DEBUGGER;flags=NAMED_ARGS] {
+    // no variable of a Program is read or written in a lent call (qore#8782): see ProgramControl::getGlobalVars()
+    if (qore_lent_call_check_program_control("set_local_var_value", xsink)) {
+        return QoreValue();
+    }
     // the name is looked up as a C string, which would be cut at a NUL character and name another variable
     if (q_check_no_nul(name->c_str(), name->size(), "variable name", "variable names", "UNKNOWN-VARIABLE", xsink)) {
         return QoreValue();
@@ -4704,9 +4718,16 @@ hash<auto> h = get_thread_vars();
     - @ref Qore::Program::getThreadVars() "Program::getThreadVars()"
     - @ref Qore::ProgramControl::getTopLevelLocalVars() "ProgramControl::getTopLevelLocalVars()"
 
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
+
     @since %Qore 3.0
  */
 hash<auto> get_thread_vars() [dom=DEBUGGER] {
+    // no variable of a Program is read or written in a lent call (qore#8782): see ProgramControl::getGlobalVars()
+    if (qore_lent_call_check_program_control("get_thread_vars", xsink)) {
+        return QoreValue();
+    }
     QoreProgram* pgm = q_get_runtime_call_program(runtime_cfg);
     if (!pgm->checkAllowDebugging(xsink)) {
         return QoreValue();
@@ -4742,9 +4763,16 @@ set_thread_var_value("counter", 1);
     - @ref get_thread_vars()
     - @ref Qore::Program::setThreadVarValue() "Program::setThreadVarValue()"
 
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
+
     @since %Qore 3.0
 */
 nothing set_thread_var_value(string name, auto value) [dom=DEBUGGER;flags=NAMED_ARGS] {
+    // no variable of a Program is read or written in a lent call (qore#8782): see ProgramControl::getGlobalVars()
+    if (qore_lent_call_check_program_control("set_thread_var_value", xsink)) {
+        return QoreValue();
+    }
     // the name is looked up as a C string, which would be cut at a NUL character and name another variable
     if (q_check_no_nul(name->c_str(), name->size(), "variable name", "variable names", "UNKNOWN-VARIABLE", xsink)) {
         return QoreValue();
