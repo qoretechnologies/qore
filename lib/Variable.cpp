@@ -4308,10 +4308,12 @@ void qore_raise_registered_cell_error(ExceptionSink* xsink, const char* name, co
         std::string desc_str;
         if (desc_in) {
             desc_str = desc_in;
-            static const std::string member_held = "the member held";
-            size_t pos = desc_str.find(member_held);
+            // a constant array, not a std::string: no destructible function-local static (qore#8450)
+            static constexpr char member_held[] = "the member held";
+            constexpr size_t member_held_len = sizeof(member_held) - 1;
+            size_t pos = desc_str.find(member_held, 0, member_held_len);
             if (pos != std::string::npos) {
-                desc_str.replace(pos, member_held.size(), "the variable held");
+                desc_str.replace(pos, member_held_len, "the variable held");
             }
         }
         const char* desc = desc_in ? desc_str.c_str() : nullptr;
