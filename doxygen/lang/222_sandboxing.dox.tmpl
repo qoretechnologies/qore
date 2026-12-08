@@ -3708,9 +3708,24 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     the provenance of an object or callback created under a sandbox (also when trusted code calls it later), and the
     sandbox that a thread inherits; a system-policy capability that trusted code created
     (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()") is not governed,
-    and a policy barrier cannot be established by the sandboxed code itself.  Library module code that runs for
-    sandboxed code is refused as well: a module that makes such calls for its callers refuses them itself first with
-    an error of its own (for example the data provider apps that declare
+    and a policy barrier cannot be established by the sandboxed code itself.  Unlike a policy check, a sandbox that
+    allows uncontrolled APIs does not decide alone for the code of its %Program: code that it governs and that runs for
+    code that a sandbox refusing them governs (called by it, also through trusted code, as a method of an object or a
+    closure of that %Program) is refused them as well, except the sandbox introspection and barrier methods described
+    below, while its own sandbox still applies its I/O policies, limits and interrupts; such code owns, for the owner
+    checks (see @ref sandbox_object_ownership), what its own sandbox owns and what the restricted code that it runs
+    for owns.  The same holds for the work that it continues for restricted code: a thread that it starts, and a
+    closure, call reference or object that it creates while it runs for restricted code, are restricted whenever they
+    run, also when the host or another caller runs them later and in a policy barrier, which lifts the policy of the
+    callers but not that of work created for restricted code.  So while such code runs for restricted code, it is
+    refused what restricted code is refused, also where the host trusts it otherwise: the loading of native modules,
+    the datasource options that only trusted code may set, the use of the connection socket of a server and process
+    control, for example.  A host that loads such modules or prepares such resources for the requests of restricted
+    code does so beforehand, or in code that does not run for it, and a service that creates long-lived helpers
+    (objects, closures, threads) creates them beforehand as well: one created lazily for the first request of
+    restricted code stays restricted for every later caller.  Library module code
+    that runs for sandboxed code is refused as well: a module that makes such calls for its callers refuses them
+    itself first with an error of its own (for example the data provider apps that declare
     @ref DataProvider::DataProviderAppInfo::external_io "external_io").
 
     A sandbox that allows uncontrolled APIs trusts the code with the whole process: the runtimes that they give access
@@ -3754,7 +3769,9 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     @ref True and @ref Qore::SandboxManager::getGoverningPolicies() "getGoverningPolicies()" lists the caller's
     sandbox.  The code of a sandboxed %Program (one that has a sandbox, or that sandboxed code created or loaded by a
     path of its own) is refused them as any uncontrolled API unless every sandbox that governs it allows uncontrolled
-    APIs, so sandboxed code cannot establish a policy barrier of its own.  A closure or a call reference is judged by
+    APIs, so sandboxed code cannot establish a policy barrier of its own; the sandbox of the %Program of the code
+    decides here, not its callers, so the code of a %Program whose own sandbox allows uncontrolled APIs may call them
+    also when it runs for restricted code, which refuses it every other uncontrolled API.  A closure or a call reference is judged by
     the %Program that created it, whoever calls it: one that sandboxed code created is refused also when trusted code
     calls it, and one that trusted code created is allowed also when sandboxed code calls it, as a capability is.
 

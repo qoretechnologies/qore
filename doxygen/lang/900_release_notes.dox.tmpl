@@ -616,6 +616,12 @@
     column operator is an SQL literal, an alias referenced in a superquery or a window is an identifier, and a string
     first argument of the Oracle \c in expression is bound (issue #6574).
 
+    @par SqlUtil Gives Restricted Code and Code Without Database Access No Other Tables of a Connection
+    In @ref sqlutilintro "SqlUtil", restricted code and code that may not access a database (\c PO_NO_DATABASE) get
+    from a table name or object in a sub-select, join, set operation or recursive query only the table itself, a table
+    object of its connection that was given to them, or, if restricted, a table of a connection that their sandbox
+    created; any other raises \c TABLE-ACCESS-DENIED (see @ref sqlutil_sandbox_table_names; issue #8947).
+
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     Every regular expression match (operators, functions and classes) raises an \c INVALID-ENCODING exception for a
     string that is not valid in its encoding, which it took as one that does not match, and a pattern with \c \\C
