@@ -33,6 +33,7 @@
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreIRFrameCheck.h"
 #include "qore/intern/QoreValueEncoding.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DataLayout.h>
@@ -422,7 +423,7 @@ bool QoreIRFrameCheck::emit(llvm::Module& m, const std::function<bool(llvm::Modu
             (*thunked)[name] = i.second;
         }
         if (report) {
-            fprintf(stderr, "frame check: %s: %llu bytes: thunk\n", name.c_str(),
+            qore_stderr_printf("frame check: %s: %llu bytes: thunk\n", name.c_str(),
                 static_cast<unsigned long long>(i.second));
         }
     }
@@ -435,7 +436,7 @@ bool QoreIRFrameCheck::emit(llvm::Module& m, const std::function<bool(llvm::Modu
             return false;
         }
         if (report) {
-            fprintf(stderr, "frame check: %s: %llu bytes: no stack check\n", i.first.c_str(),
+            qore_stderr_printf("frame check: %s: %llu bytes: no stack check\n", i.first.c_str(),
                 static_cast<unsigned long long>(i.second));
         }
     }

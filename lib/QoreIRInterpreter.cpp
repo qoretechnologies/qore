@@ -556,6 +556,7 @@ static bool guardPredicate(QoreIROpcode opcode, const QoreValue& value, const Qo
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 
 #ifndef QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
@@ -1182,7 +1183,7 @@ static QORE_INTERN_NOINLINE void qore_ir_record_silent_fail(const QoreIRInstruct
 
 void QoreIRInterpreter::dumpLastSilentFail(const char* tag) {
     const QoreProgramLocation* loc = tls_last_silent_fail_loc;
-    fprintf(stderr, "[ir-silent-fail:%s] opcode=%d @ %s:%d\n",
+    qore_stderr_printf("[ir-silent-fail:%s] opcode=%d @ %s:%d\n",
         tag ? tag : "?",
         static_cast<int>(tls_last_silent_fail_opcode),
         loc ? (loc->getFile() ? loc->getFile() : "<unknown>") : "<no-loc>",
@@ -5981,7 +5982,7 @@ static bool refineInterpreterEffectSummaryIntern(const QoreIRFunction& root, Exc
         node.func->interpreter_effect_summary_ready.store(true, std::memory_order_release);
     }
     if (interpreterEffectSummaryStatsEnabled()) {
-        std::fprintf(stderr, "IR effect summary: root=%p nodes=%zu may-invalidate=%d\n",
+        qore_stderr_printf("IR effect summary: root=%p nodes=%zu may-invalidate=%d\n",
             static_cast<const void*>(&root), nodes.size(),
             root.interpreter_may_invalidate_external_caches.load(std::memory_order_acquire));
     }
@@ -10932,7 +10933,7 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
             const bool trace_lvmut = trace_lvmut_env.get();
             if (trace_lvmut) {
                 const QoreProgramLocation* loc = inv->loc;
-                fprintf(stderr, "[ir-lvmut-fallback] opcode=%u loc=%s:%d\n",
+                qore_stderr_printf("[ir-lvmut-fallback] opcode=%u loc=%s:%d\n",
                         static_cast<unsigned>(inv->opcode),
                         loc ? loc->getFileValue() : "?",
                         loc ? loc->start_line : 0);
@@ -14680,29 +14681,29 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         }
         const uint64_t raw = val.rawBits();
         const AbstractQoreNode* node = val.hasNode() ? val.getInternalNode() : nullptr;
-        fprintf(stderr, "[ir-ref] func='%s' block='%s' ip=%zu opcode=%s(%d) event=%s slot=%u raw=0x%016llx "
+        QoreDiagnosticLine line;
+        line.printf("[ir-ref] func='%s' block='%s' ip=%zu opcode=%s(%d) event=%s slot=%u raw=0x%016llx "
             "node=%p has_node=%d",
             func.name.c_str(), block ? block->name.c_str() : "<none>", ip,
             trace_inst ? getOpcodeName(static_cast<int>(trace_inst->opcode)) : "<none>",
             trace_inst ? static_cast<int>(trace_inst->opcode) : -1, event, slot,
             static_cast<unsigned long long>(raw), static_cast<const void*>(node), node ? 1 : 0);
         if (action) {
-            fprintf(stderr, " action=%s", action);
+            line.printf(" action=%s", action);
         }
         if (trace_ir_refs_deep && node) {
             qore_type_t type = node->getType();
-            fprintf(stderr, " type=%d", static_cast<int>(type));
+            line.printf(" type=%d", static_cast<int>(type));
             if (type == NT_OBJECT) {
                 auto* priv = qore_object_private::get(*const_cast<QoreObject*>(
                     static_cast<const QoreObject*>(node)));
-                fprintf(stderr, " refs=%d rrefs=%d rcount=%d rset=%p deferred=%d recursive_found=%d status=%d",
+                line.printf(" refs=%d rrefs=%d rcount=%d rset=%p deferred=%d recursive_found=%d status=%d",
                     priv->references.load(), priv->rrefs.load(), priv->rcount,
                     static_cast<void*>(priv->rset.load(std::memory_order_relaxed)),
                     priv->deferred_scan ? 1 : 0, priv->recursive_ref_found ? 1 : 0, priv->status.load());
             }
         }
-        fputc('\n', stderr);
-        fflush(stderr);
+        line.write();
     };
 
     // NOTE: QoreIRStackLocation was removed - it was adding extra frames to exception
@@ -15181,7 +15182,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
 
     auto returnAfterUnhandledException = [&]() -> bool {
         if (ir_trace_exceptions_env.get()) {
-            fprintf(stderr, "[ir-exception] func='%s' return-unhandled xsink=%d\n",
+            qore_stderr_printf("[ir-exception] func='%s' return-unhandled xsink=%d\n",
                 func.name.c_str(), xsink && *xsink ? 1 : 0);
             fflush(stderr);
         }
@@ -15389,10 +15390,9 @@ next_instruction:
                 invalidateExternalCaches();
             }
             if (ir_verbose_enabled && func.name.find("monitor") != std::string::npos) {
-                fprintf(stderr, "[IR-INSTR-PRE-%zu] func='%s' op=%d(%s) ", ip, func.name.c_str(),
-                        (int)inst->opcode, inst->opcode == QoreIROpcode::GuardNotNothing ? "GuardNotNothing" : "");
-                fprintf(stderr, "result_slot=%d\n", inst->result.id);
-                fflush(stderr);
+                qore_stderr_printf("[IR-INSTR-PRE-%zu] func='%s' op=%d(%s) result_slot=%d\n", ip, func.name.c_str(),
+                        (int)inst->opcode, inst->opcode == QoreIROpcode::GuardNotNothing ? "GuardNotNothing" : "",
+                        inst->result.id);
             }
         }
         // Unified per-line overhead: only update runtime_loc and check ephemeral refs
@@ -16539,7 +16539,7 @@ dispatch_folded_step_host:
                         res = QoreValue();
                     }
                     if (ir_trace_exceptions_env.get()) {
-                        fprintf(stderr, "[ir-exception] func='%s' invoke-op=%d loc=%s:%d ex-target=%p\n",
+                        qore_stderr_printf("[ir-exception] func='%s' invoke-op=%d loc=%s:%d ex-target=%p\n",
                             func.name.c_str(), static_cast<int>(inv->invoke_opcode),
                             inst->loc ? inst->loc->getFile() : "",
                             inst->loc ? inst->loc->start_line : 0,
@@ -16556,7 +16556,7 @@ dispatch_folded_step_host:
                         // the debugger can set the local variables of the frame at the stop of the exception
                         invalidateExternalCaches();
                         if (ir_trace_exceptions_env.get()) {
-                            fprintf(stderr, "[ir-exception] func='%s' after-dbgException xsink=%d ex-target=%p\n",
+                            qore_stderr_printf("[ir-exception] func='%s' after-dbgException xsink=%d ex-target=%p\n",
                                 func.name.c_str(), xsink && *xsink ? 1 : 0,
                                 static_cast<void*>(inv->exception_target));
                             fflush(stderr);
@@ -16575,7 +16575,7 @@ dispatch_folded_step_host:
                     }
                     cleanupToTempScope(exceptionBranchTempScope(inv), true, false, true);
                     if (ir_trace_exceptions_env.get()) {
-                        fprintf(stderr, "[ir-exception] func='%s' branch-exception xsink=%d target=%p\n",
+                        qore_stderr_printf("[ir-exception] func='%s' branch-exception xsink=%d target=%p\n",
                             func.name.c_str(), xsink && *xsink ? 1 : 0,
                             static_cast<void*>(inv->exception_target));
                         fflush(stderr);
@@ -16625,7 +16625,7 @@ dbg_dismissed_exit:
                     }
                 }
                 if (ir_trace_exceptions_env.get()) {
-                    fprintf(stderr, "[ir-exception] func='%s' landingpad loc=%s:%d xsink=%d\n",
+                    qore_stderr_printf("[ir-exception] func='%s' landingpad loc=%s:%d xsink=%d\n",
                         func.name.c_str(),
                         inst->loc ? inst->loc->getFile() : "",
                         inst->loc ? inst->loc->start_line : 0,
@@ -16764,7 +16764,7 @@ dbg_dismissed_exit:
                 }
                 QoreException* caught = qore_exception_sink_ops(xsink).catchException();
                 if (ir_trace_exceptions_env.get()) {
-                    fprintf(stderr, "[ir-exception] func='%s' catch.exception caught=%p xsink=%d\n",
+                    qore_stderr_printf("[ir-exception] func='%s' catch.exception caught=%p xsink=%d\n",
                         func.name.c_str(), static_cast<void*>(caught), xsink && *xsink ? 1 : 0);
                     fflush(stderr);
                 }
@@ -19969,7 +19969,7 @@ load_local_done:
                 if (debug_uninst) {
                     bool ip2 = pre_instantiated && local_inst->local
                         && pre_instantiated->count(local_inst->local) > 0;
-                    fprintf(stderr, "UNINST: %s is_closure=%d slot=%d is_pre=%d\n",
+                    qore_stderr_printf("UNINST: %s is_closure=%d slot=%d is_pre=%d\n",
                         local_inst->local ? local_inst->local->getName() : "null",
                         local_inst->is_closure, (int)local_inst->slot_id, ip2);
                 }
@@ -21354,7 +21354,7 @@ load_local_done:
                         // through the runtime stack, as a callee can: they are read from it again
                         invalidateExternalCaches();
                         if (ir_trace_debug_env.get()) {
-                            fprintf(stderr, "[ir-debug] func='%s' line=%d stmt=%p dbg_rc=%d xsink=%d\n",
+                            qore_stderr_printf("[ir-debug] func='%s' line=%d stmt=%p dbg_rc=%d xsink=%d\n",
                                 func.name.c_str(), dbg_stmt->loc->start_line + dbg_stmt->loc->offset,
                                 static_cast<const void*>(dbg_stmt), dbg_rc, *xsink ? 1 : 0);
                             fflush(stderr);
@@ -21978,7 +21978,7 @@ load_local_done:
                 const bool ir_guard_verbose = ir_guard_verbose_env.get();
                 if (ir_guard_verbose && func.name.find("monitor") != std::string::npos) {
                     uint32_t source_slot = guard_inst->operands.front().id;
-                    fprintf(stderr, "[IR-GUARD-CHECK] func='%s' ip=%zu guard_op=%d value_slot=%u val_type='%s' val_is_nothing=%d\n",
+                    qore_stderr_printf("[IR-GUARD-CHECK] func='%s' ip=%zu guard_op=%d value_slot=%u val_type='%s' val_is_nothing=%d\n",
                             func.name.c_str(), ip, (int)inst->opcode, source_slot,
                             value.getTypeName(), (int)value.isNothing());
                     fflush(stderr);
@@ -22010,18 +22010,18 @@ load_local_done:
                         });
                         const bool debug_guard = debug_guard_setting.get();
                         if (debug_guard) {
-                            fprintf(stderr, "[IR-GUARD-FAILED] execute() returning false (deopt) for '%s'\n",
+                            qore_stderr_printf("[IR-GUARD-FAILED] execute() returning false (deopt) for '%s'\n",
                                     func.name.c_str());
-                            fprintf(stderr, "                   Guard: %s, Value: %s\n", guard_type, value.getTypeName());
+                            qore_stderr_printf("                   Guard: %s, Value: %s\n", guard_type, value.getTypeName());
                             if (guard_inst->type_info) {
-                                fprintf(stderr, "                   Expected: %s\n", QoreTypeInfo::getName(guard_inst->type_info));
+                                qore_stderr_printf("                   Expected: %s\n", QoreTypeInfo::getName(guard_inst->type_info));
                             }
                             fflush(stderr);
                         } else {
-                            fprintf(stderr, "[IR-EXEC] execute() returning false (IR deopt triggered) for '%s' (guard: %s, value: %s)\n",
+                            qore_stderr_printf("[IR-EXEC] execute() returning false (IR deopt triggered) for '%s' (guard: %s, value: %s)\n",
                                     func.name.c_str(), guard_type, value.getTypeName());
                             if (guard_inst->type_info) {
-                                fprintf(stderr, "           expected type: %s\n", QoreTypeInfo::getName(guard_inst->type_info));
+                                qore_stderr_printf("           expected type: %s\n", QoreTypeInfo::getName(guard_inst->type_info));
                             }
                             fflush(stderr);
                         }
@@ -25394,7 +25394,7 @@ load_local_done:
                         const AbstractQoreNode* inner = bg_op ? bg_op->getExp().getInternalNode()
                                                               : nullptr;
                         const QoreProgramLocation* loc = inst->loc;
-                        fprintf(stderr, "[bg-fallback] %s:%d inner_type=%s\n",
+                        qore_stderr_printf("[bg-fallback] %s:%d inner_type=%s\n",
                             loc ? (loc->getFile() ? loc->getFile() : "<unknown>") : "<no-loc>",
                             loc ? loc->start_line : 0,
                             inner ? typeid(*inner).name() : "<null>");
@@ -25774,7 +25774,7 @@ load_local_done:
                 // the function's exit event follows the handlers of the frame, as with the AST interpreter
                 dbgFunctionExit();
                 if (ir_trace_exceptions_env.get()) {
-                    fprintf(stderr, "[ir-exception] func='%s' return xsink-after-dbg-exit=%d\n",
+                    qore_stderr_printf("[ir-exception] func='%s' return xsink-after-dbg-exit=%d\n",
                         func.name.c_str(), xsink && *xsink ? 1 : 0);
                     fflush(stderr);
                 }
@@ -25799,7 +25799,7 @@ load_local_done:
                 // the function's exit event follows the handlers of the frame, as with the AST interpreter
                 dbgFunctionExit();
                 if (ir_trace_exceptions_env.get()) {
-                    fprintf(stderr, "[ir-exception] func='%s' return-nothing xsink-after-dbg-exit=%d\n",
+                    qore_stderr_printf("[ir-exception] func='%s' return-nothing xsink-after-dbg-exit=%d\n",
                         func.name.c_str(), xsink && *xsink ? 1 : 0);
                     fflush(stderr);
                 }

@@ -91,6 +91,7 @@
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QorePendingClassIntern.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 static bool qore_is_non_optional_soft_type(const QoreTypeInfo* ti) {
     return ti == softBigIntTypeInfo
@@ -9980,7 +9981,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
         return nullptr;
     }
     if (stack_stats) {
-        fprintf(stderr, "IR-LOWERING-STACK: %s: %zu\n", name ? name : "<fn>", lowering.getStackStatsUse());
+        qore_stderr_printf("IR-LOWERING-STACK: %s: %zu\n", name ? name : "<fn>", lowering.getStackStatsUse());
     }
     if (!irBlockHasTerminatorFunc(builder.getBlock())) {
         builder.createReturnNothing();
@@ -10143,7 +10144,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
     qore_ir_fuse_call_target_checks(*func);
     qore_ir_compact_source_statement_ends(*func);
     if (QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr, "IR-OPT: %s: loops=%zu hoisted=%zu scalar-loads=%zu local-value-facts=%zu dense-list-facts=%zu dense-joins=%zu native-local-loads=%zu native-local-stores=%zu scalar-cse=%zu scalar-lists=%zu scalar-hashes=%zu literal-list-queries=%zu typed-foreach=%zu branches=%zu unreachable=%zu borrowed-list=%zu bounded-list=%zu boxed-direct=%zu inplace-push=%zu inplace-string=%zu pure-calls=%zu pure-cse=%zu phi-elided=%zu return-checks-elided=%zu constant-loads=%zu\n",
+        qore_stderr_printf("IR-OPT: %s: loops=%zu hoisted=%zu scalar-loads=%zu local-value-facts=%zu dense-list-facts=%zu dense-joins=%zu native-local-loads=%zu native-local-stores=%zu scalar-cse=%zu scalar-lists=%zu scalar-hashes=%zu literal-list-queries=%zu typed-foreach=%zu branches=%zu unreachable=%zu borrowed-list=%zu bounded-list=%zu boxed-direct=%zu inplace-push=%zu inplace-string=%zu pure-calls=%zu pure-cse=%zu phi-elided=%zu return-checks-elided=%zu constant-loads=%zu\n",
             name,
             optimization_stats.loops_analyzed, optimization_stats.instructions_hoisted,
             optimization_stats.scalar_loads_forwarded,
@@ -10173,7 +10174,7 @@ QoreIRFunction* UserVariantBase::lowerIRFunction(const char* name, const std::st
 
     if (QORE_ENV_IS_SET("QORE_IR_CONTEXT_STATS")) {
         IRContextFlags flags = getIRContextFlags(func);
-        fprintf(stderr, "IR-CONTEXT: %s: argv=%d self=%d\n",
+        qore_stderr_printf("IR-CONTEXT: %s: argv=%d self=%d\n",
             name ? name : "<fn>", flags.uses_argv, flags.uses_self);
     }
     // Initialize type profiling for guards
@@ -11126,7 +11127,7 @@ void UserVariantBase::attemptJITCompilation() const {
             return;
         }
         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-            fprintf(stderr, "[BG-JIT] splitting '%s' (%zu IR instructions%s)\n", ir->name.c_str(), instruction_count,
+            qore_stderr_printf("[BG-JIT] splitting '%s' (%zu IR instructions%s)\n", ir->name.c_str(), instruction_count,
                 split_next ? "; over the LLVM budget whole" : "");
         }
         QoreJIT::instance().enqueueBgCompile(split_variant, ir, getDeoptCounterPtr(), nullptr, std::move(split_ir),
@@ -11140,7 +11141,7 @@ void UserVariantBase::attemptJITCompilation() const {
         jit_compile_failed.store(true, std::memory_order_release);
         jit_compile_state.store(2, std::memory_order_release);
         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-            fprintf(stderr, "[BG-JIT] skipped native promotion of '%s' (compilation budget exceeded; "
+            qore_stderr_printf("[BG-JIT] skipped native promotion of '%s' (compilation budget exceeded; "
                 "%zu IR instructions; limit %zu)\n", ir->name.c_str(), instruction_count,
                 jit_ir_budget);
         }
@@ -11155,7 +11156,7 @@ void UserVariantBase::attemptJITCompilation() const {
             jit_compile_failed.store(true, std::memory_order_release);
             jit_compile_state.store(2, std::memory_order_release);
             if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                fprintf(stderr, "[BG-JIT] skipped native promotion of '%s' (handler budget exceeded; about %zu "
+                qore_stderr_printf("[BG-JIT] skipped native promotion of '%s' (handler budget exceeded; about %zu "
                     "instructions; limit %zu)\n", ir->name.c_str(), handler_cost, jit_handler_budget);
             }
             return;
@@ -11196,7 +11197,7 @@ void UserVariantBase::attemptJITCompilation() const {
         }
         if (batch_instruction_count > jit_ir_budget) {
             if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                fprintf(stderr, "[BG-JIT] disabled oversized batch for '%s' (compilation budget exceeded; "
+                qore_stderr_printf("[BG-JIT] disabled oversized batch for '%s' (compilation budget exceeded; "
                     "%zu IR instructions; limit %zu)\n", ir->name.c_str(), batch_instruction_count,
                     jit_ir_budget);
             }
@@ -11797,7 +11798,7 @@ bool UserVariantBase::fastCallPromotesBeforeRun() const {
 static void qore_trace_ast_tier(const char* name) {
     static constinit QoreEnvFlag trace_ast_tier("QORE_IR_TRACE_AST_TIER");
     if (trace_ast_tier.get()) {
-        fprintf(stderr, "[ir-ast-tier] %s\n", name ? name : "<unknown>");
+        qore_stderr_printf("[ir-ast-tier] %s\n", name ? name : "<unknown>");
         fflush(stderr);
     }
 }
@@ -11837,7 +11838,7 @@ public:
     void waitForPair() {
         std::unique_lock<std::mutex> lck(m);
         if (!cond.wait_for(lck, std::chrono::seconds(60), [this]() { return entered >= 2; })) {
-            fprintf(stderr, "[ir-lazy-lower-pair] %s: timed out waiting for the second call\n", name.c_str());
+            qore_stderr_printf("[ir-lazy-lower-pair] %s: timed out waiting for the second call\n", name.c_str());
             fflush(stderr);
         }
     }
@@ -11864,7 +11865,7 @@ private:
 static void qore_trace_lazy_lowering(const char* name, bool lowered, bool done) {
     static constinit QoreEnvFlag trace_lazy_lowering("QORE_IR_TRACE_LAZY_LOWERING");
     if (trace_lazy_lowering.get()) {
-        fprintf(stderr, "[ir-lazy-lower] %s %s\n", name ? name : "<unknown>",
+        qore_stderr_printf("[ir-lazy-lower] %s %s\n", name ? name : "<unknown>",
             lowered ? "lowered" : (done ? "failed" : "stopped"));
         fflush(stderr);
     }
@@ -12104,7 +12105,7 @@ QoreValue UserVariantBase::evalTiered(const char* name, ReferenceHolder<QoreList
                             });
                             const bool debug_deopt = debug_deopt_setting.get();
                             if (debug_deopt) {
-                                fprintf(stderr, "[DEOPT-JIT->AST] Function '%s' deopting from JIT to AST\n",
+                                qore_stderr_printf("[DEOPT-JIT->AST] Function '%s' deopting from JIT to AST\n",
                                         name ? name : "<unknown>");
                                 fflush(stderr);
                             }

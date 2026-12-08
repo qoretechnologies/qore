@@ -26,6 +26,19 @@ BnsPrivOnly hides PrivOnlyK: PARSE-EXCEPTION
 BnsPrivOnly hides PrivSub: PARSE-EXCEPTION
 BnsPrivOnly hides Base: PARSE-EXCEPTION
 BnsPrivOnly then exportprobe: 60/1/2
+BnsVarOnly exports: 91/92
+BnsVarOnly hides hiddenOnlyQgv: PARSE-EXCEPTION
+BnsVarOnly hides hiddenOnlyBgv: PARSE-EXCEPTION
+BnsVarOnly hides Base: PARSE-EXCEPTION
+BnsVarOnly then exportprobe: 91/92/1
+BnsVarImport readImported: 183
+BnsVarImport hides imported Qore::onlyQgv: PARSE-EXCEPTION
+BnsVarImport hides imported ExpProbe::onlyBgv: PARSE-EXCEPTION
+BnsVarImport hides privImpQgv: PARSE-EXCEPTION
+BnsVarImport hides privImpBgv: PARSE-EXCEPTION
+BnsVarImport hides Base: PARSE-EXCEPTION
+BnsVarImport exports no ExpProbe shell: UNKNOWN-NAMESPACE
+BnsVarImport then exportprobe: 183/1
 BnsEmptySub exports empty subnamespaces: Qore::EmptySub/ExpProbe::BuiltinSub::EmptyNestedSub
 BnsEmptySub hides BuiltinSub::subf(): PARSE-EXCEPTION
 BnsEmptySub then exportprobe: 201

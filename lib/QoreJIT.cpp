@@ -81,6 +81,7 @@
 #include "qore/intern/Function.h"
 #include "qore/intern/QoreIRInterpreter.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 
 // Thread-local flag to detect when JIT cleared the stack location for exception safety
 thread_local bool jit_cleared_stack_location = false;
@@ -1475,7 +1476,7 @@ static void optimizeModule(llvm::Module& module, int opt_level, const std::atomi
     MPM.run(module, MAM);
     size_t pruned_calls = QoreIRToLLVM::pruneNoopDecrefs(module);
     if (pruned_calls && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-        fprintf(stderr, "IR-OPT-LLVM: pruned-noop-decrefs=%zu\n",
+        qore_stderr_printf("IR-OPT-LLVM: pruned-noop-decrefs=%zu\n",
             pruned_calls);
     }
 
@@ -2001,9 +2002,9 @@ bool QoreJIT::compileFunction(const QoreIRFunction& func, std::string& error,
     // trace shows all native code
     if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
         if (rc) {
-            fprintf(stderr, "[JIT] compiled '%s' synchronously\n", func_name.c_str());
+            qore_stderr_printf("[JIT] compiled '%s' synchronously\n", func_name.c_str());
         } else {
-            fprintf(stderr, "[JIT] failed to compile '%s' synchronously: %s\n", func_name.c_str(), error.c_str());
+            qore_stderr_printf("[JIT] failed to compile '%s' synchronously: %s\n", func_name.c_str(), error.c_str());
         }
     }
     return rc;
@@ -2085,7 +2086,7 @@ static bool jit_check_handler_budget(const std::string& func_name, size_t handle
         + " instructions to run its on_block_exit handlers; limit " + std::to_string(budget)
         + "); it remains on the IR tier";
     if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-        fprintf(stderr, "[JIT] skipped native compilation of '%s' (handler budget exceeded; about %zu instructions; "
+        qore_stderr_printf("[JIT] skipped native compilation of '%s' (handler budget exceeded; about %zu instructions; "
             "limit %zu)\n", func_name.c_str(), handler_cost, budget);
     }
     return false;
@@ -2293,7 +2294,7 @@ static bool jit_check_llvm_budget(const std::string& func_name, const llvm::Modu
     const std::vector<uint64_t> sizes = qore_jit_module_sizes(module, &coordinator, added);
     if (helpers && timing) {
         const uint64_t largest = sizes.empty() ? 0 : *std::max_element(sizes.begin(), sizes.end());
-        fprintf(stderr, "[JIT] split '%s' into %zu functions (largest %llu LLVM instructions; coordinator %zu; module "
+        qore_stderr_printf("[JIT] split '%s' into %zu functions (largest %llu LLVM instructions; coordinator %zu; module "
             "%zu)\n", func_name.c_str(), helpers + 1, static_cast<unsigned long long>(largest), coordinator,
             static_cast<size_t>(module.getInstructionCount()));
     }
@@ -2313,7 +2314,7 @@ static bool jit_check_llvm_budget(const std::string& func_name, const llvm::Modu
         + (helpers ? " of compile cost in its split" : "") + "; limit " + std::to_string(budget)
         + "); it remains on the IR tier";
     if (timing) {
-        fprintf(stderr, "[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %s LLVM instructions%s; "
+        qore_stderr_printf("[JIT] skipped native compilation of '%s' (LLVM budget exceeded; %s LLVM instructions%s; "
             "limit %llu)\n", func_name.c_str(), size.c_str(), helpers ? " in its split" : "",
             static_cast<unsigned long long>(budget));
     }
@@ -2440,7 +2441,7 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
         error = "function '" + func_name + "' was not compiled natively: the lowering that its size budget is "
             "measured on failed (" + ref_error + "); it remains on the IR tier";
         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-            fprintf(stderr, "[JIT] skipped native compilation of '%s' (the size reference lowering failed: %s)\n",
+            qore_stderr_printf("[JIT] skipped native compilation of '%s' (the size reference lowering failed: %s)\n",
                 func_name.c_str(), ref_error.c_str());
         }
         return nullptr;
@@ -2483,7 +2484,7 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
             if (ref_size < size || (!reductions.step_events && ref_size != size)) {
                 ++mismatches;
                 if (timing) {
-                    fprintf(stderr, "[JIT] size reference mismatch in '%s': function '%s' has %zu LLVM instructions "
+                    qore_stderr_printf("[JIT] size reference mismatch in '%s': function '%s' has %zu LLVM instructions "
                         "in the size reference mode, %zu as lowered with the instructions that its slots lost\n",
                         func_name.c_str(), f.getName().str().c_str(), ref_size, size);
                 }
@@ -2494,14 +2495,14 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
         if (step_saved < reductions.step_saved_min || step_saved > reductions.step_saved_max) {
             ++mismatches;
             if (timing) {
-                fprintf(stderr, "[JIT] size reference mismatch in '%s': the step events saved %zu LLVM instructions, "
+                qore_stderr_printf("[JIT] size reference mismatch in '%s': the step events saved %zu LLVM instructions, "
                     "not %zu to %zu\n", func_name.c_str(), step_saved, reductions.step_saved_min,
                     reductions.step_saved_max);
             }
         }
         assert(!mismatches);
         if (check_reference && timing) {
-            fprintf(stderr, "[JIT] size reference check of '%s': %zu functions, %zu mismatches\n", func_name.c_str(),
+            qore_stderr_printf("[JIT] size reference check of '%s': %zu functions, %zu mismatches\n", func_name.c_str(),
                 functions, mismatches);
         }
     }
@@ -2517,7 +2518,7 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
                 slot_total += count;
             }
         }
-        fprintf(stderr, "[JIT] size reference lowering of '%s': %s LLVM instructions, %s as lowered (module: %zu, "
+        qore_stderr_printf("[JIT] size reference lowering of '%s': %s LLVM instructions, %s as lowered (module: %zu, "
             "%zu as lowered)\n", func_name.c_str(),
             qore_jit_effective_size_text(qore_jit_module_cost(*ref.module, k), k).c_str(),
             qore_jit_effective_size_text(qore_jit_module_cost(module, k, 0, slot_saved), k).c_str(),
@@ -2537,7 +2538,7 @@ static bool jit_check_size_budget(const std::string& func_name, size_t instructi
         + std::to_string(instruction_count) + " IR instructions; limit " + std::to_string(budget)
         + "); it remains on the IR tier";
     if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-        fprintf(stderr, "[JIT] skipped native compilation of '%s' (compilation budget exceeded; "
+        qore_stderr_printf("[JIT] skipped native compilation of '%s' (compilation budget exceeded; "
             "%zu IR instructions; limit %zu)\n", func_name.c_str(), instruction_count, budget);
     }
     printd(2, "QoreJIT: %s\n", error.c_str());
@@ -2571,7 +2572,7 @@ int QoreJIT::adoptDefinedFunction(const std::string& name, const void* owner, st
         addCodeOwnerLocked(name, owner);
     }
     if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-        fprintf(stderr, "[BG-JIT] reused '%s' compiled in an earlier batch\n", name.c_str());
+        qore_stderr_printf("[BG-JIT] reused '%s' compiled in an earlier batch\n", name.c_str());
     }
     return 1;
 }
@@ -3438,7 +3439,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
             }
         }
         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-            fprintf(stderr,
+            qore_stderr_printf(
                 "[BG-JIT] fused %zu aggregate-return projection group(s)"
                 " and applied %zu late specialization(s) in '%s'\n",
                 projections, late_specializations,
@@ -3669,7 +3670,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
                     printd(2, "QoreJIT::compileFunctionBatch() callee '%s' lowering failed: %s\n",
                         callee.ir_func->name.c_str(), lerror.c_str());
                     if (!reference && QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                        fprintf(stderr, "[BG-JIT] batch member '%s' failed to lower (%s); compiling '%s' alone\n",
+                        qore_stderr_printf("[BG-JIT] batch member '%s' failed to lower (%s); compiling '%s' alone\n",
                             callee.ir_func->name.c_str(), lerror.c_str(), root_func_name.c_str());
                     }
                     lerror.clear();
@@ -3701,7 +3702,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
                     printd(2, "QoreJIT::compileFunctionBatch() fast entry '%s' lowering failed: %s\n",
                         fast_name.c_str(), lerror.c_str());
                     if (!reference && QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                        fprintf(stderr, "[BG-JIT] batch member '%s' failed to lower (%s); compiling '%s' alone\n",
+                        qore_stderr_printf("[BG-JIT] batch member '%s' failed to lower (%s); compiling '%s' alone\n",
                             fast_name.c_str(), lerror.c_str(), root_func_name.c_str());
                     }
                     lerror.clear();
@@ -4741,7 +4742,7 @@ void QoreJIT::bgCompileThreadLoop() {
         bool success;
 
         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-            fprintf(stderr, "[BG-JIT] compiling '%s' on background thread\n", saved_func_name.c_str());
+            qore_stderr_printf("[BG-JIT] compiling '%s' on background thread\n", saved_func_name.c_str());
         }
 
         // The compile lowers the IR first, reading the data of the Programs (BgCompilePhase::Lowering), and then works
@@ -4775,7 +4776,7 @@ void QoreJIT::bgCompileThreadLoop() {
                     std::string why;
                     try {
                         if (!qore_jit_split_function(*work.owned_ir_func, why) && QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                            fprintf(stderr, "[BG-JIT] did not split '%s': %s\n", saved_func_name.c_str(),
+                            qore_stderr_printf("[BG-JIT] did not split '%s': %s\n", saved_func_name.c_str(),
                                 why.c_str());
                         }
                     } catch (const std::exception& e) {
@@ -4804,7 +4805,7 @@ void QoreJIT::bgCompileThreadLoop() {
             ++dbg_bg_compile_discarded;
 #endif
             if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                fprintf(stderr, "[BG-JIT] discarded the compile of '%s': a Program that it refers to was deleted\n",
+                qore_stderr_printf("[BG-JIT] discarded the compile of '%s': a Program that it refers to was deleted\n",
                     saved_func_name.c_str());
             }
             finishBgCompileWork(work);
@@ -4815,7 +4816,7 @@ void QoreJIT::bgCompileThreadLoop() {
 
         if (!success) {
             if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                fprintf(stderr, "[BG-JIT] failed to compile '%s': %s\n", saved_func_name.c_str(), error.c_str());
+                qore_stderr_printf("[BG-JIT] failed to compile '%s': %s\n", saved_func_name.c_str(), error.c_str());
             }
             if (work.uvb) {
                 UserVariantBase* mutable_uvb = const_cast<UserVariantBase*>(work.uvb);
@@ -4823,7 +4824,7 @@ void QoreJIT::bgCompileThreadLoop() {
                 if (over_llvm_budget && !work.split
                         && mutable_uvb->retryJITCompilationSplit(work.ir_func->nativeBody().getInstructionCount())) {
                     if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                        fprintf(stderr, "[BG-JIT] '%s' is over the LLVM budget whole: it is split at its next "
+                        qore_stderr_printf("[BG-JIT] '%s' is over the LLVM budget whole: it is split at its next "
                             "promotion\n", saved_func_name.c_str());
                     }
                 } else {
@@ -4839,7 +4840,7 @@ void QoreJIT::bgCompileThreadLoop() {
         const UserVariantBase* root_uvb = work.uvb;
         if (!root_uvb) {
             if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                fprintf(stderr, "[BG-JIT] work item uvb is null, skipping\n");
+                qore_stderr_printf("[BG-JIT] work item uvb is null, skipping\n");
             }
             finishBgCompileWork(work);
             continue;
@@ -4850,7 +4851,7 @@ void QoreJIT::bgCompileThreadLoop() {
         if (state != 1) {
             // Compilation was cancelled, failed, or already completed
             if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                fprintf(stderr, "[BG-JIT] compilation state is %d (not pending), skipping '%s'\n", state, saved_func_name.c_str());
+                qore_stderr_printf("[BG-JIT] compilation state is %d (not pending), skipping '%s'\n", state, saved_func_name.c_str());
             }
             finishBgCompileWork(work);
             continue;
@@ -4860,7 +4861,7 @@ void QoreJIT::bgCompileThreadLoop() {
         JitFunctionPtr fn = lookupFunction(saved_func_name);
         if (!fn) {
             if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                fprintf(stderr, "[BG-JIT] lookup failed for '%s'\n", saved_func_name.c_str());
+                qore_stderr_printf("[BG-JIT] lookup failed for '%s'\n", saved_func_name.c_str());
             }
             // Mark as failed
             UserVariantBase* mutable_uvb = const_cast<UserVariantBase*>(root_uvb);
@@ -4889,7 +4890,7 @@ void QoreJIT::bgCompileThreadLoop() {
         mutable_uvb->current_tier.store(UserVariantBase::TIER_JIT, std::memory_order_release);
 
         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-            fprintf(stderr, "[BG-JIT] compiled '%s' and promoted to JIT tier\n", saved_func_name.c_str());
+            qore_stderr_printf("[BG-JIT] compiled '%s' and promoted to JIT tier\n", saved_func_name.c_str());
         }
 
         // Register compiled function pointers for batch-compiled callees
@@ -4906,7 +4907,7 @@ void QoreJIT::bgCompileThreadLoop() {
                         UserVariantBase* mutable_callee = const_cast<UserVariantBase*>(callee_uvb);
                         mutable_callee->registerPrecompiledFunction(callee_fn);
                         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-                            fprintf(stderr, "[BG-JIT] batch-promoted callee '%s' to JIT tier\n",
+                            qore_stderr_printf("[BG-JIT] batch-promoted callee '%s' to JIT tier\n",
                                     saved_callee_names[i].c_str());
                         }
                     }
@@ -5086,7 +5087,7 @@ void QoreJIT::enqueueBgCompile(const AbstractQoreFunctionVariant* variant, const
     bg_queue_cv.notify_one();
 
     if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-        fprintf(stderr, "[BG-JIT] enqueued compilation of '%s'\n", ir_func->name.c_str());
+        qore_stderr_printf("[BG-JIT] enqueued compilation of '%s'\n", ir_func->name.c_str());
     }
 
     // the teardown of the work's Programs drains or detaches it from now on
@@ -5223,7 +5224,7 @@ void QoreJIT::waitForBgCompileQueue(QoreProgram* pgm) {
     }
     if (detached.jit) {
         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-            fprintf(stderr, "[BG-JIT] detached an in-progress compile from a Program being deleted\n");
+            qore_stderr_printf("[BG-JIT] detached an in-progress compile from a Program being deleted\n");
         }
         // released here, while this Program exists, as the compile thread released them before it finished
         releaseDetachedRefs(detached);
@@ -5283,7 +5284,7 @@ void QoreJIT::stopBackgroundCompiler() {
     }
     if (detached.jit) {
         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-            fprintf(stderr, "[BG-JIT] detached an in-progress compile at shutdown\n");
+            qore_stderr_printf("[BG-JIT] detached an in-progress compile at shutdown\n");
         }
         releaseDetachedRefs(detached);
     }
@@ -5309,7 +5310,7 @@ void QoreJIT::stopBackgroundCompiler() {
         ++cancelled_count;
     }
     if (cancelled_count && QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-        fprintf(stderr, "[BG-JIT] cancelled %zu pending compilation%s at shutdown\n",
+        qore_stderr_printf("[BG-JIT] cancelled %zu pending compilation%s at shutdown\n",
             cancelled_count, cancelled_count == 1 ? "" : "s");
     }
 }
@@ -5366,7 +5367,7 @@ void QoreJIT::dbgExitIfAbandonedCompileHeld() noexcept {
         ? hold_point_names[held_at] : "unknown";
     // the compile stays held, so the join would never return and the process would hang without a sign of why: a
     // process that ends with exit() without qore_cleanup(), whose shutdown() lets a held compile go (issue #6296)
-    fprintf(stderr, "QORE-DEBUG: exit() with an abandoned compile held at debug hold point \"%s\": call "
+    qore_stderr_printf("QORE-DEBUG: exit() with an abandoned compile held at debug hold point \"%s\": call "
         "qore_cleanup() before the process exits\n", point);
     fflush(nullptr);
     _exit(QORE_JIT_DBG_HELD_AT_EXIT_STATUS);
@@ -5381,7 +5382,7 @@ void QoreJIT::shutdown() {
     bool waited = finishDetachedCompile();
     releaseEngine();
     if (waited && QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-        fprintf(stderr, "[BG-JIT] released the JIT in shutdown() after the abandoned compile ended\n");
+        qore_stderr_printf("[BG-JIT] released the JIT in shutdown() after the abandoned compile ended\n");
     }
 }
 
@@ -5398,7 +5399,7 @@ bool QoreJIT::finishDetachedCompile() {
 #endif
     joinAbandonedCompileThread();
     if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
-        fprintf(stderr, "[BG-JIT] waited for the abandoned compile in qore_cleanup()\n");
+        qore_stderr_printf("[BG-JIT] waited for the abandoned compile in qore_cleanup()\n");
     }
     return true;
 }

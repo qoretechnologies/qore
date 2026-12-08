@@ -702,10 +702,11 @@ class WebSocketClientCloseTest inherits QUnit::Test {
         on_exit s1.close();
         assertEq("registered 1", host.log.get(HangGuard));
         host.request(1);
-        assertEq("requested 1", host.log.get(HangGuard));
+        # the request is logged once it returned: before or after the completion, which the connect's thread makes
+        assertEq(("completed 1", "requested 1"), sort(logUntilAll(host, ("requested 1", "completed 1"))),
+            "the run completes when its connect has ended");
         hash<auto> h = ready.get(HangGuard);
         assertEq("WEBSOCKET-ERROR", h.error.err, sprintf("%y", h.error));
-        assertEq("completed 1", host.log.get(HangGuard), "the run completes when its connect has ended");
 
         # the run that the host closed is not the client's run anymore: an asynchronous connect opens a new one
         try {
@@ -718,10 +719,11 @@ class WebSocketClientCloseTest inherits QUnit::Test {
         on_exit s2.close();
         assertEq("registered 2", host.log.get(HangGuard));
         host.request(2);
-        assertEq("requested 2", host.log.get(HangGuard));
+        # the request is logged once it returned: before or after the completion, which the connect's thread makes
+        assertEq(("completed 2", "requested 2"), sort(logUntilAll(host, ("requested 2", "completed 2"))),
+            "the run completes when its connect has ended");
         h = ready.get(HangGuard);
         assertEq("WEBSOCKET-ERROR", h.error.err, sprintf("%y", h.error));
-        assertEq("completed 2", host.log.get(HangGuard));
 
         # a host that is closing refuses the next run with its own error, given in the ready queue
         host.closing = True;
@@ -770,9 +772,10 @@ class WebSocketClientCloseTest inherits QUnit::Test {
     }
 
     #! the worker logs the failed connect and gives its result in the ready queue before its run completes (the run
-    #! that its connect opened, on a new client and after a run that the host closed)
+    #! that its connect opened, on a new client and after a run that the host closed); the host's request of the run
+    #! was made, and is logged once it returned: before or after the completion, which the worker makes
     private checkWorkerRun(TestHost host, Queue ready, int id, string err) {
-        checkWorkerRunLog(host, ready, logUntil(host, "completed " + id), id, err);
+        checkWorkerRunLog(host, ready, logUntilAll(host, ("requested " + id, "completed " + id)), id, err);
     }
 
     #! checkWorkerRun() with the log entries up to the run's completion
@@ -946,22 +949,31 @@ class WebSocketClientCloseTest inherits QUnit::Test {
     #! a worker counted in the client's run, which the host closes before the worker's connect: the connect opens a new
     #! run, and the closed run completes without waiting for it
     asyncConnectWorkerLeavesClosedRunTest() {
-        # bound and not listening: the first connect is refused, and leaves the client's run open
+        # the server answers the first handshake with an error: the first connect fails, and leaves the client's run
+        # open (a connect to a socket that is bound and not listening is not refused on every platform: macOS drops
+        # it, and the connect waits; a connection that the server closes before it answers can be retried by the client)
         Socket listener();
         listener.bindINET("127.0.0.1", "0");
         on_exit listener.close();
+        listener.listen();
         TestHost host();
         CloseClient c = makeSilentClient(host, listener.getSocketInfo().port);
         on_exit delete c;
         Queue ready();
         c.connectAsync(NOTHING, ready);
-        assertTrue(exists ready.get(HangGuard).error, "the first connect was refused");
+        {
+            *Socket s0 = listener.accept(HangGuard);
+            assertTrue(exists s0, "the first connection was made");
+            on_exit s0.close();
+            s0.readHTTPHeader(HangGuard);
+            s0.send("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+        assertTrue(exists ready.get(HangGuard).error, "the first connect failed");
         assertEq(("registered 1", "worker logged in run 1; completions: 0"), (host.log.get(HangGuard),
             host.log.get(HangGuard)));
 
         # the next worker is counted in run 1; the host closes run 1 before the worker's connect, which then waits in
         # its handshake in run 2
-        listener.listen();
         c.async_hook = sub () {
             host.request(1);
         };

@@ -30,6 +30,7 @@
 */
 
 #include "qore/intern/QoreJITIncludes.h"
+#include "qore/intern/QoreDiagnosticOutput.h"
 #include <qore/intern/QoreIRVerifier.h>
 
 #include <algorithm>
@@ -2030,19 +2031,20 @@ bool QoreIRVerifier::verify(const QoreIRFunction& func, std::string& error) {
         if (!isTerminator(last->opcode)) {
             error = "basic block '" + block->name + "' missing terminator";
             if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")) {
-                fprintf(stderr, "VERIFIER: block '%s' has %zu instructions, last opcode=%d\n",
+                qore_stderr_printf("VERIFIER: block '%s' has %zu instructions, last opcode=%d\n",
                     block->name.c_str(), block->instructions.size(), static_cast<int>(last->opcode));
                 for (size_t i = 0; i < block->instructions.size(); ++i) {
-                    fprintf(stderr, "  inst[%zu]: opcode=%d\n", i,
+                    qore_stderr_printf("  inst[%zu]: opcode=%d\n", i,
                         static_cast<int>(block->instructions[i]->opcode));
                 }
                 // Also dump all blocks
                 for (const auto& b : func.blocks) {
-                    fprintf(stderr, "BLOCK '%s' (%zu instructions):", b->name.c_str(), b->instructions.size());
+                    QoreDiagnosticLine line;
+                    line.printf("BLOCK '%s' (%zu instructions):", b->name.c_str(), b->instructions.size());
                     for (const auto& inst : b->instructions) {
-                        fprintf(stderr, " %d", static_cast<int>(inst->opcode));
+                        line.printf(" %d", static_cast<int>(inst->opcode));
                     }
-                    fprintf(stderr, "\n");
+                    line.write();
                 }
             }
             return false;
@@ -5291,7 +5293,7 @@ struct QoreIRUnrecordedWrites {
             addHandlerWrites(ir_func, false, visited);
         }
         if (handler_scans && QORE_ENV_IS_SET("QORE_IR_OPT_STATS")) {
-            fprintf(stderr, "IR-OPT-HANDLER-WRITES: %s: scans=%zu\n", ir_func.getDisplayName().c_str(), handler_scans);
+            qore_stderr_printf("IR-OPT-HANDLER-WRITES: %s: scans=%zu\n", ir_func.getDisplayName().c_str(), handler_scans);
         }
     }
 

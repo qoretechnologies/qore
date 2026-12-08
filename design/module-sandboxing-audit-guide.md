@@ -833,7 +833,9 @@ restricted one of shared objects (qore#7879):
   domain only for code under one (decision -1); for trusted (governed) code it says that such code cannot remove or
   drop an object or code that a registered object holds (`raiseRegisteredChangeError()`); a change that the object's own
   class code makes in an update scope for it (`SandboxManager::updateSharedObject()`) is allowed, as for a shared
-  object
+  object; the update computes the new state from the object itself, never from data that a caller gives, and a new
+  scope needs a line in `examples/test/runner/shared-update-scopes.txt` with the class of what it writes (see
+  `design/shared-update-scopes.md`)
 
 The object that a registered callback is bound to (qore#7882): the marking walk of code that no sandbox governs (a
 host registration, `qore_registered_mark_before_store()`, and the propagation of a host store into a registered
