@@ -742,6 +742,10 @@ public class AbstractFileLocationHandler {
         replaced with \c "<masked>" as a whole; an argument that is not a string, a list or a hash (such as the
         error number of a file error) is kept (qore#9022).
 
+        A location or path that cannot be used as a file path, one with a NUL byte (as any location in UTF-16 has)
+        or one that is not valid in its encoding, is refused with a \c LOCATION-ERROR exception that gives no part
+        of it before any file is used: the file classes would give it in an escaped form, which cannot be masked.
+
         Every error is rethrown by one \c rethrow statement, masked or not: it keeps its code, its type (a system
         exception stays a system exception), its call stack and its chained exceptions, and its position and the
         rethrow entry added to its call stack are those of that statement, for the errors of every path alike.  If
@@ -757,9 +761,35 @@ public class AbstractFileLocationHandler {
         @since FileLocationHandler 3.0
     */
     private static auto callMasked(string location, code c) {
-        string path = location;
+        AbstractFileLocationHandler::checkFilePath(location);
+        string path = AbstractFileLocationHandler::callMaskedIntern(location, location,
+            string sub (string loc) { return substitute_env_vars(loc); });
+        AbstractFileLocationHandler::checkFilePath(path);
+        return AbstractFileLocationHandler::callMaskedIntern(location, path, c);
+    }
+
+    #! Refuses a location or path that cannot be used as a file path: one with a NUL character or one that is not
+    #! valid in its encoding
+    /** The file classes would give such a path in an escaped form in their error, which cannot be masked, so it is
+        refused before any file is used, with an error that gives no part of it (qore#9022)
+    */
+    private:internal static checkFilePath(string path) {
+        if (!path.isEncodingValid()) {
+            throw "LOCATION-ERROR", sprintf("file location \"<masked>\" cannot be used as a file path: it is not "
+                "valid in its encoding (%y); the location is not given, as it can hold user information",
+                path.encoding());
+        }
+        # the bytes of the path are searched, not its characters
+        if (binary(path).find(<00>) >= 0) {
+            throw "LOCATION-ERROR", "file location \"<masked>\" cannot be used as a file path: it contains a NUL "
+                "byte; the location is not given, as it can hold user information";
+        }
+    }
+
+    #! Calls the code with the path and masks the location and the path in the error that it raises; see
+    #! callMasked()
+    private:internal static auto callMaskedIntern(string location, string path, code c) {
         try {
-            path = substitute_env_vars(location);
             return c(path);
         } catch (hash<ExceptionInfo> ex) {
             list<string> hidden = AbstractFileLocationHandler::getHiddenTexts(location, path);

@@ -34,6 +34,7 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
         addTestCase("local file paths with user information", \localFileUserInfoTest());
         addTestCase("local file paths in another encoding", \localFileEncodingTest());
         addTestCase("local file paths from environment variables", \localFileEnvTest());
+        addTestCase("locations that cannot be file paths", \unusablePathTest());
         addTestCase("masking of file errors", \maskTest());
         set_return_value(main());
     }
@@ -280,6 +281,51 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
         assertEq(sprintf("%y", sprintf("cannot open 'plain-dir/f': %s", strerror(ENOENT))), rv.desc);
     }
 
+    #! a location with a NUL byte (as any location in UTF-16 has) or one that is not valid in its encoding is refused
+    #! before any file is used, with an error that gives no part of it, also in an escaped form
+    unusablePathTest() {
+        string nul = chr(0);
+        string loc = user + ":" + secret + "@" + host + "/nodir/f";
+        foreach string path in (
+                convert_encoding(loc, "UTF-16"),
+                convert_encoding(loc, "UTF-16LE"),
+                convert_encoding(loc, "UTF-16BE"),
+                user + ":" + secret + nul + "@" + host + "/nodir/f",
+                "file://" + user + ":" + secret + nul + "@" + host + "/nodir/f",
+                "/nodir/" + user + ":" + secret + "@" + host + nul + "/f",
+                # without user information
+                "nodir/" + user + nul + "/f",
+            ) {
+            string label = sprintf("unusable path case %d", $#);
+            foreach hash<auto> i in (getCalls(path).pairIterator()) {
+                if (i.key == "getLocationCallerDomains" || i.key == "checkCallerLocation") {
+                    continue;
+                }
+                hash<ExceptionInfo> ex = getError(i.value, label + ": " + i.key);
+                assertEq("LOCATION-ERROR", ex.err, label + ": " + i.key);
+                assertRegex("^file location \"<masked>\" cannot be used as a file path: it contains a NUL byte",
+                    ex.desc, label + ": " + i.key);
+                assertEq(NOTHING, ex.arg, label + ": " + i.key);
+                checkNoText(label + ": " + i.key, ex);
+            }
+        }
+
+        # a location that is not valid in its encoding is refused before the path is used
+        string invalid = force_encoding(binary_to_string(binary(loc) + <ff>), "UTF-8");
+        hash<ExceptionInfo> ex = getError(sub () {
+            MaskProbe::call(invalid, sub (string path) { fail("the path must not be used"); });
+        }, "invalid encoding");
+        assertEq("LOCATION-ERROR", ex.err);
+        assertEq("file location \"<masked>\" cannot be used as a file path: it is not valid in its encoding "
+            "(\"UTF-8\"); the location is not given, as it can hold user information", ex.desc);
+        checkNoText("invalid encoding", ex);
+        # ... also through the entry points, which refuse it before the handler
+        foreach hash<auto> i in (getCalls(invalid).pairIterator()) {
+            hash<ExceptionInfo> iex = getError(i.value, "invalid encoding: " + i.key);
+            checkNoText("invalid encoding: " + i.key, iex);
+        }
+    }
+
     #! the masking of an error keeps its code, type, position, error number and chained exceptions, and masks the
     #! texts in lists and hashes, the longer first
     maskTest() {
@@ -403,6 +449,22 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
         fail(label + ": expected an exception");
         # not reached
         return <ExceptionInfo>{};
+    }
+
+    #! Checks that an exception gives no user information and no host of the location in any form: as is, without
+    #! "\x00" escapes, or in UTF-16, in its description, its argument and its exception string
+    private checkNoText(string label, hash<ExceptionInfo> ex) {
+        foreach string text in (ex.desc, sprintf("%y", ex.arg), get_exception_string(ex)) {
+            string unescaped = text;
+            unescaped =~ s/\\x00//g;
+            foreach string token in (secret, user, host) {
+                foreach string form in (token, convert_encoding(token, "UTF-16LE"),
+                        convert_encoding(token, "UTF-16BE")) {
+                    assertEq(-1, bindex(text, form), sprintf("%s: no %y", label, token));
+                    assertEq(-1, bindex(unescaped, form), sprintf("%s: no %y without escapes", label, token));
+                }
+            }
+        }
     }
 
     #! Checks that an exception gives no user information and no host of the location

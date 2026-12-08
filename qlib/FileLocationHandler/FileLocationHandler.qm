@@ -139,7 +139,9 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
     such as a relative path whose first directory has a name like a timestamp with colons
     (\c "2026-12-08T10:00:00/log.txt").  Percent-encoded characters are not decoded for the check: a path in
     which the \c ":" or the \c "@" of user information is percent-encoded (\c "%3A", \c "%40") is not taken
-    to hold user information.
+    to hold user information.  A location that cannot be used as a file path, one with a NUL byte (as any location
+    in UTF-16 has) or one that is not valid in its encoding, is refused by the \c "file://" handler with a
+    \c LOCATION-ERROR exception that gives no part of it.
 
     @section filelocationhandler_env FileLocationHandler Environment variable
 
