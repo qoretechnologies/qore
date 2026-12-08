@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - qcc AOT code generation and loading of the compiled module image, run in child interpreters
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -38,6 +39,9 @@ class AOTLazyContextConstantReleaseTest inherits QUnit::Test {
             "method": ("serialize", "a", "a:1"),
             "static method": ("serializeStatic", "b", "b:1"),
             "function": ("serializeFunction", "a", "a:1"),
+            "member default": ("handlers", "a", "a:1"),
+            "static member default": ("staticHandlers", "b", "b:1"),
+            "parameter default": ("withDefault", "a", "a:1"),
         };
     }
 
@@ -96,6 +100,9 @@ class AOTLazyContextConstantReleaseTest inherits QUnit::Test {
             "            \"b\": string sub (auto v) { return sprintf(\"b:%y\", v); },\n"
             "        };\n"
             "        const SerializerList = keys Serializers;\n"
+            "\n"
+            "        hash<string, code> handlers = Serializers;\n"
+            "        static hash<string, code> staticHandlers = Serializers;\n"
             "    }\n"
             "\n"
             "    string serialize(string ct, auto v) {\n"
@@ -104,6 +111,10 @@ class AOTLazyContextConstantReleaseTest inherits QUnit::Test {
             "\n"
             "    static string serializeStatic(string ct, auto v) {\n"
             "        return Serializers{ct}(v);\n"
+            "    }\n"
+            "\n"
+            "    string withDefault(string ct, auto v, hash<string, code> h = Serializers) {\n"
+            "        return h{ct}(v);\n"
             "    }\n"
             "}\n"
             "}\n";
@@ -121,6 +132,15 @@ class AOTLazyContextConstantReleaseTest inherits QUnit::Test {
                 break;
             case "function":
                 code = "printf(\"RESULT: %s\\n\", " + ModuleName + "::serializeFunction(\"a\", 1));\n";
+                break;
+            case "member default":
+                code = "printf(\"RESULT: %s\\n\", new " + ModuleName + "::Codec().handlers{\"a\"}(1));\n";
+                break;
+            case "static member default":
+                code = "printf(\"RESULT: %s\\n\", " + ModuleName + "::Codec::staticHandlers{\"b\"}(1));\n";
+                break;
+            case "parameter default":
+                code = "printf(\"RESULT: %s\\n\", new " + ModuleName + "::Codec().withDefault(\"a\", 1));\n";
                 break;
         }
         return "%modern\n"

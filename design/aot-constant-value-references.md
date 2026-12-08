@@ -478,29 +478,60 @@ constants and hashdecls are in separate objects. It covers class and namespace
 constants, nested container defaults, a parameterized hashdecl, and mutation of an
 instance without changing its constant default.
 
-## Function contexts built on the first call
+## Constant references read by `readOneExpr()`
 
-The context of a compiled function can be built when the module is loaded, or
-lazily, on the function's first call (`qore_aot_materialize_lazy_function_context()`,
-which reads the expressions of its slots with `readOneExpr()`). Both read a
-`RUNTIME_CONST_REF` the same way: as a reference to the constant
-(`RuntimeConstantRefNode`, `read_expr_runtime_const_ref()` resolves with
-`wrap = true`), as the slots themselves are resolved
-(`resolveExprSlotIntern()`).
+`read_expr_runtime_const_ref()` is the registry reader of `RUNTIME_CONST_REF`
+for every caller of `readOneExpr()`, and it always resolves the reference with
+`wrap = true`: it returns a reference to the constant (`RuntimeConstantRefNode`),
+as the slot resolution (`resolveExprSlotIntern()`) and the source-loaded module
+do, also when the constant has its value already. The callers are:
 
-When the module is loaded, the constants are still pending, so a reference is
-the only possible result. By the first call, the constant has its value, and
-reading the value itself instead (`ConstantEntry::getReferencedValue()`) gives
-the context a reference of its own to the value. A value that refers back to the
-code that holds the context, such as a hash of closures in a class constant,
-then keeps the class and its Program alive until the process ends (qore#8972).
-The source-loaded module holds only the reference. The list, hash and complex
-literal readers wrap their children in expression nodes evaluated at run time,
-so a reference child is evaluated where it is used and never becomes a container
-value; the hashdecl defaults above are the place that has to mark such a
-container as an expression.
+- the context of a compiled function, built when the module is loaded or lazily on
+  the function's first call (`qore_aot_materialize_lazy_function_context()`);
+- the default of a class member (`resolveDeferredNativeExprDefault()`) and the
+  default of a static class member (for a constant that has its value when the module
+  is loaded, the default is now evaluated on its first access instead of being assigned
+  then);
+- the default of a parameter or of a closure (`VT_EXPR_NATIVE`).
+
+When the module is loaded, the constants of the module are still pending, so a
+reference is the only possible result for them, and the defaults of members and
+parameters that read them were references before the change as well; the constants
+that have their values already (those of other modules, for example) were read as
+values by the defaults, and are now read as references. A function context built on
+its first call is the case that leaked (qore#8972): the constant has its value by
+then, and reading the value itself instead (`ConstantEntry::getReferencedValue()`)
+gave the context a reference of its own to it. A value that refers back to the code
+that holds the context, such as a hash of closures in a class constant, then kept the
+class and its Program alive until the process ended. The source-loaded module holds
+only the reference. A default cannot form such a cycle: the constants of its own
+module are pending when it is read, and a value of another module does not refer back
+to it. The list, hash and complex literal readers wrap their children in expression
+nodes evaluated at run time, so a reference child is evaluated where it is used and
+never becomes a container value; the hashdecl defaults above are the place that has
+to mark such a container as an expression.
+
+Two readers still resolve a constant with `wrap = false` and so take a reference to
+the value when the constant has it:
+
+- `VT_CONST_REF` (`QoreAOTBinaryReader::readValue()`) is written only for a node of a
+  folded container literal that is the value node of a constant of the program
+  (`QoreAOTBinaryWriter::writeValue()`, through the reverse map of the constants). The
+  parser put that value into the literal, so the source module holds the value there as
+  well; the reader reproduces it, and defers a constant that is still pending.
+- `EN_CONST_REF` of an expression tree (`read_node_EN_CONST_REF()`) is written for a
+  node that is the value of a constant in the same way, and for a
+  `RuntimeConstantRefNode` that has no native form. Contexts of functions read their
+  expressions with `readOneExpr()`, which has native forms for the constant
+  references, and the constructs that are checked (reads through `map`, list and hash
+  literals, a conditional, a closure, `try`, `call_function_args()`, `sprintf()`, a
+  `+` of hashes, in a method called first) resolve only through
+  `read_expr_runtime_const_ref()` with `wrap = true`; neither reader is reached and
+  valgrind reports no loss.
 
 `examples/test/ir/AOTLazyContextConstantRelease.qtest` checks with
 `QORE_TEARDOWN_REPORT=1` (debug builds) that no Program declaration is left after
-`qore_cleanup()`, for the source module and for an AOT image whose methods,
-static methods and functions are called first.
+`qore_cleanup()`, for the source module and for an AOT image whose methods, static
+methods and functions are called first (these fail without the change), and, as
+regression checks of the changed readers, whose member defaults, static member
+defaults and parameter defaults are used first (these hold with and without it).
