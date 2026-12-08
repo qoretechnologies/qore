@@ -111,6 +111,30 @@ string sub own_eval_child() {
     Program c = ProgramControl::getProgram().createEvalProgram(PO_NEW_STYLE);
     return c.callFunction(\"dpriv\");
 }
+# its own code makes a breakpoint
+string sub own_breakpoint() { Breakpoint b(); return b.className(); }
+# its own debugger and its own code that makes it
+class HostDebug inherits DebugProgram {
+    nothing onAttach(ProgramControl program, reference run_state, reference run_to_statement_id) {}
+    nothing onDetach(ProgramControl program, reference run_state, reference run_to_statement_id) {}
+    nothing onStep(ProgramControl program, int block_statement_id, *int statement_id, *int breakpoint_id,
+        reference flow, reference run_state, reference run_to_statement_id) {}
+    nothing onFunctionEnter(ProgramControl program, int statement_id, reference run_state,
+        reference run_to_statement_id) {}
+    nothing onFunctionExit(ProgramControl program, int statement_id, reference return_value, reference run_state,
+        reference run_to_statement_id) {}
+    nothing onException(ProgramControl program, int statement_id, hash exception, reference dismiss,
+        reference run_state, reference run_to_statement_id) {}
+    nothing onExit(ProgramControl program, int statement_id, reference return_value, reference run_state,
+        reference run_to_statement_id) {}
+}
+string sub own_debug_program() { HostDebug d(); return d.className(); }
+# its own code calls another host Program that allows the debugger, which gets the ProgramControl of every Program in
+# that nested lent call, whose borrower (this Program) allows the debugger
+string sub nested_all_programs(Program h) {
+    list<object> l = h.callFunction(\"call_static_method\", \"ProgramControl\", \"getAllPrograms\");
+    return l ? \"Programs listed\" : \"no Programs\";
+}
 ";
 
 #! the code of a second host Program, which the first one calls in a lent call of it
@@ -135,9 +159,10 @@ string sub borrower_own() { return \"borrower own\"; }
 # - the host Program's own code, the imports, module code: the answers of lent calls (qore#7678, qore#8690)
 # - importFunction(), importClass(), importGlobalVariable(), importHashDecl(): no import from the Program of the call
 # - create_object() of Program, a child by the host's own code: no child Program of the Program of the call
-# - ProgramControl: the DEBUGGER domain of the host's code is decided for the borrower in the call, and a borrower
-#   that allows the debugger gets no ProgramControl operation that gives code or data of any Program (run_debugger())
-hash<auto> sub run(Program hp, Program h2, Program hd, int root_id) {
+# - the DEBUGGER domain of the host's code (ProgramControl, Breakpoint and DebugProgram, their constructors, and the
+#   debugger functions) is decided for every borrower of the lent calls on the stack, and a borrower that allows the
+#   debugger gets no operation that gives code, data or control of any Program (run_debugger())
+hash<auto> sub run(Program hp, Program h2, Program hd, Program hd2, int root_id, int bp_id) {
     hash<auto> rv;
     rv.\"the host Program's own code\" = t(string sub () { return hp.callFunction(\"own\"); });
     rv.\"the imported function, called directly\" = t(string sub () { return hp.callFunction(\"trusted_info\"); });
@@ -307,6 +332,48 @@ hash<auto> sub run(Program hp, Program h2, Program hd, int root_id) {
             hd.callFunction(\"call_object_method\", pc, \"setGlobalVarValue\", \"host_global\", {\"a\": 2});
             return \"set\";
         });
+    # the debugger builtins outside of ProgramControl, by name in the debug host's call
+    rv.\"get_thread_vars() in the debug host's call\" = td(string sub () {
+        return sprintf(\"%d frames\", hd.callFunction(\"get_thread_vars\").size());
+    });
+    rv.\"get_local_vars() in the debug host's call\" = td(string sub () {
+        return sprintf(\"%d locals\", hd.callFunction(\"get_local_vars\", 0).size());
+    });
+    rv.\"set_local_var_value() in the debug host's call\" = td(string sub () {
+        hd.callFunction(\"set_local_var_value\", 0, \"rv\", NOTHING);
+        return \"set\";
+    });
+    rv.\"set_thread_var_value() in the debug host's call\" = td(string sub () {
+        hd.callFunction(\"set_thread_var_value\", \"rv\", NOTHING);
+        return \"set\";
+    });
+    rv.\"Program::getThreadVars() of another host in the debug host's call\" = td(string sub () {
+        hash<auto> h = hd.callFunction(\"call_object_method\", hp, \"getThreadVars\");
+        return sprintf(\"%d frames\", h.size());
+    });
+    rv.\"Program::setThreadVarValue() of another host in the debug host's call\" = td(string sub () {
+        hd.callFunction(\"call_object_method\", hp, \"setThreadVarValue\", \"x\", 1);
+        return \"set\";
+    });
+    # the classes of the DEBUGGER domain: a breakpoint made or found in the debug host's call
+    rv.\"create_object() of Breakpoint in the debug host's call\" = td(string sub () {
+        object b = hd.callFunction(\"create_object\", \"Breakpoint\");
+        return b.className();
+    });
+    rv.\"a Breakpoint made by the debug host's own code in its call\" = td(string sub () {
+        return hd.callFunction(\"own_breakpoint\");
+    });
+    rv.\"Breakpoint::resolveBreakpointId() of the root script's breakpoint in the debug host's call\" = td(
+        string sub () {
+            object b = hd.callFunction(\"call_static_method\", \"Breakpoint\", \"resolveBreakpointId\", bp_id);
+            return b.className();
+        });
+    rv.\"a DebugProgram made by the debug host's own code in its call\" = td(string sub () {
+        return hd.callFunction(\"own_debug_program\");
+    });
+    # a nested lent call whose borrower (the debug host) allows the debugger, in a call whose borrower does not
+    rv.\"ProgramControl::getAllPrograms() in a debug host's call nested in the debug host's call\" = td(
+        string sub () { return hd.callFunction(\"nested_all_programs\", hd2); });
     # thread initialization code set by the borrower with a reference made by name in the call: the reference
     # carries the record of the call, also in a thread that the init code runs in after the call
     Program x14(PO_NEW_STYLE);
@@ -361,8 +428,11 @@ hash<auto> sub run(Program hp, Program h2, Program hd, int root_id) {
 # a borrower that allows the debugger itself: no ProgramControl operation that gives the code or the data of a
 # Program is made in the call of the host Program's debugger (the borrower would make it with its own debugger
 # directly, but not with the host Program's code in a lent call)
-hash<auto> sub run_debugger(Program hp, Program hd) {
+hash<auto> sub run_debugger(Program hp, Program hd, Program hd2) {
     hash<auto> rv;
+    # the same nested lent call as in run(), whose borrowers all allow the debugger
+    rv.\"ProgramControl::getAllPrograms() in a debug host's call nested in the debug host's call\" = td(
+        string sub () { return hd.callFunction(\"nested_all_programs\", hd2); });
     code pc_of = object sub (int id) {
         return hd.callFunction(\"call_static_method\", \"ProgramControl\", \"resolveProgramId\", id);
     };
@@ -408,6 +478,25 @@ hash<auto> sub run_debugger(Program hp, Program hd) {
         hd.callFunction(\"call_object_method\", pc_of(hp.getProgramId()), \"deleteAllBreakpoints\");
         return \"deleted\";
     });
+    rv.\"Breakpoint::assignProgram() of another host in the debug host's call\" = td(string sub () {
+        object b = create_object(\"Breakpoint\");
+        hd.callFunction(\"call_object_method\", b, \"assignProgram\", pc_of(hp.getProgramId()));
+        return \"assigned\";
+    });
+    rv.\"getStatementIdInfo() with the breakpoints of another host's statement in the debug host's call\" = td(
+        string sub () {
+            object pc = pc_of(hp.getProgramId());
+            int id = hd.callFunction(\"call_object_method\", pc, \"getStatementIds\")[0];
+            hash<auto> h = hd.callFunction(\"call_object_method\", pc, \"getStatementIdInfo\", id, True);
+            return sprintf(\"%y\", h.hasKey(\"breakpoints\"));
+        });
+    rv.\"getStatementIdInfo() without breakpoints of another host's statement in the debug host's call\" = td(
+        string sub () {
+            object pc = pc_of(hp.getProgramId());
+            int id = hd.callFunction(\"call_object_method\", pc, \"getStatementIds\")[0];
+            hash<auto> h = hd.callFunction(\"call_object_method\", pc, \"getStatementIdInfo\", id);
+            return sprintf(\"%y\", h.hasKey(\"breakpoints\"));
+        });
     return rv;
 }
 ";
@@ -457,9 +546,18 @@ if (Modes{mode}) {
     hd.setExecMode(Modes{mode});
 }
 hd.parse(DebugHostCode, "hd");
+# a second host Program that allows the debugger, which the first one calls in a nested lent call
+Program hd2(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+if (Modes{mode}) {
+    hd2.setExecMode(Modes{mode});
+}
+hd2.parse(DebugHostCode, "hd2");
+# a breakpoint of the root script, which no case may find
+Breakpoint root_bp();
 printf("host, a child Program made by its own code with ProgramControl::createEvalProgram(): %s\n",
     hd.callFunction("own_eval_child"));
-hash<auto> rv = p.callFunction("run", hp, h2, hd, ProgramControl::getProgram().getProgramId());
+hash<auto> rv = p.callFunction("run", hp, h2, hd, hd2, ProgramControl::getProgram().getProgramId(),
+    root_bp.getBreakpointId());
 foreach hash<auto> i in (rv.pairIterator()) {
     printf("borrower, %s: %s\n", i.key, i.value);
 }
@@ -472,7 +570,7 @@ if (Modes{mode}) {
     pd.setExecMode(Modes{mode});
 }
 pd.parse(CallerCode, "debugging caller");
-rv = pd.callFunction("run_debugger", hp, hd);
+rv = pd.callFunction("run_debugger", hp, hd, hd2);
 foreach hash<auto> i in (rv.pairIterator()) {
     printf("debugging borrower, %s: %s\n", i.key, i.value);
 }
