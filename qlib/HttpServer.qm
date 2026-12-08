@@ -8170,11 +8170,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
         if (is_h1 && !has_content_length && !has_transfer_encoding
                 && (head ? boolean(sse_flags & SseFlagWouldStream)
-                    : (boolean(sse_flags & SseFlagMediaType) && !rv.body && !rv.hasKey("chunked_body")
-                        && !rv.send_callback))) {
+                    : (boolean(sse_flags & SseFlagMediaType)
+                        && !(rv.body instanceof InputStream) && !rv.body.val()
+                        && !rv.hasKey("chunked_body") && !rv.send_callback
+                        && rv."code" >= 200 && rv."code" < 400 && rv."code" != 204 && rv."code" != 304))) {
             rv.hdr.Connection = "close";
-            if (head) {
-                # RFC 9112 section 9.6: a server sending "Connection: close" closes the connection after the response
+            if (!(sse_flags & SseFlagStream)) {
+                # RFC 9112 sections 6.3 and 9.6: a server sending "Connection: close" closes the connection after the
+                # response, and a bodyless 2xx/3xx text/event-stream GET whose Content-Length: 0 is suppressed by
+                # Socket::do_headers() is close-delimited (qore#8851, qore#9030); live SSE streams are closed by
+                # setupSseResponse() and rely on !rv.close to preserve rv.user_state (e.g. GraphQLHandler)
                 cx.close = True;
                 rv.close = True;
             }
