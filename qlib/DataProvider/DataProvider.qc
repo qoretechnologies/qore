@@ -2329,7 +2329,7 @@ if (action.data_provider_info) {
         by the trusted build of DataProviderEnvironmentProgramLoader (qore#7693)
     */
     private:internal static bool envModulesLive() {
-        return DataProviderModuleLoader::envLive();
+        return SandboxManager::callerMayReceiveHostSecrets() && !SandboxManager::isSandboxed();
     }
 
     #! Returns the modules of QORE_DATA_PROVIDERS for the current caller (see envModulesLive())
@@ -2819,14 +2819,6 @@ class DataProviderGlobalLogger {
     loads the module of a factory, uses this, also for code that is restricted from the domain (qore#6337)
 */
 class DataProviderModuleLoader {
-    #! Returns True if QORE_DATA_PROVIDERS is read live via getenv()
-    /** Only for code that may receive the host's secrets and that no sandbox governs (see
-        DataProvider::envModulesLive(); qore#7693).
-    */
-    static bool envLive() {
-        return SandboxManager::callerMayReceiveHostSecrets() && !SandboxManager::isSandboxed();
-    }
-
     #! Returns True if a provider index directory is configured in ProviderIndexUtil
     /** Delegates to @ref ProviderIndexUtil::ProviderIndexUtil::hasConfiguredIndexDir()
         "ProviderIndexUtil::hasConfiguredIndexDir()", using the exact same source of truth that the index reader

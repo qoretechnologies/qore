@@ -684,10 +684,15 @@ hash<auto> sub run_set_context(string spec) {
         string idx_env = exists index_dir
             ? sprintf("-u QORE_DATA_PROVIDERS QORE_PROVIDER_INDEX_DIR=%s", shellQuote(index_dir))
             : "-u QORE_PROVIDER_INDEX_DIR -u QORE_DATA_PROVIDERS";
+        list<string> interp_opts = TestInterpreter::interpreter_options(get_script_path());
+        if (!inlist("--enable-debug", interp_opts)) {
+            push interp_opts, "--enable-debug";
+        }
+        string opt_str = foldl $1 + " " + $2, (map shellQuote($1), interp_opts);
         string cmd = sprintf("env %s QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s %s "
-            "--enable-debug %s > %s 2> %s < /dev/null",
+            "%s %s > %s 2> %s < /dev/null",
             idx_env, shellQuote(mod_path), shellQuote(TestInterpreter::qore_interpreter()),
-            shellQuote(script_path), shellQuote(out_path), shellQuote(err_path));
+            opt_str, shellQuote(script_path), shellQuote(out_path), shellQuote(err_path));
         int rc = system(cmd);
         return {
             "rc": rc,

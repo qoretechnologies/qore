@@ -5240,6 +5240,8 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     /** Reflects the exact same configuration read by @ref ProviderIndexUtil (startup @ref ProviderIndexEnvVar or a
         directory configured via @ref setEnvironmentVariable()); returns only a boolean and does not reveal the
         directory path, so it is safe for sandboxed and \c PO_NO_EXTERNAL_INFO callers (qore#8930).
+
+        @since %ProviderIndexUtil 1.2
     */
     static bool hasConfiguredIndexDir() {
         return ENV{ProviderIndexEnvVar}.val();
@@ -5249,10 +5251,10 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     /** Decided from the configuration alone, without any file system access
     */
     private:internal static *string getConfiguredIndexDir() {
-        *string dir = ENV{ProviderIndexEnvVar};
-        if (!dir.val()) {
+        if (!ProviderIndexUtil::hasConfiguredIndexDir()) {
             return;
         }
+        string dir = ENV{ProviderIndexEnvVar};
         dir =~ s/[\/\\]+$//;
         return normalize_dir(dir);
     }
@@ -5476,8 +5478,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         or get (see setGlobalLogger()), or to stderr without one
     */
     static private:internal *string tryGetIndexDirIntern(*bool throw_exception, *bool for_write) {
-        *string dir = ENV{ProviderIndexEnvVar};
-        if (!dir.val()) {
+        if (!ProviderIndexUtil::hasConfiguredIndexDir()) {
             string err = sprintf("Environment variable %y is not set; provider index APIs cannot be used",
                 ProviderIndexEnvVar);
             if (throw_exception) {
@@ -5486,6 +5487,7 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             logDiagnostic(LoggerLevel::LevelWarn, "%s", err);
             return;
         }
+        string dir = ENV{ProviderIndexEnvVar};
         dir =~ s/[\/\\]+$//;
         dir = normalize_dir(dir);
         *hash<StatInfo> info = statIndexFile(dir);
