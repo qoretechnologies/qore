@@ -409,13 +409,16 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         return allow_get_body;
     }
 
-    #! Rejects a GET request body unless GET request bodies are allowed on this connection
+    #! Checks the framing of a request: its body, and the header fields that frame it or are specific to the connection
     /** @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming, and
         the \c allow_get_body option of the connection manager is not set
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused on the protocol of this connection (see
+        @ref httpclientio_request_headers)
 
         @since HttpClientIo 1.0
     */
     checkRequestBody(string method, *hash<auto> headers, *data body, bool body_streaming = False) {
+        check_http_request_headers(headers, getProtocol() == "h1", body, body_streaming);
         if (!allow_get_body) {
             check_http_request_body(method, headers, body, body_streaming);
         }
@@ -679,6 +682,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
         @throw HTTPCLIENT-STATE-ERROR if the connection is not ready
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
 
         @note No stream reservation is released: the code that reserved the stream of the request (see
         @ref tryReserveStream()) releases it after this call returns, on success or failure (qore#7309)
@@ -741,6 +745,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
         @return a hash with "stream_id" (int), "future" (Future), and "promise" (Promise)
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
 
         @note No stream reservation is released, as by @ref submitRequest() (qore#7309)
     */

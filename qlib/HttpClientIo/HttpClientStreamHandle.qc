@@ -1000,6 +1000,7 @@ public class HttpClientStreamHandle {
         @throw HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE the response body exceeds the maximum response body size, as
         received or as decoded
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
         request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
         become ready; the wait is a cancellation point, and the stream keeps its reservation and can be used again
@@ -1155,6 +1156,7 @@ public class HttpClientStreamHandle {
 
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw HTTPCLIENT-TIMEOUT if the connection establishment times out
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
         request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
@@ -1174,6 +1176,7 @@ public class HttpClientStreamHandle {
     #! Submits an async request and returns a Future for the response
     /** @return hash with "stream_id" (int) and "future" (Future)
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
         request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
         become ready; the wait is a cancellation point, and the stream keeps its reservation and can be used again
@@ -1250,6 +1253,7 @@ public class HttpClientStreamHandle {
         @return hash with "stream_id" (int) and "future" (Future)
 
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw HTTPCLIENT-NOT-READY the connection is not ready, or it refused the request because it takes no
         request any more (for example after the server's GOAWAY); nothing was sent, and the caller acquires
         another connection
@@ -1321,6 +1325,7 @@ public class HttpClientStreamHandle {
         on the I/O thread (pure C++, no user code on I/O thread).
 
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     hash<auto> submitAsyncNonBlocking(string method, string path, *hash<auto> headers, *data body) {
         conn.checkRequestBody(method, headers, body);
@@ -1381,6 +1386,7 @@ public class HttpClientStreamHandle {
         @throw HTTPCLIENT-CANCELLED if the stream was cancelled during connection setup
         @throw QUIC-DATAGRAM-NOT-SUPPORTED if the protocol does not support datagrams
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
         request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
         become ready; the wait is a cancellation point, and the stream keeps its reservation and can be used again
@@ -1849,6 +1855,7 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         @throw HTTPCLIENT-STREAMING-NOT-SUPPORTED if the protocol does not support streaming
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw HTTPCLIENT-TIMEOUT if connection establishment times out
         @throw HTTPCLIENT-NOT-READY if \c notifier is provided and the connection is not ready for
         request submission
@@ -2152,6 +2159,7 @@ while (exists (auto item = q.get())) {
         @throw HTTPCLIENT-STREAMING-NOT-SUPPORTED if the protocol does not support SSE streaming
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw HTTPCLIENT-TIMEOUT if connection establishment times out
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
         request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to

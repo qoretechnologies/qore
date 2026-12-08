@@ -255,11 +255,14 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         @throw HTTPCLIENT-URL-ERROR the URL cannot be parsed (the message gives no form of it) or has no host
         @throw HTTP-CLIENT-UNKNOWN-PROTOCOL the URL has a scheme other than \c http or \c https
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field frames the message or is specific to the connection
+        (see @ref httpclientio_request_headers)
     */
     constructor(HttpClientConnectionManager mgr, string url, string method = "GET", *hash<auto> headers,
             *data body, *hash<HttpClientRequestPollOptions> opts) {
         self.mgr = mgr;
         self.opts = opts ?? <HttpClientRequestPollOptions>{};
+        check_http_request_headers(headers, True, body, self.opts.body_streaming);
         if (!mgr.getAllowGetBody()) {
             check_http_request_body(method, headers, body, self.opts.body_streaming);
         }

@@ -251,19 +251,27 @@ string csv = FileLocationHandler::getTextFileFromLocation("conn://prod-sftp/orde
       \c X-Host, \c X-HTTP-Host-Override, \c X-Rewrite-URL, \c Proxy, and any \c Proxy-*, \c X-Forwarded*,
       \c X-Original-* or <tt>:</tt>-prefixed header
     - headers that name the client's address: \c X-Real-IP, \c True-Client-IP, \c X-Client-IP,
-      \c X-Cluster-Client-IP, \c Client-IP, \c X-Originating-IP, \c X-Remote-Addr, \c X-ProxyUser-Ip,
-      \c CF-Connecting-IP, \c Fastly-Client-IP, \c X-Azure-ClientIP, \c X-Envoy-External-Address
-    - headers that name the path or the scheme of the request: \c X-Envoy-Original-Path, \c Front-End-Https,
-      \c X-Url-Scheme, \c X-Scheme
+      \c X-Cluster-Client-IP, \c Client-IP, \c X-Originating-IP, \c X-ProxyUser-Ip, \c CF-Connecting-IP,
+      \c Fastly-Client-IP, \c X-Azure-ClientIP, and any \c X-Remote-* header
+    - headers that name the path or the scheme of the request, or that control a proxy: \c Front-End-Https,
+      \c X-Url-Scheme, \c X-Scheme, and any \c X-Envoy-* header
+    - headers that assert the client's identity or ask the server to act as another user: \c Remote-User,
+      \c Sudo, \c X-Middleware-Subrequest, the client certificate headers \c X-Client-Cert, \c X-SSL-Cert,
+      \c X-ARR-ClientCert and any \c SSL-Client-* or \c X-SSL-Client-*, the cloud identity proxy headers
+      \c X-Goog-IAP-JWT-Assertion and any \c X-Amzn-OIDC-*, \c X-Goog-Authenticated-User-*,
+      \c X-MS-Client-Principal* or \c Cf-Access-* (which also covers the \c CF-Access-Client-Id and
+      \c CF-Access-Client-Secret credentials of a service token), and any \c Impersonate-*, \c X-Auth-Request-*,
+      \c X-WEBAUTH-* or \c X-Authenticated-* header
     - headers that frame the message, apply to the connection or route it through proxies: \c Transfer-Encoding,
       \c Content-Length, \c TE, \c Connection, \c Upgrade, \c Expect, \c Keep-Alive, \c Trailer, \c Via,
       \c Max-Forwards
     - headers that override the request method: \c X-HTTP-Method-Override, \c X-HTTP-Method, \c X-Method-Override
 
-    Header names are compared without case and with \c "_" taken as \c "-"; a name that is not an HTTP token is
-    refused too.  The list is best-effort: it covers the common framing, routing, override and client-address
-    headers, and a server that trusts other custom headers to decide its routing or authentication must not rely
-    on it.
+    Header names are compared without case and with every character other than a letter or a digit (such as
+    \c "_" or \c ".") taken as \c "-"; a name that is not an HTTP token is refused too, and a \c headers option
+    that is not a hash raises \c LOCATION-ERROR.  The list is best-effort: it covers the common framing, routing,
+    override, client-address and identity headers, and a server that trusts other custom headers to decide its
+    routing or authentication must not rely on it.
 
     @par Example: a location that repeats or leaves out a fixed option
     @code{.py}

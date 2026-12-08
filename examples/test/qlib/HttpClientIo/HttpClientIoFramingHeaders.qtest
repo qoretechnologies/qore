@@ -1,0 +1,296 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 client connections: the header fields of requests on each protocol
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that HttpClientIo refuses caller header fields that frame the request or are specific to the connection,
+    unless they say what the client does itself (qore#9020)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientIoFramingHeadersTest
+
+#! Counts the requests it gets and reports their framing fields
+class FramingHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter count();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        count.inc();
+        return makeResponse(200, sprintf("cl=%s te=%s body=%d", hdr."content-length" ?? "-", hdr.te ?? "-",
+            body ? body.size() : 0), {"Content-Type": "text/plain"});
+    }
+}
+
+public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        FramingHandler handler();
+        #! protocol -> URL
+        hash<string, string> urls;
+
+        #! a value that must never appear in an error
+        const Marker = "zqvMARKERzqv";
+
+        #! fields refused on every protocol, with the body that the request has
+        const Refused = (
+            ({"Content-Length": "5"}, NOTHING),
+            ({"content-length": "4"}, "abc"),
+            ({"CONTENT-LENGTH": Marker}, "abc"),
+            ({"Content-Length": "3", "content-length": "4"}, "abc"),
+            ({"Transfer-Encoding": "chunked"}, "abc"),
+            ({"transfer-encoding": Marker}, NOTHING),
+            ({"TE": "gzip"}, NOTHING),
+            ({"te": Marker}, NOTHING),
+            ({"Content-Length\t": "3"}, "abc"),
+            ({"Transfer-Encoding ": "chunked"}, "abc"),
+            ({"Content-Length": "3", "content-length": "3"}, "abc"),
+            ({"Connection": "close, upgrade"}, NOTHING),
+            ({"Connection": "te"}, NOTHING),
+            # upgrade is an option of Connection only
+            ({"Proxy-Connection": "upgrade", "Upgrade": "foo"}, NOTHING),
+            ({"Upgrade": "", "Connection": "upgrade"}, NOTHING),
+            ({"Connection": "upgrade"}, NOTHING),
+            ({"Connection": Marker, "Upgrade": "foo"}, NOTHING),
+            ({"Proxy-Connection": "upgrade"}, NOTHING),
+            ({"proxy-connection": Marker}, NOTHING),
+            ({"Expect": "100-continue"}, "abc"),
+            ({"expect": Marker}, "abc"),
+        );
+    }
+
+    constructor() : Test("HttpClientIoFramingHeadersTest", "1.0") {
+        addTestCase("refused on every protocol", \testRefused());
+        addTestCase("connection-specific fields on HTTP/2 and HTTP/3", \testMultiplexed());
+        addTestCase("a name that is not a token is not given", \testNotToken());
+        addTestCase("streamed bodies", \testStreaming());
+        addTestCase("fields that say what the client does are sent", \testAllowed());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelError()),
+        });
+        server.setDefaultHandler("framing", handler);
+        urls.h1 = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0}).port);
+        urls.h2 = sprintf("https://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port);
+        try {
+            urls.h3 = sprintf("https://127.0.0.1:%d", server.addQuicListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1", "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port);
+        } catch (hash<ExceptionInfo> ex) {
+            if (m_options.verbose) {
+                printf("no HTTP/3: %s: %s\n", ex.err, ex.desc);
+            }
+        }
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private HttpClientConnectionManager getManager(string protocol) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+        });
+    }
+
+    #! Asserts that a request is refused before it is sent, with an error that names the field but not its value
+    private assertRefused(code call, string field, string label) {
+        int before = handler.count.getCount();
+        try {
+            call();
+            fail(label + ": not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTPCLIENT-REQUEST-HEADER-ERROR", ex.err, label);
+            assertRegex(field.lwr(), ex.desc.lwr(), label + ": the field is named");
+            assertFalse(ex.desc =~ /zqvMARKERzqv/, label + ": the value is not given");
+        }
+        assertEq(before, handler.count.getCount(), label + ": nothing reaches the server");
+    }
+
+    testRefused() {
+        foreach string protocol in (keys urls) {
+            HttpClientConnectionManager mgr = getManager(protocol);
+            on_exit mgr.closeAll();
+            string url = urls{protocol};
+            foreach list<auto> row in (Refused) {
+                hash<auto> hdr = row[0];
+                *string body = row[1];
+                string field = (keys hdr)[0];
+                # a name that is not a token is not given in the error
+                if (field !~ /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
+                    field = "not an HTTP token";
+                }
+                string label = sprintf("%s %y", protocol, hdr);
+                assertRefused(sub () { mgr.request(url, "POST", "/", hdr, body); }, field, label + " request()");
+                assertRefused(sub () { mgr.acquireStream(url).request("POST", "/", hdr, body); }, field,
+                    label + " stream request()");
+                assertRefused(sub () { mgr.requestAsync(url, "POST", "/", hdr, body).get(30s); }, field,
+                    label + " requestAsync()");
+                assertRefused(sub () { new HttpClientRequestPollOperation(mgr, url + "/", "POST", hdr, body); },
+                    field, label + " HttpClientRequestPollOperation");
+            }
+            # the connection is still usable after the refusals
+            assertEq("cl=3 te=- body=3", mgr.request(url, "POST", "/", NOTHING, "abc").body, protocol);
+        }
+    }
+
+    testMultiplexed() {
+        foreach string protocol in (keys urls) {
+            if (protocol == "h1") {
+                continue;
+            }
+            HttpClientConnectionManager mgr = getManager(protocol);
+            on_exit mgr.closeAll();
+            string url = urls{protocol};
+            # the protocol is known only when the connection is chosen
+            assertRefused(sub () { mgr.request(url, "GET", "/", {"Upgrade": "websocket"}); }, "Upgrade",
+                protocol + " Upgrade");
+            assertRefused(sub () { mgr.request(url, "GET", "/", {"Upgrade": "foo", "Connection": "Upgrade"}); },
+                "Upgrade|Connection", protocol + " Upgrade and Connection");
+            assertRefused(sub () { mgr.acquireStream(url).request("GET", "/", {"upgrade": Marker}); }, "upgrade",
+                protocol + " stream Upgrade");
+            # fields that say only what the client does anyway are left out of the request
+            assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Connection": "close", "Keep-Alive": "timeout=5",
+                "Proxy-Connection": "keep-alive"}).body, protocol + " Connection: close");
+        }
+    }
+
+    testNotToken() {
+        HttpClientConnectionManager mgr = getManager("h1");
+        on_exit mgr.closeAll();
+        # no character of the name is given: a field given as "name: value" would give its value, and a name with a
+        # final newline (or a secret swapped into the name) would give the secret
+        int before = handler.count.getCount();
+        foreach list<auto> c in (("Authorization: Bearer " + Marker, 13), ("0123456789abcdef0123456789abcdef" + Marker
+                + "\n", 44), (Marker + "\n", 12), ("X " + Marker, 1)) {
+            string name = c[0];
+            try {
+                mgr.request(urls.h1, "GET", "/", {name: "1"});
+                fail(sprintf("%y: not refused", name));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTPCLIENT-REQUEST-HEADER-ERROR", ex.err);
+                assertEq(sprintf("a request header field name is not an HTTP token (length %d, first character that "
+                    "is not allowed at offset %d)", name.length(), c[1]), ex.desc);
+                assertEq(-1, get_exception_string(ex).find("zqvMARKER"), "the name is given");
+                assertEq(-1, get_exception_string(ex).find("0123456789abcdef"), "the name is given");
+            }
+        }
+        assertEq(before, handler.count.getCount(), "nothing reaches the server");
+    }
+
+    testStreaming() {
+        foreach string protocol in (keys urls) {
+            HttpClientConnectionManager mgr = getManager(protocol);
+            on_exit mgr.closeAll();
+            string url = urls{protocol};
+            # a streamed body has no length that the caller can give
+            assertRefused(sub () { mgr.acquireAndStartStreaming(url, "POST", "/", {"Content-Length": "3"}, True); },
+                "Content-Length", protocol + " streamed Content-Length");
+            # the chunked coding with which HTTP/1.1 streams a body is the client's own; HTTP/2 and HTTP/3 stream it in
+            # frames, and the field is left out
+            HttpClientStreamHandle sh = mgr.acquireAndStartStreaming(url, "POST", "/",
+                {"Transfer-Encoding": "chunked"}, True);
+            on_exit sh.cancel();
+            sh.sendData("abcd", True);
+            *int status;
+            string text;
+            while (True) {
+                auto d = sh.readData(30s);
+                if (!exists d) {
+                    fail(protocol + ": timeout");
+                    break;
+                }
+                if (d.typeCode() == NT_HASH) {
+                    if (d.end_stream) {
+                        break;
+                    }
+                    if (d.error) {
+                        fail(sprintf("%s: %s: %s", protocol, d.error.err, d.error.desc));
+                        break;
+                    }
+                    if (d.status_code) {
+                        status = d.status_code;
+                    }
+                    if (d.body) {
+                        text += d.body.typeCode() == NT_BINARY ? d.body.toString() : string(d.body);
+                    }
+                    continue;
+                }
+                text += d.typeCode() == NT_BINARY ? d.toString() : string(d);
+            }
+            # (an HTTP/3 stream with a streamed body gives its status only in the response)
+            assertEq(200, status ?? sh.getResponse().status_code, protocol + " streamed chunked status");
+            assertEq("cl=- te=- body=4", text, protocol + " streamed chunked body");
+        }
+    }
+
+    testAllowed() {
+        foreach string protocol in (keys urls) {
+            HttpClientConnectionManager mgr = getManager(protocol);
+            on_exit mgr.closeAll();
+            string url = urls{protocol};
+            assertEq("cl=3 te=- body=3", mgr.request(url, "POST", "/", {"Content-Length": "3"}, "abc").body,
+                protocol + " the length of the body");
+            assertEq("cl=3 te=- body=3", mgr.request(url, "POST", "/", {"content-length": 3}, "abc").body,
+                protocol + " an int length");
+            assertEq("cl=0 te=- body=0", mgr.request(url, "POST", "/", {"Content-Length": "0"}).body,
+                protocol + " no body");
+            assertEq("cl=- te=trailers body=0", mgr.request(url, "GET", "/", {"TE": "trailers"}).body,
+                protocol + " TE: trailers");
+            assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Host": "127.0.0.1", "Trailer": "X-T"}).body,
+                protocol + " end-to-end fields");
+            assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Connection": "keep-alive",
+                "Keep-Alive": "timeout=5, max=100", "Proxy-Connection": "close"}).body, protocol + " keep-alive");
+            if (protocol == "h1") {
+                # the options of Connection over HTTP/1.1
+                assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Connection": "close"}).body,
+                    "h1 Connection: close");
+                assertEq("cl=- te=trailers body=0", mgr.request(url, "GET", "/", {"TE": "trailers",
+                    "Connection": "TE"}).body, "h1 Connection: TE");
+            }
+        }
+    }
+}

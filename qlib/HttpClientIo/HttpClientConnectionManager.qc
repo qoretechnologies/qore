@@ -1540,6 +1540,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         be completed.  The requests that return the response instead of the
         stream (@ref request(), @ref requestAsync(), @ref openStream()) close the connection after a \c 101 response.
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     HttpClientStreamHandle acquireAndStartStreaming(string url, string method, string path,
             *hash<auto> headers, bool body_streaming = False, *data body, *int deadline_us) {
@@ -1697,6 +1698,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
 
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     hash<auto> submitRequestAsync(string url, string method, string path,
             *hash<auto> headers, *data body, bool decode_text = True) {
@@ -1832,6 +1834,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTPCLIENT-URL-ERROR if the URL is invalid or missing a host
         @throw HTTPCLIENT-PROXY-ERROR if the URL addresses a UNIX domain socket and a proxy is configured
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
 
         @note Unlike @ref submitRequestAsync(), which sends a single request on a stream that it returns, this
         method follows redirects, so the request can be sent on more than one stream
@@ -1908,6 +1911,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         request is not on one
         @throw HTTP-CLIENT-UNKNOWN-PROTOCOL if a redirect location has a scheme other than \c http or \c https
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     hash<auto> request(string url, string method, string path, *hash<auto> headers,
             *data body, *timeout timeout_ms, bool decode_text = True, *hash<HttpClientRequestOptions> options) {
@@ -1985,6 +1989,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @throw HTTP-CLIENT-UNKNOWN-PROTOCOL a redirect location has a scheme other than \c http or \c https
         @throw HTTPCLIENT-RECEIVE-ERROR the response could not be received
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw ENCODING-ERROR the response's \c Content-Encoding header names an unsupported or malformed coding, or
         stacks more than @ref HttpClientStreamHandle::MaxContentCodings codings (when \c decode is @ref True)
 
@@ -7732,8 +7737,12 @@ printf("%d connection(s) migrated\n", migrated);
         return opts.allow_get_body;
     }
 
-    #! Rejects a GET request body unless the \c allow_get_body option is set
+    #! Checks the framing of a request before a connection is chosen
+    /** Rejects a GET request body unless the \c allow_get_body option is set, and the header fields that no protocol
+        allows; the connection checks the fields again for its protocol (see @ref httpclientio_request_headers)
+    */
     private checkRequestBody(string method, *hash<auto> headers, *data body, bool body_streaming = False) {
+        check_http_request_headers(headers, True, body, body_streaming);
         if (!opts.allow_get_body) {
             check_http_request_body(method, headers, body, body_streaming);
         }

@@ -1153,6 +1153,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             setConnectStreamingHeaders(\merged_hdr);
         } else {
             ds_set_chunked_headers(\merged_hdr, getSendEncoding(), True);
+            # the client frames the streamed body itself on every protocol (qore#9020)
+            remove merged_hdr."Transfer-Encoding";
         }
 
         HttpClientIo::HttpClientStreamHandle stream = getConnectionManager().acquireStream(
@@ -1236,6 +1238,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             setConnectStreamingHeaders(\merged_hdr);
         } else {
             ds_set_chunked_headers(\merged_hdr, getSendEncoding(), True);
+            # the client frames the streamed body itself on every protocol (qore#9020)
+            remove merged_hdr."Transfer-Encoding";
         }
 
         HttpClientIo::HttpClientStreamHandle stream = getConnectionManager().acquireStream(
