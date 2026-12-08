@@ -26,6 +26,7 @@ class StaticClassVarDeserializationTest inherits QUnit::Test {
         addTestCase("static vars from data without the merge flag", \replaceDataTest());
         addTestCase("static vars from data with the merge flag", \mergeDataTest());
         addTestCase("repeated deserialization", \repeatTest());
+        addTestCase("parse warnings for deserialize and serializeToData variants", \parseWarningsTest());
 
         set_return_value(main());
     }
@@ -114,5 +115,113 @@ class StaticClassVarDeserializationTest inherits QUnit::Test {
             Serializable::deserialize(b, QDF_MERGE_STATIC_CLASS_VARS);
             checkUse({"y": 2, "x": "orig", "a": 1});
         }
+    }
+
+    parseWarningsTest() {
+        # Every deserialize() and deserializeToData() variant can have side effects (restoring/merging static class
+        # vars, advancing an InputStream, loading modules, registering encodings, or running deserializeMembers()),
+        # so discarding the return value must not raise RETURN-VALUE-IGNORED under %enable-all-warnings.
+        list<hash<auto>> no_warn_cases = (
+            {
+                "label": "deserialize(binary)",
+                "body": "sub f(binary b) { Serializable::deserialize(b); }",
+            },
+            {
+                "label": "deserialize(binary, QDF_STATIC_CLASS_VARS)",
+                "body": "sub f(binary b) { Serializable::deserialize(b, QDF_STATIC_CLASS_VARS); }",
+            },
+            {
+                "label": "deserialize(binary, QDF_MERGE_STATIC_CLASS_VARS)",
+                "body": "sub f(binary b) { Serializable::deserialize(b, QDF_MERGE_STATIC_CLASS_VARS); }",
+            },
+            {
+                "label": "deserialize(string)",
+                "body": "sub f(string s) { Serializable::deserialize(s); }",
+            },
+            {
+                "label": "deserialize(string, QDF_STATIC_CLASS_VARS)",
+                "body": "sub f(string s) { Serializable::deserialize(s, QDF_STATIC_CLASS_VARS); }",
+            },
+            {
+                "label": "deserialize(InputStream)",
+                "body": "sub f(InputStream is) { Serializable::deserialize(is); }",
+            },
+            {
+                "label": "deserialize(InputStream, QDF_STATIC_CLASS_VARS)",
+                "body": "sub f(InputStream is) { Serializable::deserialize(is, QDF_STATIC_CLASS_VARS); }",
+            },
+            {
+                "label": "deserialize(hash<SerializationInfo>)",
+                "body": "sub f(hash<SerializationInfo> h) { Serializable::deserialize(h); }",
+            },
+            {
+                "label": "deserialize(hash<SerializationInfo>, QDF_STATIC_CLASS_VARS)",
+                "body": "sub f(hash<SerializationInfo> h) { Serializable::deserialize(h, QDF_STATIC_CLASS_VARS); }",
+            },
+            {
+                "label": "deserializeToData(InputStream)",
+                "body": "sub f(InputStream is) { Serializable::deserializeToData(is); }",
+            },
+            {
+                "label": "deserializeToData(InputStream, QDF_REGISTER_ENCODINGS)",
+                "body": "sub f(InputStream is) { Serializable::deserializeToData(is, QDF_REGISTER_ENCODINGS); }",
+            },
+            {
+                "label": "deserializeToData(binary)",
+                "body": "sub f(binary b) { Serializable::deserializeToData(b); }",
+            },
+            {
+                "label": "deserializeToData(binary, QDF_REGISTER_ENCODINGS)",
+                "body": "sub f(binary b) { Serializable::deserializeToData(b, QDF_REGISTER_ENCODINGS); }",
+            },
+            {
+                "label": "deserializeTrusted(binary, QDF_STATIC_CLASS_VARS)",
+                "body": "sub f(binary b) { Serializable::deserializeTrusted(b, QDF_STATIC_CLASS_VARS); }",
+            },
+        );
+        foreach hash<auto> c in (no_warn_cases) {
+            Program p(PO_NEW_STYLE);
+            *hash<ExceptionInfo> w = p.parse("%enable-all-warnings\n" + c.body, c.label, WARN_ALL);
+            assertNothing(w, sprintf("%s: no parse warning", c.label));
+        }
+
+        # Positive controls: pure serializeToData() variants keep RET_VALUE_ONLY and still raise RETURN-VALUE-IGNORED.
+        list<hash<auto>> warn_cases = (
+            {
+                "label": "instance serializeToData()",
+                "body": "class Sub inherits Serializable { test() { Serializable::serializeToData(); } }",
+            },
+            {
+                "label": "static serializeToData(auto)",
+                "body": "sub f(auto v) { Serializable::serializeToData(v); }",
+            },
+        );
+        foreach hash<auto> c in (warn_cases) {
+            Program p(PO_NEW_STYLE);
+            *hash<ExceptionInfo> w = p.parse("%enable-all-warnings\n" + c.body, c.label, WARN_ALL);
+            assertTrue(exists w, sprintf("%s: warning raised", c.label));
+            assertEq("RETURN-VALUE-IGNORED", w.err, sprintf("%s: warning code", c.label));
+            assertNothing(w.next, sprintf("%s: single warning", c.label));
+        }
+
+        # Verify a Program parsed with %enable-all-warnings restores static vars via discarded deserialize() cleanly.
+        Program p(PO_NEW_STYLE);
+        *hash<ExceptionInfo> w = p.parse("%enable-all-warnings\n"
+            "class C9044 inherits Serializable {\n"
+            "    public { static hash<auto> h = {'a': 1}; }\n"
+            "}\n"
+            "hash<auto> sub run_test() {\n"
+            "    binary b = Serializable::serialize(new C9044(), QSF_INCLUDE_STATIC_CLASS_VARS);\n"
+            "    C9044::h = {'b': 2};\n"
+            "    Serializable::deserialize(b, QDF_STATIC_CLASS_VARS);\n"
+            "    hash<auto> after_replace = C9044::h;\n"
+            "    C9044::h = {'b': 2};\n"
+            "    Serializable::deserialize(b, QDF_MERGE_STATIC_CLASS_VARS);\n"
+            "    return {'replace': after_replace, 'merge': C9044::h};\n"
+            "}\n", "runtime-9044", WARN_ALL);
+        assertNothing(w, "runtime-9044: no parse warnings");
+        hash<auto> res = p.callFunction("run_test");
+        assertEq({"a": 1}, res.replace);
+        assertEq({"a": 1, "b": 2}, res.merge);
     }
 }
