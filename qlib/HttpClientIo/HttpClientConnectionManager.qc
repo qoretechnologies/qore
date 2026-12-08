@@ -4411,7 +4411,8 @@ printf("%d connection(s) migrated\n", migrated);
             return err;
         }
         @debug {
-            if (!(what == "H3" && call_function("dbg_http3_client_error_hidden"))) {
+            if (!(what == "H3" && Option::HAVE_LIBRARY_DEBUGGING
+                    && call_function("dbg_http3_client_error_hidden"))) {
                 @assert(False);
             }
         }
