@@ -123,6 +123,18 @@ qore_user_module("qlib/DocFixture" "extra file.txt")
                     self.assertIn("PROJECT_NAME           = \"Qore DotFixture Module Reference\"", text)
                     self.assertEqual(expected, [line for line in text.splitlines()
                                                 if line.startswith("DOT_BATCH_SIZE")])
+            for bad_args in (["-B", "0"], ["--dot-batch-size=0"], ["--dot-batch-size=-3"]):
+                with self.subTest(bad_args=bad_args):
+                    config = root / "Doxyfile.bad"
+                    config.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        [qore, ROOT / "doxygen/qdx", f"-T{root}", f"-M={module}:{root / 'DotFixture.qm.dox.h'}",
+                         *bad_args, ROOT / "doxygen/qlib/Doxyfile.cmake.tmpl", config],
+                        capture_output=True, text=True, timeout=90, env=env)
+                    self.assertNotEqual(0, result.returncode, f"expected failure for {bad_args}: {result.stdout}")
+                    self.assertIn("OPTION-ERROR", result.stderr)
+                    self.assertIn(">= 1", result.stderr)
+                    self.assertFalse(config.exists(), f"{config} must not be created for invalid {bad_args}")
 
     def test_docs_fast_skips_when_only_an_installed_qore_exists(self):
         with tempfile.TemporaryDirectory() as directory:

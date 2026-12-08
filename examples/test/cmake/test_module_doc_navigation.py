@@ -107,6 +107,30 @@ qore_configure_module_doxygen("{root}/Doxyfile.in" "{root}/Doxyfile")
                     self.assertEqual(expected, size)
                     self.assertEqual('DOT_BATCH_SIZE         = 1\n' if expected else '\n', config)
 
+    def test_dot_batch_size_caches_doxygen_version(self):
+        with tempfile.TemporaryDirectory(prefix='qore dot batch cache ') as directory:
+            root = Path(directory)
+            count_file = root / 'count.txt'
+            fake1 = root / 'fake-doxygen-1'
+            fake1.write_text(f'#!/bin/sh\necho x >> "{count_file}"\necho "1.17.0"\n')
+            fake1.chmod(0o755)
+            fake2 = root / 'fake-doxygen-2'
+            fake2.write_text(f'#!/bin/sh\necho y >> "{count_file}"\necho "1.16.1"\n')
+            fake2.chmod(0o755)
+            (root / 'check.cmake').write_text(f'''include("{ROOT}/cmake/QoreMacros.cmake")
+set(DOXYGEN_EXECUTABLE "{fake1}")
+_qore_doxygen_dot_batch_size(s1)
+_qore_doxygen_dot_batch_size(s2)
+_qore_doxygen_dot_batch_size(s3)
+set(DOXYGEN_EXECUTABLE "{fake2}")
+_qore_doxygen_dot_batch_size(s4)
+_qore_doxygen_dot_batch_size(s5)
+file(WRITE "{root}/out.txt" "${{s1}},${{s2}},${{s3}},${{s4}},${{s5}}")
+''')
+            self.run_command([CMAKE, '-P', 'check.cmake'], root)
+            self.assertEqual('1,1,1,,', (root / 'out.txt').read_text())
+            self.assertEqual(['x', 'y'], count_file.read_text().splitlines())
+
     @unittest.skipUnless(DOXYGEN, 'Doxygen is required')
     def test_templates_have_no_obsolete_settings(self):
         # Doxygen warns about each setting that it no longer has, which fails a documentation build that treats

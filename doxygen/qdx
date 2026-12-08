@@ -56,6 +56,11 @@ class qdx {
         if (o.help || ARGV.empty())
             usage();
 
+        if (exists o.dot_batch && o.dot_batch < 1) {
+            stderr.printf("OPTION-ERROR: --dot-batch-size value must be >= 1 (got %d)\n", o.dot_batch);
+            exit(1);
+        }
+
         if (o.post) {
             map postProcess($1), ARGV;
             return;
@@ -85,8 +90,9 @@ class qdx {
     static usage() {
       printf("usage: %s [options] <infile> <outfile>
   -d,--dox            process doxygen files
-  -B,--dot-batch-size=ARG  with -M: replace the {dot_batch_size} template line with
-                      a DOT_BATCH_SIZE setting (removed without this option)
+  -B,--dot-batch-size=N
+                      with -M: replace the {dot_batch_size} template line with
+                      DOT_BATCH_SIZE = N (N >= 1; removed without this option)
   -D,--define=ARG     define symbol for conditional parsing (repeatable)
   -M,--module-dx=ARG  prepare doxyfile module template; ARG=<src>:<trg>
   -N,--no-mainpage    change @mainpage to @page
