@@ -223,7 +223,7 @@ gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::isLentT
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::isRestrictedBorrower
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::ping
 entry handed-out-live:f+code qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::setPostProcessing
-gate - qlib/ConnectionProvider/ConnectionProvider.qm module::init
+entry never-handed-out+code qlib/ConnectionProvider/ConnectionProvider.qm module::init scheme-lookup-callback
 helper - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::checkRegistration
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::deregisterScheme
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::detachRegistration
@@ -254,8 +254,8 @@ entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::clea
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::deferStaticInitialization data-provider-static-init
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::deregisterShutdownHandler data-provider-shutdown-handlers
 gate - qlib/DataProvider/DataProvider.qc DataProvider::envModulesLive
-getter handed-out-live:a+code qlib/DataProvider/DataProvider.qc DataProvider::getFactory data-provider-factories
-getter handed-out-live:a+code qlib/DataProvider/DataProvider.qc DataProvider::getFactoryEx data-provider-factories
+getter frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::getFactory data-provider-factories
+getter frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::getFactoryEx data-provider-factories
 reader - qlib/DataProvider/DataProvider.qc DataProvider::getFactoryObject
 reader - qlib/DataProvider/DataProvider.qc DataProvider::getFactoryObjectFromExample
 reader - qlib/DataProvider/DataProvider.qc DataProvider::getFactoryObjectFromString
@@ -263,18 +263,18 @@ reader - qlib/DataProvider/DataProvider.qc DataProvider::getFactoryObjectFromStr
 reader - qlib/DataProvider/DataProvider.qc DataProvider::getFactoryObjectWithTemplate
 getter handed-out-live:f+code qlib/DataProvider/DataProvider.qc DataProvider::getGlobalLogger data-provider-logger
 getter handed-out-live:f+code qlib/DataProvider/DataProvider.qc DataProvider::getModuleHostHooks data-provider-host-hooks
-getter handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::getType data-provider-types
-getter handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::getTypeCache data-provider-types
-getter handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::getTypeEx data-provider-types
-getter handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::getTypeRoot data-provider-types
+getter frozen-on-publish qlib/DataProvider/DataProvider.qc DataProvider::getType data-provider-types
+getter shared-trusted-mutable qlib/DataProvider/DataProvider.qc DataProvider::getTypeCache data-provider-type-cache
+getter frozen-on-publish qlib/DataProvider/DataProvider.qc DataProvider::getTypeEx data-provider-types
+getter shared-trusted-mutable qlib/DataProvider/DataProvider.qc DataProvider::getTypeRoot data-provider-type-cache
 reader - qlib/DataProvider/DataProvider.qc DataProvider::loadProvidersFromEnvironmentWithReport
-entry handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::lockAllTypes data-provider-types
+entry shared-trusted-mutable qlib/DataProvider/DataProvider.qc DataProvider::lockAllTypes data-provider-type-cache  # stores no object: a lock
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterShared
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterSharedValue
-entry handed-out-live:a+code qlib/DataProvider/DataProvider.qc DataProvider::registerFactory data-provider-factories
+entry frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::registerFactory data-provider-factories
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::registerShutdownHandler data-provider-shutdown-handlers
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::registerStaticInitializer data-provider-static-init
-entry handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::registerType data-provider-types
+entry frozen-on-publish qlib/DataProvider/DataProvider.qc DataProvider::registerType data-provider-types
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::removeOptions data-provider-options
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::restoreStaticInitialization data-provider-static-init
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::setAutoConfig data-provider-options
@@ -292,7 +292,7 @@ unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataPr
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::beginDiscovery discovery  # sessions and tokens go only to the code that makes them
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkAppActionOptions
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkModuleSandboxAccess
-helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkNotGoverned
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkProcessWideCallback
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkSandboxAccess
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::checkpointDiscoverySnapshot discovery  # needs the session that beginDiscovery() gave its caller
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::clearGenericApiCallActionBuilder generic-api-call-builder
@@ -328,6 +328,7 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::makeLazyCall
 unchecked data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::markDiscoveryInventoryChanged discovery-revisions  # a registered source's name is enough to invalidate the snapshots and tokens (qore#8245)
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::module_diagnostic_sink
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::needsTrustedRunner
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAction
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerApp
@@ -360,6 +361,7 @@ entry never-handed-out+code qlib/DataProvider/DataProviderPipeline.qc DataProvid
 entry data-only qlib/DataProvider/DataProviderRetryUtil.qc DataProviderRetryUtil::setTransportRetryDelayUnit
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::check
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::needsCheck
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkPublicationOf
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkRegistrationOf
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkSharedRegistration
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkSharedRegistrationOf
@@ -368,49 +370,55 @@ gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::i
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayChangeShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterSharedValue
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::publish
 helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::checkChange
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::clear
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::clear data-provider-type-cache  # stores no object: a removal
+share - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::constructor data-provider-type-cache
 gate - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getLock
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getRoot
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getType
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getTypeEx
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getTypeImpl
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getTypeInfo
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getTypeInfoEx
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getTypeInfoImpl
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::listRegisteredTypeEntries
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lockAll
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeEntryFromId
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeEntryFromIdEx
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeEntryFromPath
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeEntryFromPathEx
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeFromId
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeFromIdEx
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeFromPath
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeFromPathEx
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::registerOrReplaceType
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::registerType
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeType
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeTypeEntry
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeTypeEntryEx
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeTypeEx
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::addChild
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getRoot data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getType data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getTypeEx data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getTypeImpl data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getTypeInfo data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getTypeInfoEx data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getTypeInfoImpl data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::listRegisteredTypeEntries data-provider-type-cache
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lockAll data-provider-type-cache  # stores no object: a lock
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeEntryFromId data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeEntryFromIdEx data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeEntryFromPath data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeEntryFromPathEx data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeFromId data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeFromIdEx data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeFromPath data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::lookupTypeFromPathEx data-provider-type-cache
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::registerOrReplaceType data-provider-type-cache
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::registerType data-provider-type-cache
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeType data-provider-type-cache  # stores no object: a removal
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeTypeEntry data-provider-type-cache  # stores no object: a removal
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeTypeEntryEx data-provider-type-cache  # stores no object: a removal
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeTypeEx data-provider-type-cache  # stores no object: a removal
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::addChild data-provider-type-cache
 helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::checkChange
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::clear
-helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::freezeShared
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getChild
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getChildEx
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getCreateChild
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getFreeFormInfo
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getInfo
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getType
-getter handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getTypeEx
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::lock
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::lockAll
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::removeChild
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::clear data-provider-type-cache  # stores no object: a removal
+share - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::constructor data-provider-type-cache
+share - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::freezeShared data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getChild data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getChildEx data-provider-type-cache
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getCreateChild data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getFreeFormInfo data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getInfo data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getType data-provider-type-cache
+getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getTypeEx data-provider-type-cache
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::lock data-provider-type-cache  # stores no object: a lock
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::lockAll data-provider-type-cache  # stores no object: a lock
+share - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::markShared data-provider-type-cache
+share - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::newChild data-provider-type-cache
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::removeChild data-provider-type-cache  # stores no object: a removal
 entry data-only qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::setEpheremalIdStart ephemeral-type-ids
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::setOrReplaceType
-entry handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::setType
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::setOrReplaceType data-provider-type-cache
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::setType data-provider-type-cache
+share - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::shareEntry data-provider-type-cache
 gate - qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
 entry never-handed-out+code qlib/DataProvider/WebhookSupport.qc DataProviderWebhook::registerWebhookApis
 gate - qlib/DataProviderML/QoreOnnxModelProcessor.qc QoreOnnxModelProcessor::bindIoOutputsUnlocked
@@ -576,18 +584,18 @@ entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::w
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeDataProviderIndexByApp provider-index
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeModuleDiagnostic
 gate - qlib/QUnit.qm callersMayControlProcess
-entry handed-out-live:e+code qlib/QoreLlmTypes.qm LlmProviderRegistry::deregisterFactory
-getter handed-out-live:e+code qlib/QoreLlmTypes.qm LlmProviderRegistry::getFactory
-getter handed-out-live:e+code qlib/QoreLlmTypes.qm LlmProviderRegistry::getFactoryEx
-entry handed-out-live:e+code qlib/QoreLlmTypes.qm LlmProviderRegistry::registerFactory
-entry handed-out-live:e+code qlib/QoreMediaUtils.qm MediaProviderRegistry::deregisterImageGeneratorFactory
-entry handed-out-live:e+code qlib/QoreMediaUtils.qm MediaProviderRegistry::deregisterVideoGeneratorFactory
-getter handed-out-live:e+code qlib/QoreMediaUtils.qm MediaProviderRegistry::getImageGeneratorFactory
-getter handed-out-live:e+code qlib/QoreMediaUtils.qm MediaProviderRegistry::getImageGeneratorFactoryEx
-getter handed-out-live:e+code qlib/QoreMediaUtils.qm MediaProviderRegistry::getVideoGeneratorFactory
-getter handed-out-live:e+code qlib/QoreMediaUtils.qm MediaProviderRegistry::getVideoGeneratorFactoryEx
-entry handed-out-live:e+code qlib/QoreMediaUtils.qm MediaProviderRegistry::registerImageGeneratorFactory
-entry handed-out-live:e+code qlib/QoreMediaUtils.qm MediaProviderRegistry::registerVideoGeneratorFactory
+entry frozen-on-publish qlib/QoreLlmTypes.qm LlmProviderRegistry::deregisterFactory  # stores no object: a removal
+getter frozen-on-publish qlib/QoreLlmTypes.qm LlmProviderRegistry::getFactory
+getter frozen-on-publish qlib/QoreLlmTypes.qm LlmProviderRegistry::getFactoryEx
+entry frozen-on-publish qlib/QoreLlmTypes.qm LlmProviderRegistry::registerFactory
+entry frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::deregisterImageGeneratorFactory  # stores no object: a removal
+entry frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::deregisterVideoGeneratorFactory  # stores no object: a removal
+getter frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::getImageGeneratorFactory
+getter frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::getImageGeneratorFactoryEx
+getter frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::getVideoGeneratorFactory
+getter frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::getVideoGeneratorFactoryEx
+entry frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::registerImageGeneratorFactory
+entry frozen-on-publish qlib/QoreMediaUtils.qm MediaProviderRegistry::registerVideoGeneratorFactory
 gate - qlib/QoreModelRegistry/ModelExecutableAdapter.qc ModelExecutableAdapter::bindTensorOutputsUnlocked
 gate - qlib/QoreModelRegistry/ModelRegistry.qc ModelRegistry::makeScratchDir
 gate - qlib/QoreModelRegistry/ModelRegistry.qc ModelRegistry::runOnnxTool
@@ -596,32 +604,32 @@ helper - qlib/QoreRagTypes.qm EmbedderRateLimiter::checkSeam
 getter handed-out-live:f+code qlib/QoreRagTypes.qm EmbedderRateLimiter::getShared
 entry handed-out-live:f+code qlib/QoreRagTypes.qm EmbedderRateLimiter::setClock
 entry handed-out-live:f+code qlib/QoreRagTypes.qm EmbedderRateLimiter::setWaiter
-entry handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::deregisterChunkerFactory
-entry handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::deregisterEmbedderFactory
-entry handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::deregisterRerankerFactory
-entry handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::deregisterVectorStoreFactory
-getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getChunkerFactory
-getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getChunkerFactoryEx
-getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getEmbedderFactory
-getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getEmbedderFactoryEx
-getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getRerankerFactory
-getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getRerankerFactoryEx
-getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getVectorStoreFactory
-getter handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::getVectorStoreFactoryEx
-entry handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::registerChunkerFactory
-entry handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::registerEmbedderFactory
-entry handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::registerRerankerFactory
-entry handed-out-live:e+code qlib/QoreRagTypes.qm RagProviderRegistry::registerVectorStoreFactory
-entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::deregisterSynthesizerFactory
-entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::deregisterTranscriberFactory
-getter handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getSynthesizerFactory
-getter handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getSynthesizerFactoryEx
-getter handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTranscriberFactory
-getter handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTranscriberFactoryEx
-entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerSynthesizerFactory
-entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::deregisterChunkerFactory  # stores no object: a removal
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::deregisterEmbedderFactory  # stores no object: a removal
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::deregisterRerankerFactory  # stores no object: a removal
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::deregisterVectorStoreFactory  # stores no object: a removal
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getChunkerFactory
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getChunkerFactoryEx
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getEmbedderFactory
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getEmbedderFactoryEx
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getRerankerFactory
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getRerankerFactoryEx
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getVectorStoreFactory
+getter frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::getVectorStoreFactoryEx
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::registerChunkerFactory
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::registerEmbedderFactory
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::registerRerankerFactory
+entry frozen-on-publish qlib/QoreRagTypes.qm RagProviderRegistry::registerVectorStoreFactory
+entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::deregisterSynthesizerFactory  # stores no object: a removal
+entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::deregisterTranscriberFactory  # stores no object: a removal
+getter frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getSynthesizerFactory
+getter frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getSynthesizerFactoryEx
+getter frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTranscriberFactory
+getter frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTranscriberFactoryEx
+entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerSynthesizerFactory
+entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
-gate - qlib/RestClientDataProvider/RestClientDataProvider.qm module::init
+entry never-handed-out+code qlib/RestClientDataProvider/RestClientDataProvider.qm module::init generic-api-call-builder
 gate - qlib/RestHandler.qm RestHandler::setRestContextKeys
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::deregisterCodec
 getter handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::getCodec
@@ -642,6 +650,7 @@ getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator
 getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getTypeForReference rest-schema-types
 entry never-handed-out+code qlib/SGLangDataProvider/SGLangDataProvider.qc SGLangDataProvider::registerChild
 entry never-handed-out+code qlib/SalesforceRestDataProvider/SalesforceRestDataProvider.qc SalesforceRestDataProvider::registerChild
+gate - qlib/SandboxPublication.qm SandboxPublication::explainRefusal
 gate - qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgCheckProcessControl
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetConnectHook
 entry never-handed-out+code qlib/ServerSentEventClient/ServerSentEventClient.qc ServerSentEventClient::dbgSetEventHook

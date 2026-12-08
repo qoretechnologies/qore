@@ -26,6 +26,7 @@
 %modern
 
 %requires reflection
+%requires SandboxPublication
 
 module QoreSpeechUtils {
     version = "1.0";
@@ -288,9 +289,24 @@ public class SpeechProviderRegistry {
     }
 
     private:internal {
+        #! The classes whose objects the publication of a factory freezes (see the register methods; qore#8245)
+        const PublishedClasses = (
+            "QoreSpeechUtils::AbstractTranscriberFactory",
+            "QoreSpeechUtils::AbstractSpeechSynthesizerFactory",
+        );
+
         # private:internal: the registry is process-wide, so that only this class changes it (qore#6744)
         static hash<string, AbstractTranscriberFactory> transcriber_cache = {};
         static hash<string, AbstractSpeechSynthesizerFactory> synthesizer_cache = {};
+    }
+
+    #! Throws \a err with the message \a fmt for \a key if \a cache has a factory for \a key
+    /** The caller holds the registry's lock (qore#8245)
+    */
+    private:internal static checkNotRegistered(hash<auto> cache, string key, string err, string fmt) {
+        if (cache{key}) {
+            throw err, sprintf(fmt, key);
+        }
     }
 
     private:internal {
@@ -302,20 +318,51 @@ public class SpeechProviderRegistry {
         @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
-            in Qore::SandboxManager::callDetached())
+            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused, also because
+            its class is declared by a module that is not library code and that restricted code loaded first, which
+            the message names with the remedy (see @ref sandbox_published_objects)
+        @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of an object that the factory reaches, so that it
+            cannot be published; nothing is stored
+
+        @note every caller of the registry gets the factory itself, so it is published (registered process-wide, and
+        frozen with Qore::SandboxManager::freezePublishedObjects()) before it is stored: restricted code cannot
+        change, delete, copy or serialize it (qore#8245)
     */
     static registerTranscriberFactory(AbstractTranscriberFactory factory) {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
         # registers only values that record no sandbox (qore#6744, qore#7745)
-        SandboxManager::checkProcessWideRegistrationOf("change the speech provider factory registry", factory);
+        try {
+            SandboxManager::checkProcessWideRegistrationOf("change the speech provider factory registry", factory);
+        } catch (hash<ExceptionInfo> ex) {
+            # a module outside of library code that sandboxed code loaded first: the refusal names the
+            # module and the remedy
+            SandboxPublication::explainRefusal(factory, "transcriber factory", ex);
+            rethrow;
+        }
+        string mode = factory.getMode();
+        # a key that is taken is refused before the factory is published, so that a refused registration does
+        # not leave the caller's factory frozen; the store below checks again under the lock
+        {
+            registry_lock.lock();
+            on_exit registry_lock.unlock();
+            checkNotRegistered(transcriber_cache, mode, "SPEECH-CONFIG-ERROR",
+                "transcriber factory for %y has already been registered");
+        }
+        # every caller of the registry gets the factory itself, so it is published (registered, and frozen) before
+        # it is stored, outside of the registry's lock: restricted code then cannot change, delete, copy or
+        # serialize it; a lock that another thread holds fails the registration, which stores nothing (qore#8245)
+        try {
+            SandboxManager::freezePublishedObjects(factory, PublishedClasses);
+        } catch (hash<ExceptionInfo> ex) {
+            # the class of a module outside of library code that restricted code loaded first: the refusal
+            # names the module and the remedy
+            SandboxPublication::explainRefusal(factory, "transcriber factory", ex);
+            rethrow;
+        }
         registry_lock.lock();
         on_exit registry_lock.unlock();
-        string mode = factory.getMode();
-        if (transcriber_cache{mode}) {
-            throw "SPEECH-CONFIG-ERROR",
-                sprintf("transcriber factory for %y has already been registered",
-                    mode);
-        }
+        checkNotRegistered(transcriber_cache, mode, "SPEECH-CONFIG-ERROR",
+            "transcriber factory for %y has already been registered");
         transcriber_cache{mode} = factory;
     }
 
@@ -324,20 +371,51 @@ public class SpeechProviderRegistry {
         @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
             registry, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
             registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them
-            in Qore::SandboxManager::callDetached())
+            in Qore::SandboxManager::callDetached()); or the publication of the factory was refused, also because
+            its class is declared by a module that is not library code and that restricted code loaded first, which
+            the message names with the remedy (see @ref sandbox_published_objects)
+        @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of an object that the factory reaches, so that it
+            cannot be published; nothing is stored
+
+        @note every caller of the registry gets the factory itself, so it is published (registered process-wide, and
+        frozen with Qore::SandboxManager::freezePublishedObjects()) before it is stored: restricted code cannot
+        change, delete, copy or serialize it (qore#8245)
     */
     static registerSynthesizerFactory(AbstractSpeechSynthesizerFactory factory) {
         # the registry is process-wide: restricted code cannot change it, and code that a sandbox governs
         # registers only values that record no sandbox (qore#6744, qore#7745)
-        SandboxManager::checkProcessWideRegistrationOf("change the speech provider factory registry", factory);
+        try {
+            SandboxManager::checkProcessWideRegistrationOf("change the speech provider factory registry", factory);
+        } catch (hash<ExceptionInfo> ex) {
+            # a module outside of library code that sandboxed code loaded first: the refusal names the
+            # module and the remedy
+            SandboxPublication::explainRefusal(factory, "speech synthesizer factory", ex);
+            rethrow;
+        }
+        string mode = factory.getMode();
+        # a key that is taken is refused before the factory is published, so that a refused registration does
+        # not leave the caller's factory frozen; the store below checks again under the lock
+        {
+            registry_lock.lock();
+            on_exit registry_lock.unlock();
+            checkNotRegistered(synthesizer_cache, mode, "SPEECH-CONFIG-ERROR",
+                "synthesizer factory for %y has already been registered");
+        }
+        # every caller of the registry gets the factory itself, so it is published (registered, and frozen) before
+        # it is stored, outside of the registry's lock: restricted code then cannot change, delete, copy or
+        # serialize it; a lock that another thread holds fails the registration, which stores nothing (qore#8245)
+        try {
+            SandboxManager::freezePublishedObjects(factory, PublishedClasses);
+        } catch (hash<ExceptionInfo> ex) {
+            # the class of a module outside of library code that restricted code loaded first: the refusal
+            # names the module and the remedy
+            SandboxPublication::explainRefusal(factory, "speech synthesizer factory", ex);
+            rethrow;
+        }
         registry_lock.lock();
         on_exit registry_lock.unlock();
-        string mode = factory.getMode();
-        if (synthesizer_cache{mode}) {
-            throw "SPEECH-CONFIG-ERROR",
-                sprintf("synthesizer factory for %y has already been registered",
-                    mode);
-        }
+        checkNotRegistered(synthesizer_cache, mode, "SPEECH-CONFIG-ERROR",
+            "synthesizer factory for %y has already been registered");
         synthesizer_cache{mode} = factory;
     }
 

@@ -53,6 +53,11 @@ member, or module::<key> for a closure that a module block assigns (module::init
               terminal, for example), that decides only how it behaves for them, or that checks functional domains
               other than process control that it is given (a domain check whose domain is not a constant); its class
               is "-"
+    share     a definition that marks an object of a shared-trusted-mutable registry as a shared object
+              (SandboxManager::shareObject()) or publishes what such a registry stores
+              (SandboxManager::freezePublishedObjects(), directly, through a helper of the list that calls it or
+              through another share line); its class is "-",
+              and it names its registry, which must be shared-trusted-mutable (shared_trusted_problems())
 
 and <class>, for an entry, an unchecked entry or a getter, is what the registry stores and how it hands it out:
 
@@ -62,6 +67,16 @@ and <class>, for an entry, an unchecked entry or a getter, is what the registry 
     frozen-on-publish     objects that are frozen (made read-only for every caller) when they are registered, so
                           that a getter can hand them out live
     copied-on-hand-out    objects that a getter copies before it hands them out
+    shared-trusted-mutable
+                          objects that trusted code marks as shared objects (SandboxManager::shareObject()) when it
+                          creates them, so that only trusted code changes, deletes, copies or serializes them, and that
+                          a getter hands out live; whatever trusted code stores in them is published or marked when it
+                          is stored.  The tests enforce it (shared_trusted_problems()): the registry has a share line
+                          whose definition calls SandboxManager::shareObject() (where its objects are created), and
+                          each of its entry and unchecked lines is a store whose definition calls
+                          SandboxManager::shareObject(), SandboxManager::freezePublishedObjects(), a share line's
+                          definition or another such store of the registry, or says at the end of its line that it
+                          "# stores no object" (a removal or a lock), with the reason
     handed-out-live:<g>   objects that a getter hands out live today; <g> is the group of registries that one step of
                           qore#8245's migration moves to one of the classes above:
                               a  DataProvider factories and types: DataProvider::registerFactory() and registerType(),
@@ -128,16 +143,16 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[3]
 LIST = Path(__file__).resolve().parent / "process-wide-registries.txt"
 
-KINDS = {"entry", "getter", "unchecked", "reader", "helper", "gate"}
+KINDS = {"entry", "getter", "unchecked", "reader", "helper", "gate", "share"}
 
 #! the kinds of the definitions of a registry, whose lines have a class
 REGISTRY_KINDS = {"entry", "getter", "unchecked"}
-CLASSES = {"data-only", "never-handed-out", "frozen-on-publish", "copied-on-hand-out"} | {
+CLASSES = {"data-only", "never-handed-out", "frozen-on-publish", "copied-on-hand-out", "shared-trusted-mutable"} | {
     "handed-out-live:%s" % g for g in "abcdef"}
 
 #! the process-wide registration checks in C++ sources
 CPP_REGISTRATION_CHECKS = ("qore_check_process_wide_registration", "qore_check_process_wide_registration_of",
-                           "qore_process_wide_registration_of_allowed")
+                           "qore_process_wide_registration_of_allowed", "qore_freeze_published_objects")
 
 #! the checks and the hand-out marker in C++ sources: the registration checks, the checks that refuse sandboxed,
 #! restricted or untrusted callers or callers restricted from process control, and the marker
@@ -159,7 +174,8 @@ CPP_CHECKS = CPP_REGISTRATION_CHECKS + (
 
 #! the process-wide registration checks in Qore sources (SandboxManager's static methods)
 QORE_REGISTRATION_CHECKS = ("checkProcessWideRegistration", "checkProcessWideRegistrationOf",
-                            "isProcessWideRegistrationAllowed", "isProcessWideRegistrationAllowedFor")
+                            "isProcessWideRegistrationAllowed", "isProcessWideRegistrationAllowedFor",
+                            "freezePublishedObjects")
 
 #! the checks in Qore sources (SandboxManager's static methods): the registration checks and the checks that refuse
 #! sandboxed, restricted or untrusted callers or callers restricted from process control
@@ -170,7 +186,7 @@ QORE_REGISTRATION_CHECKS = ("checkProcessWideRegistration", "checkProcessWideReg
 #! information about the caller
 QORE_CHECKS = QORE_REGISTRATION_CHECKS + (
     "isSandboxed", "isRestricted", "isGoverned", "isUncontrolledApiAllowed", "isCallerRestricted", "isLentToRestricted",
-    "check_caller_domain_access", "check_creator_domain_access", "checkCallerClientDomains")
+    "check_caller_domain_access", "check_creator_domain_access", "checkCallerClientDomains", "checkPublication")
 
 #! the domain constants that include process control, in Qore and in C++
 PROCESS_DOMAINS = {"DOM_PROCESS_CONTROL", "QDOM_PROCESS", "QDOM_ALL"}
@@ -831,6 +847,198 @@ def registry_problems(listed):
     return problems
 
 
+#! the class of the registries whose objects trusted code marks as shared when it creates them
+SHARED_TRUSTED = "shared-trusted-mutable"
+
+#! the calls that mark or publish an object, for shared_trusted_problems()
+PUBLICATION_CALLS = ("SandboxManager::shareObject", "SandboxManager::freezePublishedObjects")
+
+#! the comment of an entry of a shared-trusted-mutable registry that stores no object
+STORES_NO_OBJECT = "stores no object"
+
+
+def list_comments():
+    """Returns {(path, name): comment} for the lines of the list with a comment at their end."""
+    rv = {}
+    for line in LIST.read_text(encoding="utf-8").split("\n"):
+        fields, _, comment = line.partition("#")
+        fields = fields.split()
+        if len(fields) in (4, 5) and comment.strip("# \t"):
+            rv[(fields[2], fields[3])] = comment.strip("# \t")
+    return rv
+
+
+def definition_code(path, name, paths=None):
+    """Returns the code (without comments and strings) of the definitions of the name in the file, all overloads
+    together, or None if the file defines none."""
+    p = paths[path] if paths else ROOT / path
+    if not p.is_file():
+        return None
+    code, defs = read_code(p)
+    parts = [code[start:end] for start, end, n in defs if n == name]
+    return "\n".join(parts) if parts else None
+
+
+def calls_any(code, names):
+    """True if code calls one of the names (Class::name, or a bare name, also as a method of another object)."""
+    if not names:
+        return False
+    return re.search(r"(?<![\w:])(?:%s)\s*\(" % "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)),
+                     code) is not None
+
+
+def shared_trusted_problems(listed, comments, paths=None):
+    """Returns the problems of the shared-trusted-mutable registries and of the share lines.
+
+    A share line names a registry of that class and its definition marks or publishes (calls
+    SandboxManager::shareObject(), SandboxManager::freezePublishedObjects() or the definition of another share line);
+    such a registry has a share line whose definition calls SandboxManager::shareObject() (where its objects are
+    created), and each of its entry and unchecked lines is a store that marks or publishes what it stores (it calls a
+    publication call, a share line's definition or another such store of the registry) or says that it stores no
+    object."""
+    registries = {reg for kind, cls, _, reg in listed.values()
+                  if kind in REGISTRY_KINDS and cls.split("+")[0] == SHARED_TRUSTED}
+    shares = {key: v for key, v in listed.items() if v[0] == "share"}
+    problems = []
+    # the share lines that mark or publish, to a fixed point (a share line may call another)
+    codes = {key: definition_code(key[0], key[1], paths) for key in shares}
+    for key, (_, _, n, reg) in sorted(shares.items(), key=lambda kv: kv[1][2]):
+        if reg not in registries:
+            problems.append("line %d: share line %s names registry %s, which is not %s" % (n, key[1], reg,
+                                                                                             SHARED_TRUSTED))
+        if codes[key] is None:
+            problems.append("line %d: %s is not defined in %s" % (n, key[1], key[0]))
+    marking = set()
+    names = set(PUBLICATION_CALLS)
+    # a helper of the list that publishes (it calls a publication call itself), called by its qualified name
+    names |= {key[1] for key, v in listed.items() if v[0] == "helper"
+              and calls_any(definition_code(key[0], key[1], paths) or "", PUBLICATION_CALLS)}
+    changed = True
+    while changed:
+        changed = False
+        for key, code in codes.items():
+            if key not in marking and code is not None and calls_any(code, names):
+                marking.add(key)
+                names.add(key[1].split("::")[-1])
+                changed = True
+    for key, (_, _, n, _) in sorted(shares.items(), key=lambda kv: kv[1][2]):
+        if codes[key] is not None and key not in marking:
+            problems.append("line %d: share line %s neither marks nor publishes (it calls none of %s or the other "
+                            "share lines)" % (n, key[1], ", ".join(PUBLICATION_CALLS)))
+    for reg in sorted(registries):
+        creators = [key for key, v in shares.items() if v[3] == reg and codes[key] is not None
+                    and calls_any(codes[key], ("SandboxManager::shareObject",))]
+        if not creators:
+            problems.append("registry %s: no share line marks its objects as shared objects where they are created "
+                            "(a definition that calls SandboxManager::shareObject())" % reg)
+        stores = {key: v for key, v in listed.items() if v[3] == reg and v[0] in ("entry", "unchecked")}
+        pending = {key for key in stores if not comments.get(key, "").startswith(STORES_NO_OBJECT)}
+        store_codes = {key: definition_code(key[0], key[1], paths) for key in pending}
+        reg_names = set(names)
+        changed = True
+        while changed:
+            changed = False
+            for key in sorted(pending):
+                code = store_codes[key]
+                if code is not None and calls_any(code, reg_names):
+                    pending.discard(key)
+                    reg_names.add(key[1].split("::")[-1])
+                    changed = True
+        for key in sorted(pending, key=lambda k: stores[k][2]):
+            problems.append("line %d: %s stores in registry %s without marking or publishing what it stores (and "
+                            "its line does not say \"# %s\")" % (stores[key][2], key[1], reg, STORES_NO_OBJECT))
+    return problems
+
+
+#! the class of the registries whose objects are frozen when they are registered
+FROZEN_ON_PUBLISH = "frozen-on-publish"
+
+#! the groups of handed-out-live registries whose migration step of qore#8245 has landed: a registry of such a group
+#! that publishes what it stores cannot be listed as handed out live again (publication_problems()); a registry of a
+#! group still to migrate may publish ahead of its step (as the Hl7v2 schema registry marks its schemas); each step
+#! adds its group
+MIGRATED_GROUPS = {"a", "e"}
+
+
+def publishing_names(listed, comments, paths=None):
+    """Returns the names whose call publishes or marks what a store stores: the publication calls, the helpers of the
+    list that call one (by their qualified names), and, to a fixed point, the share lines and the stores of the
+    shared-trusted-mutable registries that call one of them (by their own names, as they are called as methods)."""
+    names = set(PUBLICATION_CALLS)
+    names |= {key[1] for key, v in listed.items() if v[0] == "helper"
+              and calls_any(definition_code(key[0], key[1], paths) or "", PUBLICATION_CALLS)}
+    candidates = {key: definition_code(key[0], key[1], paths) for key, v in listed.items()
+                  if v[0] == "share" or (v[0] in ("entry", "unchecked") and v[1].split("+")[0] == SHARED_TRUSTED
+                                         and not comments.get(key, "").startswith(STORES_NO_OBJECT))}
+    done = set()
+    changed = True
+    while changed:
+        changed = False
+        for key, code in candidates.items():
+            if key not in done and code is not None and calls_any(code, names):
+                done.add(key)
+                names.add(key[1].split("::")[-1])
+                changed = True
+    return names
+
+
+def publication_problems(listed, comments, paths=None):
+    """Returns the problems of the publication of what the registries store (qore#8245).
+
+    - each store (entry or unchecked line) of a frozen-on-publish registry publishes what it stores: it calls one of
+      publishing_names(), unless its line says that it "# stores no object"
+    - a store that publishes (calls one of publishing_names()) belongs to a frozen-on-publish or shared-trusted-mutable
+      registry, so that the class of a registry follows its code, or to a handed-out-live registry of a group that is
+      still to migrate (not in MIGRATED_GROUPS)
+    - a line that says that it "# stores no object" publishes nothing
+    - each class with a store of a shared-trusted-mutable registry that stores an object has a share line of its own
+      that calls SandboxManager::shareObject(), where its objects are created"""
+    names = publishing_names(listed, comments, paths)
+    problems = []
+    for key, (kind, cls, n, reg) in sorted(listed.items(), key=lambda kv: kv[1][2]):
+        if kind not in ("entry", "unchecked"):
+            continue
+        code = definition_code(key[0], key[1], paths)
+        if code is None:
+            continue
+        base = cls.split("+")[0]
+        no_object = comments.get(key, "").startswith(STORES_NO_OBJECT)
+        publishes = calls_any(code, names)
+        if no_object:
+            if publishes:
+                problems.append("line %d: %s says that it \"# %s\" but publishes or marks what it stores" %
+                                (n, key[1], STORES_NO_OBJECT))
+            continue
+        if base == FROZEN_ON_PUBLISH and not publishes:
+            problems.append("line %d: %s stores in %s registry %s without publishing what it stores" %
+                            (n, key[1], FROZEN_ON_PUBLISH, reg))
+        elif publishes and base not in (FROZEN_ON_PUBLISH, SHARED_TRUSTED) \
+                and not (base.startswith("handed-out-live:") and base.split(":", 1)[1] not in MIGRATED_GROUPS):
+            problems.append("line %d: %s publishes what it stores in registry %s, whose class is %s, not %s or %s" %
+                            (n, key[1], reg, cls, FROZEN_ON_PUBLISH, SHARED_TRUSTED))
+    # the classes of the stores of the shared-trusted-mutable registries, and their creation sites
+    creators = {}
+    for key, v in listed.items():
+        if v[0] == "share" and "::" in key[1]:
+            code = definition_code(key[0], key[1], paths)
+            if code is not None and calls_any(code, ("SandboxManager::shareObject",)):
+                creators.setdefault((v[3], key[0], key[1].rsplit("::", 1)[0]), []).append(v[2])
+    seen = set()
+    for key, (kind, cls, n, reg) in sorted(listed.items(), key=lambda kv: kv[1][2]):
+        if kind not in ("entry", "unchecked") or cls.split("+")[0] != SHARED_TRUSTED or "::" not in key[1] \
+                or comments.get(key, "").startswith(STORES_NO_OBJECT):
+            continue
+        owner = key[1].rsplit("::", 1)[0]
+        if (reg, key[0], owner) in seen:
+            continue
+        seen.add((reg, key[0], owner))
+        if (reg, key[0], owner) not in creators:
+            problems.append("line %d: class %s stores objects in registry %s but has no share line that marks its "
+                            "objects as shared objects where they are created (calls SandboxManager::shareObject())"
+                            % (n, owner, reg))
+    return problems
+
+
 def member_initializers(path):
     """Returns the members of classes whose initializer the file (relative to the repository) defines (Class::member):
     an initializer of a static member runs once, when the module is initialized."""
@@ -997,6 +1205,7 @@ def definitions(path):
 def valid_class(kind, cls):
     """True if the class is valid for the kind."""
     if kind not in REGISTRY_KINDS:
+        # a share line names its registry: its class is "-"
         return cls == "-"
     # a data-only registry stores no code
     return cls[:-5] in CLASSES - {"data-only"} if cls.endswith("+code") else cls in CLASSES
@@ -1187,10 +1396,11 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
         found = scan(listed)
         stale = ["line %d: %s %s" % (v[2], k[0], k[1]) for k, v in sorted(listed.items())
                  if k not in found and not (v[0] == "entry" and k[1] in member_initializers(k[0]))
-                 and (v[0] not in ("getter", "unchecked", "reader")
+                 and (v[0] not in ("getter", "unchecked", "reader", "share")
                       or (v[0] == "getter" and v[1].split("+")[0] in ("data-only", "never-handed-out"))
                       or k[1] not in definitions(k[0]))]
-        self.assertEqual([], stale, "entries of %s that the scan does not find (a getter, unchecked entry or reader "
+        self.assertEqual([], stale, "entries of %s that the scan does not find (a getter, unchecked entry, reader "
+                         "or share line "
                          "that the scan does not find: that its file does not define, or a getter of a registry that "
                          "is data-only or never handed out; an entry that the scan does not find that is not the "
                          "initializer of a static member)" % LIST.name)
@@ -1248,6 +1458,60 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
             # a check and a helper count; a gate (even one whose callers the scan follows) and no call do not
             self.assertEqual({("u.qc", "U::setA"), ("u.qc", "U::setB")},
                              directly_checked(listed, keys, {"u.qc": path}))
+
+    def test_publication(self):
+        self.assertEqual([], publication_problems(read_list(), list_comments()),
+                         "registries whose publication the list does not match (qore#8245)")
+
+    def test_shared_trusted_registries(self):
+        self.assertEqual([], shared_trusted_problems(read_list(), list_comments()),
+                         "%s registries whose objects are not marked where they are created, or whose stores do not "
+                         "mark or publish what they store" % SHARED_TRUSTED)
+
+    def test_shared_trusted_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "s.qc"
+            path.write_text("class S {\n    constructor() {\n        SandboxManager::shareObject(self);\n    }\n"
+                            "    private publishIt(auto v) {\n"
+                            "        SandboxManager::freezePublishedObjects(v, (\"S\",));\n    }\n"
+                            "    private wrap(auto v) {\n        publishIt(v);\n    }\n"
+                            "    set(auto v) {\n        wrap(v);\n        h.v = v;\n    }\n"
+                            "    setOuter(auto v) {\n        other.set(v);\n    }\n"
+                            "    setBare(auto v) {\n        h.v = v;\n    }\n"
+                            "    remove() {\n        remove h.v;\n    }\n"
+                            "    noMark() {\n    }\n}\n",
+                            encoding="utf-8")
+            paths = {"s.qc": path}
+            listed = {
+                ("s.qc", "S::constructor"): ("share", "-", 1, "s"),
+                ("s.qc", "S::publishIt"): ("share", "-", 2, "s"),
+                ("s.qc", "S::wrap"): ("share", "-", 3, "s"),
+                ("s.qc", "S::set"): ("entry", SHARED_TRUSTED, 4, "s"),
+                ("s.qc", "S::setOuter"): ("entry", SHARED_TRUSTED, 5, "s"),
+                ("s.qc", "S::setBare"): ("entry", SHARED_TRUSTED, 6, "s"),
+                ("s.qc", "S::remove"): ("entry", SHARED_TRUSTED, 7, "s"),
+                ("s.qc", "S::noMark"): ("share", "-", 8, "s"),
+                ("s.qc", "S::get"): ("getter", SHARED_TRUSTED, 9, "s"),
+            }
+            comments = {("s.qc", "S::remove"): "stores no object: a removal"}
+            # a store through a chain of share lines and through another store counts; a bare store and a share
+            # line that marks nothing do not; a removal that says so is not a store
+            self.assertEqual([
+                "line 8: share line S::noMark neither marks nor publishes (it calls none of "
+                "SandboxManager::shareObject, SandboxManager::freezePublishedObjects or the other share lines)",
+                "line 6: S::setBare stores in registry s without marking or publishing what it stores (and its line "
+                "does not say \"# stores no object\")"], shared_trusted_problems(listed, comments, paths))
+            # no creation site
+            del listed[("s.qc", "S::constructor")]
+            del listed[("s.qc", "S::noMark")]
+            del listed[("s.qc", "S::setBare")]
+            self.assertEqual(["registry s: no share line marks its objects as shared objects where they are created "
+                              "(a definition that calls SandboxManager::shareObject())"],
+                             shared_trusted_problems(listed, comments, paths))
+            # a share line of a registry of another class
+            listed[("s.qc", "S::constructor")] = ("share", "-", 1, "t")
+            self.assertIn("line 1: share line S::constructor names registry t, which is not %s" % SHARED_TRUSTED,
+                          shared_trusted_problems(listed, comments, paths))
 
     def test_registries_agree(self):
         self.assertEqual([], registry_problems(read_list()), "registries whose lines do not agree (a line names the "
@@ -1411,9 +1675,11 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
         lines = [line.split("#", 1)[0].split() for line in LIST.read_text(encoding="utf-8").split("\n")]
         lines = [line for line in lines if line]
         bad = [" ".join(line) for line in lines if len(line) not in (4, 5) or line[0] not in KINDS
-               or not valid_class(line[0], line[1]) or (len(line) == 5 and line[0] not in REGISTRY_KINDS)]
-        self.assertEqual([], bad, "lines of %s with an unknown kind, a class that is not valid for it or a registry "
-                         "for a kind that has none" % LIST.name)
+               or not valid_class(line[0], line[1])
+               or (len(line) == 5 and line[0] not in REGISTRY_KINDS | {"share"})
+               or (line[0] == "share" and len(line) != 5)]
+        self.assertEqual([], bad, "lines of %s with an unknown kind, a class that is not valid for it, a registry "
+                         "for a kind that has none or a share line without its registry" % LIST.name)
         keys = [(line[2], line[3]) for line in lines if len(line) in (4, 5)]
         self.assertEqual([], sorted({"%s %s" % k for k in keys if keys.count(k) > 1}), "duplicate entries")
 

@@ -670,7 +670,12 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
 
     #! Register a new data provider factory
     /** Restricted code registers no factory: a factory name that it took would be denied to the module that owns it;
-        code that a sandbox governs registers only a factory that records no sandbox (qore#7745)
+        code that a sandbox governs registers only a factory that records no sandbox (qore#7745).
+
+        Every caller of getFactory() gets the factory itself, so it is published before it is stored
+        (see @ref sandbox_published_objects): it is registered process-wide, and it and the data provider types and
+        fields that it holds get the shared mark, so that restricted code cannot change, delete, copy or serialize them
+        (qore#8245); code that a sandbox governs freezes only what it created in Qore::SandboxManager::callDetached().
 
         @param factory the new data provider factory
 
@@ -678,15 +683,48 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
-        Qore::SandboxManager::callDetached(); since %DataProvider 3.12)
+        Qore::SandboxManager::callDetached(); since %DataProvider 3.12); or the publication of the factory was
+        refused, also because another thread holds a lock of an object that it reaches, or because the factory's
+        class is declared by a module that is not library code and that restricted code loaded first, which the message
+        names with the remedy (see @ref sandbox_published_objects; since %DataProvider 3.14)
     */
     static registerFactory(AbstractDataProviderFactory factory) [dom=PROCESS_CONTROL] {
         # a factory name taken by restricted code would be denied to the module that owns it
-        DataProviderSandboxState::checkRegistrationOf("data provider factory", factory.getName(), factory);
+        try {
+            DataProviderSandboxState::checkPublicationOf("data provider factory", factory.getName(), factory);
+        } catch (hash<ExceptionInfo> ex) {
+            SandboxPublication::explainRefusal(factory, "factory", ex);
+            rethrow;
+        }
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
         if (DataProviderSandboxState::detachRegistration()) {
             DataProviderSandboxState::runRegistration(sub () { DataProvider::registerFactory(factory); });
             return;
+        }
+        # a name that is taken (and not by the same class of the same module, injected again) is refused before the
+        # factory is published, so that a refused registration does not leave the caller's factory frozen; the store
+        # below checks again under the lock
+        {
+            # the factory's metadata is read before the Gate is taken (see the store below)
+            string fname = factory.getName();
+            string fclass = factory.className();
+            *string mod_name = Class::getClass(factory).getModuleName();
+            factory_cache_lock.enter();
+            on_exit factory_cache_lock.exit();
+            if (factory_cache{fname} && !(mod_name && factory_module_map{fclass} == mod_name)) {
+                throw "PROVIDER-ERROR", sprintf("provider %y has already been registered", fname);
+            }
+        }
+        # every caller gets the factory: it is published (registered, and frozen with the types and fields that it
+        # holds) before it is stored, so that restricted code cannot change, delete, copy or serialize it (qore#8245)
+        try {
+            DataProviderSandboxState::publish("data provider factory", factory.getName(), factory,
+                DataProviderSandboxState::FactoryClasses);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "DATA-PROVIDER-REGISTRATION-DENIED") {
+                SandboxPublication::explainRefusal(factory, "factory", ex);
+            }
+            rethrow;
         }
         # Resolve object-backed metadata before taking the shared registry Gate. AOT module
         # initialization can register factories concurrently in separate Programs, and these
@@ -1164,18 +1202,28 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         @throw DATA-PROVIDER-REGISTRATION-DENIED the type holds a type or field that code a sandbox governs created,
         which cannot be marked as a shared object (qore#7740); or the calling code is restricted or acts for
         restricted code, or a sandbox governs it and the type records the provenance of a sandbox or runs the code of a
-        sandboxed Program (create it in Qore::SandboxManager::callDetached(); qore#7745)
+        sandboxed Program (create it in Qore::SandboxManager::callDetached(); qore#7745); or the publication of the
+        type was refused, also because another thread holds a lock of an object that it reaches (since %DataProvider
+        3.14)
 
         @note
         - types are stored based on the path provided which may differ from their type names (which may be generic
           and therefore not suitable for indexing)
         - every caller of the process-wide cache gets the type, so a type that code no sandbox governs registers is
           frozen (see AbstractDataProviderType::freeze()): sandboxed code cannot change or delete it, or the types
-          and fields that it holds, also those added to it later (qore#7728)
+          and fields that it holds, also those added to it later (qore#7728); it is then published (see
+          @ref sandbox_published_objects), which registers it process-wide and gives the shared mark to every type
+          and field that it reaches (qore#8245)
     */
     static registerType(string path, AbstractDataProviderType type) [dom=PROCESS_CONTROL] {
-        # a type path taken by restricted code would be denied to the module that owns it
-        DataProviderSandboxState::checkRegistrationOf("data provider type", path, type);
+        # a type path taken by restricted code would be denied to the module that owns it; the type cache publishes
+        # the type (see DataProviderTypeEntry::freezeShared())
+        try {
+            DataProviderSandboxState::checkPublicationOf("data provider type", path, type);
+        } catch (hash<ExceptionInfo> ex) {
+            SandboxPublication::explainRefusal(type, "type", ex);
+            rethrow;
+        }
         # code that a trusted (governed) sandbox governs: the registration runs detached from it (qore#7745)
         if (DataProviderSandboxState::detachRegistration()) {
             DataProviderSandboxState::runRegistration(sub () { DataProvider::registerType(path, type); });
@@ -1184,6 +1232,10 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         try {
             type_cache.registerType(path, type, NOTHING, True);
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "DATA-PROVIDER-REGISTRATION-DENIED") {
+                SandboxPublication::explainRefusal(type, "type", ex);
+                rethrow;
+            }
             if (ex.err == "TYPE-ERROR") {
                 # check if type is being re-registered after module injection
                 if (!DataProvider::checkInjection(type, type_module_map)) {
