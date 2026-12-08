@@ -4016,8 +4016,13 @@ void q_append_escaped(QoreString& desc, const char* str, size_t len) {
     }
 }
 
-int q_check_no_nul(const char* str, size_t len, const char* what, const char* what_plural, const char* err,
-        ExceptionSink* xsink) {
+//! checks that \a str has no NUL character; \a is_path: \a str is a file-system path
+/** The description of a path's error is masked (it gives neither the path nor the offset of the NUL character) for
+    the code that the messages of a file-system policy do not name host directories to (qore_fs_policy_msg_restricted()),
+    as every message about a path is for that code; the other strings (host names, function names, ...) are shown
+*/
+static int q_check_no_nul_intern(const char* str, size_t len, const char* what, const char* what_plural,
+        const char* err, bool is_path, ExceptionSink* xsink) {
     assert(str || !len);
     assert(what);
     assert(what_plural);
@@ -4027,8 +4032,8 @@ int q_check_no_nul(const char* str, size_t len, const char* what, const char* wh
     if (!nul) {
         return 0;
     }
-    if (qore_msg_restricted() || qore_caller_no_external_info() || qore_code_origin_sandboxed(nullptr)) {
-        // Do not echo the full refused path or directory-length offset to restricted/sandboxed code
+    if (is_path && qore_fs_policy_msg_restricted()) {
+        // neither the refused path nor the offset of its NUL character (the length of its directories) is given
         xsink->raiseExceptionArg(err, EINVAL, "%s contains a NUL character; %s cannot contain NUL characters",
             what, what_plural);
         return -1;
@@ -4042,8 +4047,13 @@ int q_check_no_nul(const char* str, size_t len, const char* what, const char* wh
     return -1;
 }
 
+int q_check_no_nul(const char* str, size_t len, const char* what, const char* what_plural, const char* err,
+        ExceptionSink* xsink) {
+    return q_check_no_nul_intern(str, len, what, what_plural, err, false, xsink);
+}
+
 int q_check_path(const char* path, size_t len, const char* err, ExceptionSink* xsink) {
-    return q_check_no_nul(path, len, "path", "paths", err, xsink);
+    return q_check_no_nul_intern(path, len, "path", "paths", err, true, xsink);
 }
 
 int q_check_path(const QoreString& path, const char* err, ExceptionSink* xsink) {

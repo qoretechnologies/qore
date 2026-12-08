@@ -115,13 +115,11 @@ struct QoreSandboxMembers {
 static constexpr unsigned long QORE_PROC_SUPER_MAGIC = 0x9fa0;
 #endif
 
-//! true if the messages of a file-system policy are for code that is not given the paths of the policy's configuration
-/** The sandbox root is a directory of the host that the host configured: it is named neither to code restricted from
-    external information (qore#7507) nor to sandboxed code, the code whose access the policy decides, also where the
-    library checks for it on the async I/O thread (qore_code_origin_sandboxed(), which fails closed as
-    qore_caller_is_sandboxed()); the unrestricted host, which configured it, gets it for its diagnostics
-*/
-static bool qore_fs_policy_msg_restricted() {
+// the sandbox root is a directory of the host that the host configured: it is named neither to code restricted from
+// external information (qore#7507) nor to sandboxed code, the code whose access the policy decides, also where the
+// library checks for it on the async I/O thread (qore_code_origin_sandboxed(), which fails closed as
+// qore_caller_is_sandboxed()); the unrestricted host, which configured it, gets it for its diagnostics
+bool qore_fs_policy_msg_restricted() {
     return qore_msg_restricted() || qore_caller_no_external_info() || qore_code_origin_sandboxed(nullptr);
 }
 

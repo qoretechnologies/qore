@@ -3823,6 +3823,14 @@ DLLLOCAL bool qore_trusted_build_hides_nothing();
 //! for a sandboxed submitter), else qore_caller_is_sandboxed() (qore#7139, qore#7232)
 DLLLOCAL bool qore_code_origin_sandboxed(qore_program_id_t* pgm_id);
 
+//! Returns true if the messages about file-system paths are for code that is not given host paths it did not give
+/** True if the messages are restricted (qore_msg_restricted()), the calling code is restricted from external
+    information (qore_caller_no_external_info()), or the code is sandboxed or acts for sandboxed code
+    (qore_code_origin_sandboxed()): such code is given neither the sandbox root nor the paths that a file-system check
+    refuses (q_check_path()); the unrestricted host gets them for its diagnostics
+*/
+DLLLOCAL bool qore_fs_policy_msg_restricted();
+
 //! Sets the origin of the exceptions that the current thread raises while it exists: work that the library does for a
 //! sandboxed submitter where no sandbox context is applied, such as a C++ step of an operation on the async I/O thread
 //! (qore#7232)
