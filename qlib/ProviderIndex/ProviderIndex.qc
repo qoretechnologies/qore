@@ -799,18 +799,20 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         # app -> action ("" for the app itself) -> failures
         hash<string, hash<string, list<hash<auto>>>> identities = {};
         foreach hash<DataProviderDiscoveryFailureInfo> failure in (unavailable) {
+            string app = normalizeToUtf8(failure.app);
+            *string action = exists failure.action ? normalizeToUtf8(failure.action) : NOTHING;
             hash<auto> record = {} + <ProviderIndexFailureInfo>{
                 "kind": failure.kind,
-                "app": failure.app,
-                "action": failure.action,
+                "app": app,
+                "action": action,
                 "phase": failure.phase,
-                "error": failure.error,
-                "description": failure.description,
+                "error": normalizeToUtf8(failure.error),
+                "description": normalizeToUtf8(failure.description),
                 "module": getFailureModule(failure.module_context, module_names),
             };
-            string key = failure.action ?? "";
-            if (!inlist(record, identities{failure.app}{key})) {
-                identities{failure.app}{key} += record;
+            string key = action ?? "";
+            if (!inlist(record, identities{app}{key})) {
+                identities{app}{key} += record;
             }
         }
         hash<string, list<hash<auto>>> rv = {};
@@ -844,13 +846,17 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             return NOTHING;
         }
         if (*string name = module_names{module_context}) {
-            return name;
+            return normalizeToUtf8(name);
+        }
+        string ctx = normalizeToUtf8(module_context);
+        if (*string name = module_names{ctx}) {
+            return normalizeToUtf8(name);
         }
         # a path that is not a loaded module does not identify one
-        if (module_context =~ /[\/\\]/ || module_context =~ /\.(qm|qmod)$/i) {
+        if (ctx =~ /[\/\\]/ || ctx =~ /\.(qm|qmod)$/i) {
             return NOTHING;
         }
-        return module_context;
+        return ctx;
     }
 
     #! Returns the number of apps and actions recorded as unavailable, for the summary of an index build
@@ -874,42 +880,104 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         };
     }
 
-    #! Sanitizes a value for the single-line warning of an index build and caps its character length
-    /** @param text the text to sanitize
-        @param max_length the maximum number of characters to keep before appending \c "..."
+    #! Replaces invalid UTF-8 bytes with U+FFFD while preserving valid ASCII and valid UTF-8 sequences
+    /** @param raw the raw bytes to scan according to RFC 3629 UTF-8 rules
 
-        @return the text on one line in UTF-8, with runs of C0/C1 control characters (including DEL) and Unicode line
-        and paragraph separators (U+2028, U+2029) replaced by a space, trimmed, and shortened to its first
-        @a max_length characters followed by \c "..." if it is longer; invalid byte sequences are replaced with spaces
-        so logging never throws
+        @return a valid UTF-8 string keeping every valid ASCII and multi-byte UTF-8 sequence and replacing each
+        invalid byte (including lone continuations, truncated sequences, overlong encodings, UTF-16 surrogates, and
+        values above U+10FFFF) with \c U+FFFD
     */
-    private:internal static string formatLoggedText(*string text, int max_length) {
+    private:internal static string sanitizeInvalidUtf8Bytes(binary raw) {
+        binary out = binary();
+        int n = raw.size();
+        int i = 0;
+        while (i < n) {
+            int b0 = raw[i];
+            if (b0 < 0x80) {
+                out += raw.substr(i, 1);
+                ++i;
+            } else if (b0 >= 0xc2 && b0 <= 0xdf && i + 1 < n
+                    && (raw[i + 1] & 0xc0) == 0x80) {
+                out += raw.substr(i, 2);
+                i += 2;
+            } else if (b0 == 0xe0 && i + 2 < n
+                    && raw[i + 1] >= 0xa0 && raw[i + 1] <= 0xbf
+                    && (raw[i + 2] & 0xc0) == 0x80) {
+                out += raw.substr(i, 3);
+                i += 3;
+            } else if (((b0 >= 0xe1 && b0 <= 0xec) || (b0 >= 0xee && b0 <= 0xef)) && i + 2 < n
+                    && (raw[i + 1] & 0xc0) == 0x80
+                    && (raw[i + 2] & 0xc0) == 0x80) {
+                out += raw.substr(i, 3);
+                i += 3;
+            } else if (b0 == 0xed && i + 2 < n
+                    && raw[i + 1] >= 0x80 && raw[i + 1] <= 0x9f
+                    && (raw[i + 2] & 0xc0) == 0x80) {
+                out += raw.substr(i, 3);
+                i += 3;
+            } else if (b0 == 0xf0 && i + 3 < n
+                    && raw[i + 1] >= 0x90 && raw[i + 1] <= 0xbf
+                    && (raw[i + 2] & 0xc0) == 0x80
+                    && (raw[i + 3] & 0xc0) == 0x80) {
+                out += raw.substr(i, 4);
+                i += 4;
+            } else if (b0 >= 0xf1 && b0 <= 0xf3 && i + 3 < n
+                    && (raw[i + 1] & 0xc0) == 0x80
+                    && (raw[i + 2] & 0xc0) == 0x80
+                    && (raw[i + 3] & 0xc0) == 0x80) {
+                out += raw.substr(i, 4);
+                i += 4;
+            } else if (b0 == 0xf4 && i + 3 < n
+                    && raw[i + 1] >= 0x80 && raw[i + 1] <= 0x8f
+                    && (raw[i + 2] & 0xc0) == 0x80
+                    && (raw[i + 3] & 0xc0) == 0x80) {
+                out += raw.substr(i, 4);
+                i += 4;
+            } else {
+                out += <efbfbd>;
+                ++i;
+            }
+        }
+        return binary_to_string(out, "UTF-8");
+    }
+
+    #! Normalizes a string to valid UTF-8 so failure records can always be serialized and logged
+    /** @param text the text to normalize
+
+        @return a valid UTF-8 string: valid UTF-8 inputs are returned unchanged, valid strings in other encodings are
+        converted to UTF-8, and strings with invalid byte sequences keep valid ASCII and valid UTF-8 sequences while
+        replacing each invalid byte with \c U+FFFD
+    */
+    private:internal static string normalizeToUtf8(*string text) {
         if (!exists text || !text.size()) {
             return "";
         }
-        string rv;
-        if (text.encoding() == "UTF-8" && text.isEncodingValid()) {
-            rv = text;
-        } else {
-            try {
-                rv = convert_encoding(text, "UTF-8");
-            } catch (hash<ExceptionInfo> ex) {
-                # Invalid encoding: replace control and non-ASCII bytes with spaces so logging never throws
-                binary raw = binary(text);
-                string out = "";
-                for (int i = 0; i < raw.size(); ++i) {
-                    int b = raw[i];
-                    out += (b < 0x20 || b >= 0x7f) ? " " : chr(b);
-                }
-                rv = trim(regex_subst(out, ' +', " ", RE_Global));
-                if (rv.length() > max_length) {
-                    rv = rv.substr(0, max_length) + "...";
-                }
-                return rv;
-            }
+        if (text.encoding() == "UTF-8") {
+            return text.isEncodingValid() ? text : sanitizeInvalidUtf8Bytes(binary(text));
         }
-        rv = trim(regex_subst(rv, '[\x00-\x1f\x7f-\x9f\x{2028}\x{2029}]+', " ", RE_Global));
-        if (rv.length() > max_length) {
+        try {
+            return convert_encoding(text, "UTF-8");
+        } catch (hash<ExceptionInfo> ex) {
+            return sanitizeInvalidUtf8Bytes(binary(text));
+        }
+    }
+
+    #! Sanitizes a value for single-line logging of an index build and optionally caps its character length
+    /** @param text the text to sanitize
+        @param max_length optional maximum number of characters to keep before appending \c "..."
+
+        @return the text on one line in valid UTF-8, with runs of Unicode control (\c Cc), format/bidi/zero-width
+        (\c Cf), line-separator (\c Zl), and paragraph-separator (\c Zp) characters replaced by a single space,
+        trimmed, and shortened to its first @a max_length characters followed by \c "..." if @a max_length is given
+        and the result is longer
+    */
+    private:internal static string formatLoggedText(*string text, *int max_length) {
+        string rv = normalizeToUtf8(text);
+        if (!rv.size()) {
+            return "";
+        }
+        rv = trim(regex_subst(rv, '[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+', " ", RE_Global));
+        if (exists max_length && rv.length() > max_length) {
             rv = rv.substr(0, max_length) + "...";
         }
         return rv;
@@ -918,19 +986,20 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
     #! Returns the description of a failure as named in the warning of an index build
     /** @param desc the description of the failure
 
-        @return the description on one line, with runs of control characters and Unicode line/paragraph separators
-        replaced by a space, trimmed, and shortened to its first @ref MaxLoggedDescriptionLength characters followed by
-        \c "..." if it is longer, or \c "" if the description is empty or contains only whitespace/control characters
+        @return the description on one line in valid UTF-8, with runs of Unicode control, format/bidi, and
+        line/paragraph separator characters replaced by a space, trimmed, and shortened to its first
+        @ref MaxLoggedDescriptionLength characters followed by \c "..." if it is longer, or \c "" if the description
+        is empty or contains only whitespace/control/format characters
     */
     private:internal static string getLoggedDescription(*string desc) {
         return formatLoggedText(desc, MaxLoggedDescriptionLength);
     }
 
     #! Logs the apps and actions recorded as unavailable in a published index
-    /** One warning names up to @ref MaxLoggedFailures failed apps and actions with their errors and descriptions,
-        with control and line-separator characters replaced by spaces, names capped to @ref MaxLoggedNameLength
-        characters and descriptions capped to @ref MaxLoggedDescriptionLength characters on one line, and each
-        failure is logged in full at debug level
+    /** One warning names up to @ref MaxLoggedFailures failed apps and actions with their errors and quoted
+        descriptions, with Unicode control, format/bidi, and line-separator characters replaced by spaces, names
+        capped to @ref MaxLoggedNameLength characters and descriptions capped to @ref MaxLoggedDescriptionLength
+        characters on one line, and each failure is logged in full (sanitized, without truncation) at debug level
 
         @param failuremap the failures recorded in the index
     */
@@ -952,13 +1021,16 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
                     string err = formatLoggedText(failure.error, MaxLoggedNameLength);
                     string desc = getLoggedDescription(failure.description);
                     names += desc.val()
-                        ? sprintf("%s%s (%s: %s)", app, action, err, desc)
+                        ? sprintf("%s%s (%s: %y)", app, action, err, desc)
                         : sprintf("%s%s (%s)", app, action, err);
                 }
                 ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelDebug,
                     "unavailable in the data provider index: [app %y]%s: %s phase %s: %s: %s",
-                    failure.app, exists failure.action ? "/" + failure.action : "", failure.kind, failure.phase,
-                    failure.error, failure.description);
+                    formatLoggedText(failure.app),
+                    exists failure.action ? "/" + formatLoggedText(failure.action) : "",
+                    failure.kind, failure.phase,
+                    formatLoggedText(failure.error),
+                    formatLoggedText(failure.description));
             }
         }
         ProviderIndex::addIndexDiagnostic(ProviderIndexDiagnosticReason::IndexPublishedWithFailures);
@@ -1685,8 +1757,8 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
         }, ProviderIndexUtil::MaxDiagnosticsLimit);
         if (*hash<ExceptionInfo> ex = inspection.exception) {
             # the error is reported by the build; the details are written to the worker's standard error
-            result.error = sprintf("%s: %s", ex.err, ex.desc);
-            result.error_detail = get_exception_string(ex);
+            result.error = normalizeToUtf8(sprintf("%s: %s", ex.err, ex.desc));
+            result.error_detail = normalizeToUtf8(get_exception_string(ex));
             rc = 2;
         } else {
             result += inspection.result;
@@ -1841,7 +1913,7 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
         rv.report = toPlainData(report);
         # the build does not load the worker's modules, so the owners of the failures are resolved here
         hash<string, string> module_names = getModuleNames();
-        rv.failure_modules = map {$1.module_context: getFailureModule($1.module_context, module_names)},
+        rv.failure_modules = map {normalizeToUtf8($1.module_context): getFailureModule($1.module_context, module_names)},
             report.unavailable, exists getFailureModule($1.module_context, module_names);
         return rv + ConnectionSchemeCache::publishStableRegistrySnapshot(
             scheme_registry_revision, hash<auto> sub () {
@@ -1893,15 +1965,17 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
         };
     }
 
-    #! Returns the given value with all objects and call references replaced by descriptions
+    #! Returns the given value with all objects and call references replaced by descriptions and strings normalized to valid UTF-8
     private:internal static auto toPlainData(auto value) {
         switch (value.typeCode()) {
             case NT_HASH:
-                return map {$1.key: toPlainData($1.value)}, value.pairIterator();
+                return map {normalizeToUtf8($1.key): toPlainData($1.value)}, value.pairIterator();
             case NT_LIST:
                 return map toPlainData($1), value;
             case NT_OBJECT:
                 return sprintf("<object of class %s>", value.className());
+            case NT_STRING:
+                return normalizeToUtf8(value);
         }
         if (value.callp()) {
             return "<call reference>";
