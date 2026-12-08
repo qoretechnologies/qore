@@ -758,10 +758,13 @@ static inline qore_type_t qore_ir_value_node_type(const QoreValue& value) {
 }
 
 //! Returns true if the load of an "auto" local paired with a generic += (auto_local_string_append) borrows a value
-//! of the node type \a type: the operation changes a string, a list or a hash that the local holds alone in place
-//! (qore_rt_add_assign_local_any(); qore#6279, qore#7421)
+//! of the node type \a type: the operation changes a string, a list, a hash or a binary that the local holds alone in
+//! place (qore_rt_add_assign_local_any(); qore#6279, qore#7421, qore#5578)
 static inline bool qore_ir_auto_local_add_borrows(qore_type_t type) {
-    return type == NT_STRING || type == NT_LIST || type == NT_HASH;
+    // one bit test on the load paths of execute(): the four types are below 16
+    static_assert(NT_STRING < 16 && NT_LIST < 16 && NT_HASH < 16 && NT_BINARY < 16);
+    constexpr unsigned mask = (1u << NT_STRING) | (1u << NT_LIST) | (1u << NT_HASH) | (1u << NT_BINARY);
+    return static_cast<unsigned>(type) < 16 && ((1u << type) & mask);
 }
 
 // The mode in which a store assigns the given value: a store in AssignmentMode::Element (the variable of a foreach

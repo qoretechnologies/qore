@@ -1,0 +1,207 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT and AOT code generation of the in-place changes of locals and of their copies
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class IRLocalChangeInPlaceTest
+
+#! a loop changing a variable with +=, push, splice or extract changes its value in place in every mode (qore#5578)
+/** The AST interpreter changes a variable's string, list, hash or binary in place when the variable is its only
+    owner; the compiled tiers copied it on every change in some cases, which made N changes cost O(N^2): the += of a
+    binary that an untyped local holds, splice and extract with an operand that reads the list (<tt>splice l,
+    l.size(), 0, x</tt>), and the += of a top-level local in a function compiled to native code.  The check is
+    deterministic: with \c QORE_TRACE_COW_COPY set, the runtime reports the copies that the lvalue code and the
+    string append and list push helpers of the compiled tiers make of a shared value before changing it
+    (qore_trace_cow_copy()), which are the copies that these operators make of a variable's value, and
+    \c IRLocalChangeInPlace.qr changes small values N times, so a value copied on each change is reported at sizes
+    far above its initial size.
+    \c IRLocalChangeInPlaceSemantics.qr checks that the changes give the results of the AST interpreter (aliases,
+    values added to themselves, references, arguments, foreach variables, typed containers, exceptions, closures).
+*/
+class IRLocalChangeInPlaceTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string script = get_script_dir() + "/IRLocalChangeInPlace.qr";
+        string semantics = get_script_dir() + "/IRLocalChangeInPlaceSemantics.qr";
+
+        # the largest value that a case copies before changing it in place: its initial value, or the value of
+        # the alias case when its alias is taken (4 appends of 2 characters)
+        const MaxInitialCopySize = 8;
+
+        # the changes per case in IRLocalChangeInPlace.qr
+        const N = 200;
+    }
+
+    constructor() : QUnit::Test("IRLocalChangeInPlace", "1.0", \ARGV) {
+        addTestCase("the copy trace reports the copies of a loop that shares its value", \testTraceDetectsCopies());
+        addTestCase("changes in place in every execution mode", \testExecModes());
+        addTestCase("changes in place on the IR tier", \testIrTier());
+        addTestCase("changes in place in qcc executables", \testCompiled());
+        addTestCase("changes in place keep the results of the AST interpreter", \testSemantics());
+        set_return_value(main());
+    }
+
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string expectedOutput() {
+        string runs;
+        for (int i = 0; i < 3; ++i) {
+            runs += "string-const:400\n"
+                "string-local:400\n"
+                "string-int:400\n"
+                "string-optional:400\n"
+                "string-call:400\n"
+                "string-auto-operand:400\n"
+                "optional-string:400\n"
+                "softstring:400\n"
+                "auto-string:400\n"
+                "auto-list:200/200\n"
+                "auto-hash:200\n"
+                "binary:400/400\n"
+                "typed:400/200\n"
+                "auto-param:400\n"
+                "string-param:400\n"
+                "try:400/200\n"
+                "closure:400/400\n"
+                "splice:200/400\n"
+                "extract:200/400\n"
+                "auto-param-binary:400\n"
+                "members:400/400/400\n"
+                "aliases:408/8/202/2\n"
+                "top-from-function:400/400\n";
+        }
+        return runs + "top-level:400/400/200/200/200/400\n";
+    }
+
+    #! returns the output without the copy trace, and the sizes of the copies that the trace reports in \a sizes
+    private string splitTrace(string output, reference<list<int>> sizes) {
+        sizes = ();
+        string rv = "";
+        foreach string line in (output.split("\n")) {
+            if (line =~ /^QORE-COW-COPY: /) {
+                push sizes, (line =~ x/^QORE-COW-COPY: [^ ]+ ([0-9]+)$/)[0].toInt();
+                continue;
+            }
+            if (line.empty()) {
+                continue;
+            }
+            rv += line + "\n";
+        }
+        return rv;
+    }
+
+    private checkRun(string label, string output) {
+        list<int> sizes;
+        string result = splitTrace(output, \sizes);
+        assertEq(expectedOutput(), result, label + ": output");
+        # the initial values of the alias cases are copied: the trace reports copies in this run
+        assertTrue(sizes.size() > 0, label + ": the trace reports the copies of the initial values");
+        list<int> large = select sizes, $1 > MaxInitialCopySize;
+        assertEq((), large, label + ": no value is copied after its first change");
+    }
+
+    testTraceDetectsCopies() {
+        # the checks below could not fail if the trace did not report a copy that every change makes: a loop that
+        # shares its string with another variable before each change copies it every time, in every mode
+        TmpDir tmp("qore-ir-local-change-trace-");
+        string shared = tmp.path + "/shared.q";
+        File f();
+        f.open2(shared, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%modern\n"
+            "string sub f() { auto s = \"\"; auto keep; for (int i = 0; i < 50; ++i) { keep = s; s += \"ab\"; } "
+            "return s; }\n"
+            "for (int i = 0; i < 3; ++i) { printf(\"%d\\n\", f().size()); }\n");
+        f.close();
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string output = ExecModeHarness::run(sprintf("QORE_TRACE_COW_COPY=1 %s -b --exec-mode=%s %s",
+                quote(qore_bin), mode, quote(shared)));
+            list<int> sizes;
+            assertEq("100\n100\n100\n", splitTrace(output, \sizes), mode + ": output");
+            list<int> large = select sizes, $1 > MaxInitialCopySize;
+            # 3 runs of 50 changes, of which the first 5 copy values of at most 8 bytes; the count does not depend
+            # on the tier that runs the loop: each change copies the value that keep shares exactly once, on the IR
+            # and on the native tier, and both report it; run() also compiles synchronously
+            # (ExecModeHarness::TraceEnv: QORE_JIT_SYNC_COMPILE=1), so the tier that runs each iteration does not
+            # depend on timing either
+            assertEq(135, large.size(), mode + ": copies reported");
+        }
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkRun(mode, ExecModeHarness::run(sprintf("QORE_TRACE_COW_COPY=1 %s -b --exec-mode=%s %s",
+                quote(qore_bin), mode, quote(script))));
+        }
+    }
+
+    testIrTier() {
+        checkRun(ExecModeHarness::IRTierName, ExecModeHarness::run_ir_tier(sprintf(
+            "QORE_TRACE_COW_COPY=1 %s -b --exec-mode=tiered %s", quote(qore_bin), quote(script))));
+    }
+
+    #! compiles \a source with qcc at each optimization level and calls \a check with the label and the result of
+    #! the executable
+    private compileAndRun(string source, string name, string env, code check) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-ir-local-change-" + name + "-");
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/%s-O%s", tmp.path, name, opt);
+            int rc;
+            string out = backquote(sprintf("%s -O%s -o %s %s 2>&1", quote(qcc_bin), opt, quote(exe), quote(source)),
+                \rc);
+            assertEq(0, rc, sprintf("%s -O%s: qcc compiles the script: %s", name, opt, out));
+            if (rc || !is_file(exe)) {
+                continue;
+            }
+            # -b must be the first argument of a compiled program
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%s%s -b", env,
+                quote(exe)));
+            assertEq(0, res.rc, sprintf("%s -O%s: exit status (output: %y)", name, opt, res.out));
+            check("-O" + opt, res);
+        }
+    }
+
+    testCompiled() {
+        compileAndRun(script, "loops", "QORE_TRACE_COW_COPY=1 ",
+            sub (string label, hash<ExecModeHarness::ModeRunResult> res) {
+                # the trace is on stderr; anything else there is an error
+                list<int> sizes;
+                assertEq("", splitTrace(res.stderr, \sizes), label + ": stderr without the copy trace");
+                checkRun("qcc " + label, res.stdout + res.stderr);
+            });
+    }
+
+    testSemantics() {
+        string ast = ExecModeHarness::run(sprintf("%s -b --exec-mode=ast %s", quote(qore_bin), quote(semantics)));
+        assertRegex("^argloop: \\[\"so-x\", \"so\", \"st-y-y\", \"st\", \"op-z\", \"op\"\\]\n", ast, "AST baseline");
+        assertRegex("\ntop: \\[\"xxxy\", \"xxx\", \\[0, 1, 2\\], 3\\]\n$", ast, "AST baseline end");
+        # with debugging enabled, the locals are on the runtime stack, which changes the paths that change them
+        foreach string opts in (("", "--enable-debug ")) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                if (mode == "ast") {
+                    continue;
+                }
+                assertEq(ast, ExecModeHarness::run(sprintf("%s -b %s--exec-mode=%s %s", quote(qore_bin), opts, mode,
+                    quote(semantics))), opts + mode);
+            }
+            assertEq(ast, ExecModeHarness::run_ir_tier(sprintf("%s -b %s--exec-mode=tiered %s", quote(qore_bin),
+                opts, quote(semantics))), opts + ExecModeHarness::IRTierName);
+        }
+        compileAndRun(semantics, "semantics", "", sub (string label, hash<ExecModeHarness::ModeRunResult> res) {
+            assertEq(ast, res.stdout, "qcc " + label);
+            assertEq("", res.stderr, "qcc " + label + ": stderr");
+        });
+    }
+}

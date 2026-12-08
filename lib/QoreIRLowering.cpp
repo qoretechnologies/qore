@@ -11799,6 +11799,16 @@ static bool qore_ir_fused_int_change_may_raise(const QoreTypeInfo* ti) {
         && ti != softBigIntOrNothingTypeInfo;
 }
 
+//! returns true if a variable of type \a ti can only hold a scalar: an int, a float, a number or a bool
+/** The declared types int, softint, float, softfloat, number, softnumber, bool and softbool; or-nothing, union and
+    reference types are not included.  A += on such a variable cannot copy a shared container or string, so
+    lowerPlusEquals() does not need the lvalue path to avoid copies (qore#5578)
+*/
+static bool qore_ir_is_scalar_declared_type(const QoreTypeInfo* ti) {
+    return ti == bigIntTypeInfo || ti == softBigIntTypeInfo || ti == floatTypeInfo || ti == softFloatTypeInfo
+        || ti == numberTypeInfo || ti == softNumberTypeInfo || ti == boolTypeInfo || ti == softBoolTypeInfo;
+}
+
 // documented in QoreIRLowering.h
 QoreIRValue QoreIRLowering::compoundAssignmentResult(bool needs_rv, const VarRefNode* var,
         const QoreValue& left, QoreIRValue result, std::string& error, const char* context) {
@@ -11878,6 +11888,24 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
         }
     }
     QoreValue right_expr(op->getRight());
+    // A function changes a top-level local through its lvalue unless the operation is an int or float addition: the
+    // function cannot prove its accesses to the local private, so the load of the load-compute-store sequence below
+    // holds a reference of its own, and a string or "auto" value was copied on every change in native code, so that a
+    // loop of N changes cost O(N^2) (qore#5578).  Such a local is on the runtime stack in any case, so the lvalue path
+    // costs it no private storage; top-level code itself is handled above and by the passes of qore#7421.  A local
+    // whose declared type is a scalar (int, float, number, bool and their soft types) holds no value that the operation
+    // could copy, whatever the right operand is, so it keeps the direct path
+    if (left_var && !lowering_top_level && !force_int && isLocalNonClosureVar(left_var)
+            && left_var->ref.id->isTopLevel() && !qore_ir_is_scalar_declared_type(left_var->getTypeInfo())) {
+        QoreParseAnalysis left_analysis;
+        QoreParseAnalysis right_analysis;
+        bool numeric = getAnalysis(op->getLeft(), left_analysis) && getAnalysis(right_expr, right_analysis)
+            && ((isNeverNothingInt(left_analysis) && isNeverNothingInt(right_analysis))
+                || (isNeverNothingFloat(left_analysis) && isNeverNothingFloat(right_analysis)));
+        if (!numeric) {
+            left_var = nullptr;  // Force lvalue path
+        }
+    }
 
     // Fused local int operations: emit single instruction instead of LoadLocal+op+StoreLocal.
     // Exclude reference-typed locals: they need lvalue semantics to write through to the
@@ -15664,19 +15692,23 @@ QoreIRValue QoreIRLowering::lowerSplice(const QoreValue& expr, std::string& erro
         return QoreIRValue();
     }
 
-    QoreIRValue offset = lowerExpression(op->getOffset(), error);
+    // the operands are evaluated as those of the other operators that change their lvalue in place
+    // (lowerMutationOperand()): a temp of an operand that reads the lvalue, such as \c l.size() in
+    // <tt>splice l, l.size(), 0, x</tt>, is released before the splice, which otherwise found the list shared and
+    // copied it on every splice (qore#5578)
+    QoreIRValue offset = lowerMutationOperand(lvalue, op->getOffset(), op->loc, error);
     if (!offset.isValid()) {
         return QoreIRValue();
     }
     QoreIRValue length = op->getLength().isNothing()
         ? builder.createConstNothing(op->loc)->result
-        : lowerExpression(op->getLength(), error);
+        : lowerMutationOperand(lvalue, op->getLength(), op->loc, error);
     if (!length.isValid()) {
         return QoreIRValue();
     }
     QoreIRValue replacement = op->getNewValue().isNothing()
         ? builder.createConstNothing(op->loc)->result
-        : lowerExpression(op->getNewValue(), error);
+        : lowerMutationOperand(lvalue, op->getNewValue(), op->loc, error);
     if (!replacement.isValid()) {
         return QoreIRValue();
     }
@@ -15749,20 +15781,21 @@ QoreIRValue QoreIRLowering::lowerExtract(const QoreValue& expr, std::string& err
         std::vector<QoreValue> dynamic_operands;
         if (extractLValuePath(op->getLValue(), lv_path, dynamic_operands, /*allow_slice=*/false)
                 && !lv_path.empty()) {
-            // Lower the ternary operands: offset, length, replacement
-            QoreIRValue offset_val = lowerExpression(op->getOffset(), error);
+            // Lower the ternary operands: offset, length, replacement; their temps are released before the
+            // extraction changes the lvalue, as for splice (see lowerSplice())
+            QoreIRValue offset_val = lowerMutationOperand(op->getLValue(), op->getOffset(), op->loc, error);
             if (!offset_val.isValid()) {
                 return QoreIRValue();
             }
             QoreIRValue length_val = op->getLength().isNothing()
                 ? builder.createConstNothing(op->loc)->result
-                : lowerExpression(op->getLength(), error);
+                : lowerMutationOperand(op->getLValue(), op->getLength(), op->loc, error);
             if (!length_val.isValid()) {
                 return QoreIRValue();
             }
             QoreIRValue replacement_val = op->getNewValue().isNothing()
                 ? builder.createConstNothing(op->loc)->result
-                : lowerExpression(op->getNewValue(), error);
+                : lowerMutationOperand(op->getLValue(), op->getNewValue(), op->loc, error);
             if (!replacement_val.isValid()) {
                 return QoreIRValue();
             }

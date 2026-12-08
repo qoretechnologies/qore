@@ -1,0 +1,303 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Script for IRLocalChangeInPlace.qtest: every case changes a variable N times in a loop with an operator that the
+# AST interpreter applies to the variable in place.  Run with QORE_TRACE_COW_COPY=1, the runtime reports every copy
+# that copy-on-write makes of a shared string, list, hash or binary before changing it; a value changed in place is
+# never copied after its first change, so no copy of a value larger than its initial value may be reported.
+
+%modern
+
+const N = 200;
+
+our string g = "";
+
+class Holder {
+    public {
+        string s = "";
+        auto a;
+    }
+
+    run() {
+        for (int i = 0; i < N; ++i) {
+            s += "ab";
+            a += "ab";
+        }
+    }
+}
+
+string sub piece() {
+    return "ab";
+}
+
+string sub stringConst() {
+    string s = "";
+    for (int i = 0; i < N; ++i) {
+        s += "ab";
+    }
+    return "string-const:" + s.size();
+}
+
+string sub stringLocal() {
+    string s = "";
+    string x = "ab";
+    for (int i = 0; i < N; ++i) {
+        s += x;
+    }
+    return "string-local:" + s.size();
+}
+
+string sub stringInt() {
+    string s = "";
+    for (int i = 0; i < N; ++i) {
+        s += 12;
+    }
+    return "string-int:" + s.size();
+}
+
+string sub stringOptional(*string x) {
+    string s = "";
+    for (int i = 0; i < N; ++i) {
+        s += x;
+    }
+    return "string-optional:" + s.size();
+}
+
+string sub stringCall() {
+    string s = "";
+    for (int i = 0; i < N; ++i) {
+        s += piece();
+    }
+    return "string-call:" + s.size();
+}
+
+string sub stringAutoOperand(auto x) {
+    string s = "";
+    for (int i = 0; i < N; ++i) {
+        s += x;
+    }
+    return "string-auto-operand:" + s.size();
+}
+
+string sub optionalString() {
+    *string s;
+    for (int i = 0; i < N; ++i) {
+        s += "ab";
+    }
+    return "optional-string:" + s.size();
+}
+
+string sub softString() {
+    softstring s = "";
+    for (int i = 0; i < N; ++i) {
+        s += "ab";
+    }
+    return "softstring:" + s.size();
+}
+
+string sub autoString() {
+    auto s = "";
+    for (int i = 0; i < N; ++i) {
+        s += "ab";
+    }
+    return "auto-string:" + s.size();
+}
+
+string sub autoList() {
+    auto l = ();
+    auto m = ();
+    for (int i = 0; i < N; ++i) {
+        l += i;
+        push m, i;
+    }
+    return "auto-list:" + l.size() + "/" + m.size();
+}
+
+string sub autoHash() {
+    auto h = {};
+    for (int i = 0; i < N; ++i) {
+        h += {"k" + i: i};
+    }
+    return "auto-hash:" + h.size();
+}
+
+string sub binaries() {
+    binary b = binary();
+    auto a = binary();
+    binary c = binary("ab");
+    for (int i = 0; i < N; ++i) {
+        b += c;
+        a += c;
+    }
+    return "binary:" + b.size() + "/" + a.size();
+}
+
+string sub typedContainers() {
+    list<int> l = ();
+    hash<string, int> h = {};
+    for (int i = 0; i < N; ++i) {
+        l += i;
+        push l, i;
+        h += {"k" + i: i};
+    }
+    return "typed:" + l.size() + "/" + h.size();
+}
+
+string sub autoParam(auto s) {
+    for (int i = 0; i < N; ++i) {
+        s += "ab";
+    }
+    return "auto-param:" + s.size();
+}
+
+string sub stringParam(string s) {
+    for (int i = 0; i < N; ++i) {
+        s += "ab";
+    }
+    return "string-param:" + s.size();
+}
+
+string sub inTry() {
+    string s = "";
+    list<int> l = ();
+    try {
+        for (int i = 0; i < N; ++i) {
+            s += "ab";
+            l += i;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "try:" + s.size() + "/" + l.size();
+}
+
+string sub closure() {
+    string s = "";
+    auto a = "";
+    code c = sub () {
+        for (int i = 0; i < N; ++i) {
+            s += "ab";
+            a += "ab";
+        }
+    };
+    c();
+    return "closure:" + s.size() + "/" + a.size();
+}
+
+string sub splices() {
+    list<int> l = ();
+    binary b = binary();
+    for (int i = 0; i < N; ++i) {
+        splice l, l.size(), 0, i;
+        splice b, b.size(), 0, binary("ab");
+    }
+    return "splice:" + l.size() + "/" + b.size();
+}
+
+string sub extracts() {
+    list<int> l = ();
+    binary b = binary();
+    for (int i = 0; i < N; ++i) {
+        extract l, l.size(), 0, i;
+        extract b, b.size(), 0, binary("ab");
+    }
+    return "extract:" + l.size() + "/" + b.size();
+}
+
+string sub autoParamBinary(auto b) {
+    for (int i = 0; i < N; ++i) {
+        b += binary("ab");
+    }
+    return "auto-param-binary:" + b.size();
+}
+
+string sub members() {
+    Holder h();
+    h.run();
+    for (int i = 0; i < N; ++i) {
+        g += "ab";
+    }
+    string rv = "members:" + h.s.size() + "/" + h.a.size() + "/" + g.size();
+    g = "";
+    return rv;
+}
+
+string sub aliases() {
+    # a value that another variable shares is copied once, and the copy is changed in place afterwards
+    auto s = "";
+    for (int i = 0; i < 4; ++i) {
+        s += "ab";
+    }
+    auto alias = s;
+    for (int i = 0; i < N; ++i) {
+        s += "ab";
+    }
+    auto l = (1, 2);
+    auto lalias = l;
+    for (int i = 0; i < N; ++i) {
+        l += i;
+    }
+    return "aliases:" + s.size() + "/" + alias.size() + "/" + l.size() + "/" + lalias.size();
+}
+
+string top_s = "";
+auto top_a = "";
+list<int> top_l = ();
+
+string sub topLevelFromFunction() {
+    for (int i = 0; i < N; ++i) {
+        top_s += "ab";
+        top_a += "ab";
+    }
+    string rv = "top-from-function:" + top_s.size() + "/" + top_a.size();
+    top_s = "";
+    top_a = "";
+    return rv;
+}
+
+sub run() {
+    printf("%s\n", stringConst());
+    printf("%s\n", stringLocal());
+    printf("%s\n", stringInt());
+    printf("%s\n", stringOptional("ab"));
+    printf("%s\n", stringCall());
+    printf("%s\n", stringAutoOperand("ab"));
+    printf("%s\n", optionalString());
+    printf("%s\n", softString());
+    printf("%s\n", autoString());
+    printf("%s\n", autoList());
+    printf("%s\n", autoHash());
+    printf("%s\n", binaries());
+    printf("%s\n", typedContainers());
+    printf("%s\n", autoParam(""));
+    printf("%s\n", stringParam(""));
+    printf("%s\n", inTry());
+    printf("%s\n", closure());
+    printf("%s\n", splices());
+    printf("%s\n", extracts());
+    printf("%s\n", autoParamBinary(binary()));
+    printf("%s\n", members());
+    printf("%s\n", aliases());
+    printf("%s\n", topLevelFromFunction());
+}
+
+# three runs: with tiered execution, a function runs on the AST tier, then on the IR tier and then as native code
+for (int r = 0; r < 3; ++r) {
+    run();
+}
+
+# top-level code
+list<int> top_sl = ();
+list<int> top_xl = ();
+auto top_b = binary();
+for (int i = 0; i < N; ++i) {
+    top_s += "ab";
+    top_a += "ab";
+    top_l += i;
+    splice top_sl, top_sl.size(), 0, i;
+    extract top_xl, top_xl.size(), 0, i;
+    top_b += binary("ab");
+}
+printf("top-level:%d/%d/%d/%d/%d/%d\n", top_s.size(), top_a.size(), top_l.size(), top_sl.size(), top_xl.size(),
+    top_b.size());

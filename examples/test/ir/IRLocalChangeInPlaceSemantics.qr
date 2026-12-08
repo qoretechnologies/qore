@@ -1,0 +1,374 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Script for IRLocalChangeInPlace.qtest: changes of variables that the compiled tiers make in place must give the
+# results of the AST interpreter: values shared by another variable, the operand or a container are copied, the
+# variable of a foreach loop does not change the list, typed containers keep their types, references and arguments
+# are changed as the AST interpreter changes them, and a failed change leaves the variable consistent.
+
+%modern
+
+class Bag {
+    public { hash<auto> h; }
+}
+
+sub show(string label, auto v) {
+    printf("%s: %y\n", label, v);
+}
+
+sub two(auto a, auto b) {
+    show("two", (a, b));
+}
+
+sub refAppend(auto x) {
+    x += "-r";
+}
+
+sub refPush(auto x) {
+    x += 9;
+}
+
+string sub argString(string s) {
+    s += "-arg";
+    return s;
+}
+
+auto sub argAuto(auto s) {
+    for (int i = 0; i < 3; ++i) {
+        s += i;
+    }
+    return s;
+}
+
+softstring sub softArg(softstring s) {
+    s += "-x";
+    return s;
+}
+
+string sub strArg(string s) {
+    for (int i = 0; i < 2; ++i) {
+        s += "-y";
+    }
+    return s;
+}
+
+*string sub optArg(*string s) {
+    s += "-z";
+    return s;
+}
+
+sub argLoop() {
+    softstring so = "so";
+    string st = "st";
+    *string op = "op";
+    for (int i = 0; i < 3; ++i) {
+        show("argloop", (softArg(so), so, strArg(st), st, optArg(op), op));
+    }
+}
+
+auto sub binArg(auto b) {
+    for (int i = 0; i < 2; ++i) {
+        b += binary("q");
+    }
+    return b;
+}
+
+# top-level locals that functions change (qore#5578): declared before the functions that use them
+string top5578s = "";
+auto top5578a = "";
+auto top5578n = 0;
+list<int> top5578l = ();
+
+sub topChange() {
+    for (int i = 0; i < 2; ++i) {
+        top5578s += "t";
+        top5578a += "u";
+        top5578n += 2;
+        top5578l += i;
+    }
+    top5578a += 1;
+    top5578n += 0.5;
+}
+
+# binary values of untyped locals, and splice and extract whose operands read the lvalue (qore#5578)
+sub fn5578() {
+    auto b = binary("ab");
+    for (int i = 0; i < 3; ++i) {
+        b += binary("c");
+    }
+    auto balias = b;
+    b += "d";
+    b += 5;
+    b += NOTHING;
+    show("binary", (b, balias));
+    auto bs = binary("xy");
+    bs += bs;
+    auto bu = binary();
+    for (int i = 0; i < 4; ++i) {
+        bu += binary("ab");
+    }
+    bu += bu;
+    show("binary self", (bs, bu));
+    auto bt = binary("s");
+    two(bt, bt += binary("t"));
+    auto ob = binary("o");
+    show("binary arg", (binArg(ob), ob));
+    auto bn;
+    bn += binary("n");
+    bn += binary("m");
+    show("binary nothing", bn);
+    auto ref_b = binary("r");
+    refAppend(\ref_b);
+    show("binary ref", ref_b);
+
+    list<int> el = ();
+    for (int i = 0; i < 4; ++i) {
+        extract el, el.size(), 0, i;
+    }
+    auto ec = el;
+    auto er = extract el, el.size() - 1, 1, el.size();
+    show("extract loop", (el, ec, er));
+    list<int> sl = (1, 2);
+    auto sla = sl;
+    for (int i = 0; i < 2; ++i) {
+        splice sl, sl.size(), 0, sl.size();
+    }
+    splice sl, 0, 1, sl[1];
+    show("splice loop", (sl, sla));
+    binary xb = binary("ab");
+    extract xb, xb.size(), 0, binary("c");
+    show("extract binary", xb);
+
+    # a binary of an untyped local that a closure captures, changed in the closure and outside it
+    auto cb = binary("c");
+    code cbl = sub () {
+        for (int i = 0; i < 3; ++i) {
+            cb += binary("l");
+        }
+    };
+    cbl();
+    auto cba = cb;
+    cb += binary("o");
+    cbl();
+    show("binary closure", (cb, cba));
+    # an object added to a binary
+    Bag bag();
+    bag.h = {"k": 1};
+    auto bo = binary("b");
+    auto boa = bo;
+    for (int i = 0; i < 2; ++i) {
+        try {
+            bo += bag;
+        } catch (hash<ExceptionInfo> ex) {
+            show("binary object error", ex.err);
+        }
+    }
+    show("binary object", (bo, boa));
+    # the same with a binary that the local holds alone, which is changed in place
+    auto bou = binary("u");
+    for (int i = 0; i < 2; ++i) {
+        bou += binary("v");
+        try {
+            bou += bag;
+        } catch (hash<ExceptionInfo> ex) {
+            show("binary object error", ex.err);
+        }
+    }
+    show("binary object alone", bou);
+
+    topChange();
+    auto ts_alias = top5578s;
+    auto ta_alias = top5578a;
+    auto tl_alias = top5578l;
+    topChange();
+    refAppend(\top5578s);
+    show("top from function", (top5578s, ts_alias, top5578a, ta_alias, top5578n, top5578l, tl_alias));
+}
+
+sub fn() {
+    argLoop();
+    # same-statement alias of the operand
+    string s = "a";
+    two(s, s += "b");
+    auto as = "a";
+    two(as, as += "b");
+    auto al = (1,);
+    two(al, al += 2);
+    list<int> tl = (1,);
+    two(tl, tl += 2);
+
+    # alias kept across the change
+    auto a1 = "x";
+    for (int i = 0; i < 3; ++i) {
+        a1 += "y";
+    }
+    auto alias = a1;
+    a1 += "z";
+    show("alias", (a1, alias));
+    auto l1 = (1, 2);
+    auto l2 = l1;
+    l1 += 3;
+    show("list alias", (l1, l2));
+    auto h1 = {"a": 1};
+    auto h2 = h1;
+    h1 += {"b": 2};
+    show("hash alias", (h1, h2));
+    auto b1 = binary("ab");
+    auto b2 = b1;
+    b1 += "cd";
+    show("binary alias", (b1, b2));
+
+    # loop variable of foreach
+    list<auto> src = ("p", "q", binary("b"));
+    foreach auto e in (src) {
+        e += "!";
+    }
+    show("foreach src", src);
+    list<auto> src2 = (("a",), ("b",));
+    foreach auto e in (src2) {
+        e += "c";
+        show("foreach e", e);
+    }
+    show("foreach src2", src2);
+
+    # typed container in an auto local
+    auto tl2 = cast<list<int>>((1, 2));
+    tl2 += 3;
+    show("typed list", (tl2, tl2.fullType()));
+    hash<string, int> th = {"a": 1};
+    auto ath = th;
+    ath += {"b": 2};
+    show("typed hash", (th, ath, ath.fullType()));
+
+    # hash += object, hash += non-hash, object += hash
+    Bag bag();
+    bag.h = {"m": 1};
+    auto hh = {"z": 0};
+    for (int i = 0; i < 2; ++i) {
+        hh += {"k" + i: i};
+    }
+    hh += 1;
+    show("hash += int", hh);
+    auto ob = bag;
+    ob += {"h": {"n": 2}};
+    show("object +=", bag.h);
+
+    # self append of a uniquely owned value
+    auto us = "";
+    auto ul = ();
+    auto uh = {};
+    for (int i = 0; i < 4; ++i) {
+        us += "abcdefgh";
+        ul += i;
+        uh += {"k" + i: i};
+    }
+    us += us;
+    ul += ul;
+    uh += uh;
+    show("unique self", (us, ul, uh));
+    # self append
+    auto ss = "ab";
+    ss += ss;
+    auto ll = (1, 2);
+    ll += ll;
+    show("self", (ss, ll));
+
+    # no value on the left
+    auto n1;
+    n1 += "s";
+    auto n2;
+    n2 += (1, 2);
+    auto n3;
+    n3 += 5;
+    string ns;
+    ns += 7;
+    show("nothing", (n1, n2, n3, ns));
+
+    # numbers
+    auto c = 0;
+    for (int i = 0; i < 5; ++i) {
+        c += i;
+        c += 0.5;
+    }
+    show("counter", c);
+
+    # result value of +=
+    auto rs = "r";
+    auto rv = (rs += "s");
+    show("result", (rs, rv));
+
+    # references
+    string target = "t";
+    refAppend(\target);
+    list<auto> tlist = (1,);
+    refPush(\tlist);
+    show("refs", (target, tlist));
+
+    # arguments keep the caller's values
+    string orig = "o";
+    show("arg", (argString(orig), orig));
+    list<auto> ol = (1,);
+    show("arg auto", (argAuto(ol), ol, argAuto("s")));
+
+    # string += non-string values
+    string sv = "";
+    sv += 1;
+    sv += 1.5;
+    sv += True;
+    *string optnull;
+    sv += optnull;
+    show("string mixed", sv);
+
+    # exception during append keeps the variable consistent
+    auto enc = convert_encoding("ascii", "US-ASCII");
+    try {
+        enc += "ß";
+    } catch (hash<ExceptionInfo> ex) {
+        show("encoding", (ex.err, enc));
+    }
+
+    # closure
+    string cs = "c";
+    code cl = sub () { for (int i = 0; i < 3; ++i) { cs += "l"; } };
+    cl();
+    show("closure", cs);
+
+    # splice and extract reading the lvalue in the same statement
+    list<int> sl = (1, 2, 3);
+    splice sl, sl.size(), 0, 4;
+    auto sl2 = sl;
+    splice sl, sl.size() - 1, 1;
+    show("splice", (sl, sl2));
+    list<int> xl = (1, 2, 3, 4);
+    auto xr = extract xl, xl.size() - 2;
+    show("extract", (xl, xr));
+
+    # try block
+    string ts = "";
+    auto ta = ();
+    try {
+        for (int i = 0; i < 3; ++i) {
+            ts += "t";
+            ta += i;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+    }
+    show("try", (ts, ta));
+}
+
+fn();
+fn5578();
+
+# top-level code
+string top = "";
+auto topa = ();
+auto topn = 0;
+for (int i = 0; i < 3; ++i) {
+    top += "x";
+    topa += i;
+    topn += i;
+}
+auto topalias = top;
+top += "y";
+show("top", (top, topalias, topa, topn));

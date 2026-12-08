@@ -2832,6 +2832,7 @@ QoreHashNode* LValueHelper::getWeakRemovalHash() {
 }
 
 void LValueHelper::copyOnWriteNode(AbstractQoreNode* current_value) {
+    qore_trace_cow_copy(current_value);
     if (qv) {
         // a value stored in a container can be held through an opaque reference: the copy keeps its
         // representation, and the value replaced is released as it is held (see qore_value_copy_on_write())

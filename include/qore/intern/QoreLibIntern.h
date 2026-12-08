@@ -2516,6 +2516,17 @@ private:
         return qore_env_flag_.get(); \
     }())
 
+//! Reports a copy that copy-on-write makes of a shared string, list, hash or binary value before changing it
+/** Called by the code that changes a value in place (LValueHelper::copyOnWriteNode() and the string append and list
+    push helpers of the compiled tiers) only when the value is shared and is copied, so it costs nothing when the value
+    is changed in place.  If the environment variable \c QORE_TRACE_COW_COPY is set, writes a line with the type and
+    size of the value copied to standard error; a test uses it to check that a loop changing a variable does not copy
+    its value on every iteration, which makes the loop quadratic (qore#5578).
+
+    @param node the shared value that is copied
+*/
+DLLLOCAL void qore_trace_cow_copy(const AbstractQoreNode* node);
+
 //! a value computed the first time it is needed, without a static initialization guard
 /** For settings computed from the environment; see QoreEnvFlag.  Declare it \c constinit:
     @code{.cpp}
