@@ -23,10 +23,10 @@ driven by the manager, never by its callers:
   `EventNotifier`, which is added to `race.waiters`, and the race's HTTP/3 candidate as the connection it
   tracks.  Every waiter is notified once, when the race ends, and the list is cleared then.  A waiter that is not
   polled any more (its request was cancelled, aborted, timed out or dropped, or its notifier was
-  dropped) costs only its notifier until the race ends; leaving needs no action.  Known cost: a caller that calls
-  again on each tick of its own poll timeout instead of on its notifier (the connection-monitor ping in its
-  `SPS_CONNECTING` state, with its 1 s tick) adds a waiter per tick; the list is bounded by the race's bound and
-  freed when the race ends.
+  dropped) costs only its notifier until the race ends; leaving needs no action.  A call adds a waiter each time,
+  so the callers that poll their notifier with a timeout (the request operation, RestClientIo's connector and its
+  connection-monitor ping, with a 1 s tick) do not call again on a tick while the candidate that they track is a leg
+  of the race in flight (`isUnresolvedRaceLeg()`): they wait again on the same notifier.
 - **The race's notifier.**  `race.race_notifier` is registered on every candidate (`registerReadyNotifier()`),
   and the stagger and recheck timers signal it (only while the race is still the key's current one).
 - **Steps.**  `heWatchAsyncRace()` submits an `HttpClientRaceWatchOperation` on the race's notifier, owned by
