@@ -778,10 +778,10 @@ auto sub create(object handler, string body) {
         # Verify URL scheme registration
         # The schemes are registered in module init, just verify they exist
         hash<auto> scheme_info = OneRecordConnection::ConnectionScheme;
-        assertTrue(exists scheme_info.schemes."1r", "1r scheme registered");
-        assertTrue(exists scheme_info.schemes."1rs", "1rs scheme registered");
+        assertTrue(exists scheme_info.schemes."onerecord", "onerecord scheme registered");
+        assertTrue(exists scheme_info.schemes."onerecords", "onerecords scheme registered");
         assertEq("ONE Record connection", scheme_info.display_name);
-        foreach string registered_scheme in ("1r", "1rs") {
+        foreach string registered_scheme in ("onerecord", "onerecords") {
             assertEq(scheme_info.display_name,
                 ConnectionProvider::ConnectionSchemeCache::getSchemeEx(registered_scheme).display_name);
         }
