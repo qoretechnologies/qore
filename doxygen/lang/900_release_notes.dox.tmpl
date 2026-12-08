@@ -644,9 +644,9 @@
 
     @par The WebSocketClient Raw Callback's Return Value Is Ignored for a Ping, a Pong or a Close Frame
     The return value of the \c raw_callback of @ref websocketclientintro "WebSocketClient" for a ping, a pong or a
-    close frame is ignored on every protocol, so @ref WebSocketClient::WSC_Continue "WSC_Continue" no longer skips
-    the automatic pong or the close and @ref WebSocketClient::WSC_Break "WSC_Break" no longer stops the I/O thread, as
-    in 2.2.1 (@ref WebSocketClient::WebSocketClient::constructor() "constructor()"; issue #8795).
+    close frame is ignored on every protocol, so @ref WebSocketClient::WSC_Continue "WSC_Continue" no longer skips the
+    automatic pong or the close and @ref WebSocketClient::WSC_Break "WSC_Break" no longer stops the I/O thread (both
+    were honored in WebSocketClient 2.3; @ref WebSocketClient::WebSocketClient::constructor(); issue #8795).
 
     @par Error Responses Give No Exception Location Unless Debugging Is Enabled
     The error responses for an exception of @ref httpserverintro "HttpServer", @ref resthandlerintro "RestHandler"

@@ -48,13 +48,22 @@ const ControlError = "TEST-RAW-CONTROL-ERROR";
 #! what the raw callback does for a control frame: returns no value, returns WSC_Continue, or raises an exception
 const ControlModes = ("none", "continue", "throw");
 
+#! the reason of the close frame of the server in testCloseDetails()
+const CloseReason = "done";
+
 #! Sends the messages that the client asks for in one piece
 class BatchConnection inherits WebSocketConnection {
     constructor(WebSocketHandler handler) : WebSocketConnection(handler) {
     }
 
     gotMessage(string msg) {
-        if (msg == "close") {
+        if (msg == "close-reason") {
+            # HTTP/2 and HTTP/3: a close frame with a status code and a reason
+            startStreamClose(WSCC_NormalClosure, CloseReason);
+        } else if (msg == "close-nostatus") {
+            # HTTP/2 and HTTP/3: a close frame without a status code
+            startStreamClose(WSCC_NoStatusRcvd, "");
+        } else if (msg == "close") {
             # the server starts the close handshake: its close frame has the code WSCC_GoingAway
             stop();
         } else if (msg =~ /^ping /) {
@@ -153,6 +162,10 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
         foreach string ver in (("1.1", "2.0", "3.0")) {
             addTestCase(sprintf("HTTP/%s: the raw callback is called for a close frame, and its return value is ignored",
                 ver), \testCloseRawCallback(), ver);
+        }
+        foreach string ver in (("1.1", "2.0", "3.0")) {
+            addTestCase(sprintf("HTTP/%s: the raw callback gets the close code and the reason of a close frame, and "
+                "1005 for one without a status code", ver), \testCloseDetails(), ver);
         }
         addTestCase("HTTP/1.1: the automatic pong reaches the server whatever the raw callback does",
             \testAutomaticPong());
@@ -279,6 +292,44 @@ class WebSocketClientRawCallbackErrorTest inherits QUnit::Test {
             assertFalse(c.wsc.isOpen(), "the connection is closed: " + mode);
             assertEq(("close",), c.getControl(), "the raw callback saw the close frame only: " + mode);
             checkControlLogged(c, mode);
+        }
+    }
+
+    #! The raw callback gets the close code and the reason of the server's close frame, and the close code 1005
+    #! (WSCC_NoStatusRcvd) for a close frame without a status code, which has no reason; on HTTP/1.1 the server is a
+    #! raw peer, as the handler cannot send these frames there
+    testCloseDetails(string ver) {
+        foreach string kind in ("reason", "nostatus") {
+            *RawPeer peer;
+            *Client c;
+            if (ver == "1.1") {
+                peer = new RawPeer(kind == "reason"
+                    ? ws_encode_message(WSCC_NormalClosure.encodeMsb(2) + CloseReason.toBinary(), WSOP_Close)
+                    : ws_encode_message(binary(), WSOP_Close));
+                c = new Client(peer.port, "1.1", "none", "ws", "127.0.0.1");
+                c.wsc.connect();
+            } else {
+                c = connect(ver, "none");
+                c.wsc.send("close-" + kind);
+            }
+            on_exit c.disconnect();
+            on_exit {
+                if (peer) {
+                    peer.stop();
+                }
+            }
+
+            int code = kind == "reason" ? WSCC_NormalClosure : WSCC_NoStatusRcvd;
+            hash<auto> evt = c.getControlEvent();
+            assertEq(WSOP_Close, evt.op, "the raw callback got a close frame: " + kind);
+            assertEq(code, evt.close, "the close code of the raw callback's event: " + kind);
+            if (kind == "reason") {
+                assertEq(CloseReason, evt.msg, "the reason of the raw callback's event");
+            } else {
+                assertEq(NOTHING, evt.msg, "a close frame without a status code has no reason");
+            }
+            assertEq(code, c.closed.get(HangGuard), "the close code of the connection: " + kind);
+            assertEq(("close",), c.getControl(), "the raw callback saw the close frame only: " + kind);
         }
     }
 
@@ -510,11 +561,14 @@ class RawPeer {
 
     private {
         Socket listener();
+        binary first_frame;
         Queue result();
         Counter done(1);
     }
 
-    constructor() {
+    #! \a first_frame the frame that the peer sends after the handshake (default: a ping with the payload Payload)
+    constructor(*binary first_frame) {
+        self.first_frame = first_frame ?? ws_encode_message(Payload, WSOP_Ping);
         if (listener.bind("127.0.0.1:0", True)) {
             throw "TEST-ERROR", "cannot bind the raw peer";
         }
@@ -545,7 +599,7 @@ class RawPeer {
             hash<auto> h = s.readHTTPHeader(HangGuard);
             s.send(sprintf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                 "Sec-WebSocket-Accept: %s\r\n\r\n", ws_get_response_key(h."sec-websocket-key")));
-            s.send(ws_encode_message(Payload, WSOP_Ping));
+            s.send(first_frame);
             hash<WsMsgInfo> f = ws_read_message(s, HangGuard);
             result.push({"op": f.op, "msg": f.msg.toString()});
             # the next frame is the client's text: the ping was answered once

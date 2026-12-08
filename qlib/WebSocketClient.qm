@@ -393,7 +393,6 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       on every protocol, so @ref WSC_Continue no longer skips the automatic pong or the close handling, and
       @ref WSC_Break no longer stops the I/O thread for them (they were honored in 2.2.1)
       (<a href="https://github.com/qoretechnologies/qore/issues/8795">issue 8795</a>)
-    - on HTTP/1.1 the \c EVENT_WS_PING event data carries the payload of the ping (it was @ref nothing)
     - an exception of the \c raw_callback is logged and the data frame is skipped; the connection stays open
       (before, the connection was closed with code 1011), and the other frames received with the frame are delivered
       (<a href="https://github.com/qoretechnologies/qore/issues/8735">issue 8735</a>)
@@ -2447,7 +2446,9 @@ WebSocketClient ws(\event(), {
           argument and must return one of the following values: @ref WSClientRawCallbackReturnCodes; it is called
           for every frame on all protocols, and its return value is ignored for a control frame (a ping, a pong or
           a close frame: the automatic pong is always sent and the close is always processed); an exception that it
-          raises is logged with the \c logger, and a data frame is skipped (as with @ref WSC_Continue)
+          raises is logged with the \c logger, and a data frame is skipped (as with @ref WSC_Continue); for a close
+          frame it is called after the close has been processed, and it is not called once the client's host has
+          closed the run of the client (see @ref websocketclient_close)
         - \c async_io: compatibility option; socket I/O always uses the global
           @ref AsyncSocketIo::AsyncSocketIoController, and @ref False is ignored (default @ref True)
         - \c reconnect: try to reconnect when the connection is closed or lost (default @ref False)
@@ -7307,7 +7308,9 @@ class MyObserver inherits Observer {
           argument and must return one of the following values: @ref WSClientRawCallbackReturnCodes; it is called
           for every frame on all protocols, and its return value is ignored for a control frame (a ping, a pong or
           a close frame: the automatic pong is always sent and the close is always processed); an exception that it
-          raises is logged with the \c logger, and a data frame is skipped (as with @ref WSC_Continue)
+          raises is logged with the \c logger, and a data frame is skipped (as with @ref WSC_Continue); for a close
+          frame it is called after the close has been processed, and it is not called once the client's host has
+          closed the run of the client (see @ref websocketclient_close)
         - \c reconnect: try to reconnect when the connection is closed or lost (default @ref False)
         - \c yield: an options @ref closure "closure" or @ref call_reference "call reference" for yielding the
             current thread's execution to another thread (default value: @ref Qore::thread_yield())
