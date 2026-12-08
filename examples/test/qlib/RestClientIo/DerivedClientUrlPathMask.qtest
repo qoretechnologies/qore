@@ -405,7 +405,7 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
             # a pinned runtime: the control plane of another origin has a manager of its own
             AwsRestClient::AwsRestClientIo pinned = setMask(new AwsRestClient::AwsRestClientIo({
                 "url": sprintf("https://127.0.0.1:%d/links/%s/api", port, sec),
-                "bedrock_control_url": sprintf("https://localhost:%d/links/%s/control", port, sec),
+                "bedrock_control_url": sprintf("https://127.0.0.1:1/links/%s/control", sec),
                 "ssl_pinned_cert": pin,
                 "aws_keyid": "key",
                 "aws_secret": "secret",
@@ -432,7 +432,7 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
             AwsRestClient::AwsRestClientIo src = pinned
                 ? setMask(new AwsRestClient::AwsRestClientIo({
                     "url": sprintf("https://127.0.0.1:%d/links/%s/api", port, sec),
-                    "bedrock_control_url": sprintf("https://localhost:%d/links/%s/control", port, sec),
+                    "bedrock_control_url": sprintf("https://127.0.0.1:1/links/%s/control", sec),
                     "ssl_pinned_cert": pin,
                     "aws_keyid": "key",
                     "aws_secret": "secret",
