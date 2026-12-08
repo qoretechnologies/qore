@@ -1736,11 +1736,11 @@
     and is kept in a serialized client; it was ignored before
     (<a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
 
-    @par URLs End Their Host at a Fragment and Need Brackets for an IPv6 Host
-    @ref Qore::parse_url() "parse_url()" ends the host at a \c "#" and rejects ambiguous authorities that end at a raw
-    \c "#", \c "?" or \c "/" before an \c "\@", an IPv6 host without brackets, a non-IPv6 host or a zone with a
-    \c ":" in brackets, a \c "[" or \c "]" outside them and a scheme without \c "//"
-    (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
+    @par URLs End Their Authority at a Path, a Query or a Fragment and Need Brackets for an IPv6 Host
+    @ref Qore::parse_url() "parse_url()" ends the host and the user information at a \c "#", \c "/" or \c "?",
+    rejects ambiguous authorities that end at one before an \c "\@" (a user name or a password must encode them),
+    IPv6 hosts without brackets, invalid hosts or zones in brackets, \c "[" or \c "]" outside them and schemes
+    without \c "//" (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
 
     @par PostgreSQL Alignment Runs Temporary DDL to Compare Trigger WHEN Conditions
     When a template trigger and the database trigger both have a \c WHEN condition that does not match textually,
@@ -6075,6 +6075,9 @@
       is not a scheme unmasked; as a fail-safe, it now also masks URLs with a \c ":" before an \c "\@" that the
       parser does not account for, also without a password (see @ref Qore::get_masked_url() "get_masked_url()";
       <a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - URLs with an \c "\@" after the authority were parsed with the wrong host by
+      @ref Qore::parse_url() "parse_url()" and the HTTP and FTP clients, which then connected to that host
+      (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - the C++ API \c QoreURL::parse() and the \c QoreURL constructor with an \c ExceptionSink and a \c std::string
       argument read memory that had been freed
       (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)

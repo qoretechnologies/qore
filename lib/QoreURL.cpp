@@ -216,13 +216,13 @@ private:
             return;
         }
 
-        // the authority ends at a raw '#' or '?' (RFC 3986 section 3.2): when it ends before the '@' that release
-        // 2.2.1 took for the end of the user information, the URL is ambiguous, as the text before the '#' or '?' is
-        // the host and the port, so that a user name and a password that looks like a port before a raw '#' or '?'
-        // were given as the host and the port, in the URLs rebuilt from them, in errors and to name resolution, and
-        // taking the user information up to the '@' instead would make the text of a fragment or a query the host;
-        // the URL is refused, with a fixed message that gives no text of it; the proxy URL parser of the HTTP client
-        // connection manager applies the same rule (qore#8827)
+        // the authority ends at a raw '/', '?' or '#' (RFC 3986 section 3.2): when it ends before the '@' that release
+        // 2.2.1 took for the end of the user information, the URL is ambiguous, as the text before the '/', '?' or '#'
+        // is the host and the port, so that a user name and a password that looks like a port before a raw '/', '?'
+        // or '#' were given as the host and the port, in the URLs rebuilt from them, in errors and to name
+        // resolution, and taking the user information up to the '@' instead would make the text of a path, a query
+        // or a fragment the host; the URL is refused, with a fixed message that gives no text of it; the proxy URL
+        // parser of the HTTP client connection manager applies the same rule (qore#8827)
         if (authority_end != std::string::npos && q_url_authority_is_ambiguous(buf, authority_end)) {
             reset();
             zero();
@@ -323,50 +323,18 @@ private:
             return 0;
         }
 
-        // find end of hostname; look for username and password separator characters first
-        size_t path_start = sbuf.find(':');
-        if (path_start != std::string::npos && path_start) {
-            // ignore if this is the port separator
-            if (!q_url_has_port_text(sbuf.c_str() + path_start + 1)) {
-                path_start = sbuf.find('@', path_start + 1);
-            } else {
-                // ignore if there is no subsequent '@' sign
-                size_t at_sign = sbuf.find('@', path_start + 1);
-                if (at_sign == std::string::npos) {
-                    path_start = std::string::npos;
-                }
-            }
-        }
-
-        if (path_start == std::string::npos) {
-            path_start = 0;
-        }
-
-        // the authority ends at the first '/' or '?' after any user information (RFC 3986 section 3.2); a '/' in a
-        // query was taken as the start of the path when the query came first, so that "https://host?a=/b" gave the
-        // host "host?a=" (qore#8827)
-        path_start = sbuf.find_first_of("/?", path_start);
+        // the authority, with any user information, ends at the first '/' or '?' (RFC 3986 section 3.2; the fragment
+        // has been set aside); the user information was taken up to an '@' after a '/' or a '?' when a ':' came before
+        // it, so that the text of a path or a query became the user information and the text after the '@' the host,
+        // and a client connected to that host (qore#8827)
+        size_t path_start = sbuf.find_first_of("/?");
         if (path_start != std::string::npos) {
-            // issue #3457: make sure there are no ':' and '@' signs after this mark
-            size_t char_pos = sbuf.find(':', path_start + 1);
-            if (char_pos != std::string::npos) {
-                size_t char_pos2 = sbuf.find('@', path_start + 1);
-                if (char_pos2 != std::string::npos) {
-                    if (char_pos2 > char_pos) {
-                        char_pos = char_pos2;
-                    }
-                    path_start = sbuf.find_first_of("/?", char_pos + 1);
-                }
-            }
-
-            if (path_start != std::string::npos) {
-                // get pathname if not at EOS
-                path = new QoreStringNode(sbuf.c_str() + path_start);
-                //printd(5, "QoreURL::parse_intern path: '%s'\n", path->c_str());
-                // get copy of hostname string for localized searching and invasive parsing
-                sbuf = sbuf.substr(0, path_start);
-                //printd(5, "QoreURL::sbuf size: %d\n", sbuf.size());
-            }
+            // get pathname if not at EOS
+            path = new QoreStringNode(sbuf.c_str() + path_start);
+            //printd(5, "QoreURL::parse_intern path: '%s'\n", path->c_str());
+            // get copy of hostname string for localized searching and invasive parsing
+            sbuf = sbuf.substr(0, path_start);
+            //printd(5, "QoreURL::sbuf size: %d\n", sbuf.size());
         }
         // sbuf is the authority now; a URL with an empty one (a path only) has no host or port that a user name or a
         // password could be read as
@@ -659,10 +627,10 @@ bool q_url_misreads_scheme(const std::string& url) {
 // brackets are skipped only if they close such a host: the ']' comes before any '/', '?', '#' or '@' (a ']' after them
 // would hide the ':' of a password in user information that starts with a '[' and ends with a ']'), the text in them
 // is an IPv6 address, the ']' is followed by the end of the host (a ':' and a port, '/', '?', '#', ',' or the end),
-// and no '@' follows it anywhere; otherwise the text in the brackets is the start of user information, as the parser
-// and release 2.2.1 read it when an '@' is still to come, also after a '/', '?' or '#' (the user information is
-// carried on to a later '@' through a path or a query, and release 2.2.1 did not end it at a '#'), and the password
-// can start in it (also one that has the form of an IPv6 address, with or without a zone)
+// and no '@' follows it anywhere; otherwise the text in the brackets is the start of user information, as release
+// 2.2.1 read it when an '@' is still to come, also after a '/', '?' or '#' (it carried the user information on to a
+// later '@' through a path or a query, and did not end it at a '#'), and the password can start in it (also one that
+// has the form of an IPv6 address, with or without a zone)
 static size_t q_url_first_colon(const std::string& str, size_t start) {
     if (start < str.size() && str[start] == '[') {
         size_t right_bracket = str.find(']', start);

@@ -3555,10 +3555,10 @@ DLLLOCAL bool q_url_is_ip_literal(const char* p, size_t len);
 DLLLOCAL bool q_url_authority_is_ambiguous(const std::string& url, size_t authority_end);
 
 //! Returns true if parse_url() reads a user name or a password in a URL, also in one that it then refuses
-/** A parser that ends the authority at the first '/', '?' or '#' and that finds no '@' before it reads another host
-    than parse_url() in such a URL (parse_url() reads a password with a raw '?' up to the '@', as release 2.2.1 did
-    with a '/'), so that URL is ambiguous for it too; a URL that parse_url() refuses for its host or port after it
-    has read the user information is ambiguous as well (qore#8827).
+/** parse_url() ends the authority, with its user information, at the first '/', '?' or '#', as the proxy URL parser
+    does, and refuses a URL in which release 2.2.1 read user information that ends after it; a URL that parse_url()
+    refuses for its host or port after it has read the user information is ambiguous for such a parser as well, as
+    its user name and password would be taken for the host and the port (qore#8827).
 
     @param url the URL as given, without a NUL character
 */

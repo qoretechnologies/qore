@@ -119,9 +119,10 @@ class GetMaskedUrlTest inherits QUnit::Test {
         map assertEq($1.value, get_masked_url(replace($1.key, "SECRET", secret)), $1.key), {
             "https://user:SECRET@host:8080/p?q=1": "https://user:<masked>@host:8080/p?q=1",
             "ftp://:SECRET@host/f": "ftp://:<masked>@host/f",
-            "pgsql:user/SECRET@db%host": "pgsql:<masked>@db%host",
-            # a password with the separators of a path and of the user information
-            "http://user:a/b@c" + "SECRET@host/x": "http://user:<masked>@host/x",
+            # a raw "/" before the "@" that release 2.2.1 took for the end of the user information makes the
+            # authority ambiguous, so the URL cannot be parsed and is not given (qore#8827)
+            "pgsql:user/SECRET@db%host": "<masked>",
+            "http://user:a/b@c" + "SECRET@host/x": "<masked>",
         }.pairIterator();
         # a URL that parse_url() refuses is not given in any form, as the user information in it cannot be found
         # reliably (qore#8959)

@@ -686,9 +686,10 @@ public class AbstractFileLocationHandler {
 
     #! Removes any user information (a user name and password) from a URL-like location string
     /** The user information is found as @ref Qore::parse_url() "parse_url()" and the HTTP client find it, so a
-        password can contain unencoded \c "/", \c "?", \c ":", and \c "@" characters, but not \c "#", which ends
-        the authority (it must be encoded as \c "%23").  The result is built from the user name and password that
-        @ref Qore::parse_url() "parse_url()" returns, never from masked text: a location in which it finds no user
+        password can contain unencoded \c ":" and \c "@" characters, but not \c "/", \c "?" or \c "#", which end
+        the authority (they must be encoded as \c "%2F", \c "%3F" and \c "%23").  The result is built from the user
+        name and password that @ref Qore::parse_url() "parse_url()" returns, never from masked text: a location in
+        which it finds no user
         information is returned unchanged, and the user information that it finds is removed as given in the
         location.  A location that @ref Qore::parse_url() "parse_url()" refuses is returned as \c "<masked>", as the
         user information in it cannot be found reliably (see @ref Qore::get_masked_url() "get_masked_url()"), and so
