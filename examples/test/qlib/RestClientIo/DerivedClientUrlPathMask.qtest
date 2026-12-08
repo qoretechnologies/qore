@@ -565,15 +565,13 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
     #! random IDs
     managerInitialMasksTest() {
         string id = get_random_bytes(16).toHex();
-        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
-            "log_masks": {id: string sub (string t) { return t; }},
-        });
+        hash<auto> opts = {"log_masks": {id: string sub (string t) { return t; }}};
+        HttpClientIo::HttpClientConnectionManager mgr(cast<hash<HttpClientConnectionManagerOptions>>(opts));
         assertTrue(mgr.removeLogMask(id), "the initial mask is registered");
         assertFalse(mgr.removeLogMask(id), "the initial mask is removed");
         assertThrows("HTTP-CLIENT-LOG-MASK-ERROR", sub () {
-            new HttpClientIo::HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
-                "log_masks": {"1": string sub (string t) { return t; }},
-            });
+            hash<auto> bad_opts = {"log_masks": {"1": string sub (string t) { return t; }}};
+            new HttpClientIo::HttpClientConnectionManager(cast<hash<HttpClientConnectionManagerOptions>>(bad_opts));
         });
     }
 
