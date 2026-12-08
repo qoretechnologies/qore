@@ -3278,7 +3278,8 @@ scheme://user:pass@hostname:port/path
     private string getSafeUrl(hash<auto> urlh) {
         # the scheme is given only if it is one: the text before the first "://" can hold the password of a URL
         # without a scheme (qore#8912)
-        string url = get_masked_url_scheme(urlh.protocol) + "://";
+        string scheme_url = get_masked_url_scheme(urlh.protocol) + "://";
+        string url = scheme_url;
         bool has_user_or_pass;
         if (urlh.username) {
             url += urlh.username;
@@ -3308,6 +3309,13 @@ scheme://user:pass@hostname:port/path
         # takes for another part (such as the host, when a fragment after the path has an '@' and a ':') then appears
         # in such a URL as the part that it is now, as the caller gives the parts (FilesystemConnection gives no host)
         if (urlh != self.urlh) {
+            # a URL rebuilt with nothing after the scheme, as the root directory URL of a FilesystemConnection
+            # without a host, has no text of the parts to mask, and the scheme is given only if it is one; it is
+            # returned as is, as get_masked_url() gives "<masked>" for it, since parse_url() needs a host or a path
+            # (qore#8959)
+            if (url == scheme_url) {
+                return url;
+            }
             return get_masked_url(url);
         }
         string masked = get_masked_url(self.url);
