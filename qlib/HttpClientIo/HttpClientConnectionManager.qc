@@ -3507,6 +3507,15 @@ printf("%d connection(s) migrated\n", migrated);
         and then no request can reserve it later either.  The connection is returned anyway, so that the request
         raises the connection's own error (a sandbox denial, a refused connect, a proxy error), and the closed
         connection is evicted by the next pool scan.
+
+        @par The limit of connections per host (qore#8960)
+        \c max_connections_per_host counts the open connections of the pool that can take requests (neither closed
+        nor draining, see countOpenPooledLocked()).  It is checked before a connection is created and again when the
+        new connection is added to the pool, as the lock of the pool is not held while it is created: a
+        happy-eyeballs race that went on in the background can pool its winner meanwhile (its claim taken over by a
+        waiter whose wait timed out).  A new connection that finds the pool full is closed before it carries a
+        request, and the request starts again from the pool, where it takes a pooled connection or gets the error of
+        a full pool; it is never handed out outside the pool, where nothing would close it.
     */
     private HttpClientConnection getConnection(hash<auto> url_info, reference<bool> from_pool,
             *bool non_blocking, *reference<bool> unreserved, *int deadline,
@@ -3703,17 +3712,19 @@ printf("%d connection(s) migrated\n", migrated);
                 }
 
                 # Check capacity (but don't create connection under lock)
-                # Skip cap when max_connections_per_host == 0 (unlimited)
-                int current_count = pool.hasKey(key) ? pool{key}.size() : 0;
+                # Skip cap when max_connections_per_host == 0 (unlimited); the limit counts the open connections
+                # that can take requests, as every check of it does (see countOpenPooledLocked(); qore#8960)
+                int current_count = countOpenPooledLocked(key);
                 if (opts.max_connections_per_host
                         && current_count >= opts.max_connections_per_host) {
-                    # Pick connection with fewest streams; a leased connection belongs to its session, and a
-                    # connection is handed only to code whose network sandbox allows it
+                    # Pick connection with fewest streams; a closed or draining connection takes no request, a leased
+                    # connection belongs to its session, and a connection is handed only to code whose network
+                    # sandbox allows it
                     list<HttpClientConnection> candidates;
                     *HttpClientConnection sandbox_refused;
                     int min_streams = MAXINT;
                     foreach HttpClientConnection conn in (pool{key}) {
-                        if (conn.isLeased()) {
+                        if (conn.isClosed() || conn.isDraining() || conn.isLeased()) {
                             continue;
                         }
                         if (!conn.sandboxAllowsUse()) {
@@ -3781,6 +3792,12 @@ printf("%d connection(s) migrated\n", migrated);
                 conn = createConnection(url_info, key, protocol);
             }
 
+            # a new connection that a failure leaves outside the pool, also with a cancellation in the wait for the
+            # pool's lock, is closed: it belongs to nobody (as in startSingleConnectionAsync(); qore#8960)
+            bool pooled;
+            on_error if (!pooled && !conn.isClosed()) {
+                closeOutsidePool(conn, "its creation failed");
+            }
             {
                 AutoWriteLock al(pool_lock);
                 if (shutdown) {
@@ -3789,25 +3806,42 @@ printf("%d connection(s) migrated\n", migrated);
                     throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
                 }
 
-                if (!pool.hasKey(key)) {
-                    pool{key} = ();
-                }
-                push pool{key}, conn;
+                # The capacity was checked before the connection was created, without the lock held while it was
+                # created: a happy-eyeballs race that went on in the background, whose claim this request took over
+                # when its wait timed out, can have pooled its winner since (qore#8956), so the limit is checked again
+                # here (qore#8960).  When the pool is full, the new connection, which carries no request yet, is
+                # closed, and the request starts again from the pool: it takes a pooled connection that can take it,
+                # or gets the error of a full pool, as a request that finds the pool full before it creates a
+                # connection does.  The new connection is not handed to the request outside the pool: such a
+                # connection would be closed by neither closeAll() nor the pool's eviction and idle cleanup, would
+                # not be counted in getStats(), and could not be released to the pool after a lease.
+                if (!atConnectionLimitLocked(key)) {
+                    if (!pool.hasKey(key)) {
+                        pool{key} = ();
+                    }
+                    push pool{key}, conn;
+                    pooled = True;
 
-                conn.setControllerRef(controller);
-                submitConnectionToController(key, conn);
+                    conn.setControllerRef(controller);
+                    submitConnectionToController(key, conn);
 
-                # Reserve a stream slot for the creator thread under the same lock
-                # so the pool-scan path (holding only the read lock) cannot grab the
-                # sole available slot between pool insertion and reservation
-                if (!conn.tryReserveStream()) {
-                    # see the invariant of a failed reservation above (#6193): the connection accepts no
-                    # reservation, so no other request has or can get one
-                    @assert(conn.isClosed() || conn.isDraining());
-                    unreserved = True;
+                    # Reserve a stream slot for the creator thread under the same lock
+                    # so the pool-scan path (holding only the read lock) cannot grab the
+                    # sole available slot between pool insertion and reservation
+                    if (!conn.tryReserveStream()) {
+                        # see the invariant of a failed reservation above (#6193): the connection accepts no
+                        # reservation, so no other request has or can get one
+                        @assert(conn.isClosed() || conn.isDraining());
+                        unreserved = True;
+                    }
+                    return conn;
                 }
-                return conn;
             }
+            log(LoggerLevel::DEBUG, "the pool of %s is full: closing the new %s connection %d; the request goes back "
+                "to the pool", key, conn.getProtocol(), conn.getConnectionId());
+            closeOutsidePool(conn, sprintf("the pool of %s was full when it was created (max_connections_per_host "
+                "%d), so its request went back to the pool", key, opts.max_connections_per_host));
+            # the end of this iteration releases the request's claim (see above), and the next one scans the pool
         }
     }
 
@@ -5271,10 +5305,7 @@ printf("%d connection(s) migrated\n", migrated);
         # is closed: it belongs to nobody (one that the shutdown closed keeps its reason; qore#8891)
         bool pooled;
         on_error if (!pooled && !conn.isClosed()) {
-            defer_thread_cancel(sub () {
-                recordClose(conn, "its creation failed");
-                try { conn.close(); } catch () {}
-            });
+            closeOutsidePool(conn, "its creation failed");
         }
         callAsyncRaceStepHook(key, "single");
         {
@@ -5954,8 +5985,7 @@ printf("%d connection(s) migrated\n", migrated);
         @note Caller holds pool_lock for writing.
     */
     private bool poolRaceWinnerLocked(string key, HttpClientConnection winner) {
-        int max = opts.max_connections_per_host;
-        if (max && countOpenPooledLocked(key) >= max) {
+        if (atConnectionLimitLocked(key)) {
             return False;
         }
         if (!pool.hasKey(key)) {
@@ -5966,7 +5996,8 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Internal: closes the winner of a happy-eyeballs race that was not pooled, as the pool of its origin was full
-    /** See @ref poolRaceWinnerLocked(); the close is recorded with its reason (see @ref getStats())
+    /** See @ref poolRaceWinnerLocked(); the close is recorded with its reason (see @ref getStats()), with the
+        cancellation of the thread deferred (see @ref closeOutsidePool())
 
         @param key the pool key
         @param winner the committed winner of the race
@@ -5974,15 +6005,41 @@ printf("%d connection(s) migrated\n", migrated);
         @note Called without pool_lock.
     */
     private closeUnpooledRaceWinner(string key, HttpClientConnection winner) {
-        log(LoggerLevel::DEBUG, "happy eyeballs: the pool of %s is full: closing the %s connection %d that won the "
-            "race", key, winner.getProtocol(), winner.getConnectionId());
-        recordClose(winner, sprintf("the pool of %s was full when it won its protocol race (happy eyeballs)", key));
-        try { winner.close(); } catch () {}
+        closeOutsidePool(winner, sprintf("the pool of %s was full when it won its protocol race (happy eyeballs)",
+            key));
+    }
+
+    #! Internal: records the close of a connection that is not in the pool and closes it, with cancellation deferred
+    /** The record takes a lock, a cancellation point: with the cancellation of the thread deferred
+        (defer_thread_cancel()), a pending cancellation cannot leave the connection open with nobody to close it,
+        whatever the error handling of the caller; the cancellation is raised at the next cancellation point after it
+        (qore#8960)
+
+        @param conn the connection, which nothing else owns
+        @param reason why it is closed (see @ref recordClose())
+
+        @note Called without pool_lock.
+    */
+    private closeOutsidePool(HttpClientConnection conn, string reason) {
+        defer_thread_cancel(sub () {
+            recordClose(conn, reason);
+            try { conn.close(); } catch () {}
+        });
+    }
+
+    #! Internal: returns @ref True if the pool of a key holds \c max_connections_per_host open connections
+    /** Every check of the limit counts the same connections: the open connections that can take requests (see
+        @ref countOpenPooledLocked(); qore#8960).  @note Caller holds pool_lock.
+    */
+    private bool atConnectionLimitLocked(string key) {
+        int max = opts.max_connections_per_host;
+        return max && countOpenPooledLocked(key) >= max;
     }
 
     #! Internal: returns the number of open connections in the pool of a key that can take new requests
     /** Closed and draining connections are not counted: a draining connection takes no new request, and the pool's
-        cleanup removes it.  @note Caller holds pool_lock.
+        cleanup removes it.  Every check of \c max_connections_per_host counts these (qore#8960).
+        @note Caller holds pool_lock.
     */
     private int countOpenPooledLocked(string key) {
         int rv = 0;

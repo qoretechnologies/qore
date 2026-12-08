@@ -534,8 +534,25 @@ happy-eyeballs race that the caller's deadline cuts off goes on in a background 
 `in_flight`, its candidates closed by `closeAll()`), with the creation of the key still claimed, and its
 winner is pooled; so a link slower than the request timeout still gets a connection.  As no caller waits for
 that winner, it is pooled only while the pool of the origin holds fewer than `max_connections_per_host` open
-connections, and closed otherwise (`poolRaceWinnerLocked()` and `closeUnpooledRaceWinner()`, which the unwaited
-winner of an async race shares; qore#8956).  Deadlines are on
+connections that can take requests (neither closed nor draining), and closed otherwise (`poolRaceWinnerLocked()`
+and `closeUnpooledRaceWinner()`, which the unwaited winner of an async race shares; qore#8956).  The close is
+recorded and made with the cancellation of the thread deferred (`closeOutsidePool()`), so a pending cancellation
+cannot leave the winner open (qore#8960).
+
+Every check of `max_connections_per_host` counts the same connections, the open connections of the pool that can
+take requests (`countOpenPooledLocked()`, `atConnectionLimitLocked()`), and `getConnection()` checks the limit twice:
+before it creates a connection and again, under the pool's lock, when it adds the new connection to the pool, as the
+lock is not held while the connection is created (qore#8960).  The second check matters when a waiter's wait for the
+creation claim times out while a background race still runs: the waiter takes the claim over and creates its own
+connection, and the background race can pool its winner meanwhile.  A new connection that finds the pool full is
+closed before it carries a request, and the request starts again from the pool, where it takes the pooled connection
+(or gets `HTTPCLIENT-CAPACITY-ERROR` when no pooled connection can take it, as a request that finds the pool full
+before it creates a connection does).  The new connection is never handed to the request outside the pool: nothing
+would close it then (neither `closeAll()` nor the pool's eviction and idle cleanup), `getStats()` would not count it,
+and a lease (`leaseConnection()`) could not be released back to the pool.  A new connection that a failure, also a
+cancellation in the wait for the pool's lock, leaves outside the pool is closed, as in the asynchronous path.
+
+Deadlines are on
 the monotonic clock (`clock_get_monotonic_us()`), and waits are rounded up to milliseconds; whether a
 request may be sent again is decided by the stream's `requestDeadlineExpired()` flag, not by comparing
 clocks after a wait.
