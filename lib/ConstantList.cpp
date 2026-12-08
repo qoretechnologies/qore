@@ -1050,6 +1050,13 @@ ConstantList::ConstantList(const ConstantList& old, const QoreParseOptions& po, 
                 ce->deref(nullptr);
                 throw;
             }
+            // the Program that the namespace is copied into does not export the public user constants that it
+            // inherited, as it does not export the classes that it inherited (qore#8994); the entry, which is
+            // shared with the source list, is not changed.  The list holds the entry here, so clearIntern() releases
+            // it if the name cannot be added
+            if (p.isNs() && ce->isUserPublic()) {
+                inherited.push_back(ce->getName());
+            }
         } catch (...) {
             clearIntern(nullptr);
             throw;
@@ -1057,6 +1064,8 @@ ConstantList::ConstantList(const ConstantList& old, const QoreParseOptions& po, 
         //printd(5, "ConstantList::ConstantList(old=%p) this=%p copying %s (%p)\n", &old, this, i->first,
         //  i->second->node);
     }
+    // sorted for isInherited(); the names of a list are unique
+    std::sort(inherited.begin(), inherited.end());
 }
 
 ConstantList::~ConstantList() {
@@ -1082,6 +1091,7 @@ void ConstantList::clearIntern(ExceptionSink* xsink) {
     cnemap.clear();
     // the entries that the names referred to are gone
     exported_inherited.clear();
+    inherited.clear();
 }
 
 ConstantReleaseList::ConstantReleaseList(ExceptionSink* xsink, ConstantReleaseList** active) : xsink(xsink),
@@ -1173,6 +1183,7 @@ void ConstantList::clear(ConstantReleaseList& l) {
     cnemap.clear();
     // the entries that the names referred to are gone
     exported_inherited.clear();
+    inherited.clear();
 }
 
 void ConstantList::collectValues(std::vector<QoreValue>& l) const {
@@ -1355,8 +1366,21 @@ void ConstantList::assimilate(ConstantList& n) {
             ++k;
             continue;
         }
+        // a constant that the list merged copied from another Program's list keeps the marking (qore#8994); the name
+        // and the room for it are allocated before the entry is moved, so that the marking cannot be lost
+        std::string inherited_name;
+        bool is_inherited = !n.inherited.empty() && n.isInherited(i->first);
+        if (is_inherited) {
+            inherited_name = i->first;
+            inherited.reserve(inherited.size() + 1);
+        }
         // "move" data to new list
         cnemap.append(cnemap_t::value_type(i->first, i->second));
+        if (is_inherited) {
+            // does not throw: the room is reserved, and the names are moved
+            inherited.insert(std::lower_bound(inherited.begin(), inherited.end(), inherited_name),
+                std::move(inherited_name));
+        }
         n.cnemap.erase(i);
     }
 }
@@ -1368,6 +1392,14 @@ bool ConstantList::isInheritedExported(const char* name) const {
         }
     }
     return false;
+}
+
+bool ConstantList::isInherited(const char* name) const {
+    std::vector<std::string>::const_iterator i = std::lower_bound(inherited.begin(), inherited.end(), name,
+        [](const std::string& a, const char* b) -> bool {
+            return strcmp(a.c_str(), b) < 0;
+        });
+    return i != inherited.end() && *i == name;
 }
 
 bool ConstantList::setInheritedExported(const char* name, bool exported) {
@@ -1513,6 +1545,14 @@ QoreHashNode* ConstantList::getInfo() {
 void ConstantList::parseRemove(const char* name, ExceptionSink* xsink) {
     cnemap_t::iterator i = cnemap.find(name);
     if (i != cnemap.end()) {
+        // the name no longer refers to the entry that it marked; removed first, as \a name can be the entry's own
+        std::vector<std::string>::iterator ii = std::lower_bound(inherited.begin(), inherited.end(), name,
+            [](const std::string& a, const char* b) -> bool {
+                return strcmp(a.c_str(), b) < 0;
+            });
+        if (ii != inherited.end() && *ii == name) {
+            inherited.erase(ii);
+        }
         i->second->deref(xsink);
         cnemap.erase(i);
     }
