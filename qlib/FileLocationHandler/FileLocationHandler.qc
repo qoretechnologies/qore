@@ -1522,8 +1522,9 @@ getHandlerNames
     static hash<FileHandlerInfo> getHandlerInfo(string scheme) {
         *AbstractFileLocationHandler handler = cache{scheme};
         if (!handler) {
-            throw "SCHEME-ERROR", sprintf("unknown location scheme %y; known location schemes: %y", scheme,
-                keys cache);
+            # the scheme is named only if it is a valid URL scheme (qore#9022)
+            throw "SCHEME-ERROR", sprintf("unknown location scheme %y; known location schemes: %y",
+                get_masked_url_scheme(scheme), keys cache);
         }
         return <FileHandlerInfo>{
             "scheme": scheme,
@@ -1549,8 +1550,9 @@ getHandlerNames
         FileLocationHandler::checkDynamicInit();
         *AbstractFileLocationHandler handler = cache{scheme};
         if (!handler) {
-            throw "SCHEME-ERROR", sprintf("unknown location scheme %y; known location schemes: %y", scheme,
-                keys cache);
+            # the scheme is named only if it is a valid URL scheme (qore#9022)
+            throw "SCHEME-ERROR", sprintf("unknown location scheme %y; known location schemes: %y",
+                get_masked_url_scheme(scheme), keys cache);
         }
         return handler;
     }
@@ -1819,15 +1821,21 @@ getHandlerNames
             throw "LOCATION-ERROR", "invalid empty location string";
         }
 
-        *string scheme = (location =~ x/^(\w+):\/\//)[0];
+        # a location of URL form, with a scheme-shaped prefix (the characters of a URL scheme, also '_' and a digit
+        # first) followed by "://", is read by the handler of its scheme; a location with a prefix that has no handler
+        # is refused, and not opened as a local file, whose error would give the location with any user information
+        # in it (qore#9022); see @ref filelocationhandler_schemes
+        *string scheme = (location =~ x/^([A-Za-z0-9_][A-Za-z0-9_+.-]*):\/\//)[0];
         hash<InternalLocationInfo> info = <InternalLocationInfo>{
             "scheme": scheme ?? "file",
         };
         FileLocationHandler::checkDynamicInit();
         *AbstractFileLocationHandler handler = cache{info.scheme};
         if (!handler) {
-            throw "LOCATION-ERROR", sprintf("unknown location scheme %y in location %y; known location schemes: %y",
-                info.scheme, get_masked_url(location), keys cache);
+            # the error names the scheme only if it is a valid URL scheme, and gives no part of the location, which
+            # can hold user information
+            throw "LOCATION-ERROR", sprintf("unknown location scheme %y; known location schemes: %y",
+                get_masked_url_scheme(info.scheme), keys cache);
         }
         info.handler = handler;
 

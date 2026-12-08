@@ -115,6 +115,20 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
     - @ref FileLocationHandler::OutputStreamWrapper "OutputStreamWrapper": output stream wrapper class for handling
       background I/O operations
 
+    @section filelocationhandler_schemes Location Schemes
+
+    A location string that starts with a scheme-shaped prefix followed by \c "://" is read by the handler registered
+    for that scheme.  The prefix is made of the characters of a URL scheme (RFC 3986: letters, digits, \c "+",
+    \c "-" and \c ".") and \c "_", and can start with a letter, a digit or \c "_".  A location with such a prefix
+    for which no handler is registered is refused with a \c LOCATION-ERROR exception ("unknown location scheme");
+    it is never read or written as a local file.  The message of the error names the scheme only if it is a valid
+    URL scheme (see @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()") and gives no part of the location,
+    as the location can hold user information.
+
+    Any other location string is a local file path for the \c "file://" handler, also one that has a \c "://"
+    after another character, such as a \c "/" or a space; a Windows path such as \c "c:\\dir\\file" or
+    \c "c:/dir/file" has no \c "://" and is a file path as well.
+
     @section filelocationhandler_env FileLocationHandler Environment variable
 
     The \c QORE_FILE_LOCATION_HANDLERS environment variable will be read to initialize modules that provide support
@@ -493,6 +507,10 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
       (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
     - fixed reading text from \c rest:// and \c rests:// locations with options whose values all have the same type,
       such as a literal <tt>{"encoding": "utf-8"}</tt>; adding the \c Accept header raised \c RUNTIME-TYPE-ERROR
+    - a location with a scheme that has no handler, also one with a \c "+", \c "-" or \c "." in it, is refused
+      and not opened as a local file, and the errors for an unknown scheme and for a malformed \c conn:// location
+      give no user information of the location (see @ref filelocationhandler_schemes;
+      <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
 
     @section filelocationhandler_v2_3 FileLocationHandler v2.3
     - implemented support for non-blocking I/O from file handlers

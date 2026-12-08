@@ -1,0 +1,176 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires FileLocationHandler
+
+%exec-class FileLocationHandlerUnknownSchemeTest
+
+#! A location of URL form whose scheme has no handler is refused, and no error gives its user information
+#! (qore#9022)
+class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
+    private {
+        #! the password of the locations; it must appear in no error
+        string secret = "pw" + get_random_string(12);
+        #! the user name of the locations; it must appear in no error either
+        string user = "us" + get_random_string(8);
+        #! the host of the locations
+        string host = "ho" + get_random_string(8);
+    }
+
+    constructor() : QUnit::Test("FileLocationHandler unknown schemes", "1.0", \ARGV) {
+        addTestCase("valid unknown schemes", \validSchemeTest());
+        addTestCase("invalid scheme-shaped prefixes", \invalidSchemeTest());
+        addTestCase("scheme lookups", \schemeLookupTest());
+        addTestCase("conn:// locations", \connLocationTest());
+        addTestCase("local file paths", \localFileTest());
+        set_return_value(main());
+    }
+
+    #! a valid scheme without a handler, also one with a '+', '-' or '.' (which release 2.2.1 opened as a local
+    #! file), is refused with an error that names the scheme and gives no part of the location
+    validSchemeTest() {
+        foreach string scheme in ("svn+ssh", "x-unknown", "a.b", "nosuchscheme", "Z9") {
+            foreach string url in (getLocations(scheme)) {
+                string label = sprintf("%s case %d", scheme, $#);
+                foreach hash<auto> i in (getCalls(url).pairIterator()) {
+                    hash<ExceptionInfo> ex = getError(i.value, label + ": " + i.key);
+                    assertEq("LOCATION-ERROR", ex.err, label + ": " + i.key + ": " + ex.desc);
+                    assertRegex("^unknown location scheme \"" + regex_escape(scheme) + "\"; known location schemes: ",
+                        ex.desc, label + ": " + i.key);
+                    checkNoLocation(label + ": " + i.key, ex);
+                }
+            }
+        }
+    }
+
+    #! a scheme-shaped prefix that is not a valid URL scheme (a digit or '_' first, or a '_' in it) is refused too,
+    #! and the error names neither it nor any part of the location
+    invalidSchemeTest() {
+        foreach string scheme in ("1x", "_x", "my_x", "9") {
+            foreach string url in (getLocations(scheme)) {
+                string label = sprintf("%s case %d", scheme, $#);
+                foreach hash<auto> i in (getCalls(url).pairIterator()) {
+                    hash<ExceptionInfo> ex = getError(i.value, label + ": " + i.key);
+                    assertEq("LOCATION-ERROR", ex.err, label + ": " + i.key + ": " + ex.desc);
+                    assertRegex("^unknown location scheme \"<masked>\"; known location schemes: ", ex.desc,
+                        label + ": " + i.key);
+                    assertEq(-1, ex.desc.find(scheme + "://"), label + ": " + i.key + ": the scheme is not named");
+                    checkNoLocation(label + ": " + i.key, ex);
+                }
+            }
+        }
+    }
+
+    #! the scheme given to the scheme lookups is named only if it is a valid scheme
+    schemeLookupTest() {
+        hash<ExceptionInfo> ex = getError(sub () { FileLocationHandler::getHandler(user + ":" + secret + "@" + host); },
+            "getHandler()");
+        assertEq("SCHEME-ERROR", ex.err, ex.desc);
+        assertRegex("^unknown location scheme \"<masked>\"", ex.desc);
+        checkNoLocation("getHandler()", ex);
+        ex = getError(sub () { FileLocationHandler::getHandlerInfo(user + ":" + secret + "@" + host); },
+            "getHandlerInfo()");
+        assertEq("SCHEME-ERROR", ex.err, ex.desc);
+        assertRegex("^unknown location scheme \"<masked>\"", ex.desc);
+        checkNoLocation("getHandlerInfo()", ex);
+        # a valid unknown scheme is named
+        assertThrows("SCHEME-ERROR", "^unknown location scheme \"nosuchscheme\"", \FileLocationHandler::getHandler(),
+            "nosuchscheme");
+        assertThrows("SCHEME-ERROR", "^unknown location scheme \"nosuchscheme\"",
+            \FileLocationHandler::getHandlerInfo(), "nosuchscheme");
+    }
+
+    #! the errors of malformed conn:// locations and of connections that cannot be resolved give no password
+    connLocationTest() {
+        foreach string loc in (
+                # no path
+                "conn://" + user + ":" + secret + "@" + host,
+                # an empty path
+                "conn://" + user + ":" + secret + "@" + host + "/",
+                # a connection that cannot be resolved
+                "conn://" + user + ":" + secret + "@" + host + "/f.txt",
+                "connection://" + user + ":" + secret + "@" + host + "/f.txt",
+            ) {
+            string label = sprintf("conn case %d", $#);
+            hash<ExceptionInfo> ex = getError(sub () { FileLocationHandler::getTextFileFromLocation(loc); }, label);
+            assertEq("LOCATION-ERROR", ex.err, label + ": " + ex.desc);
+            assertEq(-1, ex.desc.find(secret), label + ": the message gives no password: " + ex.desc);
+            assertEq(-1, ex.desc.find(loc), label + ": the message does not give the location: " + ex.desc);
+            assertEq(-1, sprintf("%y", ex.arg).find(secret), label + ": the argument gives no password");
+        }
+    }
+
+    #! local file paths are read and written as before, also with a "://" after a character that is not in a scheme
+    localFileTest() {
+        TmpDir tmp("qore-flh-unknown-scheme-");
+        string text = get_random_string(20);
+        # a path with a "://" after a space and a "/" in it
+        string dir = tmp.path + "/a b:";
+        mkdir(dir);
+        foreach string path in (tmp.path + "/plain.txt", dir + "//f.txt", tmp.path + "/x://y.txt") {
+            if (path =~ /x:\/\/y\.txt$/) {
+                mkdir(tmp.path + "/x:");
+            }
+            FileLocationHandler::writeFileToLocation(path, text);
+            assertEq(text, FileLocationHandler::getTextFileFromLocation(path), path);
+            assertEq(text, FileLocationHandler::getTextFileFromLocation("file://" + path), "file://" + path);
+            assertEq(binary(text), FileLocationHandler::getResourceFromLocation(path).data, path);
+        }
+    }
+
+    #! Returns locations with the given scheme: with a password, with a user name only, and with options
+    private list<string> getLocations(string scheme) {
+        return (
+            scheme + "://" + user + ":" + secret + "@" + host + "/f.txt",
+            scheme + "://" + user + "@" + host + "/f.txt",
+            scheme + "://" + user + ":" + secret + "@" + host + "/f.txt{encoding=utf-8}",
+            scheme + "://" + host + "/" + user + ":" + secret + "@x",
+        );
+    }
+
+    #! Returns the calls of every entry point of the module with the location
+    private hash<string, code> getCalls(string url) {
+        return {
+            "getTextFileFromLocation": sub () { FileLocationHandler::getTextFileFromLocation(url); },
+            "getBinaryFileFromLocation": sub () { FileLocationHandler::getBinaryFileFromLocation(url); },
+            "getFileFromLocation": sub () { FileLocationHandler::getFileFromLocation(True, url); },
+            "getIoPollerForLocation": sub () { FileLocationHandler::getIoPollerForLocation(url); },
+            "getResourceFromLocation": sub () { FileLocationHandler::getResourceFromLocation(url); },
+            "getResourcePollerForLocation": sub () { FileLocationHandler::getResourcePollerForLocation(url); },
+            "getStreamReaderFromLocation": sub () { FileLocationHandler::getStreamReaderFromLocation(url); },
+            "getBinaryStreamFromLocation": sub () { FileLocationHandler::getBinaryStreamFromLocation(url); },
+            "writeFileToLocation": sub () { FileLocationHandler::writeFileToLocation(url, "x"); },
+            "getOutputStreamForLocation": sub () { FileLocationHandler::getOutputStreamForLocation(url); },
+            "getLocationCallerDomains": sub () { FileLocationHandler::getLocationCallerDomains(url); },
+            "checkCallerLocation": sub () { FileLocationHandler::checkCallerLocation(url); },
+        };
+    }
+
+    #! Returns the exception of a call that must raise one
+    private hash<ExceptionInfo> getError(code c, string label) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail(label + ": expected an exception");
+        # not reached
+        return <ExceptionInfo>{};
+    }
+
+    #! Checks that an exception gives no user information and no host of the location
+    private checkNoLocation(string label, hash<ExceptionInfo> ex) {
+        string arg = sprintf("%y", ex.arg);
+        foreach string token in (secret, user, host) {
+            assertEq(-1, ex.desc.find(token), sprintf("%s: the message gives no %y: %s", label, token, ex.desc));
+            assertEq(-1, arg.find(token), sprintf("%s: the argument gives no %y", label, token));
+        }
+    }
+}
