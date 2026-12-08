@@ -270,6 +270,8 @@ hash<string, int> sub get_calls() {
         addTestCase("restricted code cannot create a request scope", \forgedScopeTest());
         addTestCase("an inline request uses the authenticator that it started with", \inlineTest());
         addTestCase("a handler with an authenticator is not answered inline", \inlineAuthTest());
+        addTestCase("an authenticator set after registration stops inline handling", \inlineLateAuthTest());
+        addTestCase("a handler registered on a path is decided the same way", \inlinePathTest());
         addTestCase("a handler of restricted code that opts in to inline handling is authenticated",
             \restrictedInlineTest());
         addTestCase("a request's authenticator is used on its thread, whatever the member holds", \scopeDirectTest());
@@ -290,10 +292,18 @@ hash<string, int> sub get_calls() {
 
     #! sends a GET request with the given credentials to a server with the handler; returns the status code and
     #! the body
-    private list<auto> send(AbstractHttpRequestHandler handler, *string authorization) {
+    private list<auto> send(AbstractHttpRequestHandler handler, *string authorization, *code after_register,
+            bool on_path = False) {
         HttpServer server(<HttpServerOptionInfo>{});
         on_exit server.stop();
-        server.setDefaultHandler("h", handler);
+        if (on_path) {
+            server.setHandler("h", "^x", NOTHING, handler);
+        } else {
+            server.setDefaultHandler("h", handler);
+        }
+        if (after_register) {
+            after_register();
+        }
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         server.waitForAsyncIo();
         Socket c();
@@ -491,6 +501,33 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
         delete d;
         assertEq(501, send(g, GoodCredentials)[0], "a deleted authenticator fails closed");
         assertEq(0, g.inlined, "not answered inline");
+    }
+
+    inlineLateAuthTest() {
+        # an authenticator that is set after the handler was registered applies to the next request: a handler that
+        # was registered without one and opts in to inline handling is no longer answered inline
+        CountingAuthenticator a();
+        InlineHandler h();
+        assertEq(401, send(h, NOTHING, sub () { h.setAuthenticator(a); })[0], "setAuthenticator()");
+        assertEq(0, h.inlined, "setAuthenticator(): not answered inline");
+        CountingAuthenticator b();
+        InlineHandler g();
+        assertEq(401, send(g, NOTHING, sub () { g.auth = b; })[0], "direct assignment");
+        assertEq(0, g.inlined, "direct assignment: not answered inline");
+        assertEq(200, send(g, GoodCredentials, sub () { g.auth = b; })[0], "direct assignment with credentials");
+        assertEq(1, b.authed, "the authenticator authenticated the request");
+    }
+
+    inlinePathTest() {
+        # a handler that is registered on a path rather than as the default is decided the same way
+        CountingAuthenticator a();
+        InlineHandler h(a);
+        assertEq(401, send(h, NOTHING, NOTHING, True)[0], "on a path: no credentials");
+        assertEq(200, send(h, GoodCredentials, NOTHING, True)[0], "on a path: credentials");
+        assertEq(0, h.inlined, "on a path: not answered inline");
+        # (the server answers only its default handler inline: a handler on a path always gets the full path)
+        InlineHandler n();
+        assertEq(200, send(n, GoodCredentials, NOTHING, True)[0], "without an authenticator on a path");
     }
 
     restrictedInlineTest() {
