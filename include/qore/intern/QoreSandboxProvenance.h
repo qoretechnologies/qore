@@ -211,9 +211,13 @@ private:
     @param v the value
     @param desc if not nullptr and the value does not pass, set to a description of the value that does not
 
+    @param stopped if not nullptr, set to true if the check was stopped at a checkpoint (a cancellation or an
+    interrupt of the thread, or a limit of the sandbox of the calling code), rather than refusing the value itself
+
     @return true if the value passes
 */
-DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr, bool deep = true);
+DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr, bool deep = true,
+        bool* stopped = nullptr);
 
 //! The publication of qore_freeze_published_objects() with the IDs of the classes selected (qore#6945)
 /** @param trusted_build true for the process-shared commit of a lazy value (LazySharedValue::setPublicationClasses()),

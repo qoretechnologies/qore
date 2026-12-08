@@ -1282,7 +1282,11 @@ authenticate();
     that it holds no Qore value, object or code, or registers a visitor of the values that it holds, which are then
     checked (\c Queue, \c LazySharedValue and \c LazySharedMap); an object with the private data of any other builtin
     class (also \c File, \c Socket, \c HTTPClient, \c Datasource, iterators, and the loggers of the \c logger_bin
-    module) is refused to code that a sandbox governs, as the check cannot see what it holds.  The no-value form
+    module) is refused to code that a sandbox governs, as the check cannot see what it holds.  The check has an
+    absolute bound of the values that it visits (16,000,000, scalars included), whatever the limits of the calling
+    code's sandbox are, and checks those limits and the cancellation and interrupts of the thread every 4096 values;
+    reaching the bound or a stop refuses the registration (\c SANDBOX-REGISTRATION-ERROR), and nothing is registered.
+    The no-value form
     @ref Qore::SandboxManager::checkProcessWideRegistration() "SandboxManager::checkProcessWideRegistration()"
     (\c qore_check_process_wide_registration(), \c QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION) refuses code that any
     sandbox governs, for a registry that cannot name the values that it stores.  Where the registration is only a
@@ -2090,7 +2094,9 @@ authenticate();
     Every publication walk — host, governed, sandboxed-reader trusted builds, and the
     @ref Qore::Thread::LazySharedValue "LazySharedValue" builder pre-check — bounds the number of unique graph nodes
     visited (lists, hashes, objects, and closures/call references) to 1,000,000 (scalars do not count toward the node
-    limit); a graph that exceeds the node limit or the nesting depth limit (256) is refused.  The limits of the calling
+    limit), and the values visited in all (scalars included) to 16,000,000, an absolute bound that applies whatever the
+    limits of the calling code's sandbox are; a graph that exceeds either bound or the nesting depth limit (256) is
+    refused.  The limits of the calling
     code's sandbox and the cancellation and interrupts of the thread are checked every 4096 values visited (including
     scalars), and a stop refuses the publication.  The shared marks are set last, once the whole walk and every check
     succeeded: a refused publication marks nothing as shared, and the registry keeps its previous value.  The objects

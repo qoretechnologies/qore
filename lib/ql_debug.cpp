@@ -60066,6 +60066,13 @@ static QoreValue f_dbg_publication_node_limit(const QoreListNode* params, Runtim
     return QoreValue();
 }
 
+//! Overrides the value bound of the registration and publication walks; 0 restores the default (qore#6947)
+static QoreValue f_dbg_registration_step_limit(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_registration_step_limit(get_param_value(params, 0).getAsBigInt());
+    return QoreValue();
+}
+
 //! Returns the number of publication check walks performed in the process, optionally resetting the counter to 0
 //! (qore#6947)
 static QoreValue f_dbg_publication_walk_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -61803,6 +61810,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_publication_resolve_fail_next", f_dbg_publication_resolve_fail_next, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "what");
     qns.addBuiltinVariant("dbg_publication_node_limit", f_dbg_publication_node_limit, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "limit");
+    qns.addBuiltinVariant("dbg_registration_step_limit", f_dbg_registration_step_limit, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "limit");
     qns.addBuiltinVariant("dbg_publication_walk_count", f_dbg_publication_walk_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, boolOrNothingTypeInfo, QORE_PARAM_NO_ARG, "reset");

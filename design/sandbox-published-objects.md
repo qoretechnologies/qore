@@ -56,8 +56,10 @@ Publication mode of `QoreDetachedValueCheck`:
   `qore_private_data_values_busy()` set fails as busy
 - the shared count of **graph nodes** (lists, hashes, objects, and call references/closures — each counted once on
   first visit; scalars are not counted against the node limit) is bounded (1M) across both governed and host/trusted
-  publication walks, while a separate step counter over all visited values triggers the cancellation/interrupt check
-  every 4096 values (host: `qore_check_cancel_no_limits()`, governed: `qore_check_cancel()`); a stop refuses.
+  publication walks, while a separate step counter over all visited values (scalars included) has an absolute bound
+  (`MaxSteps`, 16M, independent of the caller's sandbox limits; see `module-sandboxing-audit-guide.md`) and triggers
+  the cancellation/interrupt check every 4096 values (host: `qore_check_cancel_no_limits()`, governed:
+  `qore_check_cancel()`); a stop refuses.
   Shared schema graphs (such as `RestSchemaActionSet` action sets and deferred output types in
   `DataProviderActionCatalog::resolveOutputTypes()`) are published **once per set** (`registerActions()` / batched
   `publishForCatalog()`) rather than re-walking the shared graph per action

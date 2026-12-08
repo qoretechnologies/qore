@@ -5311,6 +5311,8 @@ thread_local bool qore_dbg_registered_change_check_stop = false;
 //! Process-wide override for the graph-node limit of publication and detached-value walks; 0 uses MaxNodes
 //! (tests, qore#6947)
 std::atomic<size_t> qore_dbg_publication_node_limit_val{0};
+//! Process-wide override for the value bound of the registration and publication walks; 0 uses MaxSteps (tests)
+std::atomic<size_t> qore_dbg_registration_step_limit_val{0};
 //! Process-wide count of publication check walks (tests, qore#6947)
 std::atomic<int64> qore_dbg_publication_walk_count_val{0};
 #endif
@@ -5337,6 +5339,27 @@ public:
         }
 #endif
         return MaxNodes;
+    }
+
+    //! the most values (scalars included) that a walk visits in all, a node visited again included
+    /** An absolute bound of the work of every walk, independent of the limits of the calling code's sandbox; the
+        checkpoint of check(), every 4096 values, applies it with those limits, so a walk is refused, as a value that
+        holds too many values to be checked, at the first checkpoint past it.  16,000,000 is 16 times the largest
+        walk of a real graph that a publication makes, the eager action set of a large REST schema (1,000,667 values,
+        of which 118,340 graph nodes), so that such graphs pass with headroom while MaxNodes bounds the nodes
+        (qore#6947)
+    */
+    static constexpr size_t MaxSteps = 16000000;
+
+    //! returns the active value bound (default MaxSteps; debug builds may lower it for tests)
+    static size_t maxSteps() {
+#ifdef DEBUG
+        size_t lim = qore_dbg_registration_step_limit_val.load(std::memory_order_relaxed);
+        if (lim > 0) {
+            return lim;
+        }
+#endif
+        return MaxSteps;
     }
 
     //! \a deep: also what objects, closures and the private data of builtin classes hold
@@ -5403,26 +5426,36 @@ public:
             return fail("a value that is nested too deeply to be checked");
         }
         size_t& s = shared_steps ? *shared_steps : steps;
-        ++s;
-        if (shared_count && !(s % 4096) && qore_check_cancel(nullptr, "registered object check")) {
-            stopped_by_limit = true;
-            return fail("a value whose check the limits of the sandbox of the calling code stopped");
-        }
-        // a publication checks the limits of its caller, and the cancellation of the thread (qore#6945)
-        if (publication && !shared_count && !(s % 4096)) {
-#ifdef DEBUG
-            // a test stops the check here, as a limit of the sandbox would
-            if (qore_dbg_registered_change_check_stop) {
-                qore_dbg_registered_change_check_stop = false;
-                stopped_by_limit = true;
-                return fail("a value whose check was stopped at a checkpoint (debug test)");
+        // the checkpoint of every walk, every 4096 values that it visits
+        if (!(++s % 4096)) {
+            // every walk is bounded by the values that it visits in all, whatever the limits of the calling code are
+            // (qore#6947)
+            if (s > maxSteps()) {
+                return fail("a value that holds too many values to be checked");
             }
+            if (shared_count) {
+                if (qore_check_cancel(nullptr, "registered object check")) {
+                    stopped_by_limit = true;
+                    return fail("a value whose check the limits of the sandbox of the calling code stopped");
+                }
+            } else {
+                // every other walk checks the limits of its caller, and the cancellation of the thread (a publication:
+                // qore#6945; the check of a registration and the check of the value of a lazy build: qore#6947); a
+                // stop refuses the value, and a cancellation found here stays pending for the next cancellation point
+#ifdef DEBUG
+                // a test stops the check here, as a limit of the sandbox would
+                if (qore_dbg_registered_change_check_stop) {
+                    qore_dbg_registered_change_check_stop = false;
+                    stopped_by_limit = true;
+                    return fail("a value whose check was stopped at a checkpoint (debug test)");
+                }
 #endif
-            if (pub_governed ? qore_check_cancel(nullptr, "publication check")
-                    : qore_check_cancel_no_limits("publication check")) {
-                stopped_by_limit = true;
-                return fail("a value whose check the cancellation or an interrupt of the thread, or a limit of the "
-                    "sandbox of the calling code, stopped");
+                if (publication && !pub_governed ? qore_check_cancel_no_limits("publication check")
+                        : qore_check_cancel(nullptr, publication ? "publication check" : "registration check")) {
+                    stopped_by_limit = true;
+                    return fail("a value whose check the cancellation or an interrupt of the thread, or a limit of "
+                        "the sandbox of the calling code, stopped");
+                }
             }
         }
         switch (v.getType()) {
@@ -6400,9 +6433,10 @@ private:
         if (!visitor) {
             return true;
         }
-        // one check for all the queues that the walk reads, which shares the walk's count of values: the bound of the
-        // values of a registration (QoreDetachedValueCheck::MaxValues) applies to the whole walk, as it does to the
-        // whole value of a registration, and the limits of the governed caller stop it (qore#7882)
+        // one check for all the queues that the walk reads, which shares the walk's counts: the bounds of the nodes
+        // and of the values of a registration (QoreDetachedValueCheck::maxNodes() and maxSteps()) apply to the whole
+        // walk, as they do to the whole value of a registration, and the limits of the governed caller stop it
+        // (qore#7882, qore#6947)
         if (!queue_check) {
             queue_check.reset(new QoreDetachedValueCheck(&queue_desc, true));
             queue_check->shareBudget(&nodes, &steps);
@@ -6538,6 +6572,16 @@ private:
         }
         if (++steps % 4096) {
             return false;
+        }
+        // and, at its checkpoints, by the values that it visits in all, the contents of the queues that it checks
+        // included (qore#6947)
+        if (checked && steps > QoreDetachedValueCheck::maxSteps()) {
+            setFailure(QRMR_NOT_DETACHED, nullptr);
+            try {
+                fail.class_name = "a value that holds too many values to be checked";
+            } catch (...) {
+            }
+            return true;
         }
         if (governed ? qore_check_cancel(nullptr, "registered object marking")
                 : qore_check_cancel_no_limits("registered object marking")) {
@@ -7313,9 +7357,13 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
 }
 }
 
-bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool deep) {
+bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool deep, bool* stopped) {
     QoreDetachedValueCheck check(desc, deep);
-    return check.check(v, 0);
+    bool rv = check.check(v, 0);
+    if (stopped) {
+        *stopped = !rv && check.stopped();
+    }
+    return rv;
 }
 
 void QoreRegisteredObjectList::release(ExceptionSink* xsink) {
@@ -8137,7 +8185,7 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
             return;
         case 8:
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s: the check of the value was stopped: %s; "
-                "nothing was marked as shared", what, desc.c_str());
+                "%s", what, desc.c_str(), publication ? "nothing was marked as shared" : "nothing was registered");
             return;
         case 9:
             // a governed publication of a detached object that it can neither freeze nor leave to another tenant
@@ -8494,6 +8542,11 @@ void qore_dbg_publication_resolve_fail_next(int what) {
 
 void qore_dbg_publication_node_limit(int64 limit) {
     qore_dbg_publication_node_limit_val.store(limit > 0 ? static_cast<size_t>(limit) : 0,
+        std::memory_order_relaxed);
+}
+
+void qore_dbg_registration_step_limit(int64 limit) {
+    qore_dbg_registration_step_limit_val.store(limit > 0 ? static_cast<size_t>(limit) : 0,
         std::memory_order_relaxed);
 }
 

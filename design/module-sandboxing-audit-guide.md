@@ -798,10 +798,21 @@ the contents of a `Queue` are channel data, not part of the graph: they are chec
 walk reaches first in a `Queue`'s contents is visited again, and its objects marked, when the walk reaches it outside
 them (an object member, a hash, a list, a closure or call reference), so the order of the edges does not decide
 what is marked; each node is walked at most twice, and every value that the walk reaches, a node reached again
-included, counts toward the value limit of the check (`MaxValues`).  A registration of code that no sandbox governs
-marks its graph with `QoreRegisteredGraphMarker`, which does not walk a `Queue`'s contents at all (it checks them with
-the non-collecting walk), so the order does not arise there.  A mark set by a
-check whose registration then fails for another reason stays set (fails closed).
+included, counts toward the value bound of the walk (`QoreDetachedValueCheck::MaxSteps`), and every node toward
+its node bound (`MaxNodes`, 1M).  `MaxSteps` (16M values, scalars included) is an absolute bound of the work of every
+walk (registration checks, the read on demand of a pending object, publication walks, the check of the value of a
+lazy build), independent of the limits of the calling code's sandbox; the walk's checkpoint, every 4096 values,
+applies it together with those limits and the cancellation and interrupts of the thread (qore#6947), so that it costs
+nothing per value: code that no sandbox limits still cannot drive a walk without bound, and a walk that no limit of
+the caller would stop still ends.  16M is 16 times the largest walk of a real graph, the eager action set of a large
+REST schema (1,000,667 values, of which 118,340 graph nodes); reaching it refuses the value with the existing error,
+as a value that holds too many values to be checked.  A stop at a checkpoint refuses the value before anything is
+registered: it is not a C++ exception in the walk, the decision returns the stopped code, and every caller raises it
+before it changes any state.
+
+A registration of code that no sandbox governs marks its graph with `QoreRegisteredGraphMarker`, which does not walk
+a `Queue`'s contents at all (it checks them with the non-collecting walk), so the order does not arise there.  A mark
+set by a check whose registration then fails for another reason stays set (fails closed).
 
 The rule (qore#7882), decided with the registration classification (`qore_registered_caller_decision()`), not the
 restricted one of shared objects (qore#7879):

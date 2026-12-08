@@ -272,6 +272,9 @@ DLLLOCAL void qore_dbg_publication_resolve_fail_next(int what);
 //! Overrides the graph-node limit of publication and detached-value walks for testing; 0 restores the default
 //! (1,000,000) (DEBUG builds; qore#6947)
 DLLLOCAL void qore_dbg_publication_node_limit(int64 limit);
+//! Overrides the value bound (QoreDetachedValueCheck::MaxSteps) of the registration and publication walks for
+//! testing; 0 restores the default (DEBUG builds; qore#6947)
+DLLLOCAL void qore_dbg_registration_step_limit(int64 limit);
 //! Returns the number of publication check walks performed in the process, optionally resetting the counter to 0
 //! (DEBUG builds; qore#6947)
 DLLLOCAL int64 qore_dbg_publication_walk_count(bool reset);
