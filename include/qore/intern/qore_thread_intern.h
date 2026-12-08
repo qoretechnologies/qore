@@ -6076,7 +6076,7 @@ private:
 
 //! Makes the thread quiescent while it waits in a builtin's blocking wait made for the program (issue #6419)
 /** The thread's epoch is cleared before the wait and published again after it, unless the thread runs a frame that
-    holds a type read through a derived type (QoreTypeUnsafeFrameHelper); afterwards, the retired declarations that are
+    holds a type read through a derived type (qore_type_unsafe_frame_add()); afterwards, the retired declarations that are
     pending are freed if they can be.  Only for waits that no type check spans: see "Quiescent waits" in
     design/derived-type-retirement.md for the list and the review of each.
 */
@@ -6123,23 +6123,9 @@ DLLLOCAL bool qore_type_retirement_is_freeing();
 DLLLOCAL bool qore_dbg_type_retirement_clobber_errno(bool arm);
 #endif
 
-//! Marks a frame that holds a type read through a derived type across the code that it runs (issue #6419)
-/** The waits of the thread are not quiescent while it lives (see QoreTypeQuiescentWaitHelper)
-*/
-class QoreTypeUnsafeFrameHelper {
-public:
-    DLLLOCAL QoreTypeUnsafeFrameHelper();
-    DLLLOCAL ~QoreTypeUnsafeFrameHelper();
-
-    DLLLOCAL QoreTypeUnsafeFrameHelper(const QoreTypeUnsafeFrameHelper&) = delete;
-    DLLLOCAL QoreTypeUnsafeFrameHelper& operator=(const QoreTypeUnsafeFrameHelper&) = delete;
-
-private:
-    void* td;
-};
-
-//! Enters (\a delta 1) or leaves (\a delta -1) a frame that holds a type read through a derived type; see
-//! QoreTypeUnsafeFrameHelper
+//! Enters (\a delta 1) or leaves (\a delta -1) a frame that holds a type read through a derived type across the code
+//! that it runs (issue #6419): the waits of the thread are not quiescent (see QoreTypeQuiescentWaitHelper) while it
+//! runs one
 DLLLOCAL void qore_type_unsafe_frame_add(int delta);
 //! Returns the number of such frames that the current thread runs (debug checks and tests)
 DLLLOCAL unsigned qore_type_unsafe_frames();
