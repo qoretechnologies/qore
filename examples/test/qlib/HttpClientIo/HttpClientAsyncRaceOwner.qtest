@@ -847,7 +847,9 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         the lock of the races held, and releases the count of its watch when it returns, after the lock, on a callback
         worker: a check that the race ended (waitReleased(), hasAsyncRace()) does not order the count, which is waited
         for (qore#8913).  The step is held at the end (the \c "stepped" point of the async race step hook): the race
-        has ended, and the watch is still counted; it is released, and the count drops to zero
+        has ended, and the watch is still counted; it is released, and the count drops to zero.  Only the step that
+        ended the race is held: the one in the thread that pooled the winner (the \c "pooled" point), as the step
+        before it can reach its \c "stepped" point after the race ended, on another callback worker
     */
     testEndingStepCounted() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -863,9 +865,16 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
 
         Queue events();
         Queue go();
+        # the thread of the step that pooled the winner, which ended the race
+        *int ending_tid;
         setStepHook(sub (string hook_key, string point) {
-            # the step that ended the race: the lock of the races is not held at this point
-            if (hook_key == key && point == "stepped" && !mgr.hasAsyncRace(key)) {
+            if (hook_key != key) {
+                return;
+            }
+            if (point == "pooled") {
+                ending_tid = gettid();
+            } else if (point == "stepped" && gettid() == ending_tid) {
+                # the step that ended the race: the lock of the races is not held at this point
                 events.push("stepped");
                 go.get(GuardMs);
             }

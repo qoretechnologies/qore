@@ -2939,8 +2939,10 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         is committed), \c "finish" (before the winner is pooled), \c "pooled" (the winner is pooled, with the lock of
         the pool held); the first step of a race runs in the thread of the caller that starts it, the others on a
         callback worker; a cancellation of the thread in the hook stays pending, while any other exception fails the
-        step there.  Two points are called without the lock of the async races: \c "watch" (heWatchAsyncRaceIntern():
-        a watch of the race is counted in the in-flight calls and not yet submitted to the I/O controller),
+        step there (at \c "ended" and \c "stepped" the step has already run: the exception only goes to the
+        callback worker of the I/O controller).  Three points are called without the lock of the async races:
+        \c "watch" (heWatchAsyncRaceIntern(): a watch of the race is counted in the in-flight calls and not yet
+        submitted to the I/O controller),
         \c "ended" (the step of a watch that finds the race ended, before it releases the watch's count in the
         in-flight calls), and \c "stepped" (the step of a watch has run, and armed the next watch if the race goes
         on, before it releases the watch's count in the in-flight calls)
