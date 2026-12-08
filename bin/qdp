@@ -2148,10 +2148,11 @@ class QdpCmd {
     }
 
     private showActions(string app) {
-        if (!ENV.QORE_PROVIDER_INDEX_DIR) {
-            DataProvider::registerKnownFactories();
-        }
         *hash<string, hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActionHash(app);
+        if (!actions && !ProviderIndexUtil::hasConfiguredIndexDir()) {
+            DataProvider::registerKnownFactories();
+            actions = DataProviderActionCatalog::getActionHash(app);
+        }
         if (!actions) {
             error("Application %y is unknown; known applications: %y", app, (map $1.name,
                 DataProviderActionCatalog::getAllApps()));
@@ -2199,10 +2200,11 @@ class QdpCmd {
     }
 
     private AbstractDataProvider getDataProviderForAppAction(string app_name, string action_name, *string opts) {
-        if (!ENV.QORE_PROVIDER_INDEX_DIR) {
-            DataProvider::registerKnownFactories();
-        }
         *hash<string, hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActionHash(app_name);
+        if (!actions && !ProviderIndexUtil::hasConfiguredIndexDir()) {
+            DataProvider::registerKnownFactories();
+            actions = DataProviderActionCatalog::getActionHash(app_name);
+        }
         if (!actions) {
             error("Application %y is unknown", app_name);
         }
