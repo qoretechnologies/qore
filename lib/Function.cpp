@@ -9436,6 +9436,9 @@ void qore_fast_call_param_mismatch(const QoreFunction* func, const QoreTypeInfo*
     }
     // the class context of a method call, as CodeEvaluationHelper::findVariant() takes it
     const qore_class_private* class_ctx = nullptr;
+    // the object of a call of a normal method, which a variant callable check that takes the object of the call gets,
+    // so that the variant found is the one that the call selected (qore#8566)
+    const QoreObject* call_self = nullptr;
     if (const auto* mfb = dynamic_cast<const MethodFunctionBase*>(func)) {
         const QoreClass* qc = mfb->getClass();
         class_ctx = qc ? runtime_get_class() : nullptr;
@@ -9443,17 +9446,20 @@ void qore_fast_call_param_mismatch(const QoreFunction* func, const QoreTypeInfo*
             class_ctx = nullptr;
         }
         // the receiver of a call of a normal method, as CodeEvaluationHelper::init() takes it: the object whose method
-        // runs, which is the object of the thread here (a fast path that has it gives it)
-        if (!receiver_type_info && qc && !mfb->isStatic()) {
+        // runs, which is the object of the thread here (a fast path that has it gives the receiver type)
+        if (qc && !mfb->isStatic()) {
             QoreObject* self = runtime_get_stack_object();
             if (self && self->getClass()->getClass(qc->getID())) {
-                receiver_type_info = qore_get_object_receiver_type_info(self);
+                call_self = self;
+                if (!receiver_type_info) {
+                    receiver_type_info = qore_get_object_receiver_type_info(self);
+                }
             }
         }
     }
     ExceptionSink match_xsink;
     const AbstractQoreFunctionVariant* variant = func->runtimeFindVariant(&match_xsink, args, false, class_ctx,
-        receiver_type_info);
+        receiver_type_info, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, call_self);
     if (!variant && match_xsink) {
         // no variant matches the arguments: the error of the AST interpreter
         xsink->clear();

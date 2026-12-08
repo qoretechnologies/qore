@@ -31223,6 +31223,9 @@ static const DbgConditionalAccessVariant dbg_ca_u_auto = {"auto", false, true};
 static const DbgConditionalAccessVariant dbg_ca_nc_int = {"int", true, false};
 static const DbgConditionalAccessVariant dbg_ca_nc_auto = {"auto", false, false};
 static const DbgConditionalAccessVariant dbg_ca_nc_str2 = {"string2", true, false};
+//! the iterator methods next() and getValue() of DbgConditionalAccess, with QCF_CONDITIONAL_ACCESS (qore#8566)
+static const DbgConditionalAccessVariant dbg_ca_next = {"next", true, true};
+static const DbgConditionalAccessVariant dbg_ca_get_value = {"getValue", true, true};
 
 //! the check of DbgConditionalAccess: called by the run-time variant search for its variants with
 //! QCF_CONDITIONAL_ACCESS only, which the assertions verify; counts its calls (qore#8285); raises a C++ exception when
@@ -31288,6 +31291,15 @@ static QoreValue f_dbg_conditional_access_m(const QoreMethod& method, const void
 static QoreValue f_dbg_conditional_access_sm(const QoreMethod& method, const void* ptr, const QoreListNode* args,
         RuntimeConfig& rc, ExceptionSink* xsink) {
     return dbg_conditional_access_call(ptr, method.getName(), xsink);
+}
+
+//! Debug-only: DbgConditionalAccess::next(): returns False, so that a subclass that is an iterator has no elements;
+//! the variant has QCF_CONDITIONAL_ACCESS, so that the functional operators that iterate an object of such a subclass
+//! check it (qore#8566)
+static QoreValue f_dbg_conditional_access_next(const QoreMethod& method, const void* ptr, QoreObject* self,
+        AbstractPrivateData* private_data, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ValueHolder rv(dbg_conditional_access_call(ptr, method.getName(), xsink), xsink);
+    return false;
 }
 
 //! Debug-only: dbg_ca_ctor(): the name of the constructor variant that made the object
@@ -31429,7 +31441,8 @@ static QoreValue f_dbg_new_object_call_bound(const QoreListNode* params, Runtime
 //! makes DbgConditionalAccess (with the check) or DbgConditionalAccessNoCheck (without it) (qore#8285)
 /** Its constructor, normal method dbg_ca_m() and static method dbg_ca_sm() have the variants (int a) with
     QCF_CONDITIONAL_ACCESS, (auto a) without it and (string a, string b) with it, which return the name of the
-    variant; DbgConditionalAccess::dbg_ca_u() has (int a) and (auto a) without it, and dbg_ca_ctor() returns the name
+    variant; DbgConditionalAccess::dbg_ca_u() has (int a) and (auto a) without it, DbgConditionalAccess::next() (which
+    returns False) and getValue() have no parameters and the flag (qore#8566), and dbg_ca_ctor() returns the name
     of the constructor variant that made the object; \a dom is the functional domain of the methods (QDOM_DEBUG_HOOK,
     defined with the registrations below)
 */
@@ -31465,6 +31478,11 @@ static QoreClass* dbg_make_conditional_access_class(bool checked, int64 dom) {
             dom, stringTypeInfo, {bigIntTypeInfo}, {QoreValue()}, {"a"});
         qc->addMethod(&dbg_ca_u_auto, "dbg_ca_u", f_dbg_conditional_access_m, Public, QCF_NAMED_ARGS,
             dom, stringTypeInfo, {autoTypeInfo}, {QoreValue()}, {"a"});
+        // the iterator methods of a subclass that is also an AbstractIterator (qore#8566)
+        qc->addMethod(&dbg_ca_next, "next", f_dbg_conditional_access_next, Public, QCF_CONDITIONAL_ACCESS, dom,
+            boolTypeInfo, {}, {}, {});
+        qc->addMethod(&dbg_ca_get_value, "getValue", f_dbg_conditional_access_m, Public, QCF_CONDITIONAL_ACCESS, dom,
+            autoTypeInfo, {}, {}, {});
         qc->setVariantCallableCheck(dbg_conditional_access_check);
         dbg_conditional_access_class = qc;
     }

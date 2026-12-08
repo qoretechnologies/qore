@@ -92,11 +92,11 @@ public:
             getValueMethod = cls->runtimeCheckPublicContextOverride("getValue", getValueMethod, value_access,
                 class_ctx);
         }
-        nextVariant = getCheckVariant(xsink, op, nextMethod);
+        nextVariant = getCheckVariant(xsink, op, nextMethod, o);
         if (!nextVariant)
             return;
         if (get_value) {
-            getValueVariant = getCheckVariant(xsink, op, getValueMethod);
+            getValueVariant = getCheckVariant(xsink, op, getValueMethod, o);
             if (!getValueVariant)
                 return;
         }
@@ -165,15 +165,16 @@ public:
         }
     }
 
-    // finds a method with no arguments
+    // finds a method with no arguments for a call on \a o, which a variant callable check that takes the object of the
+    // call gets (qore#8566)
     DLLLOCAL static const QoreExternalMethodVariant* getCheckVariant(ExceptionSink* xsink, const char* op,
-            const QoreMethod* m) {
+            const QoreMethod* m, const QoreObject* o) {
         const qore_class_private* class_ctx = runtime_get_class();
         // the calling code's Program is both the Program whose declared domains are checked and the caller (qore#8523)
         const QoreProgram* pgm = ::getProgram();
         const MethodVariantBase* variant = reinterpret_cast<const MethodVariantBase*>(
             qore_method_private::get(*m)->getFunction()->runtimeFindVariant(xsink, (QoreListNode*)nullptr, false,
-                class_ctx, nullptr, nullptr, nullptr, nullptr, nullptr, pgm, pgm)
+                class_ctx, nullptr, nullptr, nullptr, nullptr, nullptr, pgm, pgm, nullptr, nullptr, o)
         );
         // this could throw an exception if the variant is builtin and has functional flags not allowed in the current
         // pgm, for example

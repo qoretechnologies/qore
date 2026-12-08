@@ -45,6 +45,16 @@ class ConditionalAccessAllowed inherits DbgConditionalAccess {
     }
 }
 
+#! an iterator whose next() and getValue() are the variants of DbgConditionalAccess with the flag
+class ConditionalAccessIter inherits DbgConditionalAccess, AbstractIterator {
+    constructor() : DbgConditionalAccess(1) {
+    }
+
+    bool valid() {
+        return False;
+    }
+}
+
 #! makes an object of the class in the default value of a member
 class ConditionalAccessHolder {
     public {
@@ -102,6 +112,7 @@ class ConditionalAccessTest inherits QUnit::Test {
         addTestCase("a call bound from its arguments' values is left unbound only for a variant with the flag",
             \bindingTest());
         addTestCase("the check that gets the object of the call", \objectCheckTest());
+        addTestCase("the check that gets the object of an iterator's methods", \objectCheckIteratorTest());
 %else
         addTestCase("requires a debug build", \testRequiresDebugBuild());
 %endif
@@ -190,6 +201,39 @@ string sub call(object o) { return o.dbg_ca_m(1); }", "child");
         assertEq("int", new ConditionalAccessDenied(1).dbg_ca_ctor());
         assertGt(checks, dbg_conditional_access_checks());
         assertEq(before, dbg_conditional_access_object_checks());
+    }
+
+    #! the functional operators that iterate an object find its next() and getValue() methods for the object: the
+    #! check that gets the object of the call gets it (qore#8566)
+    objectCheckIteratorTest() {
+        on_exit {
+            dbg_conditional_access_set_object_check();
+        }
+        ConditionalAccessIter it();
+        dbg_conditional_access_set_object_check("ConditionalAccessIter");
+        list<code> ops = (
+            auto sub () { return map $1, it; },
+            auto sub () { return select it, True; },
+            auto sub () { return foldl $1 + $2, it; },
+            auto sub () { list<auto> l; foreach auto v in (it) { l += v; } return l; },
+        );
+        foreach code op in (ops) {
+            dbg_conditional_access_set_object_check("ConditionalAccessIter");
+            # the object's iterator methods are refused for it, and are called as the only variants
+            auto result = op();
+            assertTrue(!exists result || result == (), "operator " + $#);
+            hash<auto> rec = dbg_conditional_access_object_checks();
+            assertGt(0, rec.calls, "operator " + $#);
+            assertEq(0, rec.static_calls, "operator " + $#);
+            assertEq("ConditionalAccessIter", rec.last_class, "operator " + $#);
+        }
+        # an object that the check accepts: the operators iterate it the same way
+        dbg_conditional_access_set_object_check("ConditionalAccessDenied");
+        assertEq((), (map $1, it));
+        hash<auto> rec = dbg_conditional_access_object_checks();
+        assertGt(0, rec.calls);
+        assertEq(0, rec.static_calls);
+        assertEq("ConditionalAccessIter", rec.last_class);
     }
 
     #! the check's type has no exception specification (qore#8463): an exception that escapes the check is caught by
