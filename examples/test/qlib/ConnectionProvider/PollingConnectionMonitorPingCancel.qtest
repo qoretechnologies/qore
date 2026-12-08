@@ -707,12 +707,13 @@ class PollingConnectionMonitorPingCancelTest inherits QUnit::Test {
         } else {
             assertTrue(r.cancelled, "the cancellation of the caller is still requested");
         }
-        # the new entry is pinged
-        assertNeq("idle", m.getInfo().connections{name}, "the connection is still pinged");
+        # the new entry is pinged: its ping starts and is held at the gate, where its state is stable (getInfo()
+        # reads the entries without the lock, so it can report "idle" while the timer of the new ping submits it)
         hash<auto> s = m.starts_info.get(EventWait);
         assertEq(name, s.name);
         assertTrue(s.conn == new_conn, "the ping of the new connection started");
         assertEq(name, m.entered.get(EventWait));
+        assertEq("I/O", m.getInfo().connections{name}, "the connection is still pinged");
 
         # the first ping, which is stale, ends without scheduling a ping
         m.scheduled.clear();
