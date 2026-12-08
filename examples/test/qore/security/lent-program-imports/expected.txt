@@ -64,9 +64,17 @@ borrower, Program::setThreadInit() with a reference made by name in the call, ru
 borrower, a closure made by a static method of the imported class in the call, called after it: trusted closure True string
 borrower, a background thread started by a static method of the imported class in the call: trusted thread True string
 borrower, the borrower's own ProgramControl: INVALID-FUNCTION-ACCESS (DEBUGGER)
+borrower, a Breakpoint made by module code in the call: INVALID-FUNCTION-ACCESS (DEBUGGER)
+borrower, a Breakpoint made by module code in a thread that it starts in the call: INVALID-FUNCTION-ACCESS (DEBUGGER)
+borrower, get_thread_vars() by module code in the call: PROGRAM-ERROR
+borrower, get_thread_vars() by module code in a thread that it starts in the call: PROGRAM-ERROR
 borrower, importFunction() by module code from its own Program in the call: module False string
 borrower, importFunction() by another host Program's code in a lent call of it in the call: FUNCTION-IMPORT-ERROR
 borrower, importFunction() of the borrower's own function: borrower own
+debugging borrower, a Breakpoint made by module code in the call: Breakpoint
+debugging borrower, a Breakpoint made by module code in a thread that it starts in the call: Breakpoint
+debugging borrower, get_thread_vars() by module code in the call: PROGRAM-ERROR
+debugging borrower, get_thread_vars() by module code in a thread that it starts in the call: PROGRAM-ERROR
 debugging borrower, create_object() of a module's DebugProgram subclass in the debug host's call: Recorder
 debugging borrower, ProgramControl::getAllPrograms() in a debug host's call nested in the debug host's call: Programs listed
 debugging borrower, createEvalProgram() of another host in the debug host's call: PROGRAM-ERROR
@@ -87,4 +95,9 @@ debugging borrower, Program::setThreadVarValue() of another host in the debug ho
 debugging borrower, Breakpoint::assignProgram() of another host in the debug host's call: PROGRAM-ERROR
 debugging borrower, getStatementIdInfo() with the breakpoints of another host's statement in the debug host's call: PROGRAM-ERROR
 debugging borrower, getStatementIdInfo() without breakpoints of another host's statement in the debug host's call: False
+borrower, a call of a Program that a debugger debugs: 2
+debugger, its callback in the borrower's call, getStatementIdInfo() with breakpoints: ok
+debugger, its callback in the borrower's call, get_local_vars(): ok
+debugger, its callback in the borrower's call, a Breakpoint: ok
+debugger, its callback in the borrower's call, getAllPrograms(): ok
 host, its global after the calls: {a: 1}

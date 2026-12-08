@@ -6,7 +6,8 @@
 # (qore#8782): the Program that the call was lent from is not known then, so none is made by any code of the thread,
 # also not by module code, whose import from its own Program and child of it are allowed in a lent call that has its
 # record, and the debugger of a host Program that allows it is not used for a borrower that allows it too, which it is
-# in a lent call that has its record; the record that a call reference carries is made to fail with
+# in a lent call that has its record, nor does module code make a debugger or read the variables of a Program; the
+# record that a call reference carries is made to fail with
 # dbg_fail_next_carried_lent_record(), so this script runs only with a library that has debugging (see
 # ../lent-program-imports.qtest)
 # args: <sandboxed|restricted> <execution mode of the Programs or "default">
@@ -64,13 +65,24 @@ hash<auto> sub run(Program hp, code fail_next) {
     return rv;
 }
 # run by a borrower that allows the debugger
-hash<auto> sub run_debugger(Program hd, code fail_next) {
+hash<auto> sub run_debugger(Program hp, Program hd, code fail_next) {
     hash<auto> rv;
     code dref = hd.getCallReference(\"dbg_id\");
     rv.\"the debugger of the host Program, with the record\" = td(dref);
     fail_next();
     rv.\"the debugger of the host Program, without the record\" = td(dref);
     rv.\"the debugger of the host Program, with the record again\" = td(dref);
+    # a debugger made by module code, which every borrower of the call allows
+    code bref = hp.getCallReference(\"module_breakpoint\");
+    rv.\"a Breakpoint made by module code, with the record\" = td(bref);
+    fail_next();
+    rv.\"a Breakpoint made by module code, without the record\" = td(bref);
+    rv.\"a Breakpoint made by module code, with the record again\" = td(bref);
+    # the variables of a Program, which no lent call reads, also without its record
+    code vref = hp.getCallReference(\"module_thread_vars\");
+    rv.\"get_thread_vars() by module code, with the record\" = td(vref);
+    fail_next();
+    rv.\"get_thread_vars() by module code, without the record\" = td(vref);
     return rv;
 }
 ";
@@ -116,7 +128,7 @@ hash<auto> rv = p.callFunction("run", hp, fail_next);
 foreach hash<auto> i in (rv.pairIterator()) {
     printf("%s: %s\n", i.key, i.value);
 }
-rv = pd.callFunction("run_debugger", hd, fail_next);
+rv = pd.callFunction("run_debugger", hp, hd, fail_next);
 foreach hash<auto> i in (rv.pairIterator()) {
     printf("debugging borrower, %s: %s\n", i.key, i.value);
 }

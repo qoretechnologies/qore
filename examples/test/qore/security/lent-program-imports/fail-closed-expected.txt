@@ -7,3 +7,8 @@ module code's child of its own Program, with the record again: made
 debugging borrower, the debugger of the host Program, with the record: debugger
 debugging borrower, the debugger of the host Program, without the record: INVALID-FUNCTION-ACCESS (DEBUGGER)
 debugging borrower, the debugger of the host Program, with the record again: debugger
+debugging borrower, a Breakpoint made by module code, with the record: Breakpoint
+debugging borrower, a Breakpoint made by module code, without the record: INVALID-FUNCTION-ACCESS (DEBUGGER)
+debugging borrower, a Breakpoint made by module code, with the record again: Breakpoint
+debugging borrower, get_thread_vars() by module code, with the record: PROGRAM-ERROR
+debugging borrower, get_thread_vars() by module code, without the record: PROGRAM-ERROR

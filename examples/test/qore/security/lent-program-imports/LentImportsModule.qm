@@ -6,6 +6,8 @@
 # that is not a module's
 
 %modern
+# its code uses the debugger: a borrower that does not allow it may not have it made in a lent call (qore#8782)
+%allow-debugger
 
 module LentImportsModule {
     version = "1.0";
@@ -47,13 +49,102 @@ public namespace LentImportsModule {
         return "made";
     }
 
+    #! makes a breakpoint (qore#8782)
+    public string sub makeBreakpoint() {
+        Breakpoint b();
+        return b.className();
+    }
+
+    #! returns the number of frames of the thread-local variables of the thread (qore#8782)
+    public string sub threadVars() {
+        return sprintf("%d frames", get_thread_vars().size());
+    }
+
+    #! runs makeBreakpoint() in a background thread, which carries the record of a lent call (qore#8782)
+    public string sub backgroundBreakpoint() {
+        return background_call(\makeBreakpoint());
+    }
+
+    #! runs threadVars() in a background thread, which carries the record of a lent call (qore#8782)
+    public string sub backgroundThreadVars() {
+        return background_call(\threadVars());
+    }
+
+    #! returns the result of the code in a background thread, or its exception
+    string sub background_call(code c) {
+        Queue q();
+        background run_call(q, c);
+        return q.get(60000);
+    }
+
+    sub run_call(Queue q, code c) {
+        try {
+            q.push(c());
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(sprintf("%s%s", ex.err, ex.desc =~ /functional domain: DEBUGGER\b/ ? " (DEBUGGER)" : ""));
+        }
+    }
+
+    #! a debugger: its callbacks, which a borrower's call of a Program that it debugs triggers, act for the debugger,
+    #! not for the call (qore#8782)
+    public class ModuleDebugger inherits DebugProgram {
+        public {
+            #! what the debugger's operations gave at the first step of a statement
+            hash<string, string> log;
+        }
+
+        nothing onAttach(ProgramControl program, reference run_state, reference run_to_statement_id) {
+            run_state = DebugStep;
+        }
+        nothing onDetach(ProgramControl program, reference run_state, reference run_to_statement_id) {}
+        nothing onStep(ProgramControl program, int block_statement_id, *int statement_id, *int breakpoint_id,
+                reference flow, reference run_state, reference run_to_statement_id) {
+            if (statement_id && !log) {
+                log."getStatementIdInfo() with breakpoints" = op(sub () {
+                    program.getStatementIdInfo(statement_id, True);
+                });
+                log."get_local_vars()" = op(sub () { hash<auto> h = get_local_vars(0); remove h; });
+                log."a Breakpoint" = op(sub () { Breakpoint b(); });
+                log."getAllPrograms()" = op(sub () { list<object> l = ProgramControl::getAllPrograms(); remove l; });
+            }
+            run_state = DebugStep;
+        }
+        nothing onFunctionEnter(ProgramControl program, int statement_id, reference run_state,
+                reference run_to_statement_id) {
+            run_state = DebugStep;
+        }
+        nothing onFunctionExit(ProgramControl program, int statement_id, reference return_value, reference run_state,
+                reference run_to_statement_id) {
+            run_state = DebugStep;
+        }
+        nothing onException(ProgramControl program, int statement_id, hash exception, reference dismiss,
+                reference run_state, reference run_to_statement_id) {}
+        nothing onExit(ProgramControl program, int statement_id, reference return_value, reference run_state,
+                reference run_to_statement_id) {}
+
+        private:internal string op(code c) {
+            try {
+                c();
+                return "ok";
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        }
+    }
+
     #! imports moduleInfo() as \c module_info(), importOwnInto() as \c module_imports_into(), makeChild() as
-    #! \c module_makes_child() and ModuleInfo as \c ImportedModuleInfo from this module's Program into the given
-    #! Program (which already has the module's own names, as every Program does)
+    #! \c module_makes_child(), makeBreakpoint() as \c module_breakpoint(), threadVars() as \c module_thread_vars(),
+    #! backgroundBreakpoint() as \c module_bg_breakpoint(), backgroundThreadVars() as \c module_bg_thread_vars() and
+    #! ModuleInfo as \c ImportedModuleInfo from this module's Program into the given Program (which already has the
+    #! module's own names, as every Program does)
     public sub importInto(Program hp) {
         hp.importFunction("LentImportsModule::moduleInfo", "module_info");
         hp.importFunction("LentImportsModule::importOwnInto", "module_imports_into");
         hp.importFunction("LentImportsModule::makeChild", "module_makes_child");
+        hp.importFunction("LentImportsModule::makeBreakpoint", "module_breakpoint");
+        hp.importFunction("LentImportsModule::threadVars", "module_thread_vars");
+        hp.importFunction("LentImportsModule::backgroundBreakpoint", "module_bg_breakpoint");
+        hp.importFunction("LentImportsModule::backgroundThreadVars", "module_bg_thread_vars");
         hp.importClass("LentImportsModule::ModuleInfo", "ImportedModuleInfo");
     }
 }

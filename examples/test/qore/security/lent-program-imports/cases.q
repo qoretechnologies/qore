@@ -166,6 +166,8 @@ string sub td(code c) {
     }
 }
 string sub borrower_own() { return \"borrower own\"; }
+# a call of a Program that a debugger debugs
+int sub call_f(Program h) { return h.callFunction(\"f\"); }
 # The rows and the rules that they guard (qore#8782):
 # - the host Program's own code, the imports, module code: the answers of lent calls (qore#7678, qore#8690)
 # - importFunction(), importClass(), importGlobalVariable(), importHashDecl(): no import from the Program of the call
@@ -429,6 +431,20 @@ hash<auto> sub run(Program hp, Program h2, Program hd, Program hd2, int root_id,
             return sprintf(\"%s%s\", ex.err, ex.desc =~ /\\bDEBUGGER\\b/ ? \" (DEBUGGER)\" : \"\");
         }
     });
+    # module code, which acts for its caller: no debugger is made and no variable of a Program is read in the call,
+    # also in a thread that it starts in the call, which carries the record of the call
+    rv.\"a Breakpoint made by module code in the call\" = td(string sub () {
+        return hp.callFunction(\"module_breakpoint\");
+    });
+    rv.\"a Breakpoint made by module code in a thread that it starts in the call\" = td(string sub () {
+        return hp.callFunction(\"module_bg_breakpoint\");
+    });
+    rv.\"get_thread_vars() by module code in the call\" = td(string sub () {
+        return hp.callFunction(\"module_thread_vars\");
+    });
+    rv.\"get_thread_vars() by module code in a thread that it starts in the call\" = td(string sub () {
+        return hp.callFunction(\"module_bg_thread_vars\");
+    });
     # module code imports from its module's Program, which is not the Program of the call
     Program x12(PO_NEW_STYLE);
     rv.\"importFunction() by module code from its own Program in the call\" = t(string sub () {
@@ -453,6 +469,19 @@ hash<auto> sub run(Program hp, Program h2, Program hd, Program hd2, int root_id,
 # directly, but not with the host Program's code in a lent call)
 hash<auto> sub run_debugger(Program hp, Program hd, Program hd2) {
     hash<auto> rv;
+    # module code: a Breakpoint is made for a borrower that allows the debugger, but no variable of a Program is read
+    rv.\"a Breakpoint made by module code in the call\" = td(string sub () {
+        return hp.callFunction(\"module_breakpoint\");
+    });
+    rv.\"a Breakpoint made by module code in a thread that it starts in the call\" = td(string sub () {
+        return hp.callFunction(\"module_bg_breakpoint\");
+    });
+    rv.\"get_thread_vars() by module code in the call\" = td(string sub () {
+        return hp.callFunction(\"module_thread_vars\");
+    });
+    rv.\"get_thread_vars() by module code in a thread that it starts in the call\" = td(string sub () {
+        return hp.callFunction(\"module_bg_thread_vars\");
+    });
     # the debugger of a module made in the call, for a borrower that allows the debugger
     rv.\"create_object() of a module's DebugProgram subclass in the debug host's call\" = td(string sub () {
         object r = hd.callFunction(\"create_object\", \"LineCoverage::Recorder\");
@@ -634,6 +663,22 @@ pd.parse(CallerCode, "debugging caller");
 rv = pd.callFunction("run_debugger", hp, hd, hd2);
 foreach hash<auto> i in (rv.pairIterator()) {
     printf("debugging borrower, %s: %s\n", i.key, i.value);
+}
+# a host Program that a debugger debugs, which the borrower calls: the callbacks of the debugger act for it, not for the
+# call
+Program hdbg(PO_NEW_STYLE);
+if (Modes{mode}) {
+    hdbg.setExecMode(Modes{mode});
+}
+hdbg.parse("%new-style\nint sub f() { int x = 1; x++; return x; }\n", "hdbg");
+# a debugger of a module, whose code is looked up by the Program that it runs in
+LentImportsModule::ModuleDebugger dbg();
+ProgramControl hdbg_pc = ProgramControl::resolveProgramId(hdbg.getProgramId());
+dbg.addProgram(hdbg_pc);
+printf("borrower, a call of a Program that a debugger debugs: %d\n", p.callFunction("call_f", hdbg));
+dbg.removeProgram(hdbg_pc);
+foreach hash<auto> i in (dbg.log.pairIterator()) {
+    printf("debugger, its callback in the borrower's call, %s: %s\n", i.key, i.value);
 }
 # the host Program's global, which no case could set
 printf("host, its global after the calls: %y\n", hp.callFunction("host_global_value"));
