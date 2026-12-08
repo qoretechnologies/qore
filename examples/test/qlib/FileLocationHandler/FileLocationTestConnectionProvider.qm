@@ -235,6 +235,14 @@ hash<string, hash<auto>> sub ConnectionMap() {
                 "url": "nofiles://localhost",
             },
         },
+        "nfuser:" + PasswordMarker + "@testapp": {
+            "class_name": "FileLocationTestConnectionProvider::TestAppConnection",
+            "config": {
+                "name": "nfuser-testapp",
+                "desc": "connection serving the in-memory test application, with a password in its name",
+                "url": "nofiles://testapp",
+            },
+        },
         "nfuser:" + PasswordMarker + "@bad-native": {
             "class_name": "FileLocationTestConnectionProvider::BadNativeFileConnection",
             "config": {

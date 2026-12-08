@@ -598,6 +598,19 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         # a non-blocking poller is not available for a request/response application
         assertThrows("UNIMPLEMENTED", "non-blocking I/O is not supported",
             \FileLocationHandler::getIoPollerForLocation(), "conn://testapp/docs/report.txt");
+
+        # the error for text that is not valid in its encoding names the location with the connection name masked
+        # (qore#9022)
+        TestStore::files."bad.txt" = <61ff62>;
+        hash<ExceptionInfo> ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://nfuser:" + PasswordMarker + "@testapp/bad.txt",));
+        assertEq("INVALID-ENCODING", ex.err);
+        assertRegex("^conn://nfuser:<masked>@testapp/bad\\.txt: ", ex.desc);
+        assertNRegex(PasswordMarker, get_exception_string(ex));
+        # ... and the location of a connection name without user information as is
+        ex = getError(\FileLocationHandler::getTextFileFromLocation(), ("conn://testapp/bad.txt",));
+        assertEq("INVALID-ENCODING", ex.err);
+        assertRegex("^conn://testapp/bad\\.txt: ", ex.desc);
     }
 
     #! Reads where the application returns a URL rather than content, and writes
