@@ -136,7 +136,8 @@ module HttpClientIo {
     HTTP/2 and HTTP/3 do not allow connection-specific fields (RFC 9113 section 8.2.2, RFC 9114 section 4.2): over
     them, an allowed \c Connection, \c Proxy-Connection, \c Keep-Alive or \c Transfer-Encoding field, which says
     only what the client does anyway, is left out of the request, and \c Upgrade is refused.  A field name that is
-    not an HTTP token (or a <tt>:</tt>-prefixed pseudo-header) is refused without giving the name (a field given as
+    not an HTTP token (or a <tt>:</tt>-prefixed pseudo-header) is refused with an error that gives no character of
+    the name, only its length and the offset of its first character that is not allowed (a field given as
     <tt>"name: value"</tt> would give its value), and a field above that is given more than once (in another case) is
     refused too.
     @ref Qore::HTTPClient "HTTPClient" replaces a caller's \c Content-Length with its own; this client refuses one
@@ -1313,11 +1314,12 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         foreach string key in (keys headers) {
             # a name that is not a token (or a pseudo-header) would be sent with characters that a server may trim
             if (key !~ /^:?[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
-                # the name is not given, as a field given as "name: value" would give its value: only the token
-                # characters before the first other character, up to 32 of them
-                *string prefix = (key =~ x/^(:?[!#$%&'*+.^_`|~0-9A-Za-z-]{0,32})/)[0];
+                # no character of the name is given, as a value or a secret can be in it (a field given as
+                # "name: value"): only its length and the offset of its first character that is not allowed
+                *string prefix = (key =~ x/^(:?[!#$%&'*+.^_`|~0-9A-Za-z-]*)/)[0];
                 throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("a request header field name is not an HTTP token "
-                    "(it starts with %y)", prefix ?? "");
+                    "(length %d, first character that is not allowed at offset %d)", key.length(),
+                    (prefix ?? "").length());
             }
             string lkey = key.lwr();
             if (exists present{lkey} && FramingFields{lkey}) {
