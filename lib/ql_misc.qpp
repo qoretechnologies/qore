@@ -1769,7 +1769,7 @@ hash<UrlInfo> h = parse_url(url_string, True);
     text before the \c "#", \c "?" or \c "/" can be user information that would be taken as the host and the port,
     and the text after it a path, a query or a fragment that would give another host; a \c "#", \c "?" or \c "/" in
     user information must be given as \c "%23", \c "%3F" or \c "%2F", and an \c "\@" in a path, a query or a
-    fragment as \c "%40", also in a URL without user information (ex: <tt>https://host/p?at=12:00,by=a\@b.com</tt>,
+    fragment after a \c ":" as \c "%40", also in a URL without user information (ex: <tt>https://host/p?at=12:00,by=a\@b.com</tt>,
     in which %Qore 2 read the user information <tt>host/p?at=12:00,by=a</tt> and the host \c "b.com"), and a \c "/"
     or \c "?" in a password, which %Qore 2 read up to the \c "\@" (ex: <tt>https://user:pa/ss\@host</tt>), as \c "%2F"
     or \c "%3F"; a URL with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
@@ -1856,7 +1856,7 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     text before the \c "#", \c "?" or \c "/" can be user information that would be taken as the host and the port,
     and the text after it a path, a query or a fragment that would give another host; a \c "#", \c "?" or \c "/" in
     user information must be given as \c "%23", \c "%3F" or \c "%2F", and an \c "\@" in a path, a query or a
-    fragment as \c "%40", also in a URL without user information (ex: <tt>https://host/p?at=12:00,by=a\@b.com</tt>,
+    fragment after a \c ":" as \c "%40", also in a URL without user information (ex: <tt>https://host/p?at=12:00,by=a\@b.com</tt>,
     in which %Qore 2 read the user information <tt>host/p?at=12:00,by=a</tt> and the host \c "b.com"), and a \c "/"
     or \c "?" in a password, which %Qore 2 read up to the \c "\@" (ex: <tt>https://user:pa/ss\@host</tt>), as \c "%2F"
     or \c "%3F"; a URL with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
