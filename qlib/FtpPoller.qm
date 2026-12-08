@@ -272,6 +272,10 @@ poller.waitStop();
     - fixed a deadlock: @ref FtpPoller::FtpPoller::stopNoWait() "stopNoWait()" called by a file event no longer waits
       for the poller's lock, which @ref FtpPoller::FtpPoller::stop() "stop()" holds while it waits for the polling
       thread (<a href="https://github.com/qoretechnologies/qore/issues/8832">issue 8832</a>)
+    - fixed a poller that @ref FtpPoller::FtpPoller::startInline() "startInline()" left marked as running when an
+      error of the post-transfer code ended it: a later @ref FtpPoller::FtpPoller::start() "start()" returned the
+      ended run's thread ID and never polled
+      (<a href="https://github.com/qoretechnologies/qore/issues/8852">issue 8852</a>)
     - the constructors of @ref FtpPoller::FtpPoller "FtpPoller" are in the @ref Qore::DOM_NETWORK "NETWORK"
       functional domain: code restricted from the network cannot create a poller, also through a data provider
       (<a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
@@ -639,7 +643,8 @@ public class FtpPoller {
 
         #! for tests: called by the polling thread of a run once it released the stop wait, before the run ends
         /** Set by a subclass before start(); the thread of each run started then calls it in the window in which a
-            new run can be started while the run has not ended (qore#8815)
+            new run can be started while the run has not ended (qore#8815).  Only code with debugging enabled calls
+            it (\c @@debug: \c --enable-debug, or a module built with debugging): otherwise it is ignored
         */
         *code<nothing()> run_end_hook;
 
@@ -716,7 +721,8 @@ public class FtpPoller {
 
         @throw FTPPOLLER-CONSTRUCTOR-ARG-ERROR error with poller options; the \c ssl_verify_cert option is given: the
         TLS verification of the @ref Qore::FtpClient "FtpClient" object applies (see
-        @ref Qore::FtpClient::setSslVerifyCert() "FtpClient::setSslVerifyCert()")
+        @ref Qore::FtpClient::setSslVerifyCert() "FtpClient::setSslVerifyCert()"); the exception does not show the
+        value of the option
         @throw FTPCLIENT-PARAMETER-ERROR empty hostname passed
         @throw SOCKET-CONNECT-ERROR error establishing socket connection (no listener, port blocked, etc); timeout
         establishing socket connection
@@ -727,11 +733,12 @@ public class FtpPoller {
             <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     constructor(Qore::FtpClient n_ftp, hash<auto> nconf) [dom=NETWORK] {
-        # the client's own TLS verification applies; an option that would be ignored is refused (qore#8744)
+        # the client's own TLS verification applies; an option that would be ignored is refused (qore#8744); the
+        # error names the option but not the value, which can be a credential (qore#8875)
         if (exists nconf.ssl_verify_cert) {
-            throw "FTPPOLLER-CONSTRUCTOR-ARG-ERROR", sprintf("the \"ssl_verify_cert\" option (%y) cannot be given "
-                "with an FtpClient object, whose own TLS verification applies; set it on the FtpClient with "
-                "FtpClient::setSslVerifyCert() instead", nconf.ssl_verify_cert);
+            throw "FTPPOLLER-CONSTRUCTOR-ARG-ERROR", "the \"ssl_verify_cert\" option cannot be given with an "
+                "FtpClient object, whose own TLS verification applies; set it on the FtpClient with "
+                "FtpClient::setSslVerifyCert() instead";
         }
         # create hash of keys with only valid options in argument hash
         hash<auto> conf += Defaults + nconf{AllKeys};
@@ -853,7 +860,8 @@ public class FtpPoller {
         - \c user: the username to use for the connection
 
         @throw FTPPOLLER-CONSTRUCTOR-ARG-ERROR missing required key, invalid port, poll_interval, or protocol given
-        @throw FTPPOLLER-CONSTRUCTOR-ERROR the \c ssl_verify_cert option is not a boolean
+        @throw FTPPOLLER-CONSTRUCTOR-ERROR the \c ssl_verify_cert option is not a boolean; the exception names the
+        option and the type of the value, but not the value
         @throw FTPCLIENT-PARAMETER-ERROR empty hostname passed
         @throw SOCKET-CONNECT-ERROR error establishing socket connection (no listener, port blocked, etc)
         @throw FTPCLIENT-CONNECT-ERROR error initializing ftp session or getting remote path
@@ -884,10 +892,11 @@ public class FtpPoller {
 
         # the TLS verification of the client; without it, the process-wide TLS verification mode applies
         # (qore#8744)
+        # the error names the option and the type, but not the value, which can be a credential (qore#8875)
         if (exists nconf.ssl_verify_cert && nconf.ssl_verify_cert.typeCode() != NT_BOOLEAN) {
-            throw "FTPPOLLER-CONSTRUCTOR-ERROR", sprintf("FtpPoller option \"ssl_verify_cert\" was passed with %s %y, "
-                "which is not a boolean value; expecting True or False", nconf.ssl_verify_cert.type(),
-                nconf.ssl_verify_cert);
+            throw "FTPPOLLER-CONSTRUCTOR-ERROR", sprintf("FtpPoller option \"ssl_verify_cert\" was passed with a "
+                "value of type %y, which is not a boolean value; expecting True or False",
+                nconf.ssl_verify_cert.type());
         }
         *bool ssl_verify_cert = nconf.ssl_verify_cert;
 
@@ -1465,7 +1474,12 @@ public class FtpPoller {
 
         # the thread holds the poller only by a weak reference between its polls, so that the poller's destructor
         # runs, and stops it, when the owner drops its last reference
-        FtpPollerThreadRef ref(self, state, sc, sleep_m, sleep_cond, run, run_end_hook);
+        # the test hook is honored only with debugging enabled
+        *code<nothing()> end_hook;
+        @debug {
+            end_hook = run_end_hook;
+        }
+        FtpPollerThreadRef ref(self, state, sc, sleep_m, sleep_cond, run, end_hook);
         return tid = (start_thread
             ? call_function(start_thread, FtpPoller::threadBody(ref))
             : FtpPoller::startThread(ref));
@@ -1537,6 +1551,18 @@ public class FtpPoller {
         };
     }
 
+    #! for tests: returns @ref True if the module's code calls \c run_end_hook (it was parsed with debugging enabled)
+    /** The hook is called only by code with debugging enabled: a module built without debugging (the AOT-compiled
+        module of a release build) ignores it, and a test of the hook can then only be skipped (qore#8815)
+    */
+    private static bool runEndHookHonored() {
+        bool rv = False;
+        @debug {
+            rv = True;
+        }
+        return rv;
+    }
+
     #! stops the polling operation, returns when the polling operation has been stopped
     /** if polling was not in progress then this method returns immediately
 
@@ -1547,6 +1573,10 @@ public class FtpPoller {
         @ref postSingleFileEvent() are skipped so \c FtpClient does not reconnect in the login directory with a
         relative filename; if the remote file was not removed or moved before the connection was closed, it remains on
         the server and will be delivered again after the next @ref start().
+
+        A run that another thread started after this method's close request, once the thread of the run that it
+        stopped had ended, is stopped too; that run completes as a run that ended by itself, not as one closed by
+        the request (see @ref ftppoller_close)
 
         @throw THREAD-ERROR this exception is thrown if this method is called from the event thread since it would
         result in a deadlock
@@ -1601,6 +1631,7 @@ public class FtpPoller {
     */
     startInline() {
         ProducerClose::ProducerCloseRun crun;
+        FtpPollerRunState state;
         {
             m.lock();
             on_exit m.unlock();
@@ -1612,7 +1643,7 @@ public class FtpPoller {
             # the run has a run state of its own, whose flag is set before the run is registered, so that a close
             # request is never overwritten; the inline run is registered with the host as a run in the calling
             # thread (qore#8815)
-            FtpPollerRunState state();
+            state = new FtpPollerRunState();
             state.run = True;
             {
                 AutoLock al(sleep_m);
@@ -1624,15 +1655,30 @@ public class FtpPoller {
             }
             crun = openRun(state);
             tid = gettid();
+            # counted with the lock held, so that a stop() that takes the lock after this method waits for the run
+            sc.add();
         }
         # the run opened above, not close_run, which a concurrent stopNoWait() and start() can replace meanwhile
-        crun.threadRunning();
+        try {
+            crun.threadRunning();
+        } catch (hash<ExceptionInfo> ex) {
+            # the run does not run: the poller is left stopped
+            {
+                AutoLock al(sleep_m);
+                state.run = False;
+            }
+            sc.done();
+            crun.threadNotStarted();
+            crun.finish();
+            rethrow;
+        }
+        # the run completes after the stop wait was released, as in the polling thread: the last on_exit runs first
         on_exit {
             crun.finish();
             crun.threadEnded();
         }
-        sc.add();
-        run();
+        on_exit sc.done();
+        runInline(state);
     }
 
     #! runs a single poll (useful for checking for errors inline before starting a background thread)
@@ -1851,21 +1897,26 @@ public class FtpPoller {
         return event;
     }
 
-    #! sleeps for the specified number of seconds
+    #! sleeps for the specified number of seconds, or until the poller's current run is stopped
     private ftpSleep(softint secs) {
+        sleepRun(run_state, secs);
+    }
+
+    #! sleeps for the specified number of seconds, or until the given run is stopped (qore#8815)
+    private:internal sleepRun(FtpPollerRunState state, softint secs) {
         if (sleep) {
             # Custom sleep function: use polling with custom sleep
             date end = now_us() + seconds(secs);
-            while (run_state.run) {
+            while (state.run) {
                 call_function(sleep, 1);
-                if (!run_state.run || (now_us() >= end)) {
+                if (!state.run || (now_us() >= end)) {
                     break;
                 }
             }
         } else {
             # Default: condition-based sleep for instant wakeup on stop
             AutoLock al(sleep_m);
-            if (run_state.run) {
+            if (state.run) {
                 sleep_cond.wait(sleep_m, seconds(secs));
             }
         }
@@ -2106,20 +2157,33 @@ public class FtpPoller {
         }
     }
 
-    #! runs the polling operation in the calling thread (startInline())
+    #! runs the polling operation of the poller's current run in the calling thread; the caller has counted it in
+    #! the stop wait, which this method releases
     private run() {
+        on_exit sc.done();
+        runInline(run_state);
+    }
+
+    #! runs the polling operation of the given run in the calling thread (startInline())
+    /** Reads the run state of its own run, never the poller's current one, which a concurrent start() can replace
+        (qore#8815)
+    */
+    private:internal runInline(FtpPollerRunState state) {
+        # however the run ends (also with an error that is raised to the caller), its flag is cleared, so that the
+        # poller is stopped and start() starts a new run (qore#8852)
         on_exit {
-            sc.done();
+            AutoLock al(sleep_m);
+            state.run = False;
         }
 
-        while (run_state.run) {
+        while (state.run) {
             try {
                 # an error before the files are polled (ex: setting up a new FTP connection) is an FTP error
                 get_files = True;
                 in_event = False;
                 setupNewConnection();
                 runOnce();
-                ftpSleep(poll_interval);
+                sleepRun(state, poll_interval);
             } catch (hash<ExceptionInfo> ex) {
                 if (isStopError(ex)) {
                     logInfo("polling operation in %y canceled by stop(): %s: %s", path, ex.err, ex.desc);
@@ -2127,12 +2191,12 @@ public class FtpPoller {
                 }
                 if (get_files) {
                     pollError(ex);
-                    ftpSleep(error_delay);
+                    sleepRun(state, error_delay);
                 } else if (in_event) {
                     # the event handler refused or failed to handle the file, which is left in place
                     in_event = False;
                     eventError(ex);
-                    ftpSleep(error_delay);
+                    sleepRun(state, error_delay);
                 } else {
                     # error thrown in "post transfer" code
                     fatalError(ex);
@@ -2141,6 +2205,11 @@ public class FtpPoller {
             }
         }
 
+        # the run is stopped before it reports its end, as the polling thread is
+        {
+            AutoLock al(sleep_m);
+            state.run = False;
+        }
         logInfo("polling finished");
     }
 

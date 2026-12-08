@@ -32,6 +32,8 @@
 
 #define _QORE_INTERN_ABSTRACTREFLECTIONOBJECT_H
 
+#include <optional>
+
 class AbstractReflectionObject : public AbstractPrivateData {
 public:
     QoreProgram* pgm;
@@ -249,5 +251,26 @@ static inline QoreProgram* get_reflection_lookup_program(RuntimeConfig& runtime_
     QoreProgram* pgm = runtime_cfg.getProgram();
     return pgm ? pgm : getProgram();
 }
+
+//! Holds the Program of a reflection object, if it has one, against its deletion without entering it (qore#8856)
+/** A reflection object of a declaration that no Program owns has no Program: a class of an object that has no
+    Program (a system object, such as one that a binary module creates for a class with a source Program), whose
+    declarations its references keep.  There is nothing to hold then, as QoreExternalProgramContextHelper enters no
+    Program for it; QoreExternalProgramHold refuses no Program with \c PROGRAM-ERROR, which would otherwise come before
+    the checks that decide the access (the functional domains of the class, qore#8026)
+*/
+class ReflectionProgramHold {
+public:
+    //! holds \a pgm if not null; if it cannot be held, an exception is raised in \a xsink
+    DLLLOCAL ReflectionProgramHold(ExceptionSink* xsink, QoreProgram* pgm) {
+        if (pgm) {
+            hold.emplace(xsink, pgm);
+        }
+    }
+
+private:
+    //! the hold of the Program, if any; released by its destructor
+    std::optional<QoreExternalProgramHold> hold;
+};
 
 #endif

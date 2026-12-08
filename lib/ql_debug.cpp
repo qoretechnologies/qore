@@ -53345,6 +53345,36 @@ static QoreValue f_dbg_call_in_class_context(const QoreListNode* params, Runtime
     return call->invoke(nullptr, xsink);
 }
 
+//! Calls a code value in the class context of the class of an object, as dbg_call_in_class_context() does for a class
+//! named in a Program; for a class that no Program can name any more: one whose source Program released it (qore#8257)
+/** Returns a hash: "released": True if the class's source Program released it (it has none, and a released ID), read
+    before the call is made; "result": the call's value.  DEBUG builds only.
+*/
+static QoreValue f_dbg_call_in_object_class_context(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    const qore_class_private* cls = qore_class_private::get(*obj->getClass());
+    bool released;
+    {
+        // the state that getReferencedSourceProgram() reads, under the same lock
+        std::lock_guard<std::mutex> al(cls->dataLock());
+        released = !cls->spgm.load() && cls->released_spgm_id.load();
+    }
+    const ResolvedCallReferenceNode* call = get_param_value(params, 1).get<const ResolvedCallReferenceNode>();
+    ValueHolder result(xsink);
+    {
+        CodeContextHelper class_context(xsink, CT_USER, "dbg_call_in_object_class_context", nullptr, cls);
+        result = call->invoke(nullptr, xsink);
+    }
+    if (*xsink) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("released", released, xsink);
+    rv->setKeyValue("result", result.release(), xsink);
+    return rv.release();
+}
+
 //! Observes a live policy change of a test-owned sandbox while two library initializers are active.
 static QoreValue f_dbg_native_load_init_revocation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     ReferenceHolder<QoreSandboxManager> manager(new QoreSandboxManager, nullptr);
@@ -54118,6 +54148,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_call_in_class_context", f_dbg_call_in_class_context, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         autoTypeInfo, 3, QC_PROGRAM->getOrNothingTypeInfo(), QORE_PARAM_NO_ARG, "pgm",
         stringTypeInfo, QORE_PARAM_NO_ARG, "cls", codeTypeInfo, QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_call_in_object_class_context", f_dbg_call_in_object_class_context, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "obj", codeTypeInfo, QORE_PARAM_NO_ARG,
+        "call");
     qns.addBuiltinVariant("dbg_inherited_member_initializer", f_dbg_inherited_member_initializer, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "resolve");
     qns.addBuiltinVariant("dbg_sandbox_cpu_used", f_dbg_sandbox_cpu_used, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

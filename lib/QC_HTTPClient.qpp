@@ -218,6 +218,29 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     of the client.  The \c Location of a redirect response with such a port fails the request with
     \c HTTP-CLIENT-URL-ERROR, and such a credential origin is refused with \c HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR.
 
+    @anchor httpclient_bool_strings
+    The \c ssl_verify_cert option of the constructor must be a boolean value: a \c bool; an \c int, where \c 0 is
+    @ref False "False" and any other value @ref True "True"; or a string that is a boolean value: exactly \c "true",
+    \c "on", \c "yes" or \c "y", or \c "enable" alone or followed by ASCII letters only (ex: \c "enabled"), for
+    @ref True "True"; exactly \c "false", \c "off", \c "no" or \c "n", or \c "disable" alone or followed by
+    ASCII letters only (ex: \c "disabled"), for @ref False "False" (only \c "enable" and \c "disable" may be
+    followed by more letters, and ASCII letters are compared without regard to case); or a decimal integer with an
+    optional sign, which is @ref True "True" if it is not zero.  These are the spellings that \c parse_boolean_strict()
+    of the \c Util module accepts.  Any other string, including an empty or whitespace-only string, a string with
+    surrounding whitespace and a number in another format (ex: \c "1.0"), and a value of any other type (such as a
+    list, a hash, a float, a number, a binary, a date, an object or @ref NULL) raise \c HTTP-CLIENT-OPTION-ERROR,
+    which names the option and, for a value of another type, the type, but not the value, as it can be a credential.
+    This is the rule of a \c bool location option of the \c FileLocationHandler module and of
+    \c HttpClientIo::http_client_bool_option(), which the clients of the \c HttpClientIo, \c RestClientIo,
+    \c WebSocketClient and \c ServerSentEventClient modules use.  An option that is not given is not set, and the
+    process-wide TLS verification mode applies (see set_global_tls_verify_mode()).
+
+    Before %Qore 3.0, the value was converted leniently, which could set the verification of the server other than
+    intended (issue #8875): @ref NULL, an empty string, \c 0.0 or an empty list, hash or binary was
+    @ref False "False", and every other non-empty string, also \c "false", \c "no" and \c "off", was
+    @ref True "True".  A configuration that gave such a value gives a \c bool or one of the spellings above, or leaves
+    the option out.
+
     @anchor httpclient_proxy_connect
     An HTTPS server is reached through a proxy with a \c CONNECT tunnel, which is made when the final response of the
     proxy to the \c CONNECT request has a \c 2xx status (RFC 9110 section 9.3.6).  Interim responses of the proxy
@@ -706,7 +729,8 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
       (the certificate chain and the host name); if @ref False "False", the server is not verified; if not given,
       the process-wide TLS verification mode applies (see set_global_tls_verify_mode()), which verifies the server
       by default (since %Qore 3.0: @ref False "False" was ignored before, and a client without the option did not
-      verify the server)
+      verify the server); the value must be a \c bool, an \c int or a boolean string as described in
+      @ref httpclient_bool_strings
     - \c timeout: The timeout value in milliseconds (also can be a @ref relative_dates "relative date-time value" for
       clarity, ex: \c 5m)
     - \c url: A string giving the URL to connect to
@@ -715,6 +739,8 @@ HTTPClient httpclient(("url":"http://hostname:8080/path"));
 
     @throw HTTP-CLIENT-OPTION-ERROR invalid or unknown option passed in option hash (also a value of
     \c ssl_pinned_cert that is not a certificate, which is not shown), or the \c username, \c password, \c default_path or \c http_version option or a name or value of the \c headers option contains a NUL or another control character than horizontal tab (since %Qore 3.0); passwords, paths and header values are not shown in the exception
+    @throw HTTP-CLIENT-OPTION-ERROR the \c ssl_verify_cert option is not a boolean value (see
+    @ref httpclient_bool_strings; since %Qore 3.0)
     @throw HTTP-CLIENT-URL-ERROR invalid URL string, or the URL contains a NUL or another control character than horizontal tab (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
     @throw HTTP-CLIENT-UNKNOWN-PROTOCOL unknown protocol passed in URL
     @throw HTTP-CLIENT-URL-ERROR the \c url or \c proxy option gives a port that is not from 1 to 65535 (since

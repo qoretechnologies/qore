@@ -237,12 +237,13 @@ const QoreClass* QoreClassList::find(const char* name) const {
     return i != hm.end() ? i->second.cls : nullptr;
 }
 
-void QoreClassList::mergeUserPublic(const QoreClassList& old, qore_ns_private* ns) {
+void QoreClassList::mergeUserPublic(const QoreClassList& old, qore_ns_private* ns, const qore_ns_private* src) {
     // the sink of the release of a copy whose entry cannot be inserted, made before any copy (qore#7841)
     QORE_CLASS_COPY_FAULT_POINT();
     ExceptionSink xsink;
     for (hm_qc_t::const_iterator i = old.hm.begin(), e = old.hm.end(); i != e; ++i) {
-        if (i->second.priv || !qore_class_private::isUserPublic(*i->second.cls)) {
+        if (i->second.priv || !qore_class_private::isUserPublic(*i->second.cls)
+                || (src && !src->isExportedClass(*i->second.cls))) {
             continue;
         }
 

@@ -1,0 +1,102 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FileLocationHandler
+
+%exec-class FileLocationHandlerBoolOptionTypesTest
+
+#! Location options of type bool given a value that is neither a bool, an int nor a string (issue #8897)
+/** Such a value went through the lax conversion, which took an empty list or hash, 0.0 and other values as False and,
+    for ssl_verify_cert, turned TLS verification off; it raises LOCATION-ERROR.  A bool or an int is a boolean value;
+    strings are the subject of FileLocationHandlerBoolOptionStrings.qtest (issue #8857).  The conn:// locations are
+    tested in FileLocationHandlerConnection.qtest.
+*/
+class FileLocationHandlerBoolOptionTypesTest inherits QUnit::Test {
+    public {
+        #! values of other types than bool, int and string, as options given in a hash
+        const BadValues = {
+            "list": ((), (1,), (True,)),
+            "hash": ({}, {"a": 1}),
+            "float": (0.0, 1.0),
+            "number": (0n, 1n),
+            "binary": (<00>, <01>),
+            "date": (2026-01-01, 1s),
+            "NULL": (NULL,),
+        };
+
+        #! the location string forms of values of other types and the type that each one is parsed to
+        const BadStrings = {
+            "()": "list",
+            "(1,2)": "list",
+            "{}": "hash",
+            "0.0": "float",
+            "1.0": "float",
+            "2026-01-01": "date",
+        };
+
+        #! the schemes of the locations whose ssl_verify_cert option is tested
+        const Schemes = ("https", "ftps");
+    }
+
+    constructor() : Test("FileLocationHandlerBoolOptionTypes", "1.0", \ARGV) {
+        addTestCase("checkOptions with bool options of other types", \checkOptions());
+        addTestCase("bool options of other types in the location string", \locationString());
+        set_return_value(main());
+    }
+
+    checkOptions() {
+        foreach string scheme in (Schemes) {
+            AbstractFileLocationHandler handler = FileLocationHandler::getHandler(scheme);
+            string loc = scheme + "://127.0.0.1:1/x";
+
+            foreach hash<auto> i in (BadValues.pairIterator()) {
+                foreach auto v in (i.value) {
+                    string label = sprintf("%s: %s %y", scheme, i.key, v);
+                    assertThrows("LOCATION-ERROR", sprintf("option \"ssl_verify_cert\" was passed with a value of type "
+                        "\"%s\", which is not a boolean value", v.type()), \FileLocationHandler::checkOptions(),
+                        (loc, handler, {"ssl_verify_cert": v}, True), label);
+                }
+            }
+
+            # a bool is kept, an int is converted
+            hash<auto> good = {
+                "True": (True, True),
+                "False": (False, False),
+                "1": (1, True),
+                "0": (0, False),
+                "-1": (-1, True),
+                "2": (2, True),
+            };
+            foreach hash<auto> i in (good.pairIterator()) {
+                *hash<auto> opts = FileLocationHandler::checkOptions(loc, handler, {"ssl_verify_cert": i.value[0]},
+                    True);
+                assertEq("bool", opts.ssl_verify_cert.type(), sprintf("%s: %s type", scheme, i.key));
+                assertEq(i.value[1], opts.ssl_verify_cert, sprintf("%s: %s", scheme, i.key));
+            }
+        }
+
+        # another bool option, which has a default value, refuses a value of another type too
+        AbstractFileLocationHandler file = FileLocationHandler::getHandler("file");
+        assertThrows("LOCATION-ERROR", "option \"stream_nonblock_open\" was passed with a value of type \"list\"",
+            \FileLocationHandler::checkOptions(), ("file:///x", file, {"stream_nonblock_open": ()}, True));
+    }
+
+    locationString() {
+        # the value is refused before any connection is made
+        foreach string scheme in (Schemes) {
+            foreach hash<auto> i in (BadStrings.pairIterator()) {
+                string loc = sprintf("%s://127.0.0.1:1/x{ssl_verify_cert=%s}", scheme, i.key);
+                assertThrows("LOCATION-ERROR", sprintf("option \"ssl_verify_cert\" was passed with a value of type "
+                    "\"%s\", which is not a boolean value", i.value), \FileLocationHandler::getTextFileFromLocation(),
+                    loc, loc);
+            }
+        }
+    }
+}

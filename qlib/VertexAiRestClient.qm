@@ -199,10 +199,12 @@ provider.deleteCachedContent(cache.name);
     no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
     and \c SSL_CERT_DIR environment variables.
 
-    @ref VertexAiRestClient::VertexAiLlmProvider "VertexAiLlmProvider" and
-    @ref VertexAiRestClient::VertexAiEmbedder "VertexAiEmbedder" take the same TLS options from
-    \c provider_options and \c options; the token exchange of a service-account file verifies its token endpoint
-    with the trust options among them, without an opt-out (see @ref gcpauthintro "GcpAuth").
+    @ref VertexAiRestClient::VertexAiLlmProvider "VertexAiLlmProvider" gives its client the TLS options of
+    @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options", which include client
+    certificates and a pinned certificate, or else the same TLS options from \c provider_options;
+    @ref VertexAiRestClient::VertexAiEmbedder "VertexAiEmbedder" takes them from \c options.  The token exchange of a
+    service-account file takes the trust options and \c ssl_verify_cert @ref True "True" among them only, without an
+    opt-out, a pinned certificate or a client certificate (see @ref gcpauthintro "GcpAuth").
 
     @section vertexairestclientrelnotes Release Notes
 
@@ -513,6 +515,11 @@ public class VertexAiLlmProvider inherits GeminiBodyShape::AbstractGeminiModelPr
         return "vertex-ai";
     }
 
+    #! Returns @ref True: the provider gives @ref QoreLlmUtils::LlmBackendConfig::tls_options to its REST client
+    bool supportsTlsOptions() {
+        return True;
+    }
+
     string getProviderLabel() {
         return "Vertex AI";
     }
@@ -704,9 +711,12 @@ hash<ChatResponse> r = provider.chat(
 
     #! Returns the bearer token (ADC/service-account) plus optional quota-project header
     *hash<auto> getRequestHeaders(*hash<QoreLlmUtils::LlmRequestOptions> opts) {
-        # the token endpoint is verified with the trust options of provider_options, if any
+        # the token endpoint, another server, takes only the trust options of LlmBackendConfig::tls_options or else
+        # of provider_options and ssl_verify_cert True; the pinned certificate, the client certificate and a
+        # verification opt-out are those of the Vertex AI endpoint (qore#8723)
         string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING,
-            getConfig().provider_options{RestClient::ServiceTlsTrustOptions});
+            RestClient::rest_credential_tls_options(
+                getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions})));
         return vertexAuthHeaders(token, quota_project_id);
     }
 
@@ -722,8 +732,12 @@ hash<ChatResponse> r = provider.chat(
         if (getConfig().timeout_ms) {
             opts.timeout = getConfig().timeout_ms;
         }
-        # the server's TLS certificate and host name are verified unless provider_options opts out
-        opts += getConfig().provider_options{RestClient::ServiceTlsOptions};
+        if (getConfig().protocol.val()) {
+            opts.protocol = getConfig().protocol;
+        }
+        # the TLS options of LlmBackendConfig::tls_options, or else those of provider_options; the server's TLS
+        # certificate and host name are verified unless they opt out
+        opts += getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions});
         return new RestClientIo::RestClientIo(RestClient::rest_service_tls_options(opts));
     }
 }
@@ -849,9 +863,10 @@ public class VertexAiEmbedder inherits QoreRagUtils::AbstractEmbedder {
             push instances, {"content": t};
         }
         hash<auto> body = {"instances": instances};
-        # the token endpoint is verified with the trust options of the embedder's options, if any
+        # the token endpoint, another server, takes the trust options of the embedder's options and a setting that
+        # turns verification on, never an opt-out or the pinned certificate (qore#8723, qore#8724)
         string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING,
-            config.options{RestClient::ServiceTlsTrustOptions});
+            RestClient::rest_credential_tls_options(config.options));
         string path = sprintf(
             "/v1/projects/%s/locations/%s/publishers/google/models/%s:predict",
             encode_url(project_id, True),

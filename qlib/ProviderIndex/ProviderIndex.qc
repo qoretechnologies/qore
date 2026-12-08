@@ -657,6 +657,9 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
     #! The maximum number of failed apps and actions named in the log message of an index build
     const MaxLoggedFailures = 20;
 
+    #! The maximum number of characters of the description of a failure named in the log message of an index build
+    const MaxLoggedDescriptionLength = 200;
+
     #! The order of the failures recorded for the same app or action; the first is the cause of the others
     const FailurePhaseOrder = {
         "registration": 0,
@@ -755,9 +758,25 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         };
     }
 
+    #! Returns the description of a failure as named in the warning of an index build
+    /** @param desc the description of the failure
+
+        @return the description on one line, its line breaks replaced by spaces, and shortened to its first
+        @ref MaxLoggedDescriptionLength characters followed by \c "..." if it is longer
+    */
+    private:internal static string getLoggedDescription(*string desc) {
+        string rv = replace(replace(desc ?? "", "\r\n", " "), "\n", " ");
+        rv = replace(rv, "\r", " ");
+        if (rv.length() > MaxLoggedDescriptionLength) {
+            rv = rv.substr(0, MaxLoggedDescriptionLength) + "...";
+        }
+        return rv;
+    }
+
     #! Logs the apps and actions recorded as unavailable in a published index
-    /** One warning names up to @ref MaxLoggedFailures failed apps and actions with their errors, and each failure
-        is logged in full at debug level
+    /** One warning names up to @ref MaxLoggedFailures failed apps and actions with their errors and descriptions,
+        each description shortened to @ref MaxLoggedDescriptionLength characters on one line, and each failure is
+        logged in full at debug level
 
         @param failuremap the failures recorded in the index
     */
@@ -772,8 +791,8 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             foreach hash<auto> failure in (failures) {
                 ++count;
                 if (names.size() < MaxLoggedFailures) {
-                    names += sprintf("%s%s (%s)", failure.app, exists failure.action ? "/" + failure.action : "",
-                        failure.error);
+                    names += sprintf("%s%s (%s: %s)", failure.app, exists failure.action ? "/" + failure.action : "",
+                        failure.error, getLoggedDescription(failure.description));
                 }
                 ProviderIndex::reportModuleDiagnostic(LoggerLevel::LevelDebug,
                     "unavailable in the data provider index: [app %y]%s: %s phase %s: %s: %s",

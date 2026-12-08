@@ -1,0 +1,250 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ProgramSubclassSignatureLifetimeTest
+
+#! A Program whose class names its own subclass in a signature is destroyed with its last owner (qore#8817)
+/** A subclass references its base classes, and a base class can name the subclass in its signatures, members and
+    static variables: the declarations of a deleted Program that survive it (a value of one of its classes outlives
+    it) must not keep each other through such a pair.  Each case checks with the debug function dbg_is_live_program()
+    that the native Program is destroyed once nothing references it or its declarations: right after its last owner
+    leaves scope, or once the values of its classes that outlived it are released, in either order, and
+    dbg_cyclic_type_declarations() finds no declaration that only others keep.  The cases are skipped without library
+    debugging.
+*/
+class ProgramSubclassSignatureLifetimeTest inherits QUnit::Test {
+    public {
+        #! the classes of the control case: the base class method returns a builtin type
+        const Control = "class Catalog { *string entry() { return NOTHING; } } "
+            "class Entry inherits Catalog { nameOfEntry() {} }";
+        #! the base class method returns its subclass
+        const Named = "class Catalog { *Entry entry() { return NOTHING; } } "
+            "class Entry inherits Catalog { nameOfEntry() {} }";
+        #! the base class names its subclass in a parameter, a member and a static variable, through two levels
+        const Deep = "class Catalog { public { *Leaf leaf; static *Leaf last; } "
+            "int count(*Leaf l, *list<Mid> m) { return l ? 1 : 0; } } "
+            "class Mid inherits Catalog { string mid() { return \"mid\"; } } "
+            "class Leaf inherits Mid { string leafName() { return \"leaf\"; } }";
+        #! a hashdecl whose member names the hashdecl that inherits it
+        const HashDecl = "hashdecl Node { *hash<Child> child; string name = \"node\"; } "
+            "hashdecl Child inherits Node { int x = 1; }";
+        #! a function that returns a list typed with the subclass
+        const MakeList = "\nauto sub makeList() { list<Entry> l = (new Entry(),); return l; }";
+        #! a function that returns a typed hash of the parent hashdecl with a member of the child hashdecl
+        const MakeHash = "\nauto sub makeHash() { "
+            "return cast<hash<Node>>({\"child\": cast<hash<Child>>({\"x\": 2})}); }";
+
+        #! the generations of the loop
+        const Generations = 25;
+    }
+
+    constructor() : QUnit::Test("ProgramSubclassSignatureLifetimeTest", "1.0", \ARGV) {
+        addTestCase("a base class naming a builtin type: the Program is destroyed with its owner", \control());
+        addTestCase("a base class naming its subclass: the Program is destroyed with its owner", \namedSubclass());
+        addTestCase("a subclass object outlives the Program", \subclassObject());
+        addTestCase("a base class object outlives the Program", \baseClassObject());
+        addTestCase("objects of both classes outlive the Program, released in either order", \bothObjects());
+        addTestCase("a deeper hierarchy named in parameters, members and static variables", \deepHierarchy());
+        addTestCase("a hashdecl naming the hashdecl that inherits it", \hashDecl());
+        addTestCase("a list typed with the subclass outlives the Program", \derivedType());
+        addTestCase("Programs created and deleted in a loop are all destroyed", \loop());
+        set_return_value(main());
+    }
+
+    #! Skips a case without the debug functions
+    private bool skipNoDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+            return True;
+        }
+        return False;
+    }
+
+    #! Creates a Program with the given declarations and a function that returns an object of one of its classes
+    private static Program newProgram(string body) {
+        Program p(PO_NEW_STYLE);
+        p.parse("%modern\n" + body + "\nauto sub make(string cls) { return create_object(cls); }\n", "lifetime");
+        return p;
+    }
+
+    #! Returns the ID of a Program that was created, parsed and deleted
+    private static int compile(string body) {
+        Program p = ProgramSubclassSignatureLifetimeTest::newProgram(body);
+        return p.getProgramId();
+    }
+
+    #! Checks that the Program is destroyed and that no declaration is kept only by others
+    private checkDestroyed(int id, string label) {
+        assertFalse(call_function("dbg_is_live_program", id), label + ": the Program is destroyed");
+        assertEq(0, call_function("dbg_cyclic_type_declarations"), label + ": no declaration is kept only by others");
+    }
+
+    control() {
+        if (skipNoDebug()) {
+            return;
+        }
+        checkDestroyed(compile(Control), "control");
+    }
+
+    namedSubclass() {
+        if (skipNoDebug()) {
+            return;
+        }
+        checkDestroyed(compile(Named), "subclass return type");
+        # a Program parsed with both kinds of signature
+        checkDestroyed(compile(Named + "\nclass Other { *string entry() { return NOTHING; } }"), "mixed");
+    }
+
+    subclassObject() {
+        if (skipNoDebug()) {
+            return;
+        }
+        foreach string body in ((Control, Named)) {
+            string label = body == Named ? "named" : "control";
+            int id;
+            object o;
+            {
+                Program p = newProgram(body);
+                id = p.getProgramId();
+                o = p.callFunction("make", "Entry");
+            }
+            # the object keeps its class after the Program is deleted
+            assertEq("Entry", get_class_name(o), label + ": the object's class");
+            delete o;
+            checkDestroyed(id, label + ": subclass object");
+        }
+    }
+
+    baseClassObject() {
+        if (skipNoDebug()) {
+            return;
+        }
+        foreach string body in ((Control, Named)) {
+            string label = body == Named ? "named" : "control";
+            int id;
+            object o;
+            {
+                Program p = newProgram(body);
+                id = p.getProgramId();
+                o = p.callFunction("make", "Catalog");
+            }
+            assertEq("Catalog", get_class_name(o), label + ": the object's class");
+            delete o;
+            checkDestroyed(id, label + ": base class object");
+        }
+    }
+
+    bothObjects() {
+        if (skipNoDebug()) {
+            return;
+        }
+        foreach bool sub_first in ((True, False)) {
+            string label = sub_first ? "subclass released first" : "base class released first";
+            int id;
+            object base;
+            object sub_obj;
+            {
+                Program p = newProgram(Named);
+                id = p.getProgramId();
+                base = p.callFunction("make", "Catalog");
+                sub_obj = p.callFunction("make", "Entry");
+            }
+            if (sub_first) {
+                delete sub_obj;
+                assertTrue(call_function("dbg_is_live_program", id),
+                    label + ": the remaining object keeps the Program");
+                assertEq("Catalog", get_class_name(base), label + ": the remaining object's class");
+                delete base;
+            } else {
+                delete base;
+                assertTrue(call_function("dbg_is_live_program", id),
+                    label + ": the remaining object keeps the Program");
+                assertEq("Entry", get_class_name(sub_obj), label + ": the remaining object's class");
+                delete sub_obj;
+            }
+            checkDestroyed(id, label);
+        }
+    }
+
+    deepHierarchy() {
+        if (skipNoDebug()) {
+            return;
+        }
+        checkDestroyed(compile(Deep), "deep hierarchy");
+        foreach string cls in (("Catalog", "Mid", "Leaf")) {
+            int id;
+            object o;
+            {
+                Program p = newProgram(Deep);
+                id = p.getProgramId();
+                o = p.callFunction("make", cls);
+            }
+            assertEq(cls, get_class_name(o), "deep hierarchy: the object's class");
+            delete o;
+            checkDestroyed(id, "deep hierarchy: " + cls + " object");
+        }
+    }
+
+    hashDecl() {
+        if (skipNoDebug()) {
+            return;
+        }
+        checkDestroyed(compile(HashDecl), "hashdecl");
+        int id;
+        hash<auto> h;
+        {
+            Program p = newProgram(HashDecl + MakeHash);
+            id = p.getProgramId();
+            h = p.callFunction("makeHash");
+        }
+        assertEq("node", h.name, "hashdecl: the typed hash keeps its members");
+        assertEq(2, h.child.x, "hashdecl: the member of the subclass hashdecl");
+        remove h;
+        checkDestroyed(id, "hashdecl with a value");
+    }
+
+    derivedType() {
+        if (skipNoDebug()) {
+            return;
+        }
+        int id;
+        list<auto> l;
+        {
+            Program p = newProgram(Named + MakeList);
+            id = p.getProgramId();
+            l = p.callFunction("makeList");
+        }
+        assertEq(1, l.size());
+        assertEq("Entry", get_class_name(l[0]), "a list of the subclass outlives the Program");
+        remove l;
+        assertFalse(call_function("dbg_is_live_program", id), "the Program of a retired declaration is destroyed");
+    }
+
+    loop() {
+        if (skipNoDebug()) {
+            return;
+        }
+        list<int> live = ();
+        for (int i = 0; i < Generations; ++i) {
+            object o;
+            int id;
+            {
+                Program p = newProgram(i % 2 ? Named : Deep);
+                id = p.getProgramId();
+                o = p.callFunction("make", i % 2 ? "Entry" : "Leaf");
+            }
+            delete o;
+            if (call_function("dbg_is_live_program", id)) {
+                live += id;
+            }
+        }
+        assertEq((), live, "no Program of a generation is left");
+        assertEq(0, call_function("dbg_cyclic_type_declarations"), "no declaration is kept only by others");
+    }
+}

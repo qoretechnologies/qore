@@ -179,7 +179,7 @@ void JsonSaxParser::skipWhitespace(ParseState& state) {
         if (ch == -1) {
             break;
         }
-        if (isblank((unsigned char)ch) || ch == '\r') {
+        if (qore_isblank(ch) || ch == '\r') {
             get(state);
             continue;
         }
@@ -229,7 +229,7 @@ bool JsonSaxParser::cmpRestToken(ParseState& state, const char* tok) {
     if (next == -1 || next == ',' || next == ']' || next == '}') {
         return true;
     }
-    if (isblank((unsigned char)next) || next == '\r' || next == '\n') {
+    if (qore_isblank(next) || next == '\r' || next == '\n') {
         return true;
     }
     return false;
@@ -338,7 +338,7 @@ QoreStringNode* JsonSaxParser::parseString(ParseState& state) {
                             if (*state.xsink) {
                                 return (unsigned)-1;
                             }
-                            if (hx == -1 || !isxdigit((unsigned char)hx)) {
+                            if (hx == -1 || !qore_isxdigit(hx)) {
                                 raiseParseError(state,
                                     "invalid unicode escape at line %d, column %d",
                                     state.line_number, state.column);
@@ -427,14 +427,14 @@ bool JsonSaxParser::parseNumber(ParseState& state) {
         numstr.concat('-');
         get(state);
         ch = peek(state);
-        if (ch == -1 || !isdigit((unsigned char)ch)) {
+        if (ch == -1 || !qore_isdigit(ch)) {
             raiseParseError(state,
                 "invalid number at line %d, column %d", state.line_number, state.column);
             return false;
         }
     }
 
-    if (!isdigit((unsigned char)ch)) {
+    if (!qore_isdigit(ch)) {
         raiseParseError(state,
             "invalid number at line %d, column %d", state.line_number, state.column);
         return false;
@@ -445,13 +445,13 @@ bool JsonSaxParser::parseNumber(ParseState& state) {
         ch = get(state);
         numstr.concat((char)ch);
         int next_ch = peek(state);
-        if (next_ch != -1 && isdigit((unsigned char)next_ch)) {
+        if (next_ch != -1 && qore_isdigit(next_ch)) {
             raiseParseError(state,
                 "invalid number at line %d, column %d", state.line_number, state.column);
             return false;
         }
     } else {
-        while (isdigit((unsigned char)peek(state))) {
+        while (qore_isdigit(peek(state))) {
             ch = get(state);
             numstr.concat((char)ch);
         }
@@ -476,19 +476,19 @@ bool JsonSaxParser::parseNumber(ParseState& state) {
             numstr.concat('.');
             get(state);
             ch = peek(state);
-            if (ch == -1 || !isdigit((unsigned char)ch)) {
+            if (ch == -1 || !qore_isdigit(ch)) {
                 raiseParseError(state,
                     "invalid number at line %d, column %d", state.line_number, state.column);
                 return false;
             }
-            while (isdigit((unsigned char)peek(state))) {
+            while (qore_isdigit(peek(state))) {
                 ch = get(state);
                 numstr.concat((char)ch);
             }
             continue;
         } else if (ch == ',' || ch == '}' || ch == ']') {
             break;
-        } else if (isblank((unsigned char)ch) || ch == '\r') {
+        } else if (qore_isblank(ch) || ch == '\r') {
             get(state);
             break;
         } else if (ch == '\n') {
@@ -510,17 +510,17 @@ bool JsonSaxParser::parseNumber(ParseState& state) {
                 get(state);
             }
             ch = peek(state);
-            if (ch == -1 || !isdigit((unsigned char)ch)) {
+            if (ch == -1 || !qore_isdigit(ch)) {
                 raiseParseError(state,
                     "invalid number at line %d, column %d", state.line_number, state.column);
                 return false;
             }
-            while (isdigit((unsigned char)peek(state))) {
+            while (qore_isdigit(peek(state))) {
                 ch = get(state);
                 numstr.concat((char)ch);
             }
             continue;
-        } else if (!isdigit((unsigned char)ch)) {
+        } else if (!qore_isdigit(ch)) {
             raiseParseError(state,
                 "unexpected character '%c' in number at line %d, column %d",
                 ch, state.line_number, state.column);
@@ -737,7 +737,7 @@ bool JsonSaxParser::parseValue(ParseState& state) {
     }
 
     // Number
-    if (isdigit((unsigned char)ch) || ch == '.' || ch == '-') {
+    if (qore_isdigit(ch) || ch == '.' || ch == '-') {
         return parseNumber(state);
     }
 
