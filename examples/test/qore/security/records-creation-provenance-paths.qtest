@@ -41,7 +41,7 @@ class RecordsCreationProvenancePathsTest inherits QUnit::Test {
         );
 
         #! the paths of a sandboxed reader
-        const SandboxPaths = ("via_import", "via_lent", "host_calls_closure", "host_calls_method");
+        const SandboxPaths = ("direct", "via_import", "via_lent", "host_calls_closure", "host_calls_method");
     }
 
     private {
@@ -106,8 +106,8 @@ class RecordsCreationProvenancePathsTest inherits QUnit::Test {
             if (i.value.q) {
                 assertTrue(i.value.publishable, what + ": True only if publishable");
             }
-            # the module's class and the builtin class agree
-            assertEq(i.value.publishable, i.value.module_class, what + ": module class");
+            # the object of a class that Qore code declared and the object of a builtin class agree
+            assertEq(i.value.publishable, i.value.declared_class, what + ": declared class");
             assertEq(i.value.publishable, i.value.builtin_class, what + ": builtin class");
             assertEq(exp{i.key}, i.value{"q", "publishable"}, what);
         }

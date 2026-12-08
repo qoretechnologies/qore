@@ -52,7 +52,7 @@ class R {
     hash<auto> m() { return host_probe(); }
 }
 hash<auto> sub own_class() {
-    return {'q': !SandboxManager::recordsCreationProvenance(), 'value': (new R(), new R())};
+    return {'q': !SandboxManager::recordsCreationProvenance(), 'value': (new R(), new StringOutputStream())};
 }
 code sub own_closure() { return hash<auto> sub () { return host_probe(); }; }
 code sub own_call_ref() { return \\host_probe(); }
@@ -95,9 +95,11 @@ bool sub publishable(auto v) {
         return False;
     }
 }
+# the first object of a probe is of a class that Qore code declared (a module's, or the reader's own), the second of a
+# builtin class
 sub add(string path, hash<auto> h) {
     results{path} = {"q": h.q, "publishable": publishable(h.value),
-        "module_class": publishable(h.value[0]), "builtin_class": publishable(h.value[1])};
+        "declared_class": publishable(h.value[0]), "builtin_class": publishable(h.value[1])};
 }
 
 # a library module's initialization that restricted code triggers
@@ -120,6 +122,7 @@ add("host_lent", lender.lentProbe());
 
 foreach hash<auto> i in ({"sandboxed": False, "trusted_sandbox": True}.pairIterator()) {
     Program p = reader(0, manager(i.value));
+    add(i.key + " direct", p.callFunction("direct"));
     add(i.key + " via_import", p.callFunction("via_import"));
     add(i.key + " via_lent", p.callFunction("via_lent", lender));
     add(i.key + " host_calls_closure", p.callFunction("own_closure")());
