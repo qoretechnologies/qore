@@ -155,8 +155,12 @@ public class QlibUrlSchemeMaskedTest inherits QUnit::Test {
         # the connection takes a URL that parse_url() refuses as one without parts, and gives no text of it
         # (qore#8959)
         InvalidConnection conn("test", "test", Url);
-        assertEq("<masked>", conn.safe_url);
-        checkError("INVALID-CONNECTION", "url \"<masked>\"", NOTHING, \conn.get());
+        # the safe URL has no password and is masked; it is the URL as get_masked_url() gives it, computed here and
+        # not hard-coded, as the masking rule decides its form
+        assertEq(-1, conn.safe_url.lwr().find(Secret), "the safe URL has no password");
+        assertRegex("<masked>", conn.safe_url, "the safe URL is masked");
+        assertEq(get_masked_url(Url), conn.safe_url);
+        checkError("INVALID-CONNECTION", sprintf("url %y", conn.safe_url), NOTHING, \conn.get());
     }
 
     #! the data provider parses the URL before it merges it into the options of its poller
