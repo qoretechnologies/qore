@@ -11792,13 +11792,20 @@ static bool qore_ir_is_enum_lvalue_type(const QoreTypeInfo* ti) {
     stack or a closure-bound variable), which raises an exception if the local's type refuses it.  An int or softint
     local, with or without "*", accepts every integer: its change cannot raise, and the instruction gets no exception
     edge for it, which would make the handler of an enclosing try block reachable from the operation and constrain the
-    optimization of the code around it.  An enum lvalue never takes the fused path (see qore_ir_is_enum_lvalue_type());
+    optimization of the code around it.  The change of a local that a closure captures can raise whatever its type
+    (a registered closure's captured variable refuses the write of restricted code, qore#7937).  An enum lvalue never takes the fused path (see qore_ir_is_enum_lvalue_type());
     any other type is given the handler, as an exception that it raises goes to the handler of an enclosing try block
     (qore#6197).  The or-nothing types (*int, *softint) are listed defensively: they never reach the fused path, as +=
     and -= take the lvalue path for an or-nothing lvalue (lowerPlusEquals(), lowerMinusEquals()), and the parser
     gives ++ and -- the int operators only for an int or softint lvalue (QoreIntPreIncrementOperatorNode)
 */
-static bool qore_ir_fused_int_change_may_raise(const QoreTypeInfo* ti) {
+static bool qore_ir_fused_int_change_may_raise(const QoreTypeInfo* ti, const LocalVar* lv = nullptr) {
+    // the change of a variable that a closure captures (LocalVar::closureUse()) is checked against the restrictions of
+    // a registered closure's captured variable, which refuses a write of restricted code, whatever the variable's
+    // type (qore#7937)
+    if (lv && lv->closureUse()) {
+        return true;
+    }
     return ti != bigIntTypeInfo && ti != bigIntOrNothingTypeInfo && ti != softBigIntTypeInfo
         && ti != softBigIntOrNothingTypeInfo;
 }
@@ -11939,7 +11946,7 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
             // the JIT makes with a runtime helper for a variable on the runtime stack, raises an exception if the
             // variable's type refuses it (see qore_ir_fused_int_change_may_raise()); either exception goes to the
             // handler of an enclosing try block (qore#6197)
-            if (qore_ir_fused_int_change_may_raise(left_var->getTypeInfo())) {
+            if (qore_ir_fused_int_change_may_raise(left_var->getTypeInfo(), left_var->ref.id)) {
                 inst->exception_target = getCurrentExceptionTarget();
             } else {
                 setReferenceLoadExceptionTarget(inst, right_var->ref.id->getTypeInfo());
@@ -11957,7 +11964,7 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
             // an exception raised by the change goes to the handler of an enclosing try block (see
             // QoreIRIncrementLocalIntInstruction); the change of an int or softint local cannot raise one (see
             // qore_ir_fused_int_change_may_raise())
-            if (qore_ir_fused_int_change_may_raise(left_var->getTypeInfo())) {
+            if (qore_ir_fused_int_change_may_raise(left_var->getTypeInfo(), left_var->ref.id)) {
                 inst->exception_target = getCurrentExceptionTarget();
             }
             if (parse_context) {
@@ -12210,7 +12217,7 @@ QoreIRValue QoreIRLowering::lowerMinusEquals(const QoreValue& expr, std::string&
         // an exception raised by the change goes to the handler of an enclosing try block (see
         // QoreIRIncrementLocalIntInstruction); the change of an int or softint local cannot raise one (see
         // qore_ir_fused_int_change_may_raise())
-        if (qore_ir_fused_int_change_may_raise(left_var->getTypeInfo())) {
+        if (qore_ir_fused_int_change_may_raise(left_var->getTypeInfo(), left_var->ref.id)) {
             inst->exception_target = getCurrentExceptionTarget();
         }
         if (parse_context) {
@@ -12993,7 +13000,7 @@ QoreIRValue QoreIRLowering::lowerPreIncDec(const QoreValue& expr, const QoreValu
                 // an exception raised by the change goes to the handler of an enclosing try block (see
                 // QoreIRIncrementLocalIntInstruction); the change of an int or softint local cannot raise one (see
                 // qore_ir_fused_int_change_may_raise())
-                if (qore_ir_fused_int_change_may_raise(var->getTypeInfo())) {
+                if (qore_ir_fused_int_change_may_raise(var->getTypeInfo(), var->ref.id)) {
                     inst->exception_target = getCurrentExceptionTarget();
                 }
                 if (parse_context) {

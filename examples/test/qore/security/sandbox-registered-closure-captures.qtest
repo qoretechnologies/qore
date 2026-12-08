@@ -127,17 +127,17 @@ list<code> sub make(string key) {
 
 #! writes the variable of the closure registered under key through the sibling closure
 string sub sibling(string key, auto x) {
-    return run(sub () { kept{key}(x); return 'changed'; });
+    return run(auto sub () { kept{key}(x); return 'changed'; });
 }
 
 #! the value of the registered closure
 string sub value(string key) {
-    return run(sub () { return call_function_args(host_registry_get(key), ()); });
+    return run(auto sub () { return call_function_args(host_registry_get(key), ()); });
 }
 
 #! the frame that created the variable hands the closure to the host, waits until the host registered it, then writes it
 string sub frame(Queue out, Queue back, auto x) {
-    return run(sub () {
+    return run(auto sub () {
         auto v = 1;
         code reg = auto sub () { return v; };
         out.push(reg);
@@ -147,9 +147,35 @@ string sub frame(Queue out, Queue back, auto x) {
     });
 }
 
+#! the frame that created an int variable changes it in a try block after the host registered the closure: the error
+#! of a change that is refused is caught by the handler of the block
+string sub frame_int(Queue out, Queue back, string op) {
+    int n = 0;
+    code reg = auto sub () { return n; };
+    out.push(reg);
+    back.get();
+    string r = 'no error';
+    try {
+        if (op == 'inc') {
+            n++;
+        } else if (op == 'dec') {
+            n--;
+        } else if (op == 'preinc') {
+            ++n;
+        } else if (op == 'add') {
+            n += 2;
+        } else {
+            n -= 2;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        r = ex.err;
+    }
+    return sprintf('%y', sprintf('%s %d', r, n));
+}
+
 #! the same, with a write through a reference that was taken before the registration
 string sub through_ref(Queue out, Queue back, auto x) {
-    return run(sub () {
+    return run(auto sub () {
         auto v = 1;
         code reg = auto sub () { return v; };
         sub (reference<auto> r) {
@@ -163,8 +189,8 @@ string sub through_ref(Queue out, Queue back, auto x) {
 
 #! the governed code registers a closure of the host, whose variable the host's setter writes
 string sub pair(string key) {
-    return run(sub () {
-        list<code> l = detached(sub () { return host_pair(); });
+    return run(auto sub () {
+        list<code> l = detached(auto sub () { return host_pair(); });
         kept{key} = l[1];
         set_app_registry(key, l[0]);
         return 'registered';
@@ -172,7 +198,7 @@ string sub pair(string key) {
 }
 
 string sub pair_set(string key, auto x) {
-    return run(sub () { kept{key}(x); return 'changed'; });
+    return run(auto sub () { kept{key}(x); return 'changed'; });
 }
 
 #! closures over v that remove it or store it in a list assignment; the host registers the first
@@ -182,7 +208,7 @@ list<code> sub make_holding(string key, auto init) {
     kept{key} = {
         'remove': sub (auto x) { remove v; },
         'delete': sub (auto x) { delete v; },
-        'pair': sub (auto x) {
+        'pair': auto sub (auto x) {
             auto w;
             try {
                 (v, w) = (x, 1);
@@ -191,7 +217,7 @@ list<code> sub make_holding(string key, auto init) {
             }
             return ('stored', w);
         },
-        'pairlast': sub (auto x) {
+        'pairlast': auto sub (auto x) {
             auto w;
             try {
                 (w, v) = (1, x);
@@ -206,12 +232,12 @@ list<code> sub make_holding(string key, auto init) {
 
 #! runs the closure of kind what that make_holding() kept, and returns what it returns or the error
 string sub use_kept(string key, string what, auto x) {
-    return run(sub () { return kept{key}{what}(x); });
+    return run(auto sub () { return kept{key}{what}(x); });
 }
 
 #! the list assignment to a member of the registered object that the host registered under key
 string sub member_pair(string key, auto x) {
-    return run(sub () {
+    return run(auto sub () {
         object o = host_registry_get(key);
         auto w;
         try {
@@ -241,11 +267,12 @@ list<code> sub make_ops(string key) {
         'hkey': sub (auto x) { h.b = x; },
         'hplus': sub (auto x) { h += {'c': x}; },
         'hremove': sub (auto x) { remove h.a; },
+        'foreach': sub (auto x) { foreach auto e in (\\v) { e = x; } },
         'inc': sub (auto x) { n++; },
         'addn': sub (auto x) { n += 2; },
         'refparam': sub (auto x) { sub (reference<auto> r) { r = x; }(\\v); },
         'nested': sub (auto x) { sub () { sub () { v = x; }(); }(); },
-        'thread': sub (auto x) {
+        'thread': auto sub (auto x) {
             Queue q();
             background (sub () {
                 try {
@@ -275,7 +302,7 @@ sub xwrite(reference<auto> r, auto x) {
 
 #! a store by governed code of the closure c with x
 string sub callit(code c, auto x) {
-    return run(sub () { c(x); return 'changed'; });
+    return run(auto sub () { c(x); return 'changed'; });
 }
 
 string sub own_object() {
@@ -291,6 +318,7 @@ string sub own_object() {
     constructor() : QUnit::Test("SandboxRegisteredClosureCapturesTest", "1.0", \ARGV) {
         addTestCase("a sibling closure", \siblingTest());
         addTestCase("the frame that created the variable", \frameTest());
+        addTestCase("a change of an int variable in a try block of the frame that created it", \frameIntTest());
         addTestCase("a reference taken before the registration", \referenceTest());
         addTestCase("a registration by governed code", \governedRegistrationTest());
         addTestCase("remove and delete of a captured variable", \removeTest());
@@ -323,7 +351,7 @@ string sub own_object() {
     }
 
     private static Program tenant(*string domain) {
-        Program p(PO_NEW_STYLE);
+        Program p(PO_MODERN);
         foreach string f in (("host_register", "host_registry_get", "host_new", "host_pair")) {
             p.importFunction(f);
         }
@@ -356,8 +384,8 @@ string sub own_object() {
 
     #! runs a tenant function of two queues in a thread, registers the closure that it hands over, lets it go on and
     #! returns its result and the value of the registered closure afterwards
-    private list<string> registerWhileLive(string func, string k, auto x) {
-        Program p = tenant();
+    private list<string> registerWhileLive(string func, string k, auto x, *string domain) {
+        Program p = tenant(domain);
         Queue out();
         Queue back();
         Queue res();
@@ -377,6 +405,21 @@ string sub own_object() {
         l = registerWhileLive("frame", key("frame2"), sub () {});
         assertEq("error: SANDBOX-REGISTRATION-ERROR", l[0], "code");
         assertEq("1", l[1], "the variable keeps its value");
+    }
+
+    frameIntTest() {
+        # under an isolation domain every change of the variable is refused, also when the frame that created it
+        # makes it in a try block: the handler catches the error (the fused int change of the IR and native code
+        # raises it as the AST interpreter does), and the variable keeps its value
+        foreach string op in ("inc", "dec", "preinc", "add", "subtract") {
+            list<string> l = registerWhileLive("frame_int", key("fint-" + op), op, "domain-7937");
+            assertEq("\"SANDBOX-REGISTRATION-ERROR 0\"", l[0], op + ": the error is caught");
+            assertEq("0", l[1], op + ": the variable keeps its value");
+            # control: a tenant that no isolation domain governs changes it
+            l = registerWhileLive("frame_int", key("fint-ctl-" + op), op);
+            assertEq("\"no error " + (op == "inc" || op == "preinc" ? "1" : op == "dec" ? "-1" : op == "add" ? "2" : "-2")
+                + "\"", l[0], op + ": no domain, no error");
+        }
     }
 
     referenceTest() {
@@ -452,11 +495,9 @@ string sub own_object() {
 
     operationsTest() {
         # an operation that can store code: refused for code, the variables keep their values; plain data is stored
+        # (the write through a reference of another Program is crossProgramTest())
         foreach string what in ("plus", "push", "unshift", "elem", "splice", "hkey", "hplus", "refparam", "nested", "thread",
-                "xprog") {
-            if (what == "xprog") {
-                continue;
-            }
+                "foreach") {
             list<string> l = opsCase(what, sub () {});
             # a thread returns the error that it caught; the others raise it
             assertEq(what == "thread" ? "\"SANDBOX-REGISTRATION-ERROR\"" : "error: SANDBOX-REGISTRATION-ERROR", l[0],
@@ -548,11 +589,7 @@ string sub own_object() {
         list<code> l = p.callFunction("make_ops", k);
         set_app_registry(k, l[0]);
         # an integer change is a write of the variable like any other: no change under an isolation domain
-        foreach string what in ("inc", "addn", "elem", "remove") {
-            if (what == "remove") {
-                assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", k, "pop", 7), "pop");
-                continue;
-            }
+        foreach string what in ("inc", "addn", "elem", "pop", "hremove", "foreach") {
             assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("use_kept", k, what, 7), what);
         }
         assertEq(OpsValue, sprintf("%y", get_app_registry(k)()), "nothing changed");
