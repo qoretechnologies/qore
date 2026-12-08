@@ -155,6 +155,8 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
         addTestCase("a copy of the router masks the control plane", \copyMaskTest());
         addTestCase("close() leaves a busy control-plane connection open", \busyCloseTest());
         addTestCase("a copy of a lent router made by a borrower masks its control plane", \copyMaskBorrowerTest());
+        addTestCase("the STS exchange of a router with a role is made once, with the runtime's TLS options",
+            \stsTest());
         set_return_value(main());
     }
 
@@ -172,6 +174,18 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
         }
         # a trusted control-plane server that fails the paths with "fail" in them, echoing the path, and holds the
         # requests for the paths with "hold" in them until the test releases them
+        # STS endpoints that answer AssumeRole with temporary credentials
+        code sts = hash<auto> sub (string path, hash<auto> hdr, *data body) {
+            return {
+                "body": "<AssumeRoleResponse><AssumeRoleResult><Credentials><AccessKeyId>ASIATEMPKEY</AccessKeyId>"
+                    "<SecretAccessKey>tempsecret</SecretAccessKey><SessionToken>temptoken</SessionToken>"
+                    "<Expiration>2099-01-01T00:00:00Z</Expiration></Credentials></AssumeRoleResult>"
+                    "</AssumeRoleResponse>",
+                "hdr": {"Content-Type": "text/xml"},
+            };
+        };
+        ep.sts_trusted = new TlsTestEndpoint("trusted", pki, sts);
+        ep.sts_unknown = new TlsTestEndpoint("unknown", pki, sts);
         ep.special = new TlsTestEndpoint("trusted", pki, hash<auto> sub (string path, hash<auto> hdr, *data body) {
             if (path =~ /hold/) {
                 held.push(True);
@@ -635,6 +649,59 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
         rc.close();
         assertEq(0, cm.getStats().total_connections, "the connection is closed when it is idle");
         assertEq(NOTHING, request(rc, ControlPath), "the control plane is used after close()");
+    }
+
+    stsTest() {
+        if (!pki) {
+            testSkip("no PKI");
+        }
+        hash<auto> role = {"aws_role_arn": "arn:aws:iam::123456789012:role/r"};
+        # Strict: a custom STS endpoint of the private CA works with the client's trust options, and the control plane
+        # signs with the runtime's temporary credentials: the role is assumed once (qore#8723)
+        {
+            int before = ep.sts_trusted.getHits();
+            BedrockRouterProbe rc(AwsOpts + role + {"url": ep.other.url, "bedrock_control_url": ep.trusted.url,
+                "ssl_pinned_cert": pki.other_cert, "ssl_ca_file": pki.ca_file, "aws_sts_endpoint": ep.sts_trusted.url});
+            on_exit rc.close();
+            assertEq(before + 1, ep.sts_trusted.getHits(), "own pin: the role is assumed once");
+            assertEq(NOTHING, request(rc, ControlPath), "own pin: the control plane");
+        }
+        {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "ssl_pinned_cert": pki.other_cert,
+                "ssl_ca_file": pki.ca_file,
+            });
+            on_exit mgr.closeAll();
+            int before = ep.sts_trusted.getHits();
+            BedrockRouterProbe rc(AwsOpts + role + {"url": ep.other.url, "bedrock_control_url": ep.trusted.url,
+                "ssl_ca_file": pki.ca_file, "aws_sts_endpoint": ep.sts_trusted.url}, mgr);
+            on_exit rc.close();
+            assertEq(before + 1, ep.sts_trusted.getHits(), "shared pin: the role is assumed once");
+            assertEq(NOTHING, request(rc, ControlPath), "shared pin: the control plane");
+        }
+        # Tolerant: the STS exchange of a router pinned by itself or by its shared manager is verified, and an
+        # untrusted STS endpoint is refused before it receives a request
+        TlsVerifyMode saved = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(saved);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_pinned_cert": pki.other_cert,
+        });
+        on_exit mgr.closeAll();
+        foreach hash<auto> i in ({"label": "own pin", "opts": {"ssl_pinned_cert": pki.other_cert}},
+                {"label": "shared pin", "mgr": mgr}) {
+            int before = ep.sts_unknown.getHits();
+            *hash<ExceptionInfo> err;
+            try {
+                BedrockDataProvider::BedrockEndpointRestClientIo rc(AwsOpts + role + {"url": ep.other.url,
+                    "bedrock_control_url": ep.trusted.url, "aws_sts_endpoint": ep.sts_unknown.url} + i.opts, i.mgr);
+                rc.close();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            assertEq(before, ep.sts_unknown.getHits(), i.label + ": no request reached the untrusted STS endpoint");
+            assertRegex("verify", err ? tls_error_text(err) : "", i.label + ": the STS exchange is refused");
+        }
     }
 
     connectionOptionsTest() {

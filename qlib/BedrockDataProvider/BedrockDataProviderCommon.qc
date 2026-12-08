@@ -38,6 +38,9 @@ public namespace BedrockDataProvider {
     verified with the trust options of the client (see @ref RestClientIo::RestClientIo::getTlsOptionsForUrl()
     "getTlsOptionsForUrl()"), and always verified, whatever the process-wide TLS verification mode (qore#8723).
 
+    The control-plane client signs its requests with the credentials that the runtime client resolved, also the
+    temporary credentials of a role that it assumed (\c aws_role_arn): it makes no credential exchange of its own.
+
     The control-plane client is created once, with the router, by the code that creates the router; the choice between
     a copy of the runtime's manager and the runtime's manager itself is made then.  Code that may not copy the
     runtime's manager (code that a sandbox restricts and that does not own it, code restricted from the \c NETWORK
@@ -48,6 +51,12 @@ public namespace BedrockDataProvider {
     router (setLogger(), setUrlPathMask()) are set on the control-plane client too.
 */
 public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo {
+    public {
+        #! The options of the runtime client with which the control-plane client would resolve credentials itself
+        const ControlCredentialOptions = ("aws_keyid", "aws_secret", "aws_token", "aws_role_arn",
+            "aws_role_session_name", "aws_external_id", "aws_sts_endpoint", "aws_sts_region", "aws_duration_seconds");
+    }
+
     private {
         #! Control-plane client, which shares this client's connection manager unless the manager pins the runtime's
         #! certificate
@@ -74,7 +83,16 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
         string control_url = opts.bedrock_control_url
             ?? BedrockRestClient::BedrockRestConnection::getControlPlaneUrl(getUrl());
         if (control_url != getUrl()) {
-            createControl(opts - "bedrock_control_url" - RestClient::ServiceTlsOptions + {"url": control_url});
+            # the control plane signs its requests with the credentials of the runtime client, which resolved them
+            # (from the environment, the instance metadata or an STS AssumeRole exchange made with the TLS options of
+            # a credential exchange of the runtime client); the control-plane client makes no credential exchange of
+            # its own, which would not have the runtime's TLS options (qore#8723)
+            hash<auto> creds = {"aws_keyid": aws_keyid, "aws_secret": aws_secret};
+            if (aws_token.val()) {
+                creds.aws_token = aws_token;
+            }
+            createControl(opts - "bedrock_control_url" - RestClient::ServiceTlsOptions - ControlCredentialOptions
+                + creds + {"url": control_url});
         }
     }
 
