@@ -1154,10 +1154,22 @@ Further rules of the generic path:
   it, are covered): governed code can store plain data and registered objects but not an object or code that is not
   registered, nor drop one that the variable held; host code's new value is marked first and the write fails closed.
   A registered variable is never frame-exclusive (`frameExclusive()`), so the frame takes the lock as the closures do.
-  The two integer-add fast paths of `QoreIRInterpreter` write a plain int over a plain int, which the rule allows, and
+  A removal (`remove v`, `delete v`) is a write of NOTHING and is checked in `ClosureVarValue::remove()`: governed code
+  removes plain data only, code under an isolation domain is refused, host code is not.  The two integer-add fast
+  paths of `QoreIRInterpreter` decline a registered variable (the general path applies the caller's rule, which an
+  isolation domain refuses even for an int), and
   `examples/test/runner/test_closure_var_value_writes.py` fails on any other write of a cell's value outside the primitives
   (`LocalVar.cpp`, `Variable.cpp`).  The lifecycle (`clearValue()`, `finalize()`, destruction) is not a write of
-  attacker data and is not checked
+  attacker data and is not checked.  A write of host code over a weak reference is written like any other value: the
+  new value is marked, and the container that a weak list or hash reference designates is walked as a value of its
+  own; governed code is refused a write over a weak reference.  The walk of the new value does not read the variable
+  that is being written (its thread holds the lock; `ClosureVarValue::writeWalkCell()`), so host code can store a
+  closure that captured the variable in it.  The refusal of a write is raised when the lvalue helper ends, so an
+  operation that holds several helpers (a list assignment) tests the exception sink after each helper has ended
+  (`QoreListAssignmentOperatorNode`).  Known limits: a captured variable that holds a reference is not followed by
+  the walk of host code (the target of the reference is not marked); a governed write to a captured list or hash that
+  already holds code is refused whatever it changes (the check compares what the value held with what it holds);
+  a governed registration that fails after the registration marked the closure's variables leaves them registered
 
 The global `AsyncIoController` setters (`setLogger()`, `setTimerCallback()`) are registrations themselves, which mark
 what they register.  A builtin class whose private data holds objects or code and has no visitor (`ThreadPool`,

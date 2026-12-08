@@ -4227,7 +4227,9 @@ static bool incrementClosureVarIntFast(LocalVar* var, int64_t delta, int64_t& re
     QoreSafeVarRWWriteLocker sl(cv->rml, !cv->frameExclusive());
     // only a variable holding a plain int is changed here: a member of an int enum (QV_Enum) has the base type int,
     // but the enum type refuses the plain int computed, which the lvalue helper of the caller raises (qore#6197)
-    if (cv->isReadOnly() || cv->finalized || !cv->val.assigned || cv->val.type != QV_Int) {
+    // a variable that a registered closure captured is changed by the general path, which applies the rule of the
+    // caller (qore#7937)
+    if (cv->isReadOnly() || cv->finalized || !cv->val.assigned || cv->val.type != QV_Int || cv->isRegistered()) {
         return false;
     }
     result = qore_int_add(cv->val.getAsBigInt(), delta);
@@ -7103,7 +7105,8 @@ static bool tryExecuteSimpleClosureIncrement(const QoreClosureBase* cb,
         return false;
     }
     QoreSafeVarRWWriteLocker locker(cv->rml);
-    if (cv->isReadOnly() || cv->finalized || cv->val.getType() != NT_INT) {
+    // see incrementClosureVarIntFast() (qore#7937)
+    if (cv->isReadOnly() || cv->finalized || cv->val.getType() != NT_INT || cv->isRegistered()) {
         return false;
     }
     int64_t result_val = qore_int_add(cv->val.getAsBigInt(), delta);

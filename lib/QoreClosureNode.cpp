@@ -287,6 +287,10 @@ QoreObject* QoreObjectClosureNode::refSelfForBackground(ExceptionSink* xsink) co
 */
 static int closure_var_value_for_check(const ClosureVarValue* cvv, QoreValue& rv, bool skip_references,
         bool try_lock) {
+    // the variable that the thread writes: its value is the new value that the walk reads (qore#7937)
+    if (cvv == ClosureVarValue::writeWalkCell()) {
+        return 0;
+    }
     bool lock = !cvv->frameExclusive();
     if (lock && cvv->rml.hasWriteLock()) {
         return -1;

@@ -460,6 +460,16 @@ public:
         return registered.load(std::memory_order_acquire);
     }
 
+    //! The variable whose write the current thread is walking the new value of, with its lock held (qore#7937)
+    /** The walk of the new value of a write by code that no sandbox governs reads the variables that the closures in
+        it captured; the value of this one is the new value that the walk reads, so it is not read again (a closure
+        in the new value that captured the variable is no obstacle)
+    */
+    DLLLOCAL static const ClosureVarValue*& writeWalkCell() {
+        static thread_local const ClosureVarValue* cell = nullptr;
+        return cell;
+    }
+
     //! Marks the variable as held by a registered closure; takes no lock (qore#7937)
     /** Called by the walks of a registration before they read the variable's value; see \c registered
     */
