@@ -338,6 +338,25 @@ string sub call_desc(code c) {
     }
 }
 
+#! the tenant runs \a c, then reaches a cancellation point; returns the result of each, separated by ' | '
+string sub call_then_cancellation_point(code c) {
+    string rv;
+    try {
+        c();
+        rv = 'changed';
+    } catch (hash<ExceptionInfo> ex) {
+        rv = ex.err + ': ' + ex.desc;
+    }
+    try {
+        Counter cnt(1);
+        cnt.waitForZero(1);
+        rv += ' | no cancellation';
+    } catch (hash<ExceptionInfo> ex) {
+        rv += ' | ' + ex.err;
+    }
+    return rv;
+}
+
 #! the tenant attaches the object that it kept to an object that the host registered
 string sub attach_to(string rkey, string key) {
     return run(sub () { object r = get_app_registry(rkey); r.v = kept{key}; });
@@ -495,6 +514,8 @@ int sub decision_of(code c) {
         addTestCase("the walks of host code have the absolute bound of the values too", \hostStepBoundTest());
         addTestCase("each bound refuses a value with a description of its own", \boundMessagesTest());
         addModeCases("a governed registration whose check is stopped registers nothing", \registrationStopTest());
+        addModeCases("a cancellation of the thread refuses a governed registration at the checkpoint of its check",
+            \registrationCancelTest());
         addModeCases("the read on demand for governed code keeps the queue contents that it read",
             \checkedReadQueueHeldTest());
         addModeCases("the read on demand for governed code counts each value once", \checkedReadCountTest());
@@ -1895,6 +1916,61 @@ int sub decision_of(code c) {
         checkedRefusal(p, "bound-messages-queue", q, "what it holds was refused as a value nested more than 256 levels "
             "deep, the depth bound of the walk that marks the value as registered: a process-wide registration "
             "accepted the object");
+    }
+
+    #! a real cancellation of the thread, requested while the check of a governed registration runs, refuses the
+    #! registration at the next checkpoint of the check, before anything is marked or stored; the request is not
+    #! cleared there and not raised there, but stays pending until the next cancellation point of the tenant
+    registrationCancelTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        string k = key("registration-cancel");
+        HostHolder h();
+        h.v = 1;
+        set_app_registry(k, h);
+        # more values than one checkpoint interval of the walk
+        list<auto> l = host_box_list(6000);
+        int tid = gettid();
+        int hook_calls = 0;
+        # the check runs the hook with the first object whose members it has read: the hook has another thread
+        # cancel this one, and waits until it has
+        call_function("dbg_registration_check_hook", sub (object o) {
+            if (++hook_calls == 1) {
+                Counter done(1);
+                code canceller = sub () {
+                    on_exit done.dec();
+                    cancel_thread(tid, "registration-cancel-test");
+                };
+                background canceller();
+                try {
+                    done.waitForZero();
+                } catch (hash<ExceptionInfo> ex) {
+                    # the wait is a cancellation point, which can raise the request once it is made: it stays set
+                    assertEq("THREAD-CANCELLED", ex.err);
+                }
+            }
+        });
+        string rv;
+        {
+            on_exit call_function("dbg_registration_check_hook");
+            rv = p.callFunction("call_then_cancellation_point", sub () { set_app_registry(k, l); });
+        }
+        # a cancellation request that is still pending on return is cleared, so that it does not end the case
+        if (thread_cancelled()) {
+            clear_thread_cancel();
+        }
+        assertGt(0, hook_calls, "the hook ran");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot .*: the check of the value was stopped: .*; nothing was "
+            "registered [|] THREAD-CANCELLED$", rv);
+        # nothing was registered or marked
+        assertEq(h, get_app_registry(k), "the registry keeps its value");
+        assertEq(6000, unmarked(l), "nothing was marked");
+        # the registry is still usable: the same registration passes
+        assertEq("changed", p.callFunction("call_desc", sub () { set_app_registry(k, l); }));
+        assertEq(l, get_app_registry(k));
+        assertEq(0, unmarked(l));
     }
 
     #! the check of a governed registration has a cancellation point, where a cancellation or an interrupt of the
