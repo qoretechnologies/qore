@@ -754,6 +754,12 @@ public class YNotRest {
         src = strip_code((QLIB / "RestClientIo.qm").read_text())
         self.assertRegex(src, r"private:internal \*code<string\(string\)> getUrlPathMask\(\)")
         self.assertRegex(src, r"final inheritUrlPathMaskFrom\(object source\)")
+        # the methods of the connection manager to which a client gives its mask, on a manager that the code that
+        # creates the client can choose, are final, so that a subclass of the manager does not get the mask
+        src = strip_code((QLIB / "HttpClientIo/HttpClientConnectionManager.qc").read_text())
+        for decl in ("final string addLogMask(code<string(string)> mask)", "final string copyLogMask(string id)",
+                     "final bool removeLogMask(string id)"):
+            self.assertIn(decl, src)
 
     def test_detects_new_site(self):
         # a fail-first check of the scanner on sources with derivation sites with and without the mechanism

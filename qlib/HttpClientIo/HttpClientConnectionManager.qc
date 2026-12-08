@@ -6840,6 +6840,10 @@ printf("%d connection(s) migrated\n", migrated);
         message is masked by all of them, in the order of their registration.  The REST clients of the
         @ref restclientiointro "RestClientIo" module register their URL path masks with their manager.
 
+        This method, @ref copyLogMask() and @ref removeLogMask() are final: a client gives its mask to the manager that
+        the code that creates the client chooses, and a subclass of the manager cannot get the mask by overriding them
+        (qoretechnologies/qore#8810).
+
         @param mask a callback that receives a text and returns it with what must not be logged masked; a callback
         that raises an exception fails closed (\c "<masked>")
 
@@ -6852,7 +6856,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         @since HttpClientIo 1.0
     */
-    string addLogMask(code<string(string)> mask) {
+    final string addLogMask(code<string(string)> mask) {
         # restricted code that does not own the manager cannot reconfigure it (qore#7830)
         checkStateCaller("register a log mask with");
         # a mask receives every message that the manager logs, also for other clients (issue 6842)
@@ -6872,7 +6876,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         @since HttpClientIo 1.0
     */
-    string copyLogMask(string id) {
+    final string copyLogMask(string id) {
         *code<string(string)> mask;
         {
             AutoLock al(log_lock);
@@ -6893,7 +6897,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         @since HttpClientIo 1.0
     */
-    bool removeLogMask(string id) {
+    final bool removeLogMask(string id) {
         AutoLock al(log_lock);
         if (!log_masks.hasKey(id)) {
             return False;

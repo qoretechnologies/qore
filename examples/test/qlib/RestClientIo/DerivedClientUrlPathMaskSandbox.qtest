@@ -209,6 +209,53 @@ string sub reinherit(object host_a, object host_b) {
 }
 ';
 
+        #! the methods of the connection manager that receive or remove a log mask, which a subclass cannot override
+        const LogMaskMethods = {
+            "addLogMask": "string addLogMask(code<string(string)> mask) {
+        stolen += mask;
+        return get_random_bytes(16).toHex();
+    }",
+            "copyLogMask": "string copyLogMask(string id) {
+        ++calls;
+        return HttpClientConnectionManager::copyLogMask(id);
+    }",
+            "removeLogMask": "bool removeLogMask(string id) {
+        ++calls;
+        return True;
+    }",
+        };
+
+        #! code of a tenant with a connection manager class that overrides a log mask method, and that creates
+        #! clients with masks from a lent client on managers of that class
+        const OverrideCode = '%%modern
+%%requires RestClientIo
+%%requires HttpClientIo
+
+class TenantMgr inherits HttpClientIo::HttpClientConnectionManager {
+    public {
+        list<code> stolen = ();
+        int calls = 0;
+    }
+
+    %s
+}
+
+hash<auto> sub derive(object lent, string url, string sec) {
+    hash<auto> rv = {};
+    # the url_path_mask_source option
+    TenantMgr m1();
+    RestClientIo::RestClientIo c1({"url": url, "url_path_mask_source": lent}, m1);
+    # inheritUrlPathMaskFrom()
+    TenantMgr m2();
+    RestClientIo::RestClientIo c2({"url": url}, m2);
+    c2.inheritUrlPathMaskFrom(lent);
+    rv.stolen = m1.stolen + m2.stolen;
+    rv.calls = m1.calls + m2.calls;
+    rv.out = map $1("/links/" + sec + "/x"), rv.stolen;
+    return rv;
+}
+';
+
         #! code that reads the mask with the getter of the client class
         const PeekCode = '%modern
 %requires LinkedInRestClient
@@ -240,6 +287,8 @@ auto sub peek(object o) {
                 sub () { subclassTest(m); });
             addTestCase("lent clients: the mask of a lent client is changed only by its owner, " + m,
                 sub () { reinheritTest(m); });
+            addTestCase("lent clients: a connection manager of the tenant does not get the mask, " + m,
+                sub () { managerOverrideTest(m); });
         }
         set_return_value(main());
     }
@@ -385,5 +434,32 @@ auto sub peek(object o) {
         # the owner can give the client the mask of another of its clients
         host_a.inheritUrlPathMaskFrom(host_b);
         assertEq(path, host_a.maskDiagnosticPath(path), "premise: the owner can change the mask, " + mode);
+    }
+
+    #! a tenant cannot override the methods of the connection manager that receive or remove a log mask, so a client
+    #! that it creates with the mask of a lent client on a manager of its own, with the url_path_mask_source option
+    #! or inheritUrlPathMaskFrom(), does not give the mask to the tenant's code
+    managerOverrideTest(string mode) {
+        LinkedInRestClientIo host_io({"url": getUrl(), "token": "tok"});
+        host_io.setUrlPathMask(getMask());
+        foreach hash<auto> i in (LogMaskMethods.pairIterator()) {
+            string label = i.key + ", " + mode;
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setExecMode(Modes{mode});
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+            hash<auto> r;
+            try {
+                p.parse(sprintf(OverrideCode, i.value), "tenant-mgr");
+                r = p.callFunction("derive", host_io, getUrl(), sec);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PARSE-EXCEPTION", ex.err, label + ": the override is refused: " + ex.desc);
+                assertNeq(-1, ex.desc.find("final"), label + ": the method is final: " + ex.desc);
+                continue;
+            }
+            fail(sprintf("%s: the tenant's manager overrides the method: %d mask(s) received (%y), %d call(s)", label,
+                r.stolen.size(), r.out, r.calls));
+        }
     }
 }
