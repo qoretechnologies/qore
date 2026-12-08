@@ -1251,12 +1251,12 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
       value: one with an empty string gives no trust, as for
       @ref RestClient::rest_service_tls_options() "rest_service_tls_options()"
     - \c ssl_verify_cert @ref True "True" if the client has a setting that turns verification on (a
-      \c ssl_verify_mode other than \c SSL_VERIFY_NONE, or a \c ssl_verify_cert that is true under Qore's boolean
-      conversion, as for @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" and
-      @ref Qore::HTTPClient "HTTPClient": any value other than @ref False "False", \c 0, @ref nothing "NOTHING" and
-      an empty string or \c "0", so that a non-empty string such as \c "false" or \c "no" turns verification on
-      and an option given as text fails closed); without one, the
-      exchange follows the process-wide TLS verification mode (see set_global_tls_verify_mode())
+      \c ssl_verify_mode other than \c SSL_VERIFY_NONE, or else a \c ssl_verify_cert that is true), converted as
+      for @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()": \c ssl_verify_cert must be a
+      boolean value (a \c bool, an \c int or a string that @ref Util::parse_boolean_strict() "parse_boolean_strict()"
+      accepts, qore#8875), so that a string such as \c "false" or \c "no" is an opt-out, which is not given to the
+      exchange, and a string that is not a boolean value raises an exception; without a setting that turns
+      verification on, the exchange follows the process-wide TLS verification mode (see set_global_tls_verify_mode())
     - never the pinned certificate, the client certificate and key, or a setting that turns verification off, which
       are those of the client's own server
 
@@ -1276,6 +1276,10 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
 
     @return the TLS options for the client of the credential exchange, if any
 
+    @throw RESTCLIENT-ERROR \c ssl_verify_cert is not a boolean value (a \c bool, an \c int or a string that
+    @ref Util::parse_boolean_strict() "parse_boolean_strict()" accepts), as for
+    @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"
+
     @since RestClient 2.7 (qore#8724)
 */
 public *hash<auto> sub rest_credential_tls_options(*hash<auto> opts) {
@@ -1289,9 +1293,10 @@ public *hash<auto> sub rest_credential_tls_options(*hash<auto> opts) {
         }
     }
     # the settings are converted as in rest_tls_options_for_url(): an ssl_verify_mode other than SSL_VERIFY_NONE, or
-    # else a true ssl_verify_cert (ex: 1 or "1" from a configuration)
+    # else a true ssl_verify_cert (ex: 1 or "1" from a configuration), which must be a boolean value, so that "false"
+    # or "no" is an opt-out, which is not given, and a string that is not a boolean value is refused (qore#8875)
     if ((exists opts.ssl_verify_mode && opts.ssl_verify_mode.toInt() != SSL_VERIFY_NONE)
-            || opts.ssl_verify_cert.toBool()) {
+            || (exists opts.ssl_verify_cert && rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert))) {
         rv.ssl_verify_cert = True;
     }
     return rv ?* NOTHING;
