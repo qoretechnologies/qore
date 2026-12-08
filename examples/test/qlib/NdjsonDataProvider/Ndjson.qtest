@@ -559,6 +559,15 @@ null
                 "cannot open '" + path + "' in ftp://usr:" + secret + "@hostx/") {
             assertEq("<masked>", NdjsonMaskProbe::maskError(desc, path), sprintf("case %d", $#));
         }
+        # a message that gives the password in a part of the path only, and not the whole path, is masked whole, as
+        # the password cannot be found in it by the path
+        foreach string desc in ("cannot open 'usr:" + secret + "@hostx/f.ndjson'",
+                "cannot open '/nodir/usr:" + secret + "@hostx': No such file or directory",
+                "usr:" + secret,
+                # the path cut before the '@', in which no password is found without the path
+                "cannot open '/nodir/usr:" + secret + "': No such file or directory") {
+            assertEq("<masked>", NdjsonMaskProbe::maskError(desc, path), sprintf("partial case %d", $#));
+        }
         # a message for a path without a password is given as is
         assertEq("cannot open '/nodir/f.ndjson': x", NdjsonMaskProbe::maskError("cannot open '/nodir/f.ndjson': x",
             "/nodir/f.ndjson"));
