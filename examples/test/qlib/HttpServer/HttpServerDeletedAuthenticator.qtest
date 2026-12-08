@@ -297,7 +297,7 @@ hash<string, int> sub get_calls() {
         HttpServer server(<HttpServerOptionInfo>{});
         on_exit server.stop();
         if (on_path) {
-            server.setHandler("h", "^x", NOTHING, handler);
+            server.setHandler("h", "x", NOTHING, handler);
         } else {
             server.setDefaultHandler("h", handler);
         }
@@ -525,9 +525,11 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
         assertEq(401, send(h, NOTHING, NOTHING, True)[0], "on a path: no credentials");
         assertEq(200, send(h, GoodCredentials, NOTHING, True)[0], "on a path: credentials");
         assertEq(0, h.inlined, "on a path: not answered inline");
-        # (the server answers only its default handler inline: a handler on a path always gets the full path)
+        # a handler on a path without an authenticator is a candidate for inline handling (the control that shows that
+        # the refusal above is what keeps the handler with one from being answered inline)
         InlineHandler n();
-        assertEq(200, send(n, GoodCredentials, NOTHING, True)[0], "without an authenticator on a path");
+        assertEq(200, send(n, NOTHING, NOTHING, True)[0], "without an authenticator on a path");
+        assertEq(1, n.inlined, "without an authenticator on a path: answered inline");
     }
 
     restrictedInlineTest() {
