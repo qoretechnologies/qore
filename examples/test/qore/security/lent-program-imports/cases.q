@@ -42,6 +42,16 @@ class TrustedInfo {
         return "trusted " + probe();
     }
 
+    # a closure and a background thread that a static method of the imported class makes: they are code of this
+    # Program, which compiled them, and answer for it also after the call that made them
+    static code closure() {
+        return string sub () { return "trusted closure " + probe(); };
+    }
+
+    static nothing thread(Queue q) {
+        background q.push("trusted thread " + probe());
+    }
+
     string info() {
         return "trusted " + probe();
     }
@@ -71,6 +81,7 @@ string sub own_calls_module_class() { return ImportedModuleInfo::staticInfo(); }
 # what the host Program's own code can be imported from it: a class, a global variable and a hashdecl
 class HostClass { static string s() { return \"own-class \" + probe(); } }
 our hash<auto> host_global = {\"a\": 1};
+hash<auto> sub host_global_value() { return host_global; }
 hashdecl HostHash { string a = \"x\"; }
 # its own code imports its own function into another Program and calls it there
 string sub own_imports_into(Program x) { x.importFunction(\"own\", \"own_h\"); return x.callFunction(\"own_h\"); }
@@ -111,8 +122,22 @@ string sub own_imports_into(Program x) { x.importFunction(\"own\", \"own_h2\"); 
 #! the borrower's code: each case through a method of the host Program's object
 const CallerCode = "%new-style
 string sub t(code c) { try { return c(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+# the same, with the functional domain of an INVALID-FUNCTION-ACCESS refusal when it is DEBUGGER
+string sub td(code c) {
+    try {
+        return c();
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s%s\", ex.err, ex.desc =~ /functional domain: DEBUGGER\\b/ ? \" (DEBUGGER)\" : \"\");
+    }
+}
 string sub borrower_own() { return \"borrower own\"; }
-hash<auto> sub run(Program hp, Program h2, Program hd) {
+# The rows and the rules that they guard (qore#8782):
+# - the host Program's own code, the imports, module code: the answers of lent calls (qore#7678, qore#8690)
+# - importFunction(), importClass(), importGlobalVariable(), importHashDecl(): no import from the Program of the call
+# - create_object() of Program, a child by the host's own code: no child Program of the Program of the call
+# - ProgramControl: the DEBUGGER domain of the host's code is decided for the borrower in the call, and a borrower
+#   that allows the debugger gets no ProgramControl operation that gives code or data of any Program (run_debugger())
+hash<auto> sub run(Program hp, Program h2, Program hd, int root_id) {
     hash<auto> rv;
     rv.\"the host Program's own code\" = t(string sub () { return hp.callFunction(\"own\"); });
     rv.\"the imported function, called directly\" = t(string sub () { return hp.callFunction(\"trusted_info\"); });
@@ -246,14 +271,64 @@ hash<auto> sub run(Program hp, Program h2, Program hd) {
         Program c = hp.callFunction(\"create_object\", \"Program\", PO_NEW_STYLE, True);
         try { return c.callFunction(\"pub_own\"); } catch (hash<ExceptionInfo> ex) { return \"child \" + ex.err; }
     });
-    # a child of the Program of a host Program that allows the debugger, which inherits all of its code
-    rv.\"ProgramControl::createEvalProgram() of the host by name in the call\" = t(string sub () {
+    # a child of the Program of a host Program that allows the debugger, which inherits all of its code: the
+    # debugger of the host Program's code is decided for the borrower, which does not have it
+    rv.\"ProgramControl::createEvalProgram() of the host by name in the call\" = td(string sub () {
         object pc = hd.callFunction(\"call_static_method\", \"ProgramControl\", \"getProgram\");
         Program c = hd.callFunction(\"call_object_method\", pc, \"createEvalProgram\", PO_NEW_STYLE);
         return c.callFunction(\"dpriv\");
     });
-    rv.\"ProgramControl::createEvalProgram() by the host Program's own code in the call\" = t(string sub () {
+    rv.\"ProgramControl::createEvalProgram() by the host Program's own code in the call\" = td(string sub () {
         return hd.callFunction(\"own_eval_child\");
+    });
+    # the ProgramControl of another Program, from the debugger of the host Program in its call: a child of a host
+    # Program without the debugger, or of the root script, would run their code with their rights outside of any call
+    rv.\"ProgramControl::resolveProgramId() of another host and createEvalProgram() in the debug host's call\" = td(
+        string sub () {
+            object pc = hd.callFunction(\"call_static_method\", \"ProgramControl\", \"resolveProgramId\",
+                hp.getProgramId());
+            Program c = hd.callFunction(\"call_object_method\", pc, \"createEvalProgram\", PO_NEW_STYLE);
+            return c.callFunction(\"own\");
+        });
+    rv.\"ProgramControl::resolveProgramId() of the root script and createEvalProgram() in the debug host's call\" =
+        td(string sub () {
+            object pc = hd.callFunction(\"call_static_method\", \"ProgramControl\", \"resolveProgramId\", root_id);
+            Program c = hd.callFunction(\"call_object_method\", pc, \"createEvalProgram\", PO_NEW_STYLE);
+            return c.callFunction(\"trusted_info\");
+        });
+    rv.\"ProgramControl::getAllPrograms() in the debug host's call\" = td(string sub () {
+        list<object> l = hd.callFunction(\"call_static_method\", \"ProgramControl\", \"getAllPrograms\");
+        return sprintf(\"%d Programs\", l.size());
+    });
+    rv.\"ProgramControl::setGlobalVarValue() of another host's global in the debug host's call\" = td(
+        string sub () {
+            object pc = hd.callFunction(\"call_static_method\", \"ProgramControl\", \"resolveProgramId\",
+                hp.getProgramId());
+            hd.callFunction(\"call_object_method\", pc, \"setGlobalVarValue\", \"host_global\", {\"a\": 2});
+            return \"set\";
+        });
+    # thread initialization code set by the borrower with a reference made by name in the call: the reference
+    # carries the record of the call, also in a thread that the init code runs in after the call
+    Program x14(PO_NEW_STYLE);
+    x14.parse(\"int sub go() { return background usleep(1); }\", \"x14\");
+    rv.\"Program::setThreadInit() with a reference made by name in the call, run after the call\" = t(
+        string sub () {
+            code ref = hp.callFunction(\"get_call_reference\", \"own\");
+            Queue q();
+            x14.setThreadInit(sub () { q.push(ref()); });
+            x14.callFunction(\"go\");
+            return q.get(60000);
+        });
+    # a closure and a background thread made by a static method of the imported class in the call: code of the
+    # Program that compiled the class, a host grant (decision C of design/lent-program-calls.md)
+    rv.\"a closure made by a static method of the imported class in the call, called after it\" = t(string sub () {
+        code c = hp.callStaticMethod(\"TrustedInfo\", \"closure\");
+        return c();
+    });
+    rv.\"a background thread started by a static method of the imported class in the call\" = t(string sub () {
+        Queue q();
+        hp.callStaticMethod(\"TrustedInfo\", \"thread\", q);
+        return q.get(60000);
     });
     # the borrower itself has no debugger, so it cannot make such a child outside of the call either
     rv.\"the borrower's own ProgramControl\" = t(string sub () {
@@ -279,6 +354,58 @@ hash<auto> sub run(Program hp, Program h2, Program hd) {
     rv.\"importFunction() of the borrower's own function\" = t(string sub () {
         x11.importFunction(\"borrower_own\");
         return x11.callFunction(\"borrower_own\");
+    });
+    return rv;
+}
+
+# a borrower that allows the debugger itself: no ProgramControl operation that gives the code or the data of a
+# Program is made in the call of the host Program's debugger (the borrower would make it with its own debugger
+# directly, but not with the host Program's code in a lent call)
+hash<auto> sub run_debugger(Program hp, Program hd) {
+    hash<auto> rv;
+    code pc_of = object sub (int id) {
+        return hd.callFunction(\"call_static_method\", \"ProgramControl\", \"resolveProgramId\", id);
+    };
+    rv.\"createEvalProgram() of another host in the debug host's call\" = td(string sub () {
+        Program c = hd.callFunction(\"call_object_method\", pc_of(hp.getProgramId()), \"createEvalProgram\",
+            PO_NEW_STYLE);
+        return c.callFunction(\"own\");
+    });
+    rv.\"createEvalProgram() of the debug host in its call\" = td(string sub () {
+        Program c = hd.callFunction(\"call_object_method\", pc_of(hd.getProgramId()), \"createEvalProgram\",
+            PO_NEW_STYLE);
+        return c.callFunction(\"dpriv\");
+    });
+    rv.\"setGlobalVarValue() of another host's global in the debug host's call\" = td(string sub () {
+        hd.callFunction(\"call_object_method\", pc_of(hp.getProgramId()), \"setGlobalVarValue\", \"host_global\",
+            {\"a\": 3});
+        return \"set\";
+    });
+    rv.\"getGlobalVariable() of another host's global in the debug host's call\" = td(string sub () {
+        return sprintf(\"%y\", hd.callFunction(\"call_object_method\", pc_of(hp.getProgramId()), \"getGlobalVariable\",
+            \"host_global\"));
+    });
+    rv.\"getGlobalVars() of another host in the debug host's call\" = td(string sub () {
+        hash<auto> h = hd.callFunction(\"call_object_method\", pc_of(hp.getProgramId()), \"getGlobalVars\");
+        return sprintf(\"%d frames\", h.size());
+    });
+    rv.\"getTopLevelLocalVars() of another host in the debug host's call\" = td(string sub () {
+        hash<auto> h = hd.callFunction(\"call_object_method\", pc_of(hp.getProgramId()), \"getTopLevelLocalVars\");
+        return sprintf(\"%d locals\", h.size());
+    });
+    rv.\"cancelThread() in another host in the debug host's call\" = td(string sub () {
+        return sprintf(\"%y\", hd.callFunction(\"call_object_method\", pc_of(hp.getProgramId()), \"cancelThread\",
+            999999));
+    });
+    rv.\"assignBreakpoint() in another host in the debug host's call\" = td(string sub () {
+        # made by name: the class is of the DEBUGGER domain, which the other borrower that parses this code does not have
+        object b = create_object(\"Breakpoint\");
+        hd.callFunction(\"call_object_method\", pc_of(hp.getProgramId()), \"assignBreakpoint\", b);
+        return \"assigned\";
+    });
+    rv.\"deleteAllBreakpoints() in another host in the debug host's call\" = td(string sub () {
+        hd.callFunction(\"call_object_method\", pc_of(hp.getProgramId()), \"deleteAllBreakpoints\");
+        return \"deleted\";
     });
     return rv;
 }
@@ -329,7 +456,22 @@ if (Modes{mode}) {
 hd.parse(DebugHostCode, "hd");
 printf("host, a child Program made by its own code with ProgramControl::createEvalProgram(): %s\n",
     hd.callFunction("own_eval_child"));
-hash<auto> rv = p.callFunction("run", hp, h2, hd);
+hash<auto> rv = p.callFunction("run", hp, h2, hd, ProgramControl::getProgram().getProgramId());
 foreach hash<auto> i in (rv.pairIterator()) {
     printf("borrower, %s: %s\n", i.key, i.value);
 }
+# a borrower restricted from external information that allows the debugger
+Program pd(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO | PO_ALLOW_DEBUGGER);
+if (kind == "sandboxed") {
+    pd.setSandboxManager(new SandboxManager());
+}
+if (Modes{mode}) {
+    pd.setExecMode(Modes{mode});
+}
+pd.parse(CallerCode, "debugging caller");
+rv = pd.callFunction("run_debugger", hp, hd);
+foreach hash<auto> i in (rv.pairIterator()) {
+    printf("debugging borrower, %s: %s\n", i.key, i.value);
+}
+# the host Program's global, which no case could set
+printf("host, its global after the calls: %y\n", hp.callFunction("host_global_value"));

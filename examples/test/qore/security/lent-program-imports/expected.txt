@@ -38,9 +38,26 @@ borrower, create_object() of a child Program with PO_NO_USER_API that uses a typ
 borrower, create_object() of a child Program with PO_NO_USER_API in the call: PROGRAM-ERROR
 borrower, a child Program with PO_NO_USER_API made by the host Program's own code in the call: PROGRAM-ERROR
 borrower, create_object() of an independent Program in the call: child NO-FUNCTION
-borrower, ProgramControl::createEvalProgram() of the host by name in the call: PROGRAM-ERROR
-borrower, ProgramControl::createEvalProgram() by the host Program's own code in the call: PROGRAM-ERROR
+borrower, ProgramControl::createEvalProgram() of the host by name in the call: INVALID-FUNCTION-ACCESS (DEBUGGER)
+borrower, ProgramControl::createEvalProgram() by the host Program's own code in the call: INVALID-FUNCTION-ACCESS (DEBUGGER)
+borrower, ProgramControl::resolveProgramId() of another host and createEvalProgram() in the debug host's call: INVALID-FUNCTION-ACCESS (DEBUGGER)
+borrower, ProgramControl::resolveProgramId() of the root script and createEvalProgram() in the debug host's call: INVALID-FUNCTION-ACCESS (DEBUGGER)
+borrower, ProgramControl::getAllPrograms() in the debug host's call: INVALID-FUNCTION-ACCESS (DEBUGGER)
+borrower, ProgramControl::setGlobalVarValue() of another host's global in the debug host's call: INVALID-FUNCTION-ACCESS (DEBUGGER)
+borrower, Program::setThreadInit() with a reference made by name in the call, run after the call: own False INVALID-FUNCTION-ACCESS
+borrower, a closure made by a static method of the imported class in the call, called after it: trusted closure True string
+borrower, a background thread started by a static method of the imported class in the call: trusted thread True string
 borrower, the borrower's own ProgramControl: INVALID-FUNCTION-ACCESS (DEBUGGER)
 borrower, importFunction() by module code from its own Program in the call: module False string
 borrower, importFunction() by another host Program's code in a lent call of it in the call: FUNCTION-IMPORT-ERROR
 borrower, importFunction() of the borrower's own function: borrower own
+debugging borrower, createEvalProgram() of another host in the debug host's call: PROGRAM-ERROR
+debugging borrower, createEvalProgram() of the debug host in its call: PROGRAM-ERROR
+debugging borrower, setGlobalVarValue() of another host's global in the debug host's call: PROGRAM-ERROR
+debugging borrower, getGlobalVariable() of another host's global in the debug host's call: PROGRAM-ERROR
+debugging borrower, getGlobalVars() of another host in the debug host's call: PROGRAM-ERROR
+debugging borrower, getTopLevelLocalVars() of another host in the debug host's call: PROGRAM-ERROR
+debugging borrower, cancelThread() in another host in the debug host's call: PROGRAM-ERROR
+debugging borrower, assignBreakpoint() in another host in the debug host's call: PROGRAM-ERROR
+debugging borrower, deleteAllBreakpoints() in another host in the debug host's call: PROGRAM-ERROR
+host, its global after the calls: {a: 1}
