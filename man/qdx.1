@@ -24,6 +24,11 @@ It is not normally run by hand.
 .BR \-d ", " \-\-dox
 Process doxygen source files.
 .TP
+.BR \-B ", " \-\-dot\-batch\-size =\fIN\fP
+With \fB\-M\fP, replace the \fB{dot_batch_size}\fP template line with
+\fBDOT_BATCH_SIZE = \fP\fIN\fP (\fIN\fP must be at least 1; the line is
+removed without this option).
+.TP
 .BR \-D ", " \-\-define =\fIarg\fP
 Define a symbol for conditional parsing (repeatable).
 .TP

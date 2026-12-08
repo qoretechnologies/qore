@@ -5,6 +5,7 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -104,7 +105,8 @@ WARN_LOGFILE = "{build}/warnings-{kind}.log"
             # Graphviz before 14.1.5 (graphviz#2827) prefixes the graph id of every graph after the first one that a
             # dot process renders; Doxygen 1.17 batches graphs in random order and does not normalize the id in
             # graph_legend.svg, so the prefix makes that file differ between builds (qore#9010)
-            self.assertNotRegex(content, rb'id="page[0-9]+,[0-9]+_', path)
+            match = re.search(rb'id="page[0-9]+,[0-9]+_[^"]*"', content)
+            self.assertIsNone(match, f"{path}: unexpected graphviz page id {match.group(0)!r}" if match else path)
         return payload
 
     def test_library_html_and_graphs_are_identical_across_roots(self):
