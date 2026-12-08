@@ -2553,7 +2553,7 @@ public hashdecl GeminiToolSchemaTooComplexInfo {
 */
 public *hash<GeminiToolSchemaTooComplexInfo> sub getToolSchemaTooComplexInfo(hash<auto> request_body,
         hash<ExceptionInfo> ex) {
-    if (ex.arg.typeCode() != NT_HASH || ex.arg.status_code != 400) {
+    if (ex.arg.typeCode() != NT_HASH || !ex.arg.hasKey("status_code") || ex.arg.status_code != 400) {
         return NOTHING;
     }
     *list<auto> declarations = request_body.tools[0].functionDeclarations;
@@ -2561,10 +2561,10 @@ public *hash<GeminiToolSchemaTooComplexInfo> sub getToolSchemaTooComplexInfo(has
         return NOTHING;
     }
     auto body = GeminiBodyShape::requestErrorBody(ex);
-    if (body.typeCode() != NT_HASH || body.error.typeCode() != NT_HASH) {
+    if (body.typeCode() != NT_HASH || !body.hasKey("error") || body.error.typeCode() != NT_HASH) {
         return NOTHING;
     }
-    hash<auto> error = body.error;
+    hash<auto> error = {} + body.error;
     string message = error.message.typeCode() == NT_STRING ? error.message : "";
     string status = error.status.typeCode() == NT_STRING ? error.status : "";
     *hash<auto> calling = request_body.toolConfig.functionCallingConfig;

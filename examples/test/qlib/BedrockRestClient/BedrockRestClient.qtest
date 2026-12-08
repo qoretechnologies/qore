@@ -18,6 +18,7 @@
 %requires QoreLlmTypes
 %requires QoreRagTypes
 %requires QoreLlmUtils
+%requires RestClientIo
 %requires AwsRestClient
 %requires AwsEventStream
 %requires BedrockRestClient
@@ -153,6 +154,40 @@ class TestBedrockRestConnection inherits BedrockRestClient::BedrockRestConnectio
     }
 }
 
+class HashdeclThrowingBedrockRetryPolicy inherits RestClientIo::RestRetryPolicy {
+    private {
+        string err;
+        string desc;
+        auto err_arg;
+    }
+
+    constructor(string err, string desc, auto err_arg)
+            : RestRetryPolicy(<RestClientIo::RestRetryOptions>{"max_retries": 0}) {
+        self.err = err;
+        self.desc = desc;
+        self.err_arg = err_arg;
+    }
+
+    hash<auto> execute(code<hash<auto>(int)> request) {
+        throw err, desc, err_arg;
+    }
+}
+
+class HashdeclThrowingBedrockEmbedder inherits BedrockRestClient::BedrockEmbedder {
+    private {
+        RestClientIo::RestRetryPolicy injected_policy;
+    }
+
+    constructor(hash<QoreRagUtils::EmbedderConfig> cfg, RestClientIo::RestRetryPolicy policy)
+            : BedrockEmbedder(cfg) {
+        injected_policy = policy;
+    }
+
+    private RestClientIo::RestRetryPolicy newEmbedderRetryPolicy(hash<RestClientIo::RestRetryOptions> options) {
+        return injected_policy;
+    }
+}
+
 public class BedrockTest inherits QUnit::Test {
     private {
         HttpServer bedrock_http;
@@ -180,6 +215,7 @@ public class BedrockTest inherits QUnit::Test {
         addTestCase("Bedrock connection metadata and provider", \connectionTest());
         addTestCase("Bedrock connection authenticated ping", \connectionPingTest());
         addTestCase("getErrorMessageSuffix handles hashdecl exception args", \errorMessageSuffixHashdeclTest());
+        addTestCase("BedrockEmbedder handles hashdecl and non-int attempts args", \embedderHashdeclAttemptsTest());
 
         if (LiveProvider::get("aws", "BEDROCK_LIVE")) {
             addTestCase("live: valid and invalid connection authentication",
@@ -815,6 +851,47 @@ public class BedrockTest inherits QUnit::Test {
             "desc": "HTTP 429",
             "arg": {"body": {"Message": "throttled"}},
         }));
+    }
+
+    private embedderHashdeclAttemptsTest() {
+        hash<QoreRagUtils::EmbedderConfig> cfg = <QoreRagUtils::EmbedderConfig>{
+            "model": "amazon.titan-embed-text-v2:0",
+            "url": "http://127.0.0.1:1",
+            "options": {
+                "aws_region": "us-east-1",
+                "aws_keyid": "AKIA-TEST",
+                "aws_secret": "test-secret",
+                "aws_imds_disabled": True,
+            },
+        };
+        # 1. Hashdecl ex.arg without attempts member must surface EMBEDDER-ERROR (attempts=1), not INVALID-MEMBER
+        HashdeclThrowingBedrockEmbedder emb1(cfg, new HashdeclThrowingBedrockRetryPolicy(
+            "CUSTOM-BEDROCK-EMBED", "simulated failure", <ExceptionInfo>{"err": "INNER", "desc": "inner"}));
+        *string caught_err;
+        auto caught_arg;
+        try {
+            emb1.encode("hello");
+        } catch (hash<ExceptionInfo> ex) {
+            caught_err = ex.err;
+            caught_arg = ex.arg;
+        }
+        assertEq("EMBEDDER-ERROR", caught_err, "hashdecl arg must not be masked by INVALID-MEMBER");
+        assertEq("CUSTOM-BEDROCK-EMBED", caught_arg.err);
+        assertEq(1, caught_arg.attempts);
+
+        # 2. Non-int attempts value in ex.arg must be preserved (auto attempts), not raise RUNTIME-TYPE-ERROR
+        HashdeclThrowingBedrockEmbedder emb2(cfg, new HashdeclThrowingBedrockRetryPolicy(
+            "CUSTOM-BEDROCK-EMBED", "simulated failure", {"attempts": "two"}));
+        caught_err = NOTHING;
+        caught_arg = NOTHING;
+        try {
+            emb2.encode("hello");
+        } catch (hash<ExceptionInfo> ex) {
+            caught_err = ex.err;
+            caught_arg = ex.arg;
+        }
+        assertEq("EMBEDDER-ERROR", caught_err, "non-int attempts must not raise RUNTIME-TYPE-ERROR");
+        assertEq("two", caught_arg.attempts);
     }
 
     private BedrockRestClient::BedrockLlmProvider newProvider(string model = "anthropic.claude-3-5-sonnet-20240620-v1:0") {
