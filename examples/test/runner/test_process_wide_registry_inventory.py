@@ -1084,7 +1084,15 @@ def publication_problems(listed, comments, paths=None):
       still to migrate (not in MIGRATED_GROUPS)
     - a line that says that it "# stores no object" publishes nothing
     - each class with a store of a shared-trusted-mutable registry that stores an object has a share line of its own
-      that calls SandboxManager::shareObject(), where its objects are created"""
+      that calls SandboxManager::shareObject(), where its objects are created
+
+    Limits: the check matches a publishing call by its name only.  It does not check which value the call publishes
+    (a store that publishes another value than the one that it stores passes), that the call comes before the store
+    or on every path to it (a call after the store, in a branch or in dead code passes), that the call is made by the
+    store itself rather than in a closure that it only creates, which overload is called, or the namespace of a call
+    by a bare name (a local function of the same name passes).  The runtime tests of each registry enforce the
+    publication (for the async I/O loggers: examples/test/qore/security/sandbox-async-io-logger-publication.qtest,
+    which checks that a set logger is frozen with each setter, and that a refused one marks nothing)."""
     names = publishing_names(listed, comments, paths)
     stores = publishing_stores(listed, comments, names, paths)
     problems = []

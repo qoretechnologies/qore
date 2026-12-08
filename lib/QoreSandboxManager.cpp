@@ -4480,6 +4480,16 @@ thread_local int64 qore_dbg_registered_change_check_count = 0;
 thread_local bool qore_dbg_registered_change_check_stop = false;
 #endif
 
+//! true if \a ctx, the provenance of an object or a call reference, records only the restrictions of the code that
+//! created it: no sandbox manager, no sandboxed or restricted creator, only origin restrictions or the restrictions
+//! for the creation of Programs that the creating thread carried (qore#8245: code with restricting parse options and
+//! no sandbox)
+static bool qore_provenance_records_restrictions_only(const QoreSandboxContext& ctx) {
+    return !ctx.manager && !ctx.policy_manager && !ctx.provenance_manager && !ctx.provenance_policy_manager
+        && !ctx.restricted && !ctx.origin_sandboxed && !ctx.capturer_sandboxed && ctx.program_ids.empty()
+        && (ctx.origin_restrictions || ctx.program_creation.carries());
+}
+
 class QoreDetachedValueCheck {
 public:
     //! the deepest nesting that is checked
@@ -4731,6 +4741,7 @@ private:
 
     //! a value that fails: refused
     bool fail(const char* what) {
+        origin_restricted = false;
         if (desc) {
             *desc = what;
         }
@@ -4747,6 +4758,7 @@ private:
     }
 
     bool failObject(const QoreObject* obj, const char* suffix = nullptr) {
+        origin_restricted = false;
         if (desc) {
             *desc = "an object of class '";
             *desc += obj->getClassName();
@@ -4763,11 +4775,18 @@ private:
             return true;
         }
         collectObject(obj);
-        // the provenance of a sandbox (or the restrictions of the code that created it), or the code of a class of a
-        // sandboxed Program, which that Program's sandbox governs whoever calls it
-        if ((qore_object_private::get(*obj)->sandbox_provenance || qore_object_program_is_sandboxed(obj)
-                || !qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj))).empty())) {
+        // the provenance of a sandbox, or the code of a class of a sandboxed Program, which that Program's sandbox
+        // governs whoever calls it; a provenance that records only the restrictions of the code that created it
+        // (restricting parse options, no sandbox), which it applies to its code for every later caller, and those
+        // restrictions alone, are reported as such (qore#8245)
+        const QoreSandboxContext* prov = qore_object_private::get(*obj)->sandbox_provenance;
+        if (qore_object_program_is_sandboxed(obj) || (prov && !qore_provenance_records_restrictions_only(*prov))) {
             return failObject(obj);
+        }
+        if (prov || !qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj))).empty()) {
+            failObject(obj);
+            origin_restricted = true;
+            return false;
         }
         // an object that describes a class (a reflection object of a class): the class's code, which a registry that
         // creates objects of it runs for every later user; fails closed for one whose class is not known
@@ -4936,9 +4955,18 @@ public:
         return private_data_not_walked;
     }
 
+    //! Returns true if the value was refused only because an object or a call reference records the restrictions
+    //! of the code that created it (its origin restrictions: restricting parse options of the creating Program), with
+    //! no sandbox provenance and no code of a sandboxed Program (qore#8245)
+    bool originRestricted() const {
+        return origin_restricted;
+    }
+
 private:
     //! set when the value is refused for the private data of a builtin class that declares no rule
     bool private_data_not_walked = false;
+    //! see originRestricted()
+    bool origin_restricted = false;
 
     bool checkCallReference(const QoreValue v, size_t depth) {
         const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
@@ -4946,20 +4974,28 @@ private:
             return true;
         }
         QoreSandboxContext* creation = qore_get_call_reference_provenance(ref);
+        // a provenance that records only the restrictions of the creating code (see originRestricted(), qore#8245)
+        bool creation_restrictions_only = false;
         if (creation) {
             // the host attestation's tag alone is not a provenance for this check (qore#8257)
             if (creation->isAttestTagOnly()) {
                 creation->deref();
                 creation = nullptr;
             } else {
+                creation_restrictions_only = qore_provenance_records_restrictions_only(*creation);
                 creation->deref();
             }
         }
         // the code that the reference runs: a closure's, function's or method's Program
         const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
-        if (creation || !qore_callable_origin_restrictions_po(v).empty()
-                || (code_pgm && qore_program_is_sandboxed(code_pgm))) {
+        if ((creation && !creation_restrictions_only) || (code_pgm && qore_program_is_sandboxed(code_pgm))) {
             return fail(v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference");
+        }
+        // the restrictions of the code that created it alone (see originRestricted(), qore#8245)
+        if (creation || !qore_callable_origin_restrictions_po(v).empty()) {
+            fail(v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference");
+            origin_restricted = true;
+            return false;
         }
         if (!deep) {
             return true;
@@ -6934,8 +6970,9 @@ struct QorePublication {
 };
 
 //! The check of a publication (qore#6945): returns 0 if \a values pass, else a code of
-//! qore_process_wide_registration_decision() (3, 5, 7, 8 or 4), with \a desc set; collects the objects that it visits
-//! in \a collect if not nullptr
+//! qore_process_wide_registration_decision() (3, 5, 7, 8 or 4), or 10 for a value refused only for the restrictions
+//! of the code that created it (qore#8245), with \a desc set; collects the objects that it visits in \a collect if
+//! not nullptr
 int qore_publication_check(const QoreValue* values, size_t count, bool governed, std::vector<QoreObject*>* collect,
         std::string& desc) {
     try {
@@ -6950,6 +6987,9 @@ int qore_publication_check(const QoreValue* values, size_t count, bool governed,
                 if (check->stopped()) {
                     return 8;
                 }
+                if (check->originRestricted()) {
+                    return 10;
+                }
                 return check->privateDataNotWalked() ? 5 : 3;
             }
         }
@@ -6960,8 +7000,9 @@ int qore_publication_check(const QoreValue* values, size_t count, bool governed,
 }
 
 //! Raises the exception of a refused registration or publication: \a rc is a code of
-//! qore_process_wide_registration_decision(), 6 for a value that kept changing, or 9 for a governed publication of a
-//! detached object whose creator cannot be compared with the publisher (qore#8574)
+//! qore_process_wide_registration_decision(), 6 for a value that kept changing, 9 for a governed publication of a
+//! detached object whose creator cannot be compared with the publisher (qore#8574), or 10 for a publication of a value
+//! that records the restrictions of the code that created it (qore#8245)
 void qore_registration_raise(int rc, const char* what, const std::string& desc, bool publication,
         ExceptionSink* xsink) {
     switch (rc) {
@@ -7018,6 +7059,15 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
                 "is recorded, the publisher's sandbox cannot be resolved, or the two share only some of their "
                 "sandboxes), so the publication can neither freeze it nor leave it to another sandbox; nothing was "
                 "marked as shared", what, desc.c_str());
+            return;
+        case 10:
+            // the cause and the remedy (qore#8245): the restrictions travel with the value, whoever publishes it
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s that records the restrictions of "
+                "the code that created it (the restricting parse options of its Program, such as PO_NO_TERMINAL_IO): "
+                "a published value is shared by the code of every Program in the process, and its code would run "
+                "with those restrictions for every later user; create it in code whose Program has no restricting "
+                "parse options (such as the host's code) and give it to the restricted code; nothing was marked as "
+                "shared", what, desc.c_str());
             return;
         default:
             xsink->outOfMemory();

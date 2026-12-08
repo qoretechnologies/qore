@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
 %requires Logger
 %requires AsyncSocketIo
 %requires HttpServerUtil
@@ -24,6 +25,36 @@ class QuietAppender inherits LoggerAppenderWithLayout {
     }
 
     public processEventImpl(int type, auto params) {
+    }
+}
+
+#! an appender of the host that keeps the messages that it logs in a member, as an appender that buffers its events
+/** The event itself is the serialized form: its message is rendered in processEventImpl(), so that a parameter of the
+    message runs there
+*/
+class StatefulAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+        #! the close events processed
+        int closes = 0;
+        Mutex m();
+    }
+
+    constructor(string name) : LoggerAppenderWithLayout(name, new LoggerLayoutPattern("%m%n")) {
+        open();
+    }
+
+    private auto serializeImpl(LoggerEvent event) {
+        return event;
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            messages += cast<LoggerEvent>(params).getMessage();
+        } else if (type == EVENT_CLOSE) {
+            ++closes;
+        }
     }
 }
 
@@ -90,6 +121,54 @@ object sub new_logger() {
     return l;
 }
 list<string> sub messages_of(object l) { return l.getAppenders()[0].messages; }
+# a parameter of the message that tries to clear the appender's messages when the appender renders it
+string sub log_with_parameter(object l) {
+    object a = l.getAppenders()[0];
+    return attempt(sub () {
+        l.info(\"%s\", new LoggerEventParameter(string sub () {
+            try {
+                a.messages = ();
+                return \"cleared\";
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        }));
+    });
+}
+string sub clear_messages(object l) {
+    object a = l.getAppenders()[0];
+    return attempt(sub () { a.messages = (); });
+}
+string sub process_event(object l, int type) {
+    return attempt(sub () { l.getAppenders()[0].processEvent(type, NOTHING); });
+}
+";
+
+        #! the source of a Program with a restricting parse option and no sandbox: each function returns \"OK\" or the
+        #! error and its description
+        const ParseOptionSource = "
+string sub attempt(code c) {
+    try {
+        c();
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+object sub new_logger() {
+    Logger l(\"parse options\", LoggerLevel::getLevelDebug());
+    l.addAppender(new LoggerAppenderNull(\"parse options\"));
+    return l;
+}
+string sub set_process_logger(object l) { return attempt(sub () { set_async_io_logger(l); }); }
+string sub set_controller_logger(object l) { return attempt(sub () { AsyncIoController::setLogger(l); }); }
+string sub set_socket_controller_logger(object l) {
+    return attempt(sub () {
+        AsyncSocketIoController c();
+        on_exit c.stop();
+        c.setLogger(l);
+    });
+}
 ";
     }
 
@@ -107,6 +186,12 @@ list<string> sub messages_of(object l) { return l.getAppenders()[0].messages; }
         addTestCase("a logger with an appender of restricted code is refused", \restrictedAppenderTest());
         addTestCase("objects given a logger of restricted code use it only for themselves", \implicitSkipTest());
         addTestCase("code that a sandbox governs freezes only what its sandbox created", \governedPublisherTest());
+        addTestCase("a stateful appender of a frozen logger keeps state when restricted code logs",
+            \statefulAppenderTest());
+        addTestCase("restricted code cannot process an event of a frozen appender directly", \directProcessEventTest());
+        addTestCase("a logger of code with restricting parse options is refused for that cause",
+            \parseOptionLoggerTest());
+        addTestCase("a server whose logger was not set leaves no entry for the restore", \serverSkippedEntryTest());
         set_return_value(main());
     }
 
@@ -359,6 +444,129 @@ list<string> sub messages_of(object l) { return l.getAppenders()[0].messages; }
         assertFrozen(logger, "logger set by the host after code that a sandbox governs");
     }
 
+    statefulAppenderTest() {
+        Logger logger("stateful", LoggerLevel::getLevelInfo());
+        StatefulAppender app("stateful");
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        assertTrue(SandboxManager::isSharedObject(app));
+
+        Program p = tenant();
+        # the appender's code keeps the message in its member, in an update scope for the appender (qore#8245)
+        assertEq("OK", p.callFunction("log_through", logger));
+        assertEq(("logged by the tenant",), app.messages);
+        # code that the tenant gave in the event runs in that scope as restricted code: it cannot change the appender
+        assertEq("OK", p.callFunction("log_with_parameter", logger));
+        assertEq(("logged by the tenant", SharedError), app.messages);
+        # nor can the tenant itself
+        assertEq(SharedError, p.callFunction("clear_messages", logger));
+        assertEq(2, app.messages.size());
+        # a logger that is not shared processes its events as before
+        Logger own("own", LoggerLevel::getLevelInfo());
+        StatefulAppender own_app("own");
+        own.addAppender(own_app);
+        assertEq("OK", p.callFunction("log_through", own));
+        assertEq(("logged by the tenant",), own_app.messages);
+        assertFalse(SandboxManager::isSharedObject(own_app));
+    }
+
+    directProcessEventTest() {
+        Logger logger("direct", LoggerLevel::getLevelInfo());
+        StatefulAppender app("direct");
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        Program p = tenant();
+        # an event that the tenant gives the appender itself is a change of the appender, as close() is: it does not
+        # get the update scope of the events that the appender accepts
+        assertEq(SharedError, p.callFunction("process_event", logger, LoggerAppender::EVENT_CLOSE));
+        assertEq(0, app.closes);
+        # the host processes an event directly as before
+        app.processEvent(LoggerAppender::EVENT_CLOSE, NOTHING);
+        assertEq(1, app.closes);
+
+        # an appender whose close changes no member, only the state of its C++ object (a file appender closes its
+        # file): the event is refused as a change before it is processed
+        TmpDir tmp("sandbox-async-io-logger-publication-");
+        string path = tmp.path + DirSep + "direct.log";
+        Logger file_logger("direct file", LoggerLevel::getLevelInfo());
+        LoggerAppenderFile file_app("direct file", new LoggerLayoutPattern("%m%n"), path);
+        file_app.open();
+        on_exit file_app.close();
+        file_logger.addAppender(file_app);
+        set_async_io_logger(file_logger);
+        assertEq(SharedError, p.callFunction("process_event", file_logger, LoggerAppender::EVENT_CLOSE));
+        # the file is still open: the host's next message is written to it
+        file_logger.info("after the tenant's close");
+        assertEq("after the tenant's close\n", ReadOnlyFile::readTextFile(path));
+    }
+
+    parseOptionLoggerTest() {
+        Program p = parseOptionProgram();
+        object logger = p.callFunction("new_logger");
+        on_exit set_async_io_logger();
+        on_exit AsyncIoController::setLogger();
+        # the refusal names the cause (the restrictions of the code that created the logger) and the remedy
+        string cause = "records the restrictions of the code that created it";
+        foreach string f in (("set_process_logger", "set_controller_logger", "set_socket_controller_logger")) {
+            string rv = p.callFunction(f, logger);
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: ", rv, f);
+            assertTrue(rv.find(cause) >= 0, f + ": " + rv);
+            assertTrue(rv.find("restricting parse options") >= 0, f + ": " + rv);
+            assertEq(-1, rv.find("provenance of a sandbox"), f + ": " + rv);
+        }
+        assertNothing(get_async_io_logger());
+        assertNothing(AsyncIoController::getLogger());
+        # whoever sets it: the host too
+        assertThrows("SANDBOX-REGISTRATION-ERROR", cause, \set_async_io_logger(), (logger,));
+        assertNothing(get_async_io_logger());
+        # the objects that set their logger on the controller use it for themselves, and say why
+        Logger previous = newLogger("parse options previous");
+        AsyncIoController::setLogger(previous);
+        string reason = AsyncSocketIoController::trySetControllerLogger(logger);
+        assertTrue(reason.find(cause) >= 0, reason);
+        AsyncSocketIoController ctrl(logger);
+        on_exit ctrl.stop();
+        assertTrue(ctrl.isLogger(logger));
+        assertEq(previous, AsyncIoController::getLogger());
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit server.stop();
+        assertEq(previous, AsyncIoController::getLogger());
+        server.stop();
+        assertEq(previous, AsyncIoController::getLogger());
+        # nothing was marked
+        assertFalse(SandboxManager::isSharedObject(logger));
+        assertFalse(SandboxManager::isRegisteredObject(logger));
+        # the remedy: a logger that the host created, which such a Program sets
+        Logger host_logger = newLogger("host for parse options");
+        assertEq("OK", p.callFunction("set_process_logger", host_logger));
+        assertEq(host_logger, get_async_io_logger());
+        assertFrozen(host_logger, "logger of the host set by code with restricting parse options");
+    }
+
+    serverSkippedEntryTest() {
+        Logger previous = newLogger("entry previous");
+        AsyncIoController::setLogger(previous);
+        on_exit AsyncIoController::setLogger();
+        Logger running_logger = newLogger("entry running");
+        HttpServer running(<HttpServerOptionInfo>{"logger": running_logger});
+        on_exit running.stop();
+        assertEq(running_logger, AsyncIoController::getLogger());
+        # a server whose logger is not set on the controller records no entry
+        Program p = tenant();
+        object tenant_logger = p.callFunction("new_logger");
+        HttpServer skipped(<HttpServerOptionInfo>{"logger": tenant_logger});
+        on_exit skipped.stop();
+        assertEq(running_logger, AsyncIoController::getLogger());
+        # so the running server restores the previous logger itself when it stops: an entry of the skipped server
+        # after its own would take the restore over and never make it
+        running.stop();
+        assertEq(previous, AsyncIoController::getLogger());
+        skipped.stop();
+        assertEq(previous, AsyncIoController::getLogger());
+    }
+
     #! asserts that restricted code can log through \a logger but cannot change it or what it reaches
     private assertFrozen(Logger logger, string what) {
         Program p = tenant();
@@ -404,6 +612,15 @@ list<string> sub messages_of(object l) { return l.getAppenders()[0].messages; }
         # the tenant creates objects of the Logger module's classes
         p.loadModule("Logger");
         p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! returns a Program with a restricting parse option (no terminal I/O) and no sandbox
+    private static Program parseOptionProgram() {
+        Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        p.loadModule("Logger");
+        p.loadModule("AsyncSocketIo");
+        p.parse(ParseOptionSource, "parse options");
         return p;
     }
 

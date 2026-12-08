@@ -363,7 +363,7 @@ bool QoreLoggerAppender::pushEvent(ExceptionSink* xsink, int64 type, QoreValue p
         }
     }
 
-    processEvent(type, params, xsink);
+    dispatchEvent(type, params, xsink);
     return true;
 }
 
@@ -403,7 +403,7 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
         }
     }
 
-    processEvent(type, params, xsink);
+    dispatchEvent(type, params, xsink);
     return true;
 }
 
@@ -488,6 +488,50 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
         v = self->evalMethod(*pushEventMeth, *args, xsink);
         return v->getAsBool();
     }
+}
+
+namespace {
+//! The arguments of the event processing of an appender in an update scope (qore#8245)
+struct ProcessEventArgs {
+    QoreLoggerAppender* appender;
+    int type;
+    QoreValue params;
+    //! set when the update runs: the scope was opened
+    bool ran = false;
+};
+
+QoreValue process_event_in_scope(QoreObject* /* obj */, void* arg, ExceptionSink* xsink) {
+    ProcessEventArgs* a = static_cast<ProcessEventArgs*>(arg);
+    a->ran = true;
+    a->appender->processEvent(a->type, a->params, xsink);
+    return QoreValue();
+}
+}
+
+//! Processes an event that the appender accepted in post() or that its own code pushed, synchronously
+/** An appender of a logger that every Program of the process shares (ex: the async I/O logger, qore#8245) is shared:
+    restricted code that logs through the logger then cannot change it.  The appender's own code processes the event,
+    and may keep state in its members (ex: a buffer of events), so it runs in an update scope for the appender: its
+    code, in the appender's Program, changes the appender's members as for any caller; code that restricted code gave
+    (a callback in the event) and code that it calls still acts for restricted code.  If no scope can be opened (the
+    appender's Program is restricted, or the calling code is code that restricted code called in another update
+    scope), the event is processed as before, as for any shared object.  Only the events that reach the appender
+    through post() (and its own pushEvent()) are processed so: a call of the public processEvent() method is a change
+    of the appender by its caller (see QC_LoggerAppender.qpp)
+*/
+void QoreLoggerAppender::dispatchEvent(int type, const QoreValue params, ExceptionSink* xsink) {
+    if (qore_object_is_shared(self)) {
+        ProcessEventArgs args{this, type, params};
+        ExceptionSink scope_xsink;
+        qore_update_shared_object(self, process_event_in_scope, &args, &scope_xsink);
+        if (args.ran) {
+            xsink->assimilate(scope_xsink);
+            return;
+        }
+        // the scope was not opened: the reason is not an error of the event processing
+        scope_xsink.clear();
+    }
+    processEvent(type, params, xsink);
 }
 
 //! Processes the event to the physical target

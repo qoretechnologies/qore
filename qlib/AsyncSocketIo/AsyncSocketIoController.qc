@@ -131,8 +131,9 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         - if the calling code may not register it process-wide: code that is restricted or acts for restricted code,
           and code that a sandbox governs with a logger that records the provenance of a sandbox (qore#7745)
         - if it cannot be published (frozen) as the controller's logger: a logger that reaches an object or code that
-          records the provenance of a sandbox, such as an appender that restricted code created, whoever sets it
-          (qore#8245; see @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()")
+          records the provenance of a sandbox, such as an appender that restricted code created, or the restrictions
+          of the code that created it, such as an appender that a %Program with restricting parse options created,
+          whoever sets it (qore#8245; see @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()")
 
         The decision is that of the setter itself: the description of the \c SANDBOX-REGISTRATION-ERROR of
         @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()" is returned, and a refused
@@ -508,8 +509,9 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"), as a lock of an object that it
         reaches is held by another thread; neither logger was changed
         @throw SANDBOX-REGISTRATION-ERROR the logger cannot be published: it reaches an object or code that records the
-        provenance of a sandbox (such as an appender that restricted code created), whoever sets it; neither logger
-        was changed
+        provenance of a sandbox (such as an appender that restricted code created) or the restrictions of the code
+        that created it (such as an appender that a %Program with restricting parse options created), whoever sets
+        it; neither logger was changed
         @throw ASYNC-CONTROLLER-LOGGER-ERROR the object is the process-wide wrapper that
         @ref getGlobalAsyncIoController() gives restricted callers, which never has a logger
 

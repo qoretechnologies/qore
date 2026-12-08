@@ -99,8 +99,12 @@ public:
     //! Posts the given event to the output queue
     bool post(ExceptionSink* xsink, const QoreObject* event, QoreLoggerEvent* e = nullptr);
 
-    //! Processes the event to the physical target
+    //! Processes the event to the physical target: the appender's ensureAtomicOperations() and processEventImpl()
     DLLLOCAL void processEvent(int type, const QoreValue params, ExceptionSink* xsink);
+
+    //! Processes an event that the appender accepted (post(), pushEvent()) synchronously: processEvent() in an update
+    //! scope for the appender if it is shared (qore#8245)
+    DLLLOCAL void dispatchEvent(int type, const QoreValue params, ExceptionSink* xsink);
 
     //! Called when the appender object is destroyed; takes over the references to the objects it uses
     /** While the appender object exists, the references to its filters, queue and layout are held by its internal

@@ -1041,9 +1041,12 @@ set_async_io_logger(logger);
     logger that records the provenance of a sandbox (create it in @ref Qore::SandboxManager::callDetached()
     "SandboxManager::callDetached()")
     @throw SANDBOX-REGISTRATION-ERROR the logger cannot be published: it reaches an object or code that records the
-    provenance of a sandbox (such as an appender that restricted code created), whoever sets it, as it would run the
-    code of that sandbox for every caller and cannot be frozen (see @ref sandbox_published_objects); the logger was
-    not set
+    provenance of a sandbox (such as an appender that restricted code created), or the restrictions of the code that
+    created it (such as an appender that a %Program with restricting @ref parse_options "parse options", for example
+    \c PO_NO_TERMINAL_IO, created: create it in code whose %Program has no such options, such as the host's, and give
+    it to that %Program), whoever sets it, as its code would run with that sandbox or those restrictions for every
+    caller (see @ref sandbox_published_objects); the logger was not set.  A logger that was set before is not checked
+    again when it is set again
     @throw SANDBOX-REGISTRATION-BUSY the logger could not be frozen, as a lock of an object that it reaches is held by
     another thread (the publication waits for no lock); the logger was not set: set a logger before other code uses
     it (a logger written in %Qore that holds its own lock while it logs makes the setter fail so while it logs)

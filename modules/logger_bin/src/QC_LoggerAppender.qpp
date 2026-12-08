@@ -213,6 +213,11 @@ private bool LoggerAppender::pushEvent(int type, auto params) {
     @param params processing parameters
 */
 LoggerAppender::processEvent(int type, auto params) {
+    // a change of an appender that a process-wide registration accepted, as open() and close() (an event can open
+    // or close it); the events that the appender accepts in post() are processed without this check (qore#8245)
+    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "process an event", xsink)) {
+        return QoreValue();
+    }
     a->processEvent(type, params, xsink);
 }
 
