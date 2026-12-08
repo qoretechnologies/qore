@@ -156,14 +156,13 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
                 sprintf("required qlib entry %y must exist", entry));
             symlink(qlib_dir + "/" + entry, mod_dir + "/" + entry);
         }
-        # Load bin/qdp's remaining startup modules with %try-module native dependencies (ProviderIndex -> process,
-        # ProviderIndexUtil -> msgpack, HttpServer -> sysconf; DataProvider already loads xml) so every native
-        # binary module available in the parent is linked into the isolated QORE_MODULE_DIR_ONLY=1 child path.
-        # Otherwise an AOT qlib module compiled against an installed optional binary module (such as
-        # ProviderIndex.qmod against process, which has no .without-process.qmod variant) falls back to source
-        # and emits BINARY-MODULE-SOURCE-FALLBACK on stderr in the child.
+        # Load ProviderIndex so its optional native binary dependency (process, via %try-module process >= 2.2) is
+        # present in get_module_hash() when installed on this host.  ProviderIndex is symlinked as a directory above,
+        # exposing ProviderIndex.qmod (compiled against process when present, with no .without-process.qmod variant);
+        # hiding process under QORE_MODULE_DIR_ONLY=1 causes BINARY-MODULE-SOURCE-FALLBACK on stderr in the child.
+        # (msgpack and xml are already loaded in the parent via DataProvider -> ProviderIndexUtil and also have
+        # .without-* variants; HttpServer.qm is linked as source, not HttpServer.qmod, so sysconf is not needed.)
         load_module("ProviderIndex");
-        load_module("HttpServer");
         hash<auto> mhash = get_module_hash();
         hash<string, bool> linked_bin;
         foreach string bin_mod in (("reflection", "yaml", "json", "logger_bin", "i18n", "linenoise")) {
@@ -174,6 +173,8 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
             symlink(realpath(fn), mod_dir + "/" + base);
             linked_bin{base} = True;
         }
+        # Link every native binary module (-api-X.Y.qmod) loaded in the parent (i.e. installed and loadable on this
+        # host, matching a normal install) without leaking AOT user .qmod files (which have no -api- suffix).
         foreach hash<auto> m in (mhash.iterator()) {
             if (m.filename.val() && m.filename =~ /-api-\d+\.\d+\.qmod$/) {
                 string base = basename(m.filename);
