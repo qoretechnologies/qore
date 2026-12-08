@@ -2120,6 +2120,17 @@ public:
         (qore_sandbox_context_is_restricted())
     */
     bool restricted = false;
+    //! True if the capturing code was refused uncontrolled APIs by the policy lookup of its sandboxes when the context
+    //! was captured (qore_sandbox_allows_uncontrolled_apis() with the \c Policy purpose); implies \a restricted
+    /** The restriction that the work that continues the context keeps for a policy lookup
+        (qore_thread_reached_context_restricted(); qore#8947).  \a restricted is decided through a policy barrier and
+        a system-policy capability, as code is restricted whatever policy governs it, but the policy lookup of the
+        capturing code is not: code that runs in a policy barrier or a system-policy capability is not refused
+        uncontrolled APIs by the sandboxes of the callers outside it, and the work that it continues is not either
+        (a datasource that the host's code creates in a barrier for a sandboxed request, for example, whose
+        option-setter record is decided by a policy lookup that finds no manager there)
+    */
+    bool policy_restricted = false;
     //! The application that the capturing code acted for (see qore_aio_caller_app_id()), QORE_NO_PROGRAM_ID for none,
     //! or 0 if no sandbox governed it (qore#7148)
     /** The host's code that continues the context (in a thread or a task that the capturing code started or submitted,

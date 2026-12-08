@@ -3717,7 +3717,11 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     for owns.  The same holds for the work that it continues for restricted code: a thread that it starts, and a
     closure, call reference or object that it creates while it runs for restricted code, are restricted whenever they
     run, also when the host or another caller runs them later and in a policy barrier, which lifts the policy of the
-    callers but not that of work created for restricted code.  So while such code runs for restricted code, it is
+    callers but not that of work created for restricted code.  Work that code creates inside a policy barrier or a
+    system-policy capability, where the policy of its callers outside does not govern it, is not restricted by that
+    policy when it runs (a datasource that the host's code creates with
+    @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()" for a sandboxed
+    request, for example).  So while such code runs for restricted code, it is
     refused what restricted code is refused, also where the host trusts it otherwise: the loading of native modules,
     the datasource options that only trusted code may set, the use of the connection socket of a server and process
     control, for example.  A host that loads such modules or prepares such resources for the requests of restricted
