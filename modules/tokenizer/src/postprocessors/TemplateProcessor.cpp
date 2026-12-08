@@ -497,9 +497,11 @@ SequencePostProcessor::SequencePostProcessor(const QoreHashNode* config, Excepti
 // get the type IDs of its template and are marked special (qore#8713)
 static EncodingResult applyToPrevious(const AbstractPostProcessor& proc, const EncodingResult& prev,
         bool add_special) {
-    static const std::vector<int> no_ids;
-    static const std::vector<std::string> no_tokens;
-    static const std::vector<std::pair<size_t, size_t>> no_offsets;
+    // no sequence B: empty vectors do not allocate, so they are local and not statics, which would be destroyed at
+    // exit (qore#8450)
+    const std::vector<int> no_ids;
+    const std::vector<std::string> no_tokens;
+    const std::vector<std::pair<size_t, size_t>> no_offsets;
 
     EncodingResult next = proc.processWithOffsets(prev.ids, no_ids, prev.tokens, no_tokens, prev.offsets,
         no_offsets, prev.word_ids, no_ids, add_special);
