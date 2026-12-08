@@ -76,14 +76,13 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             ({"Content-Length\t": "3"}, "abc"),
             ({"Transfer-Encoding ": "chunked"}, "abc"),
             ({"Content-Length": "3", "content-length": "3"}, "abc"),
-            ({"Connection": "keep-alive"}, NOTHING),
-            ({"Connection": "close, keep-alive"}, NOTHING),
+            ({"Connection": "close, upgrade"}, NOTHING),
             ({"Connection": "te"}, NOTHING),
             ({"Upgrade": "", "Connection": "upgrade"}, NOTHING),
             ({"Connection": "upgrade"}, NOTHING),
             ({"Connection": Marker, "Upgrade": "foo"}, NOTHING),
-            ({"Keep-Alive": "timeout=5"}, NOTHING),
-            ({"Proxy-Connection": "keep-alive"}, NOTHING),
+            ({"Proxy-Connection": "upgrade"}, NOTHING),
+            ({"proxy-connection": Marker}, NOTHING),
             ({"Expect": "100-continue"}, "abc"),
             ({"expect": Marker}, "abc"),
         );
@@ -91,7 +90,8 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
 
     constructor() : Test("HttpClientIoFramingHeadersTest", "1.0") {
         addTestCase("refused on every protocol", \testRefused());
-        addTestCase("connection-specific fields refused on HTTP/2 and HTTP/3", \testMultiplexed());
+        addTestCase("connection-specific fields on HTTP/2 and HTTP/3", \testMultiplexed());
+        addTestCase("a name that is not a token is not given", \testNotToken());
         addTestCase("streamed bodies", \testStreaming());
         addTestCase("fields that say what the client does are sent", \testAllowed());
         set_return_value(main());
@@ -186,9 +186,26 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
                 "Upgrade|Connection", protocol + " Upgrade and Connection");
             assertRefused(sub () { mgr.acquireStream(url).request("GET", "/", {"upgrade": Marker}); }, "upgrade",
                 protocol + " stream Upgrade");
-            assertRefused(sub () { mgr.request(url, "GET", "/", {"Connection": "close"}); }, "Connection",
-                protocol + " Connection: close");
+            # fields that say only what the client does anyway are left out of the request
+            assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Connection": "close", "Keep-Alive": "timeout=5",
+                "Proxy-Connection": "keep-alive"}).body, protocol + " Connection: close");
         }
+    }
+
+    testNotToken() {
+        HttpClientConnectionManager mgr = getManager("h1");
+        on_exit mgr.closeAll();
+        # a field given as "name: value" would give its value in the error
+        int before = handler.count.getCount();
+        try {
+            mgr.request(urls.h1, "GET", "/", {"Authorization: Bearer " + Marker: "1"});
+            fail("not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTPCLIENT-REQUEST-HEADER-ERROR", ex.err);
+            assertEq("a request header field name is not an HTTP token (it starts with \"Authorization\")", ex.desc);
+            assertEq(-1, get_exception_string(ex).find(Marker), "the value is given");
+        }
+        assertEq(before, handler.count.getCount(), "nothing reaches the server");
     }
 
     testStreaming() {
@@ -199,27 +216,41 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             # a streamed body has no length that the caller can give
             assertRefused(sub () { mgr.acquireAndStartStreaming(url, "POST", "/", {"Content-Length": "3"}, True); },
                 "Content-Length", protocol + " streamed Content-Length");
-            if (protocol != "h1") {
-                # HTTP/2 and HTTP/3 have no chunked coding
-                assertRefused(sub () { mgr.acquireAndStartStreaming(url, "POST", "/",
-                    {"Transfer-Encoding": "chunked"}, True); }, "Transfer-Encoding", protocol + " streamed chunked");
-                continue;
-            }
-            # the chunked coding with which HTTP/1.1 streams a body is the client's own
+            # the chunked coding with which HTTP/1.1 streams a body is the client's own; HTTP/2 and HTTP/3 stream it in
+            # frames, and the field is left out
             HttpClientStreamHandle sh = mgr.acquireAndStartStreaming(url, "POST", "/",
                 {"Transfer-Encoding": "chunked"}, True);
             on_exit sh.cancel();
             sh.sendData("abcd", True);
-            assertEq(200, sh.readData(30s).status_code);
+            *int status;
             string text;
             while (True) {
                 auto d = sh.readData(30s);
-                if (!exists d || (d.typeCode() == NT_HASH && d.end_stream)) {
+                if (!exists d) {
+                    fail(protocol + ": timeout");
                     break;
+                }
+                if (d.typeCode() == NT_HASH) {
+                    if (d.end_stream) {
+                        break;
+                    }
+                    if (d.error) {
+                        fail(sprintf("%s: %s: %s", protocol, d.error.err, d.error.desc));
+                        break;
+                    }
+                    if (d.status_code) {
+                        status = d.status_code;
+                    }
+                    if (d.body) {
+                        text += d.body.typeCode() == NT_BINARY ? d.body.toString() : string(d.body);
+                    }
+                    continue;
                 }
                 text += d.typeCode() == NT_BINARY ? d.toString() : string(d);
             }
-            assertEq("cl=- te=- body=4", text, "streamed chunked body");
+            # (an HTTP/3 stream with a streamed body gives its status only in the response)
+            assertEq(200, status ?? sh.getResponse().status_code, protocol + " streamed chunked status");
+            assertEq("cl=- te=- body=4", text, protocol + " streamed chunked body");
         }
     }
 
@@ -238,6 +269,8 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
                 protocol + " TE: trailers");
             assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Host": "127.0.0.1", "Trailer": "X-T"}).body,
                 protocol + " end-to-end fields");
+            assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Connection": "keep-alive",
+                "Keep-Alive": "timeout=5, max=100", "Proxy-Connection": "close"}).body, protocol + " keep-alive");
             if (protocol == "h1") {
                 # the options of Connection over HTTP/1.1
                 assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Connection": "close"}).body,
