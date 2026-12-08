@@ -1455,6 +1455,9 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     whose declarations the @ref Qore::Program "Program" inherited, reinjected into it, declares them again in its
     source: the @ref Qore::Program "Program" keeps the inherited ones, and the module exports them as its own.
 
+    @note This applies to classes, constants and enums; inherited hashdecls, typedefs and functions are not covered
+    yet (<a href="https://github.com/qoretechnologies/qore/issues/9051">issue 9051</a>).
+
     Note that global variables exported from a module's @ref Qore::Program "Program" object are exported as
     references; each global variable declared in a module is unique, and they reside in the module's
     @ref Qore::Program "Program" object.  A module cannot export a @ref thread_local "thread_local" variable; see
