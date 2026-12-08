@@ -3186,7 +3186,11 @@ rest.addSensitiveHeaders("Qorus-Token");
     }
 
     #! Returns @ref True if the client has a URL path mask (see @ref setUrlPathMask())
-    /** @since %RestClient 2.7
+    /** Public, as the asynchronous clients created from this client (\c RestClientIo with the
+        \c url_path_mask_source option) check whether the client masks; it tells only whether the client has a mask,
+        not the mask, which no method gives out
+
+        @since %RestClient 2.7
     */
     bool hasUrlPathMask() {
         AutoLock al(log_mask_lock);

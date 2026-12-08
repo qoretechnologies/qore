@@ -4592,7 +4592,10 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Returns @ref True if the client has a URL path mask (see @ref setUrlPathMask())
-        /** @since RestClientIo 1.0
+        /** Public, as code that creates a client from this one (such as @ref RestClientSyncSseStream) checks whether
+            the client masks; it tells only whether the client has a mask, not the mask, which no method gives out
+
+            @since RestClientIo 1.0
         */
         bool hasUrlPathMask() {
             AutoReadLock al(config_lock);
@@ -9226,7 +9229,10 @@ public class RestPersistentSession {
 /** A synchronous stream, like the \c OpenAiResponseSseStream stream of the \c OpenAiRestClient module, is opened
     with a synchronous @ref RestClient::RestClient "RestClient" and is read with its API, but its I/O is done with
     an asynchronous @ref RestClientIo created with the options of the synchronous client.  The asynchronous client
-    has its own connection and is closed with the stream.
+    has its own connection and is closed with the stream.  It masks with the URL path mask of the synchronous client
+    (see @ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()"), through the masking method of
+    the synchronous client, so it keeps a reference to the synchronous client while it exists
+    (qoretechnologies/qore#8810).
 
     The stream keeps the API of the synchronous streams:
     - the default headers and the connection path of the synchronous client are used, including any changed after

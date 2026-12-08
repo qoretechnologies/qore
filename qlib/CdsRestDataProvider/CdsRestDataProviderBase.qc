@@ -207,7 +207,9 @@ public class CdsRestDataProviderBase inherits DataProvider::AbstractDataProvider
         @ref CdsRestClient::DynamicsRestClientIo "DynamicsRestClientIo", or
         @ref CdsRestClient::CdsRestClientIo "CdsRestClientIo" if no API profile is set), created with the
         options and the connection path of \a rest; if \a rest already has an authentication token, it is used
-        by the new client as well
+        by the new client as well; the new client masks with the URL path mask of \a rest (see
+        \c RestClient::setUrlPathMask()) through the masking method of \a rest,
+        so it keeps a reference to \a rest while it or a copy of it exists (qoretechnologies/qore#8810)
 
         @throw CDSRESTCLIENT-ERROR missing or invalid required option for REST authentication or communication
 

@@ -524,7 +524,9 @@ class RestIoSupport {
     #! Returns the asynchronous client to use for a bound handler, or @ref nothing if the client is not supported
     /** @param client a \c RestClientIo::RestClientIo object, used as-is, or a synchronous
         \c RestClient::RestClient object, for which a \c RestClientIo::RestClientIo object is created with its
-        constructor options and connection path
+        constructor options and connection path; that object masks with the URL path mask of the synchronous client
+        through its masking method, so it keeps a reference to the synchronous client while it exists
+        (qoretechnologies/qore#8810)
     */
     static *object getAsyncClient(object client) {
         if (RestIoSupport::isAsyncClient(client)) {

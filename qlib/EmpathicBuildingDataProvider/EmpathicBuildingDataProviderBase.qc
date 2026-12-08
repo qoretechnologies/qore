@@ -71,7 +71,9 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         @return \a rest if it is a @ref RestClientIo::RestClientIo "RestClientIo" object, otherwise an asynchronous
         client created with the constructor options, connection path, and default headers of \a rest: an
         @ref EmpathicBuildingRestClientIo for an @ref EmpathicBuildingRestClient, otherwise a
-        @ref RestClientIo::RestClientIo "RestClientIo"
+        @ref RestClientIo::RestClientIo "RestClientIo"; the new client masks with the URL path mask of \a rest (see
+        \c RestClient::setUrlPathMask()) through the masking method of \a rest,
+        so it keeps a reference to \a rest while it or a copy of it exists (qoretechnologies/qore#8810)
 
         @throw EMPATHICBUILDING-CLIENT-ERROR \a rest is neither a @ref RestClientIo::RestClientIo "RestClientIo" nor a
         @ref RestClient::RestClient "RestClient" object
