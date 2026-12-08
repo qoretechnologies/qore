@@ -73,8 +73,13 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             ({"transfer-encoding": Marker}, NOTHING),
             ({"TE": "gzip"}, NOTHING),
             ({"te": Marker}, NOTHING),
-            ({"Connection": "close"}, NOTHING),
+            ({"Content-Length\t": "3"}, "abc"),
+            ({"Transfer-Encoding ": "chunked"}, "abc"),
+            ({"Content-Length": "3", "content-length": "3"}, "abc"),
             ({"Connection": "keep-alive"}, NOTHING),
+            ({"Connection": "close, keep-alive"}, NOTHING),
+            ({"Connection": "te"}, NOTHING),
+            ({"Upgrade": "", "Connection": "upgrade"}, NOTHING),
             ({"Connection": "upgrade"}, NOTHING),
             ({"Connection": Marker, "Upgrade": "foo"}, NOTHING),
             ({"Keep-Alive": "timeout=5"}, NOTHING),
@@ -151,13 +156,15 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             foreach list<auto> row in (Refused) {
                 hash<auto> hdr = row[0];
                 *string body = row[1];
-                string field = (keys hdr)[0];
+                string field = trim((keys hdr)[0]);
                 string label = sprintf("%s %y", protocol, hdr);
                 assertRefused(sub () { mgr.request(url, "POST", "/", hdr, body); }, field, label + " request()");
                 assertRefused(sub () { mgr.acquireStream(url).request("POST", "/", hdr, body); }, field,
                     label + " stream request()");
                 assertRefused(sub () { mgr.requestAsync(url, "POST", "/", hdr, body).get(30s); }, field,
                     label + " requestAsync()");
+                assertRefused(sub () { new HttpClientRequestPollOperation(mgr, url + "/", "POST", hdr, body); },
+                    field, label + " HttpClientRequestPollOperation");
             }
             # the connection is still usable after the refusals
             assertEq("cl=3 te=- body=3", mgr.request(url, "POST", "/", NOTHING, "abc").body, protocol);
@@ -179,6 +186,8 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
                 "Upgrade|Connection", protocol + " Upgrade and Connection");
             assertRefused(sub () { mgr.acquireStream(url).request("GET", "/", {"upgrade": Marker}); }, "upgrade",
                 protocol + " stream Upgrade");
+            assertRefused(sub () { mgr.request(url, "GET", "/", {"Connection": "close"}); }, "Connection",
+                protocol + " Connection: close");
         }
     }
 
@@ -229,6 +238,13 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
                 protocol + " TE: trailers");
             assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Host": "127.0.0.1", "Trailer": "X-T"}).body,
                 protocol + " end-to-end fields");
+            if (protocol == "h1") {
+                # the options of Connection over HTTP/1.1
+                assertEq("cl=- te=- body=0", mgr.request(url, "GET", "/", {"Connection": "close"}).body,
+                    "h1 Connection: close");
+                assertEq("cl=- te=trailers body=0", mgr.request(url, "GET", "/", {"TE": "trailers",
+                    "Connection": "TE"}).body, "h1 Connection: TE");
+            }
         }
     }
 }
