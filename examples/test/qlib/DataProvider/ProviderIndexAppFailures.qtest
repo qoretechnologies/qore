@@ -63,9 +63,14 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
 
         # environment variables changed by the tests and their original values
         hash<string, auto> saved_env;
+        # original process env var and ProviderIndexUtil index dir before the tests
+        *string saved_index_env;
+        *string saved_index_dir;
     }
 
     constructor() : Test("ProviderIndex app failures test", "1.0") {
+        saved_index_env = ProviderIndexTestHelper::save_provider_index_dir();
+        saved_index_dir = ProviderIndexUtil::tryGetIndexDir();
         addTestCase("failed apps and actions are recorded and the other apps are indexed", \recordTest());
         addTestCase("a repeated build records the same failures", \repeatTest());
         addTestCase("a worker build records the same failures as a single-process build", \workerTest());
@@ -78,6 +83,13 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         addTestCase("an unreadable failure file is reported without affecting the apps", \corruptFailureFileTest());
 
         set_return_value(main());
+    }
+
+    tearDown() {
+        assertEq(saved_index_env, ProviderIndexTestHelper::save_provider_index_dir(),
+            "QORE_PROVIDER_INDEX_DIR restored after test case");
+        assertEq(saved_index_dir, ProviderIndexUtil::tryGetIndexDir(),
+            "ProviderIndexUtil::tryGetIndexDir() restored after test case");
     }
 
     #! packs test data with MessagePack, as the index files are written
@@ -355,20 +367,26 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         # a discovery source that cannot be loaded fails the build, and the app failures are reported with it
         string missing = "ProviderIndexMissingSource_" + get_random_string(8);
         setFixtureEnv(missing);
-        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
-        on_exit restore_index_dir();
-        try {
-            ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(0, Apps));
-            fail("a failed discovery source must fail the build");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq("DATA-PROVIDER-DISCOVERY-ERROR", ex.err);
-            hash<DataProviderDiscoveryReportInfo> report = ex.arg;
-            assertFalse(report.complete);
-            assertEq(1, (map $1, report.failures, $1.kind == "source" && $1.identity == missing).size());
-            assertEq((), (map $1, report.failures, DataProviderActionCatalog::isAppDiscoveryFailure($1)),
-                "only blocking failures are in failures");
-            assertTrue(report.unavailable.size() > 0, "the app failures are reported as unavailable");
+        {
+            code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+            on_exit restore_index_dir();
+            try {
+                ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(0, Apps));
+                fail("a failed discovery source must fail the build");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DATA-PROVIDER-DISCOVERY-ERROR", ex.err);
+                hash<DataProviderDiscoveryReportInfo> report = ex.arg;
+                assertFalse(report.complete);
+                assertEq(1, (map $1, report.failures, $1.kind == "source" && $1.identity == missing).size());
+                assertEq((), (map $1, report.failures, DataProviderActionCatalog::isAppDiscoveryFailure($1)),
+                    "only blocking failures are in failures");
+                assertTrue(report.unavailable.size() > 0, "the app failures are reported as unavailable");
+            }
         }
+        assertEq(saved_index_env, ProviderIndexTestHelper::save_provider_index_dir(),
+            "QORE_PROVIDER_INDEX_DIR restored after blockingFailureTest()");
+        assertEq(saved_index_dir, ProviderIndexUtil::tryGetIndexDir(),
+            "ProviderIndexUtil::tryGetIndexDir() restored after blockingFailureTest()");
         assertEq(published, readIndexFiles(dir), "the published index is untouched");
     }
 
