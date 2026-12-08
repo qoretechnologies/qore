@@ -2036,13 +2036,11 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
         #! Verifies that this client is a newly constructed copy before copyWithUrl() propagates owner state
         private:internal nothing claimFreshCopy(int min_copy_seq, *int expected_owner_pgm_id, RestClientIo original) {
-            # self/seq/sealed are defense-in-depth freshness guards; the owner_pgm_id check applies only to
-            # restricted/sandboxed contexts, allowing non-sandbox cross-Program copies and host copies of a
-            # restricted subclass whose ownership does not change (qore#8630)
-            bool owner_ok = !SandboxManager::isRestricted()
-                || owner_pgm_id == expected_owner_pgm_id
-                || (owner_pgm_id == original.owner_pgm_id && SandboxManager::isFromRestrictedProgram(self));
-            if (self == original || instance_seq <= min_copy_seq || copy_owner_sealed || !owner_ok) {
+            # the copy must be a new object of this call, and its owner one that copyWithUrl() may replace with the
+            # owner of the original (see RestClient::AbstractRestClient::copyOwnerAllowed())
+            if (self == original || instance_seq <= min_copy_seq || copy_owner_sealed
+                    || !RestClient::AbstractRestClient::copyOwnerAllowed(original, owner_pgm_id,
+                        original.owner_pgm_id, expected_owner_pgm_id)) {
                 throw "REST-COPY-ERROR", "copySelf() must return a newly constructed RestClientIo instance";
             }
             copy_owner_sealed = True;
@@ -2176,6 +2174,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             <tt>(opts, shared_mgr)</tt> constructor, sharing this instance's connection manager so
             pooled connections to hosts common to both URLs are reused.  A subclass whose
             constructor does not take those arguments must override this method.
+
+            An override must return a client that it constructs in this call.  If a restricted %Program declares the
+            subclass, the copy must also have the owner of this client, as one that the subclass's constructor creates
+            has, whoever calls copyWithUrl(); copyWithUrl() raises \c REST-COPY-ERROR otherwise (qore#8630).
 
             @param opts the resolved constructor options, including the new URL and any inherited
             OAuth2 token state
