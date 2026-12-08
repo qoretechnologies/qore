@@ -33,6 +33,7 @@
 %requires QoreAsyncJobUtils
 %requires Util
 %requires json
+%requires HttpServerUtil >= 1.6
 
 module UnstructuredRestClient {
     version = "1.0";
@@ -183,6 +184,13 @@ printf("%y\n", result.extracted_data[0].data);
 
 
 public namespace UnstructuredRestClient {
+#! Module-private: returns a URL or request target for an exception or a log message
+/** The password of the URL and every value of its query and fragment are masked, as they can hold credentials
+*/
+string sub get_diagnostic_url(string url) {
+    return mask_sensitive_url_query_values(get_masked_url(url), HttpQueryLogMasking::MaskAll);
+}
+
 #! Module-private URL normalizer shared by Platform URL derivation and known-deployment matching
 string sub normalize_endpoint_url(string url) {
     string norm = UnstructuredRestClientBase::normalizeTransportUrl(url);
@@ -642,7 +650,7 @@ printf("%y\n", result.extracted_data[0].data);
                 final_status = terminal_status;
             } else {
                 throw ex.err, sprintf("the extraction did not complete within %y; job %y may still be running at "
-                    "%y%s", milliseconds(max_wait_ms), job_id, location,
+                    "%y%s", milliseconds(max_wait_ms), job_id, UnstructuredRestClient::get_diagnostic_url(location),
                     last_error ? sprintf(" (the last poll was answered with HTTP %d)", last_error.status_code) : ""),
                     job_info + {"last_status": ex.arg.last_status.status, "last_error": last_error};
             }
@@ -692,7 +700,8 @@ printf("%y\n", result.extracted_data[0].data);
                 case "FUTURE-TIMEOUT":
                 case "HTTPCLIENT-TIMEOUT":
                     throw "UNSTRUCTURED-EXTRACT-TIMEOUT", sprintf("the extraction request %s %s did not complete "
-                        "within its bound of %dms (%s: %s)", method, target.path, timeout_ms, ex.err, ex.desc),
+                        "within its bound of %dms (%s: %s)", method,
+                        UnstructuredRestClient::get_diagnostic_url(target.path), timeout_ms, ex.err, ex.desc),
                         job_info;
                 case "REST-RESPONSE-ERROR":
                     UnstructuredRestClientIo::throwExtractError(ex, job_info);
@@ -707,7 +716,8 @@ printf("%y\n", result.extracted_data[0].data);
                     # once the job is accepted, every error says which job it is, so that it can be followed
                     if (job_info) {
                         throw "UNSTRUCTURED-EXTRACT-POLL-ERROR", sprintf("polling the extraction job %y at %y "
-                            "failed: %s: %s", job_info.job_id, job_info.poll_url, ex.err, ex.desc),
+                            "failed: %s: %s", job_info.job_id,
+                            UnstructuredRestClient::get_diagnostic_url(job_info.poll_url), ex.err, ex.desc),
                             job_info + {"error": ex.err, "transient": False};
                     }
             }
@@ -797,13 +807,13 @@ printf("%y\n", result.extracted_data[0].data);
         link =~ s/#.*$//;
         if (link =~ /[\r\n\\]/) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the extract API returned a malformed job location: %y",
-                location);
+                UnstructuredRestClient::get_diagnostic_url(location));
         }
         *list<*string> parts = (link =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/([^\/?]*)(.*)$/);
         if (!parts) {
             if (link =~ /^\/\//) {
                 throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the extract API returned a malformed job location: "
-                    "%y", location);
+                    "%y", UnstructuredRestClient::get_diagnostic_url(location));
             }
             # a path relative to the extract endpoint, or a complete path
             if (link =~ /^\//) {
@@ -820,7 +830,8 @@ printf("%y\n", result.extracted_data[0].data);
         if (UnstructuredRestClientIo::getOrigin(parts[0], parts[1])
                 != UnstructuredRestClientIo::getUrlOrigin(getUrl())) {
             throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the extract API returned a job location on another origin "
-                "than the Transform API (%y); it is not polled, as the API key would be sent there", location);
+                "than the Transform API (%y); it is not polled, as the API key would be sent there",
+                UnstructuredRestClient::get_diagnostic_url(location));
         }
         string path = parts[2] ?? "";
         if (!path.val() || path =~ /^\?/) {
@@ -836,7 +847,8 @@ printf("%y\n", result.extracted_data[0].data);
     private static string getUrlOrigin(string url) {
         *list<*string> parts = (url =~ x/^([a-zA-Z][-a-zA-Z0-9+.]*):\/\/([^\/?#]*)/);
         if (!parts) {
-            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the Transform API URL %y has no origin", url);
+            throw "UNSTRUCTURED-EXTRACT-ERROR", sprintf("the Transform API URL %y has no origin",
+                UnstructuredRestClient::get_diagnostic_url(url));
         }
         return UnstructuredRestClientIo::getOrigin(parts[0], parts[1]);
     }
@@ -1222,7 +1234,8 @@ public class UnstructuredPlatformRestClientIo inherits RestClientIo::RestClientI
             if (!derived.val()) {
                 throw "UNSTRUCTURED-PLATFORM-URL-ERROR",
                     sprintf("cannot derive a Platform API URL for non-hosted endpoint %y; "
-                        "set the 'platform_url' option explicitly", opts.url);
+                        "set the 'platform_url' option explicitly",
+                        UnstructuredRestClient::get_diagnostic_url(opts.url));
             }
             rv.url = derived;
         }
@@ -1526,11 +1539,12 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
                     cast<UnstructuredRestClientIo>(client.copyWithUrl(entry.candidate_url)));
             } catch (hash<ExceptionInfo> ex) {
                 # an unreachable or broken deployment must not stop the remaining ones being tried
-                rejected += sprintf("%s (%s)", entry.candidate_url, ex.err);
+                rejected += sprintf("%s (%s)", UnstructuredRestClient::get_diagnostic_url(entry.candidate_url), ex.err);
                 continue;
             }
             info("connection %y: the API key is not accepted by %y but is accepted by %y; moving "
-                "the connection there%s", name, real_url, entry.candidate_url,
+                "the connection there%s", name, UnstructuredRestClient::get_diagnostic_url(real_url),
+                UnstructuredRestClient::get_diagnostic_url(entry.candidate_url),
                 rejected ? sprintf("; also rejected by: %y", rejected) : "");
             # correct this object as well as the stored connection, so that clients created before
             # the platform reloads the connection already target the right deployment
@@ -1540,7 +1554,7 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         }
         if (rejected) {
             info("connection %y: the API key is not accepted by %y or by any other known "
-                "deployment: %y", name, real_url, rejected);
+                "deployment: %y", name, UnstructuredRestClient::get_diagnostic_url(real_url), rejected);
         }
         return False;
     }
