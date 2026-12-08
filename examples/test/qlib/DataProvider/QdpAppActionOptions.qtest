@@ -70,6 +70,7 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
         assertRegex("qdp: ERROR: " + pattern, r.err, name);
         assertFalse(regex(r.err, "unhandled|call stack|OPTION-ARG-ERROR|ACTION-ARG-ERROR|CONNECTION-ERROR"),
             name + ": no exception: " + r.err);
+        assertNRegex("BINARY-MODULE-SOURCE-FALLBACK", r.err, name + ": no module fallback warning");
     }
 
     missingConnectionTest() {
@@ -155,12 +156,32 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
                 sprintf("required qlib entry %y must exist", entry));
             symlink(qlib_dir + "/" + entry, mod_dir + "/" + entry);
         }
+        # Load bin/qdp's remaining startup modules with %try-module native dependencies (ProviderIndex -> process,
+        # ProviderIndexUtil -> msgpack, HttpServer -> sysconf; DataProvider already loads xml) so every native
+        # binary module available in the parent is linked into the isolated QORE_MODULE_DIR_ONLY=1 child path.
+        # Otherwise an AOT qlib module compiled against an installed optional binary module (such as
+        # ProviderIndex.qmod against process, which has no .without-process.qmod variant) falls back to source
+        # and emits BINARY-MODULE-SOURCE-FALLBACK on stderr in the child.
+        load_module("ProviderIndex");
+        load_module("HttpServer");
         hash<auto> mhash = get_module_hash();
+        hash<string, bool> linked_bin;
         foreach string bin_mod in (("reflection", "yaml", "json", "logger_bin", "i18n", "linenoise")) {
             *string fn = mhash{bin_mod}.filename;
             assertTrue(fn.val() && fn =~ /\.qmod$/,
                 sprintf("required binary module %y must be loaded as a .qmod (got %y)", bin_mod, fn));
-            symlink(realpath(fn), mod_dir + "/" + basename(fn));
+            string base = basename(fn);
+            symlink(realpath(fn), mod_dir + "/" + base);
+            linked_bin{base} = True;
+        }
+        foreach hash<auto> m in (mhash.iterator()) {
+            if (m.filename.val() && m.filename =~ /-api-\d+\.\d+\.qmod$/) {
+                string base = basename(m.filename);
+                if (!linked_bin{base}) {
+                    symlink(realpath(m.filename), mod_dir + "/" + base);
+                    linked_bin{base} = True;
+                }
+            }
         }
         # Sentinel module in DataProvider::FactoryModuleList that is not loaded at qdp startup
         File f();
@@ -233,6 +254,7 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
         # 2. showActions() for already-registered Db app with unset QORE_PROVIDER_INDEX_DIR skips factory scan
         hash<auto> r_show = runQdpWithSentinel(mod_dir, NOTHING, "'@Db'");
         assertEq(0, r_show.rc, r_show.err);
+        assertEq("", trim(r_show.err), "showActions() stderr must be empty (no module fallback warnings)");
         assertRegex("Application \"Db\":", r_show.out);
         assertFalse(is_file(marker_path), "showActions() must not call registerKnownFactories() on catalog hit");
 
@@ -240,6 +262,8 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
         hash<auto> r_act = runQdpWithSentinel(mod_dir, NOTHING, "'@Db/select-sql' info");
         assertEq(1, r_act.rc, r_act.err);
         assertRegex("@Db/select-sql requires the option \"connection\"", r_act.err);
+        assertNRegex("BINARY-MODULE-SOURCE-FALLBACK", r_act.err,
+            "getDataProviderForAppAction() no module fallback warning");
         assertFalse(is_file(marker_path),
             "getDataProviderForAppAction() must not call registerKnownFactories() on catalog hit");
 
