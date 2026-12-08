@@ -266,8 +266,9 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
             AutoWriteLock al(config_lock);
             refresh_token = creds.refresh_token;
         }
+        # the login of the constructor masks its exceptions with the URL path mask of the client, if any (qore#8810)
         if (!opts.skip_login) {
-            checkLogin();
+            constructorLogin();
         }
     }
 

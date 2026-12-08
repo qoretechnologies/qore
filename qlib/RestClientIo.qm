@@ -741,10 +741,14 @@ hash<RestResponseInfo> resp = f.get(30s);
           \c HTTP service name is derived from the connection URL
         - \c url_path_mask_source: the client that the new client is derived from, for a client created from another
           client (from its options, with its URL or with its connection manager): the new client gets the URL path mask
-          of this client while it is constructed, before it sends a request, and masks the exceptions of its
-          construction with it; a connection manager that the new client creates gets the mask when it is created,
-          with no caller check, as it logs only for the new client and its copies (see
-          @ref RestClientIo::RestClientIo::inheritUrlPathMaskFrom() "inheritUrlPathMaskFrom()";
+          of this client while it is constructed, before it sends a request; the exceptions of this constructor
+          (including its token request) and of a login that the constructor of a subclass makes (constructorLogin())
+          are masked with it, while an exception raised before this constructor runs, by the options that the
+          constructor of a subclass computes for it, is not; a connection manager that the new client creates gets the
+          mask when it is created, with no caller check, as it logs only for the new client and its copies until its
+          creator gives it to other clients; with a @ref RestClient::RestClient "RestClient" source, the new client
+          masks with the masking method of the source, and so keeps a reference to the source while it or a copy of
+          it exists (see @ref RestClientIo::RestClientIo::inheritUrlPathMaskFrom() "inheritUrlPathMaskFrom()";
           qoretechnologies/qore#8810); the option is not kept in the options that @ref getConstructorOptions()
           returns
         - \c username: username for HTTP authentication (Basic, and Digest after a Digest challenge; see
@@ -1718,7 +1722,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             # Acquire initial OAuth2 token if configured; skip_login defers to the first
             # request (for non-blocking ping operations that use the existing token as-is)
             if (!opts.skip_login) {
-                checkLogin();
+                constructorLogin();
             }
         }
 
@@ -4614,16 +4618,19 @@ rest.addSensitiveHeaders("Qorus-Token");
               @ref setUrlPathMask() registers it;
             - from a @ref RestClient::RestClient "RestClient" source, this client masks with the public masking
               method of @a source (@ref RestClient::RestClient::maskDiagnosticPath()
-              "RestClient::maskDiagnosticPath()"), so with the mask that @a source has when a text is masked; the
-              mask is registered with the connection manager of this client as @ref setUrlPathMask() registers it;
+              "RestClient::maskDiagnosticPath()"), so with the mask that @a source has when a text is masked, and
+              this client, its copies and the registration of the mask keep a reference to @a source while they
+              exist; the mask is registered with the connection manager of this client as @ref setUrlPathMask()
+              registers it;
             - any other object has no URL path mask, and nothing is done.
 
             With the \c url_path_mask_source constructor option, a connection manager that the client creates gets
             the mask when it is created, with no caller check
             (@ref HttpClientIo::HttpClientConnectionManagerOptions::log_masks
             "HttpClientConnectionManagerOptions::log_masks"),
-            as it logs only for the client and its copies; so code that was lent the client that the client is
-            derived from creates it with the mask, also when the manager is that client's creator's.
+            as it logs only for the client and its copies until the code that created the client gives the manager
+            to other clients; so code that was lent the client that the client is derived from creates it with the
+            mask, also when the manager is that client's creator's.
 
             @param source the client that this client was derived from
 
@@ -5698,6 +5705,24 @@ rest.addSensitiveHeaders("Qorus-Token");
             } else if (has_custom_token) {
                 customGetTokenIntern();
             }
+        }
+
+        #! Acquires the initial token while the client is constructed, with its exceptions masked (qore#8810)
+        /** The constructor of this class and the constructors of subclasses that log in in their own body (after
+            this class's constructor, when their login state is set) call this method rather than checkLogin(): a
+            login made from a constructor is outside the request methods, which mask the exceptions that leave them,
+            and its requests can be made with the connection manager directly; the exceptions are masked with the URL
+            path mask of the client, which a client created with the \c url_path_mask_source option has from the
+            constructor of this class (see setUrlPathMask())
+        */
+        private final constructorLogin() {
+            on_error {
+                *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+                if (mex) {
+                    rethrow mex.err, mex.desc, mex.arg;
+                }
+            }
+            checkLogin();
         }
 
         #! Ensures a valid OAuth2 token is available before making a request

@@ -1645,6 +1645,14 @@ public class AwsRestClientIo inherits RestClientIo::RestClientIo, AwsRestClientB
     */
     constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr)
             : RestClientIo(RestClient::rest_service_tls_options({"data": "json"} + opts), shared_mgr) {
+        # the exceptions of the constructor are masked with the URL path mask that the client has from its
+        # construction (url_path_mask_source), as those of RestClientIo are (qore#8810)
+        on_error {
+            *hash<ExceptionInfo> mex = maskDiagnosticException($1);
+            if (mex) {
+                rethrow mex.err, mex.desc, mex.arg;
+            }
+        }
         hash<UrlInfo> url_info = parse_url(opts.url);
         if (url_info{"username", "password"}) {
             throw "AWSRESTCLIENT-ERROR", sprintf("AWS URL must not contain a username or password; URL: %y",

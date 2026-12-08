@@ -157,6 +157,7 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
             "FileLocationHandler REST client",
             "FHIR asynchronous client",
             "EmpathicBuilding asynchronous client",
+            "EmpathicBuilding asynchronous client: login of its constructor",
             "Bedrock supplied client: runtime request",
             "Bedrock supplied client: control-plane request",
             "Bedrock restclient option: runtime request",
@@ -309,6 +310,14 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
                 RestClientIo client = EmpathicBuildingDataProviderBase::getAsyncClient(rc);
                 assertNeq(rc, client, "premise: the client is derived");
                 client.restDoRequest("GET", "sensors", NOTHING);
+            }),
+            # a client with a username and a password and no token logs in when it is created; the login of the
+            # constructor of the derived client is masked
+            "EmpathicBuilding asynchronous client: login of its constructor": (RedirErr, sub () {
+                EmpathicBuildingRestClient rc = setMask(new EmpathicBuildingRestClient({"url": url,
+                    "username": "user", "password": "pass"}, True), mask);
+                assertEq(NOTHING, rc.getToken(), "premise: the client has no token");
+                EmpathicBuildingDataProviderBase::getAsyncClient(rc);
             }),
             "Bedrock supplied client: runtime request": (RedirErr, sub () {
                 AwsRestClient::AwsRestClientIo client = new TestBedrockDataProvider(getAwsClient(mask)).client();
@@ -472,7 +481,8 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
     }
 
     #! a client created with the url_path_mask_source option masks from its construction, also the exceptions of
-    #! the construction (its token request), and the option is not in its constructor options
+    #! the construction (its token request and the constructor body of its class), and the option is not in its
+    #! constructor options
     sourceOptionTest() {
         foreach string src_class in ("RestClient", "RestClientIo") {
             object src = getRestClient(src_class);
@@ -511,6 +521,28 @@ public class DerivedClientUrlPathMaskTest inherits QUnit::Test {
         assertTrue(eb_io.hasUrlPathMask(), "EmpathicBuildingRestClientIo: the client has the mask");
         assertFalse(eb_io.getConstructorOptions().hasKey("url_path_mask_source"),
             "EmpathicBuildingRestClientIo: the option is not kept");
+
+        # the exceptions of the constructor body of a client class are masked too
+        hash<auto> aws_opts = {
+            "url": sprintf("http://user:pw@127.0.0.1:%d/links/%s/api", port, sec),
+            "aws_keyid": "key",
+            "aws_secret": "secret",
+            "aws_region": "us-east-1",
+            "aws_service": "s3",
+        };
+        hash<ExceptionInfo> ex = getException("AwsRestClientIo premise", sub () {
+            new AwsRestClient::AwsRestClientIo(aws_opts);
+        });
+        assertEq("AWSRESTCLIENT-ERROR", ex.err, "AwsRestClientIo: premise: the error of the constructor body");
+        assertTrue(hasSecret(ex{"err", "desc", "arg"}), "AwsRestClientIo: premise: the exception has the secret");
+        RestClientIo src = setMask(new RestClientIo({"url": getUrl()}), "text");
+        ex = getException("AwsRestClientIo", sub () {
+            new AwsRestClient::AwsRestClientIo(aws_opts + {"url_path_mask_source": src});
+        });
+        string text = sprintf("%y", ex{"err", "desc", "arg"});
+        assertEq("AWSRESTCLIENT-ERROR", ex.err, "AwsRestClientIo: the error of the constructor body: " + text);
+        assertFalse(hasSecret(ex{"err", "desc", "arg", "next"}),
+            "AwsRestClientIo: the exception of the constructor body is masked: " + text);
     }
 
     #! no public method gives the mask: the clients have no method that copies it to another object, and a client
