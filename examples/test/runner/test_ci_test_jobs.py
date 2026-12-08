@@ -35,7 +35,7 @@ class CiTestJobsTest(unittest.TestCase):
             self.assertEqual("", result.stderr)
             return int(result.stdout)
 
-    def test_no_cgroup_files(self):
+    def test_missing_and_partial_cgroup_files(self):
         # a pod that shows neither cpu.max nor the cgroup v1 files (the CI pods of pipeline 63612): the CPUs online,
         # at most 4, and no failure under set -e
         self.assertEqual(4, self.jobs(32, {}))

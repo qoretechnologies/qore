@@ -34,6 +34,7 @@
 #include "qore/intern/LocalVar.h"
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/qore_var_rwlock_priv.h"
+#include "qore/intern/QoreAllocFailure.h"
 
 static thread_local const QoreObject* closure_self_context = nullptr;
 
@@ -50,6 +51,15 @@ bool qore_closure_self_context(const QoreObject* obj) {
     return closure_self_context == obj;
 }
 
+void QoreClosureBase::abortConstruction() {
+    // the caller keeps the captured variables
+    cvec = nullptr;
+    // the environment's own references; each variable is normally still held by the frame that it belongs to, and
+    // an exception that the release of one raises is handled here
+    ExceptionSink xsink;
+    closure_env.del(&xsink);
+}
+
 void QoreClosureBase::captureTypeContext() {
     assert(!type_context);
     const QoreTypeParamInstantiation* inst = runtime_get_type_param_instantiation();
@@ -62,6 +72,9 @@ void QoreClosureBase::captureTypeContext() {
     if (!inst && !receiver) {
         return;
     }
+#ifdef DEBUG
+    qore_dbg_closure_creation_fail_point();
+#endif
     std::unique_ptr<QoreClosureTypeContext> ctx(new QoreClosureTypeContext);
     if (inst) {
         ctx->inst = *inst;
@@ -81,6 +94,9 @@ void QoreClosureBase::captureObjectReceiver(const QoreObject* obj) {
     if (!receiver) {
         return;
     }
+#ifdef DEBUG
+    qore_dbg_closure_creation_fail_point();
+#endif
     std::unique_ptr<QoreClosureTypeContext> ctx;
     if (!type_context) {
         ctx.reset(new QoreClosureTypeContext);
@@ -145,21 +161,34 @@ ThreadSafeLocalVarRuntimeEnvironmentHelper::~ThreadSafeLocalVarRuntimeEnvironmen
 ThreadSafeLocalVarRuntimeEnvironment::ThreadSafeLocalVarRuntimeEnvironment(const lvar_set_t* vlist) {
     //printd(5, "ThreadSafeLocalVarRuntimeEnvironment::ThreadSafeLocalVarRuntimeEnvironment() this: %p vlist: %p "
     //    "size: %d\n", this, vlist, vlist->size());
-    for (lvar_set_t::const_iterator i = vlist->begin(), e = vlist->end(); i != e; ++i) {
-        LocalVar* lv = *i;
-        ClosureVarValue* frame_cvv = thread_try_find_closure_var_in_current_frame(lv->getName());
-        ClosureVarValue* env_cvv = thread_try_get_runtime_closure_var(lv);
-        ClosureVarValue* cvar = frame_cvv ? frame_cvv : env_cvv;
-        if (!cvar) {
-            cvar = thread_try_find_closure_var(lv->getName());
+    try {
+        for (lvar_set_t::const_iterator i = vlist->begin(), e = vlist->end(); i != e; ++i) {
+            LocalVar* lv = *i;
+            ClosureVarValue* frame_cvv = thread_try_find_closure_var_in_current_frame(lv->getName());
+            ClosureVarValue* env_cvv = thread_try_get_runtime_closure_var(lv);
+            ClosureVarValue* cvar = frame_cvv ? frame_cvv : env_cvv;
+            if (!cvar) {
+                cvar = thread_try_find_closure_var(lv->getName());
+            }
+            assert(cvar);
+            if (!cvar) {
+                continue;
+            }
+            // each entry of the map holds a reference, which del() releases
+            cmap[*i] = cvar;
+            cvar->ref();
+            cvvset.insert(cvar);
+#ifdef DEBUG
+            qore_dbg_closure_creation_fail_point();
+#endif
         }
-        assert(cvar);
-        if (!cvar) {
-            continue;
-        }
-        cmap[*i] = cvar;
-        cvvset.insert(cvar);
-        cvar->ref();
+    } catch (...) {
+        // a constructor that throws runs no destructor: the references taken are released here (qore#8942); each
+        // variable is normally still held by the frame that it belongs to, and an exception that the release of one
+        // raises is handled here
+        ExceptionSink xsink;
+        del(&xsink);
+        throw;
     }
 }
 

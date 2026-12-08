@@ -237,6 +237,8 @@ static QoreStringNode* q_replace_string(const QoreStringNode* str, const QoreStr
 
         bool has_length = false;
         size_t length = 0;
+        const qore_string_private* sp = qore_string_private::get(*str);
+        size_t start_byte = 0;
 
         if (start) {
             if (start < 0) {
@@ -244,14 +246,15 @@ static QoreStringNode* q_replace_string(const QoreStringNode* str, const QoreStr
                 has_length = true;
                 start = length + start;
             }
-            const char* cn = cstr + str->size();
-            size_t i = ccs->getByteLen(cstr, cn, start, xsink);
+            // use qore_string_private::getByteLenFrom() so the ASCII-prefix cache is used (qore#8830)
+            size_t i = sp->getByteLenFrom(str->c_str(), 0, static_cast<size_t>(start), xsink);
             if (*xsink) {
                 return nullptr;
             }
             if (i == str->size()) {
                 return str->stringRefSelf();
             }
+            start_byte = i;
             // add skipped beginning bytes to target string
             nstr->concat(cstr, i);
             // reposition source ptr
@@ -271,9 +274,15 @@ static QoreStringNode* q_replace_string(const QoreStringNode* str, const QoreStr
             if (end < 0 || (start > 0 && end < start)) {
                 return str->stringRefSelf();
             }
-            const char* cn = str->c_str() + str->size();
-            // get the byte length to the character after the requested one
-            size_t i = ccs->getByteLen(str->c_str(), cn, end + 1, xsink);
+            // get the byte length to the character after the requested one, continuing from start_byte when
+            // start > 0 to avoid walking [0, start_byte) twice (qore#8830)
+            size_t i;
+            if (start > 0) {
+                i = start_byte + sp->getByteLenFrom(str->c_str(), start_byte,
+                    static_cast<size_t>(end - start) + 1, xsink);
+            } else {
+                i = sp->getByteLenFrom(str->c_str(), 0, static_cast<size_t>(end) + 1, xsink);
+            }
             if (*xsink) {
                 return nullptr;
             }
