@@ -4174,9 +4174,11 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         // the URL is parsed as text in UTF-8: in an encoding whose delimiters are other bytes (EBCDIC, UTF-16) its
         // bytes would be read as a host name holding the user information, which the errors of the connection give
         // (qore#9022); a URL that is not valid in its encoding is refused without its text
+        // read with QoreStringValueHelper: an inline short string has no QoreStringNode (issue #7038)
+        QoreStringValueHelper val(n);
         std::string str;
         bool converted;
-        if (!q_url_utf8_text(*n.get<const QoreStringNode>(), str, converted)) {
+        if (!q_url_utf8_text(**val, str, converted)) {
             xsink->raiseException("HTTP-CLIENT-URL-ERROR", "proxy URL cannot be parsed: it is not valid in its encoding");
             return -1;
         }
@@ -4194,9 +4196,11 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         // the URL is parsed as text in UTF-8: in an encoding whose delimiters are other bytes (EBCDIC, UTF-16) its
         // bytes would be read as a host name holding the user information, which the errors of the connection give
         // (qore#9022); a URL that is not valid in its encoding is refused without its text
+        // read with QoreStringValueHelper: an inline short string has no QoreStringNode (issue #7038)
+        QoreStringValueHelper val(n);
         std::string str;
         bool converted;
-        if (!q_url_utf8_text(*n.get<const QoreStringNode>(), str, converted)) {
+        if (!q_url_utf8_text(**val, str, converted)) {
             xsink->raiseException("HTTP-CLIENT-URL-ERROR", "URL cannot be parsed: it is not valid in its encoding");
             return -1;
         }

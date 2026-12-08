@@ -27,6 +27,7 @@ public class HttpClientUrlEncodingTest inherits QUnit::Test {
         addTestCase("URLs in other encodings", \encodingTest());
         addTestCase("URLs that are not valid in their encoding", \invalidTest());
         addTestCase("URLs with a CR, LF or NUL character in other encodings", \lineTest());
+        addTestCase("short URLs in the options", \shortTest());
         set_return_value(main());
     }
 
@@ -116,5 +117,25 @@ public class HttpClientUrlEncodingTest inherits QUnit::Test {
                 }
             }
         }
+    }
+
+    #! returns \a str as an inline short string (a debug build only; issue #7038)
+    static string short(string str) {
+        string rv = call_function("dbg_make_short_string", str);
+        if (!call_function("dbg_is_short_string", rv)) {
+            throw "TEST-ERROR", sprintf("%y is not an inline short string", str);
+        }
+        return rv;
+    }
+
+    #! a URL of up to six bytes can be an inline string value, which has no QoreStringNode (issue #7038)
+    shortTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("inline short strings are made only in a debug build");
+        }
+        HTTPClient c({"url": short("h:81")});
+        assertEq("http://h:81", c.getSafeURL());
+        HTTPClient p({"url": "http://h:82", "proxy": short("p:83")});
+        assertEq("http://p:83", p.getSafeProxyURL());
     }
 }
