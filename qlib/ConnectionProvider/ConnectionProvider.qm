@@ -527,6 +527,10 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       option nor an \c "ftppoller" option can set another verification than the connection's, which the new
       \c fixed_opts member of @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect" declares
       (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
+    - the errors of a connection option of type \c date, or of an option with allowed values or allowed element
+      values, given a string that is not valid in its encoding, raise \c CONNECTION-OPTION-ERROR and describe the
+      string without its value; they raised \c ENCODING-CONVERSION-ERROR or gave its invalid bytes
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section connectionprovider_2_0_1 ConnectionProvider 2.0.1
     - make the original connection status available when pings are made so that status changes can be detected
