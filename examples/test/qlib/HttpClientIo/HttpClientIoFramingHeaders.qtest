@@ -85,6 +85,9 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             ({"Connection": Marker, "Upgrade": "foo"}, NOTHING),
             ({"Proxy-Connection": "upgrade"}, NOTHING),
             ({"proxy-connection": Marker}, NOTHING),
+            # a field that Connection names is removed by a proxy as hop-by-hop: only Upgrade and TE can be named
+            ({"Connection": "Content-Length", "Content-Length": "3"}, "abc"),
+            ({"Connection": "close, Proxy-Connection", "Proxy-Connection": "close"}, NOTHING),
             ({"Expect": "100-continue"}, "abc"),
             ({"expect": Marker}, "abc"),
         );
@@ -229,6 +232,12 @@ public class HttpClientIoFramingHeadersTest inherits QUnit::Test {
             # a streamed body has no length that the caller can give
             assertRefused(sub () { mgr.acquireAndStartStreaming(url, "POST", "/", {"Content-Length": "3"}, True); },
                 "Content-Length", protocol + " streamed Content-Length");
+            # nor a length of 0, which matches no body: over HTTP/1.1 it would be sent with the chunked coding of the
+            # streamed body (CL.TE)
+            assertRefused(sub () { mgr.acquireAndStartStreaming(url, "POST", "/", {"Content-Length": "0"}, True); },
+                "Content-Length", protocol + " streamed Content-Length: 0");
+            assertRefused(sub () { mgr.acquireAndStartStreaming(url, "POST", "/", {"content-length": 0}, True); },
+                "content-length", protocol + " streamed int Content-Length 0");
             # the chunked coding with which HTTP/1.1 streams a body is the client's own; HTTP/2 and HTTP/3 stream it in
             # frames, and the field is left out
             HttpClientStreamHandle sh = mgr.acquireAndStartStreaming(url, "POST", "/",
