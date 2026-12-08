@@ -83,6 +83,25 @@ class QueuedStatefulAppender inherits StatefulAppender {
     }
 }
 
+#! an appender with a queue that signals each message that it processes, for a queue that processes the events in
+#! other threads
+class SignalingQueuedAppender inherits QueuedStatefulAppender {
+    public {
+        #! a message for each event logged that the appender processed
+        Queue processed();
+    }
+
+    constructor(string name) : QueuedStatefulAppender(name) {
+    }
+
+    public processEventImpl(int type, auto params) {
+        QueuedStatefulAppender::processEventImpl(type, params);
+        if (type == EVENT_LOG) {
+            processed.push(params);
+        }
+    }
+}
+
 #! The async I/O loggers are frozen when they are set (qore#8245, step 3b of the registry migration)
 /** set_async_io_logger(), AsyncIoController::setLogger() and AsyncSocketIoController::setLogger() set a logger that
     every Program of the process uses: the logger, and the appenders, layouts and filters that it reaches, are frozen
@@ -201,6 +220,11 @@ object sub new_logger() {
 }
 string sub set_process_logger(object l) { return attempt(sub () { set_async_io_logger(l); }); }
 string sub set_controller_logger(object l) { return attempt(sub () { AsyncIoController::setLogger(l); }); }
+string sub log_through(object l) { return attempt(sub () { l.info(\"logged with parse options\"); }); }
+string sub process_queue(object l) {
+    object a = l.getAppenders()[0];
+    return attempt(sub () { a.getQueue().process(); });
+}
 string sub set_socket_controller_logger(object l) {
     return attempt(sub () {
         AsyncSocketIoController c();
@@ -231,6 +255,11 @@ string sub set_socket_controller_logger(object l) {
         addTestCase("a method of the appender that restricted code gives in an event does not run in its update scope",
             \eventMethodReferenceTest());
         addTestCase("restricted code cannot process the queued events of a frozen appender", \queuedEventsTest());
+        addTestCase("restricted code cannot take the events of a frozen thread pool queue", \threadPoolQueueTest());
+        addTestCase("restricted code processes the queue of an appender of a logger that is not published",
+            \unpublishedQueueTest());
+        addTestCase("code with restricting parse options and no sandbox processes a frozen queue",
+            \parseOptionQueueTest());
         addTestCase("a logger of code with restricting parse options is refused for that cause",
             \parseOptionLoggerTest());
         addTestCase("a server whose logger was not set leaves no entry for the restore", \serverSkippedEntryTest());
@@ -600,6 +629,83 @@ string sub set_socket_controller_logger(object l) {
         queue.process();
         assertEq(0, queue.size());
         assertEq(("queued by the host", "logged by the tenant"), app.messages);
+    }
+
+    threadPoolQueueTest() {
+        Logger logger("pooled", LoggerLevel::getLevelInfo());
+        SignalingQueuedAppender app("pooled");
+        ThreadPool tp();
+        LoggerAppenderQueueThreadPool queue(tp, -1, -1);
+        # the queue is set while the appender is closed; its open event is queued and stays queued with the logged
+        # events until the host processes them
+        app.close();
+        app.setQueue(queue);
+        app.open();
+        assertEq(1, queue.size());
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        Program p = tenant();
+
+        # the publication freezes the queue that the appender holds with it, also of a subclass written in Qore
+        assertTrue(SandboxManager::isSharedObject(queue));
+        logger.info("queued by the host");
+        assertEq("OK", p.callFunction("log_through", logger));
+        assertEq(3, queue.size());
+        # the subclass's process() takes the events with getEvent(), which refuses restricted code before it takes
+        # one: the events stay queued (qore#8245)
+        assertEq(SharedError, p.callFunction("process_queue", logger));
+        assertEq(3, queue.size());
+        assertEq((), app.messages);
+        # the host's code processes them in the threads of the pool
+        queue.process();
+        assertEq("queued by the host", app.processed.get(20s));
+        assertEq("logged by the tenant", app.processed.get(20s));
+        assertEq(("queued by the host", "logged by the tenant"), app.messages);
+    }
+
+    unpublishedQueueTest() {
+        Logger logger("unpublished", LoggerLevel::getLevelInfo());
+        QueuedStatefulAppender app("unpublished");
+        LoggerAppenderQueue queue(-1);
+        app.close();
+        app.setQueue(queue);
+        app.open();
+        queue.process();
+        assertEq(0, queue.size());
+        logger.addAppender(app);
+        Program p = tenant();
+
+        assertFalse(SandboxManager::isSharedObject(queue));
+        assertEq("OK", p.callFunction("log_through", logger));
+        assertEq(1, queue.size());
+        # nothing is frozen or registered: the tenant processes the events
+        assertEq("OK", p.callFunction("process_queue", logger));
+        assertEq(0, queue.size());
+        assertEq(("logged by the tenant",), app.messages);
+    }
+
+    parseOptionQueueTest() {
+        Logger logger("parse options queue", LoggerLevel::getLevelInfo());
+        QueuedStatefulAppender app("parse options queue");
+        LoggerAppenderQueue queue(-1);
+        app.close();
+        app.setQueue(queue);
+        app.open();
+        queue.process();
+        assertEq(0, queue.size());
+        logger.addAppender(app);
+        set_async_io_logger(logger);
+        on_exit set_async_io_logger();
+        Program p = parseOptionProgram();
+
+        assertTrue(SandboxManager::isSharedObject(queue));
+        assertEq("OK", p.callFunction("log_through", logger));
+        assertEq(1, queue.size());
+        # parse options alone do not make code restricted for a shared object: it processes the events
+        assertEq("OK", p.callFunction("process_queue", logger));
+        assertEq(0, queue.size());
+        assertEq(("logged with parse options",), app.messages);
     }
 
     parseOptionLoggerTest() {

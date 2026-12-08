@@ -33,6 +33,18 @@
 #include "QC_LoggerAppenderQueue.h"
 #include "QC_LoggerAppender.h"
 
+// taking the queued events of the appenders of a queue (process(), and getEvent(), which the subclasses of the class
+// that override process() call, such as LoggerAppenderQueueThreadPool) is a change of the queue and of the appenders by
+// the caller, as LoggerAppender::processEvent() is: refused to restricted code for a shared queue (the publication of a
+// logger freezes the queues that its appenders hold), and checked as a change of a queue that a process-wide
+// registration accepted; both before an event is taken from the queue, so that none is lost (qore#8245)
+static int check_take_events(const QoreObject* self, ExceptionSink* xsink) {
+    if (qore_object_is_shared(self) && qore_check_shared_object_change(self, "process the events of", xsink)) {
+        return -1;
+    }
+    return qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "process the events of", xsink);
+}
+
 //! Class that provides a queue for logger appender events with optional memory-based backpressure
 /** Event data (@ref LoggerEvent) are formatted before the record is passed to the target.
 
@@ -146,17 +158,12 @@ bool LoggerAppenderQueue::push(LoggerAppender[QoreLoggerAppender] appender, int 
     If a positive timeout argument is passed, and no data is available in the timeout period
     then waits up to timeout value, If a negative timeout value is passed as the argument,
     then the call blocks until data is available on the queue. Default value is 0.
+
+    @throw SHARED-OBJECT-ERROR restricted code processes the events of a queue that every %Program shares (the queue
+    of an appender of a published logger); the events stay queued
 */
 LoggerAppenderQueue::process(timeout ms = 0) {
-    // processing the queued events of its appenders is a change of the queue and of the appenders by the caller, as
-    // LoggerAppender::processEvent() is: refused to restricted code for the queue of a frozen appender (the
-    // publication of a logger freezes the queues that its appenders hold), and checked as a change of a queue that a
-    // process-wide registration accepted; both before an event is taken from the queue, so that none is lost
-    // (qore#8245)
-    if (qore_object_is_shared(self) && qore_check_shared_object_change(self, "process the events of", xsink)) {
-        return QoreValue();
-    }
-    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "process the events of", xsink)) {
+    if (check_take_events(self, xsink)) {
         return QoreValue();
     }
     q->process(ms, xsink);
@@ -180,8 +187,14 @@ int LoggerAppenderQueue::size() {
     then the call blocks until data is available on the queue.
 
     @return the next event from queue or @ref nothing if there is no event available within the timeout period
+
+    @throw SHARED-OBJECT-ERROR restricted code takes an event of a queue that every %Program shares (the queue of an
+    appender of a published logger); the event stays queued
 */
 private *hash<auto> LoggerAppenderQueue::getEvent(timeout ms) {
+    if (check_take_events(self, xsink)) {
+        return QoreValue();
+    }
     return q->getEvent(ms, xsink);
 }
 

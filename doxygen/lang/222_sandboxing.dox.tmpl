@@ -1865,9 +1865,10 @@ authenticate();
     classes \c LoggerInterfaceBase and the \c Logger module's \c LoggerAppender, \c LoggerAppenderQueue,
     \c LoggerLayout and \c LoggerFilter, before they set it: the logger's own configuration is frozen, so that
     restricted code that is given the logger (or reaches it) logs through it, but cannot change its level, appenders,
-    the queues of its appenders, layouts or filters, nor copy, serialize or delete them.  The module's classes are found in the module's own namespace, which the
-    declarations of a %Program cannot shadow.  An object of another class that the logger reaches (such as an object
-    that a user appender holds in a member) is registered, not frozen.  Code that a sandbox governs publishes the
+    the queues of its appenders, layouts or filters, nor copy, serialize or delete them.  The module's classes are
+    found in the module's own namespace, which the declarations of a %Program cannot shadow.  An object of another
+    class that the logger reaches (such as an object that a user appender holds in a member) is registered, not
+    frozen.  Code that a sandbox governs publishes the
     logger as it publishes any value: it freezes only what its own sandbox created detached, and the objects of the
     host are registered; the logger is frozen in full when code that no sandbox governs sets it.  A logger that
     reaches an object or code that records the provenance of a sandbox (an appender that restricted code created, for
@@ -1891,8 +1892,10 @@ authenticate();
     where a call that changes the appender is refused.  What the appender's code keeps in its members, also an event
     of restricted code and the objects that it holds, is the appender's choice: an appender of a frozen logger that
     keeps events gives every user of it the events of every other user.  Processing the queued events of a frozen
-    appender (\c LoggerAppenderQueue::process(), \c LoggerAppender::processEvent()) is a change of it that restricted
-    code cannot make; the events stay queued.  A logger
+    appender (\c LoggerAppenderQueue::process() and the \c getEvent() of its subclasses, such as
+    \c LoggerAppenderQueueThreadPool, and \c LoggerAppender::processEvent()) is a change of it that restricted code
+    cannot make; it is refused before an event is taken, and the queued events stay queued.  Code of an isolation
+    domain cannot process the events of a queue that a process-wide registration accepted either.  A logger
     that only code that a sandbox governs set is published in full by the next set of other code, also by a server
     that restores it.  A refused publication marks nothing as shared.  As for any publication, a lock of an
     object that the logger reaches that another thread holds refuses the setter with

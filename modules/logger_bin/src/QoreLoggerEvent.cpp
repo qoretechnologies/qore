@@ -201,7 +201,12 @@ QoreStringNode* QoreLoggerEvent::getMessage(ExceptionSink* xsink) const {
             renderMessageLocked(xsink);
         }
     }
-    assert(renderedMessage);
+    // the rendering raised an exception (ex: an invalid format): there is no message, and the caller gets the
+    // exception; the message is rendered again by a later call
+    if (!renderedMessage) {
+        assert(*xsink);
+        return nullptr;
+    }
     return renderedMessage->stringRefSelf();
 }
 
