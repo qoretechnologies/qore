@@ -694,13 +694,17 @@ int qore_reference_binding_keeps_value(const ReferenceNode* r, const QoreTypeInf
     return qore_reference_resolution_check(lr->pgm, lr, xsink);
 }
 
+//! the longest path (element, key and member steps, and references to references) of the lvalue expression of a
+//! reference that qore_reference_root() follows to its root; a longer one fails closed (qore#9043)
+static constexpr unsigned QoreReferenceRootMaxPath = 1024;
+
 QoreReferenceRoot qore_reference_root(const ReferenceNode* ref, const ClosureVarValue*& cvv, QoreObject*& obj,
         const char*& desc) {
     const lvalue_ref* lr = lvalue_ref::get(ref);
     QoreValue n = lr->vexp;
     // the path of the lvalue is followed to its root: the keys and indices were evaluated when the reference was
     // created (ParseReferenceNode::doPartialEval()); bounded, as a reference in an lvalue expression is
-    for (unsigned depth = 0; depth < 1024; ++depth) {
+    for (unsigned depth = 0; depth < QoreReferenceRootMaxPath; ++depth) {
         switch (n.getType()) {
             case NT_VARREF: {
                 const VarRefNode* v = n.get<const VarRefNode>();
@@ -716,6 +720,11 @@ QoreReferenceRoot qore_reference_root(const ReferenceNode* ref, const ClosureVar
                         return QoreReferenceRoot::Other;
                     case VT_THREAD_LOCAL:
                         desc = "a thread-local variable";
+                        return QoreReferenceRoot::Other;
+                    case VT_LOCAL:
+                        // the temporary variable of a reference that a builtin function gives to the code that it
+                        // calls (ReferenceArgumentHelper)
+                        desc = "the temporary variable of a reference argument of a builtin function";
                         return QoreReferenceRoot::Other;
                     default:
                         desc = "a variable that is not closure-bound";

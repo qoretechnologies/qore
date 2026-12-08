@@ -114,6 +114,7 @@ class HostHolder {
         auto x2 = "two";
         auto wh;
         auto r;
+        RefTarget rt();
     }
 
     constructor() {
@@ -124,14 +125,16 @@ class HostHolder {
         c = sub () {};
         cr = \host_api();
         wh := oh;
-        r = \RefTarget::v;
+        # a reference to a member of an object of the holder: a reference to storage that cannot be registered (a
+        # static class variable) refuses the registration (qore#9043)
+        r = \rt.v;
     }
 }
 
 #! the target of a reference that a registered holder holds
 class RefTarget {
     public {
-        static int v = 1;
+        int v = 1;
     }
 }
 
@@ -906,7 +909,7 @@ string sub delete_object(object h) {
             "with a nested object");
         assertEq(deep, h.deep.a.b[1].c, "whole member kept");
         assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("remove_reference", h), "reference");
-        assertEq(1, RefTarget::v, "reference target kept");
+        assertEq(1, h.rt.v, "reference target kept");
         assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("delete_object", h), "the object itself");
         assertTrue(exists h.o, "not deleted");
     }

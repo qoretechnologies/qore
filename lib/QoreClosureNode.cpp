@@ -372,7 +372,23 @@ static int closure_var_value_for_check(const ClosureVarValue* cvv, QoreValue& rv
     }
 }
 
+#ifdef DEBUG
+//! the count of the reads of the thread of variables that references designate, with try_lock, until the one whose
+//! lock is taken as held by another thread, or 0 (tests, qore#9043)
+static thread_local int qore_dbg_reference_target_busy = 0;
+
+void qore_dbg_set_reference_target_busy(int n) {
+    qore_dbg_reference_target_busy = n > 0 ? n : 0;
+}
+#endif
+
 int qore_closure_var_value_for_mark(const ClosureVarValue* cvv, QoreValue& rv, bool try_lock) {
+#ifdef DEBUG
+    // a test takes the lock of the variable as held by another thread
+    if (try_lock && qore_dbg_reference_target_busy > 0 && !--qore_dbg_reference_target_busy) {
+        return -2;
+    }
+#endif
     return closure_var_value_for_check(cvv, rv, QoreCapturedReferenceMode::Give, try_lock);
 }
 
