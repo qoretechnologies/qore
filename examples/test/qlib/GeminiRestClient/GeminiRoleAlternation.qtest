@@ -31,6 +31,7 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
         addTestCase("empty content", \emptyContentTest());
         addTestCase("mixed content part types", \mixedPartsTest());
         addTestCase("tool results after a user message", \toolResultsAfterUserTest());
+        addTestCase("text content when content parts give no part", \contentFallbackTest());
         addTestCase("cached content body", \cachedContentTest());
         set_return_value(main());
     }
@@ -64,6 +65,20 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
             $1.functionResponse);
         assertEq(("grounding one", "grounding two"), map $1.text, contents[2].parts, $1.text);
         checkAlternation(contents);
+
+        # three results and one user message
+        contents = shape((
+            user("weather in three cities?"),
+            assistantCalls(("a1", "a2", "a3")),
+            toolResult("a1", "one"),
+            toolResult("a2", "two"),
+            toolResult("a3", "three"),
+            user("grounding"),
+        ));
+        assertEq(("user", "model", "user"), map $1.role, contents);
+        assertEq(({"result": "one"}, {"result": "two"}, {"result": "three"}, NOTHING),
+            map $1.functionResponse.response, contents[2].parts);
+        assertEq("grounding", contents[2].parts[3].text);
     }
 
     leadingModelTest() {
@@ -170,7 +185,8 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
     }
 
     toolResultsAfterUserTest() {
-        # the tool results are the last messages
+        hash<auto> response = {"functionResponse": {"name": "get_weather", "response": {"result": "r"}}};
+        # the function responses lead the merged user turn; the tool results are the last messages
         list<hash<auto>> contents = shape((
             user("hi"),
             assistantCalls(("f1",)),
@@ -178,8 +194,7 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
             toolResult("f1", "r"),
         ));
         assertEq(("user", "model", "user"), map $1.role, contents);
-        assertEq(({"text": "note"}, {"functionResponse": {"name": "get_weather", "response": {"result": "r"}}}),
-            contents[2].parts);
+        assertEq((response, {"text": "note"}), contents[2].parts);
         # a message follows the tool results
         contents = shape((
             user("hi"),
@@ -189,8 +204,46 @@ class GeminiRoleAlternationTest inherits QUnit::Test {
             <QoreLlmUtils::ChatMessage>{"role": "assistant", "content": "done"},
         ));
         assertEq(("user", "model", "user", "model"), map $1.role, contents);
-        assertEq(({"text": "note"}, {"functionResponse": {"name": "get_weather", "response": {"result": "r"}}}),
+        assertEq((response, {"text": "note"}), contents[2].parts);
+        # responses on both sides of user content: the responses in their order, then the rest in its order
+        contents = shape((
+            user("hi"),
+            assistantCalls(("g1", "g2")),
+            toolResult("g1", "one"),
+            user("middle"),
+            toolResult("g2", "two"),
+            user("after"),
+        ));
+        assertEq(("user", "model", "user"), map $1.role, contents);
+        assertEq(("functionResponse", "functionResponse", "text", "text"), map (keys $1)[0], contents[2].parts);
+        assertEq(({"result": "one"}, {"result": "two"}), map $1.functionResponse.response, contents[2].parts,
+            $1.functionResponse);
+        assertEq(("middle", "after"), map $1.text, contents[2].parts, $1.text);
+    }
+
+    contentFallbackTest() {
+        # content parts that give no part: the text content is sent
+        hash<QoreLlmUtils::ChatMessage> msg = <QoreLlmUtils::ChatMessage>{
+            "role": "user",
+            "content": "hello",
+            "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+        };
+        assertEq(({"role": "user", "parts": ({"text": "hello"},)},), shape((msg,)));
+        msg.content_parts = (<QoreLlmUtils::ContentPart>{"type": "image", "mime_type": "image/png"},);
+        assertEq(({"role": "user", "parts": ({"text": "hello"},)},), shape((msg,)));
+        # also when the message joins a turn
+        assertEq(({"role": "user", "parts": ({"text": "hi"}, {"text": "hello"})},), shape((user("hi"), msg)));
+        list<hash<auto>> contents = shape((
+            user("hi"),
+            assistantCalls(("k1",)),
+            toolResult("k1", "x"),
+            msg,
+        ));
+        assertEq(({"functionResponse": {"name": "get_weather", "response": {"result": "x"}}}, {"text": "hello"}),
             contents[2].parts);
+        # no text content: an empty text part
+        msg.content = NOTHING;
+        assertEq(({"role": "user", "parts": ({"text": ""},)},), shape((msg,)));
     }
 
     cachedContentTest() {

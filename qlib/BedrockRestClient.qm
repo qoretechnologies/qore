@@ -2061,8 +2061,15 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
     #! Adds a message with the given role and content blocks to the Converse messages
     /** Converse requires the roles of the messages to alternate between \c user and \c assistant (HTTP 400
         otherwise), so content for the role of the last message is added to that message, after its blocks: a user
-        message that follows tool results, for example, joins the user message of the tool results.  An empty
-        message gets a single empty text block, which is dropped when content is added to the message.
+        message that follows tool results, for example, joins the user message of the tool results.  Claude
+        requires the \c toolResult blocks of a user message before its other blocks, so the \c toolResult blocks
+        of a merged user message come first, in their order, followed by its other blocks in their order.  An
+        empty message gets a single empty text block, which is dropped when content is added to the message.
+
+        @note Merged assistant messages keep the blocks of each message in place: the reasoning blocks of a later
+        message follow the content of the earlier one, so the merged message leads with reasoning only if the
+        first message does.  A provider returns one assistant message per turn with its reasoning first, so this
+        arises only for assistant messages that the caller split.
     */
     private:internal static appendConverseMessage(reference<list<hash<auto>>> wire_messages, string role,
             list<hash<auto>> content_blocks) {
@@ -2079,10 +2086,18 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
         }
         list<hash<auto>> last_content = wire_messages[last].content;
         if (last_content.size() == 1 && last_content[0].size() == 1 && last_content[0].text === "") {
-            wire_messages[last].content = content_blocks;
+            last_content = content_blocks;
         } else {
-            wire_messages[last].content += content_blocks;
+            last_content += content_blocks;
         }
+        if (role == "user") {
+            # the tool results first, then the other blocks, each in their order
+            list<hash<auto>> results = select last_content, exists $1.toolResult;
+            if (results) {
+                last_content = results + select last_content, !exists $1.toolResult;
+            }
+        }
+        wire_messages[last].content = last_content;
     }
 
     #! Adds a cache point after the last block when the block it follows is marked for the prompt cache

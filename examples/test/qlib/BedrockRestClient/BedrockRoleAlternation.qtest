@@ -64,6 +64,7 @@ class BedrockRoleAlternationTest inherits QUnit::Test {
         addTestCase("empty content", \emptyContentTest());
         addTestCase("mixed content part types", \mixedPartsTest());
         addTestCase("tool results after a user message", \toolResultsAfterUserTest());
+        addTestCase("reasoning blocks of merged assistant messages", \assistantReasoningTest());
         set_return_value(main());
     }
 
@@ -213,6 +214,7 @@ class BedrockRoleAlternationTest inherits QUnit::Test {
     }
 
     toolResultsAfterUserTest() {
+        # Claude requires the tool results first in their user message, so they lead the merged message
         list<hash<auto>> msgs = send((
             user("hi"),
             assistantCalls(("f1",)),
@@ -221,8 +223,53 @@ class BedrockRoleAlternationTest inherits QUnit::Test {
             <QoreLlmUtils::ChatMessage>{"role": "assistant", "content": "done"},
         ));
         assertEq(("user", "assistant", "user", "assistant"), map $1.role, msgs);
-        assertEq(({"text": "note"}, {"toolResult": {"toolUseId": "f1", "content": ({"text": "r"},)}}),
+        assertEq(({"toolResult": {"toolUseId": "f1", "content": ({"text": "r"},)}}, {"text": "note"}),
             msgs[2].content);
+
+        # results on both sides of user content: the results in their order, then the rest in its order, with a
+        # cache point still after the block that it follows
+        msgs = send((
+            user("hi"),
+            assistantCalls(("g1", "g2")),
+            toolResult("g1", "one"),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "user",
+                "content_parts": (
+                    <QoreLlmUtils::ContentPart>{"type": "text", "text": "cached", "cache_control": {"type": "ephemeral"}},
+                ),
+            },
+            toolResult("g2", "two"),
+            user("after"),
+        ));
+        assertEq(("user", "assistant", "user"), map $1.role, msgs);
+        assertEq(("toolResult", "toolResult", "text", "cachePoint", "text"), map (keys $1)[0], msgs[2].content);
+        assertEq(("g1", "g2"), map $1.toolResult.toolUseId, msgs[2].content, $1.toolResult);
+        assertEq(("cached", "after"), map $1.text, msgs[2].content, $1.text);
+        checkAlternation(msgs);
+    }
+
+    assistantReasoningTest() {
+        # merged assistant messages keep the blocks of each message in place: the reasoning of a later message
+        # follows the content of the earlier one
+        list<hash<auto>> msgs = send((
+            user("hi"),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "assistant",
+                "content": "first",
+                "reasoning_blocks": ({"type": "thinking", "thinking": "t1", "signature": "s1"},),
+            },
+            <QoreLlmUtils::ChatMessage>{
+                "role": "assistant",
+                "reasoning_blocks": ({"type": "thinking", "thinking": "t2", "signature": "s2"},),
+                "tool_calls": (<QoreLlmUtils::ChatToolCall>{"id": "h1", "name": "get_weather",
+                    "arguments": {"city": "h1"}},),
+            },
+            toolResult("h1", "x"),
+        ));
+        assertEq(("user", "assistant", "user"), map $1.role, msgs);
+        assertEq(("reasoningContent", "text", "reasoningContent", "toolUse"), map (keys $1)[0], msgs[1].content);
+        assertEq(("s1", "s2"), map $1.reasoningContent.reasoningText.signature, msgs[1].content,
+            $1.reasoningContent);
     }
 
     private checkAlternation(list<hash<auto>> msgs) {
