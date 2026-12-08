@@ -103,6 +103,7 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
     constructor() : Test("HttpClientRaceInPollOperationTest", "1.0") {
         addTestCase("a race in a poll operation after its connection closed", \raceInPollOperationTest());
         addTestCase("a creation wait in a poll operation after its connection closed", \creationWaitTest());
+        addTestCase("a leased connection is not given to a poll operation", \leasedConnectionTest());
         set_return_value(main());
     }
 
@@ -220,6 +221,30 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
         assertEq(200, creator_resp.status_code);
     }
 
+    #! A connection leased for a session is not given to a poll operation, whose acquireStream() does not use it
+    /** The operation's acquireStream() refuses to wait for a new connection in its continuePoll(), so it would be
+        given the leased connection again and again until its deadline
+    */
+    leasedConnectionTest() {
+        if (!checkPrerequisites()) {
+            return;
+        }
+        RaceLog log();
+        HttpClientConnectionManager mgr = getManager(log);
+        on_exit mgr.closeAll();
+
+        HttpClientConnection leased = mgr.leaseConnection(url);
+        on_exit mgr.releaseConnection(leased);
+        assertTrue(leased.waitForReady(60s), "the leased connection is ready");
+        assertTrue(leased.isLeased());
+
+        hash<auto> resp = runOnWorkers(mgr, url, 30s);
+        assertEq(200, resp.status_code);
+        assertEq(1, log.getMatching("happy eyeballs \\(async\\): starting H3 \\+ H2 race").size(),
+            "the operation made a connection of its own");
+        assertTrue(leased.isLeased(), "the leased connection is still leased");
+    }
+
     #! Returns the hook that closes the winner of the first race when its stream is acquired in a worker
     private code closeWinnerOnce(HttpClientConnectionManager mgr, string target, Counter closed) {
         return sub (string u, *int deadline) {
@@ -237,9 +262,9 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
     }
 
     #! Runs a GET request in a poll operation that only the async I/O controller's workers drive, and returns the response
-    private hash<auto> runOnWorkers(HttpClientConnectionManager mgr, string target) {
+    private hash<auto> runOnWorkers(HttpClientConnectionManager mgr, string target, timeout to = 120s) {
         HttpClientRequestPollOperation op(mgr, target + "/", "GET", NOTHING, NOTHING, <HttpClientRequestPollOptions>{
-            "timeout": 120s,
+            "timeout": to,
         });
         EventNotifier start();
         start.notify();
