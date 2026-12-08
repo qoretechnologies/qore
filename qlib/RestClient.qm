@@ -4549,7 +4549,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
         on_error {
             hash<UrlInfo> url_info = parse_url(getSafeURL());
-            string url = sprintf("%s://", url_info.protocol);
+            # the scheme is given only if it is one (qore#8912)
+            string url = sprintf("%s://", get_masked_url_scheme(url_info.protocol));
             if (url_info.username.val()) {
                 url += sprintf("%s@", url_info.username);
             }

@@ -2269,8 +2269,8 @@ string get_masked_url(string url) [flags=CONSTANT,NAMED_ARGS] {
 
     @param scheme the scheme to check, normally the \c protocol of the hash that @ref parse_url() returns
 
-    @return the scheme as given if it is a valid scheme, @ref nothing if no scheme is given, otherwise
-    \c "<masked>"
+    @return the scheme as given if it is a valid scheme, @ref nothing if the argument is @ref nothing, otherwise
+    (also for an empty string) \c "<masked>"
 
     @par Example:
     @code{.py}

@@ -63,6 +63,7 @@ public class QlibUrlMaskedMessagesTest inherits QUnit::Test {
         addTestCase("debug server URL", \debugMcpUrlTest());
         addTestCase("JSON-LD remote context", \jsonLdRemoteContextTest());
         addTestCase("download connection name", \urlDownloaderTest());
+        addTestCase("download exception argument", \urlDownloaderArgTest());
         addTestCase("AWS STS endpoint", \awsStsEndpointTest());
         addTestCase("AWS IMDS endpoint", \awsImdsEndpointTest());
         addTestCase("AWS ECS credentials URL", \awsEcsUrlTest());
@@ -123,6 +124,27 @@ public class QlibUrlMaskedMessagesTest inherits QUnit::Test {
             "http://user:" + Secret + "@example.com/ctx");
         checkError("JSON-LD-ERROR", "no document loader", \processor.processContext(), ctx,
             {"@version": 1.1, "@import": "http://user:" + Secret + "@example.com/import"});
+    }
+
+    #! the result of a download in the argument of its exception has its URLs with their password masked
+    urlDownloaderArgTest() {
+        Socket s = bindClosedPort();
+        UrlDownloader dl();
+        # an HTTP URL (the url key) and a file location URL (also the effective_url key): the connection is refused
+        foreach string scheme in ("http", "sftp") {
+            string url = sprintf("%s://user:%s@127.0.0.1:%d/file", scheme, Secret, s.getSocketInfo().port);
+            try {
+                dl.download(url);
+                fail(scheme + ": expected an exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertRegex("^DOWNLOAD-", ex.err, ex.desc);
+                assertEq(get_masked_url(url), ex.arg.url, scheme);
+                if (scheme == "sftp") {
+                    assertEq(get_masked_url(url), ex.arg.effective_url, scheme);
+                }
+                assertEq(-1, sprintf("%y", ex.arg).find(Secret), scheme + ": the password is not in the argument");
+            }
+        }
     }
 
     urlDownloaderTest() {

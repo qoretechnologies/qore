@@ -3,13 +3,21 @@
 
 parse_url() returns the text before the first "://" of a URL as its protocol, so for a string without a scheme that
 has a "://" later (in its path or its query) the protocol can hold the user information of the URL and so its
-password.  A module that gives the protocol in an exception, an error or a log line gives it through
-get_masked_url_scheme(), which returns it only if it is a valid scheme (the check of the builtin clients).
+password.  A module that gives the protocol in an exception (its message or its argument), an error or a log line
+gives it through get_masked_url_scheme(), which returns it only if it is a valid scheme (the check of the builtin
+clients).
 
-This test scans the user modules in qlib/ for a message statement (throw, raiseError(), sprintf(), a log call) that
-gives the protocol of a parse_url() result as an argument without get_masked_url_scheme(): a variable assigned from
-parse_url() in the same file, or a parse_url() call itself.  A protocol that a module checked against a fixed list of
-schemes before it gives it is listed in ALLOWED with the reason.
+This test scans the user modules in qlib/ statement by statement and follows the parsed URLs of each block:
+- a parsed URL is a hash assigned from parse_url() (also Qore::parse_url()) or from a parseUrl() method, a
+  hash<UrlInfo> variable or parameter, the urlh member of a connection, a copy of one, or a hash that one is merged
+  into (+=, +); in a file that merges a parsed URL into another hash, the protocol of any hash is taken for that of a
+  parsed URL, as the hash can reach another method (such as a constructor that takes it as its options);
+- a tainted value is a protocol copied into a variable, or a string or hash built from one (by concatenation,
+  sprintf(), a hash literal, or a "??" default, which gives the protocol whenever there is one);
+and reports a message statement (throw, rethrow, raiseError(), a log call) that gives a protocol of a parsed URL or a
+tainted value as a value (an argument, an operand of '+' or '??', a value of a hash) that get_masked_url_scheme() does
+not wrap.  A protocol that a module checked against a fixed list of schemes before it gives it can be listed in
+ALLOWED with the reason.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -23,19 +31,33 @@ ROOT = Path(__file__).resolve().parents[3]
 QLIB = ROOT / "qlib"
 
 # a statement that gives text to a message: an exception, an error or a log line (a formatted string assigned to a
-# variable is a URL being built more often than a message, so a statement that only calls sprintf() is not scanned)
-MESSAGE = re.compile(r"\bthrow\b|\b(?:raiseError|printf|log|logInfo|logError|logWarn|logDebug|logTrace|error|warning|"
-                     r"warn|info|debug|trace|fatal)\s*\(")
-# a variable assigned from parse_url(): a declaration or an assignment
-PARSED = re.compile(r"(?:^|[\s(,;])(\w+)\s*=\s*parse_url\s*\(")
+# variable is followed as a tainted value)
+MESSAGE = re.compile(r"\b(?:throw|rethrow)\b|\b(?:raiseError|printf|log|logInfo|logError|logWarn|logDebug|logTrace|"
+                     r"error|warning|warn|info|debug|trace|fatal)\s*\(")
+# a call that returns a parsed URL
+PARSE_CALL = r"(?:\bQore\s*::\s*)?\bparse_url\s*\(|(?:\b\w+\s*(?:::|\.)\s*)?\bparseUrl\s*\("
+# a call that returns a parsed URL, then the field taken from it, if any
+PARSE_CALL_FIELD = re.compile(r"(?:%s)[^;]*?\)\s*(?:\.\s*(\w+)|\{\s*\"(\w+)\"\s*\})?\s*$" % PARSE_CALL)
+# a hash<UrlInfo> declaration or parameter
+URLINFO_DECL = re.compile(r"\bhash\s*<\s*(?:Qore\s*::\s*)?UrlInfo\s*>\s+(\w+)")
+# a declaration of a variable (with or without a value): a type and a name followed by ';' or '='
+DECL = re.compile(r"(?<![\w.$])(\*?[A-Za-z_][\w:]*(?:\s*<[^;=()]*>)?)\s+(\w+)\s*(?=;|=(?!=))")
+# words that precede a name in a statement that is not a declaration
+KEYWORDS = {"return", "throw", "rethrow", "delete", "remove", "new", "case", "else", "my", "our", "in"}
+# an assignment: a declaration with a value, "=" or "+=" (not "==", "<=", ...), to a variable (not to a member of a
+# hash or an object, whose name is the hash or object)
+ASSIGN = re.compile(r"(?<![\w.$])(\w+)\s*(\+=|=)(?!=)")
 # the member of AbstractConnection with the parsed URL of a connection (from parseUrl(), which calls parse_url() for
-# the connections that do not parse their URL in another way); it is scanned in every file
+# the connections that do not parse their URL in another way); it is a parsed URL in every file
 MEMBERS = ("urlh",)
-# a protocol given as an argument: preceded by '(' or ',' and followed by ',' or ')' (after an optional case
-# conversion), so that a comparison, a test or a "??" default is not an argument
-ARG = r"[(,]\s*(%s)\s*(?:\.\s*(?:lwr|upr)\s*\(\s*\)\s*)?(?=[,)])"
+# what can precede a value: '(' or ',' (an argument), '+' (concatenation), ':' (a hash value or the else branch), '?'
+# (the then branch), '=' (an assignment), "return", "??"
+BEFORE_VALUE = r"(?:[(,+:?=]|\breturn|\?\?)\s*"
+# what can follow a value, after an optional case conversion or string conversion: ',' or ')' (an argument), '+',
+# ';', '}', ':' (the then branch) or "??" (a default, which gives the value whenever there is one)
+AFTER_VALUE = r"\s*(?:\.\s*(?:lwr|upr|toString|trim)\s*\(\s*\)\s*)*(?=[,)+;}:]|\?\?)"
 
-# (file relative to qlib/, variable): the reason the protocol in a message cannot hold user information
+# (file relative to qlib/, line): the reason the protocol in that message cannot hold user information
 ALLOWED = {
 }
 
@@ -82,52 +104,151 @@ def code_lines(text):
 
 
 def statements(lines):
-    """Yields (line number, statement code) for each statement: the code lines up to a ';', '{' or '}'."""
+    """Yields (line number, statement code, block depth at its start) for each statement: the code lines up to a
+    ';', '{' or '}'."""
     start = None
     buf = []
+    depth = 0
+    start_depth = 0
     for n, line in enumerate(lines, 1):
         code = line.strip()
         if not code:
             continue
         if start is None:
             start = n
+            start_depth = depth
         buf.append(code)
+        depth += code.count("{") - code.count("}")
         if code.endswith((";", "{", "}")):
-            yield start, " ".join(buf)
+            yield start, " ".join(buf), start_depth
             start = None
             buf = []
     if buf:
-        yield start, " ".join(buf)
+        yield start, " ".join(buf), start_depth
+
+
+class Scope:
+    """The parsed URLs and tainted values known in the blocks of a file: (name, depth of its block) pairs"""
+
+    def __init__(self):
+        self.parsed = {name: 0 for name in MEMBERS}
+        self.tainted = {}
+        # the variables declared in the blocks: an assignment in an inner block (such as a try block) to a variable
+        # declared outside it sets it for the block of the declaration
+        self.declared = {}
+
+    def set(self, names, name, depth):
+        """Records a name for the block of its declaration, if it is declared in an enclosing block"""
+        depth = min(depth, self.declared.get(name, depth), names.get(name, depth))
+        names[name] = depth
+
+    def leave(self, depth):
+        """Forgets the names of the blocks deeper than depth"""
+        for names in (self.parsed, self.tainted, self.declared):
+            for name in [k for k, d in names.items() if d > depth]:
+                del names[name]
+
+
+def value_exprs(scope, merged):
+    """The regular expressions of the protocol of a parsed URL and of a tainted value"""
+    exprs = [r"(?:%s)[^;]*?\)\s*(?:\.\s*protocol\b|\{\s*\"protocol\"\s*\})" % PARSE_CALL]
+    if merged:
+        exprs.append(r"\b\w+\s*(?:\.\s*protocol\b|\{\s*\"protocol\"\s*\})")
+    else:
+        for name in sorted(scope.parsed):
+            exprs.append(r"\b%s\s*(?:\.\s*protocol\b|\{\s*\"protocol\"\s*\})" % re.escape(name))
+    for name in sorted(scope.tainted):
+        exprs.append(r"(?<![\w.$])%s\b(?!\s*[.({\[])" % re.escape(name))
+    return exprs
+
+
+def raw_values(stmt, exprs):
+    """The values in the statement that give a protocol and that get_masked_url_scheme() does not wrap"""
+    found = []
+    for expr in exprs:
+        for m in re.finditer(r"(?:%s)(%s)%s" % (BEFORE_VALUE, expr, AFTER_VALUE), stmt):
+            if re.search(r"get_masked_url_scheme\s*\(\s*$", stmt[:m.start(1)]):
+                continue
+            found.append((m.start(1), m.group(1)))
+    return [v for _, v in sorted(set(found))]
 
 
 def offenders_in(rel, text):
     lines = code_lines(text)
-    names = set(MEMBERS)
-    for line in lines:
-        for m in PARSED.finditer(line):
-            names.add(m.group(1))
-    exprs = [r"parse_url\s*\([^;]*?\)\s*(?:\.\s*protocol\b|\{\s*\"protocol\"\s*\})"]
-    for name in sorted(names):
-        if (rel, name) in ALLOWED:
-            continue
-        exprs.append(r"\b%s\s*(?:\.\s*protocol\b|\{\s*\"protocol\"\s*\})" % re.escape(name))
+    stmts = list(statements(lines))
+    # a file that merges a parsed URL into another hash: found in a first pass, as the merge can come after the
+    # method that gives the protocol
+    merged = False
+    scope = Scope()
+    for n, stmt, depth in stmts:
+        scope.leave(depth)
+        merged = track(stmt, depth, scope) or merged
+    scope = Scope()
     found = []
-    for n, stmt in statements(lines):
-        if not MESSAGE.search(stmt):
-            continue
-        for expr in exprs:
-            for m in re.finditer(ARG % expr, stmt):
-                # the protocol given through get_masked_url_scheme() is the argument of that call
-                if re.search(r"get_masked_url_scheme\s*\(\s*$", stmt[:m.start(1)]):
-                    continue
-                found.append("%s:%d: %s" % (rel, n, m.group(1)))
+    for n, stmt, depth in stmts:
+        scope.leave(depth)
+        if MESSAGE.search(stmt) and (rel, n) not in ALLOWED:
+            for value in raw_values(stmt, value_exprs(scope, merged)):
+                found.append("%s:%d: %s" % (rel, n, re.sub(r"\s+", "", value)))
+        track(stmt, depth, scope)
     return found
 
 
+def track(stmt, depth, scope):
+    """Records the parsed URLs and tainted values that the statement creates; returns True if it merges a parsed URL
+    into another hash"""
+    merged = False
+    # a block that the statement opens holds its parameters
+    inner = depth + stmt.count("{") - stmt.count("}") if stmt.endswith("{") else depth
+    for m in DECL.finditer(stmt):
+        if m.group(1) not in KEYWORDS:
+            scope.declared.setdefault(m.group(2), depth)
+    for m in URLINFO_DECL.finditer(stmt):
+        scope.parsed[m.group(1)] = inner if re.search(r"\(\s*[^;]*$", stmt[:m.start()]) and stmt.endswith("{") \
+            else depth
+    for m in ASSIGN.finditer(stmt):
+        name, op = m.group(1), m.group(2)
+        # the value of the assignment, with the ';' that ends it
+        rhs = stmt[m.end():]
+        if ";" in rhs:
+            rhs = rhs[:rhs.index(";") + 1]
+        if re.match(r"\s*(?:%s)" % PARSE_CALL, rhs):
+            pc = PARSE_CALL_FIELD.search(rhs.rstrip(" ;"))
+            field = (pc.group(1) or pc.group(2)) if pc else None
+            if field == "protocol":
+                scope.set(scope.tainted, name, depth)
+            elif not field:
+                # the parsed URL itself, also when it is merged into the variable or with another hash
+                if op == "+=" or not pc:
+                    merged = True
+                scope.set(scope.parsed, name, depth)
+            continue
+        # the operands of the value itself, not the arguments of a call in it: a parsed URL given to a call is not
+        # copied or merged
+        top = rhs
+        while True:
+            inner_removed = re.sub(r"\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}", "_", top)
+            if inner_removed == top:
+                break
+            top = inner_removed
+        operands = re.findall(r"(?<![\w.$])(\w+)\b(?!\s*[.({\[])", top)
+        parsed_operands = [o for o in operands if o in scope.parsed and o != name]
+        if parsed_operands and not re.search(r"\b(?:get_masked_url|get_safe_url)\s*\(", rhs):
+            if op == "+=" or re.search(r"\+", rhs) or name in scope.parsed:
+                merged = True
+            scope.set(scope.parsed, name, depth)
+            continue
+        if raw_values("=" + rhs, value_exprs(scope, False)):
+            scope.set(scope.tainted, name, depth)
+    return merged
+
+
 class UrlSchemeInMessagesTest(unittest.TestCase):
-    def test_scan_finds_a_protocol_argument(self):
-        """The scan finds the shapes that it is for, and passes the ones that cannot give the user information."""
-        bad = (
+    def check(self, src, expected):
+        self.assertEqual(expected, offenders_in("t.qm", src), src)
+
+    def test_direct_arguments(self):
+        self.check(
             'hash<UrlInfo> uh = parse_url(url);\n'
             'throw "X", sprintf("scheme %y unknown", uh.protocol);\n'
             'raiseError("scheme %y in %y", uh.protocol.lwr(),\n'
@@ -135,47 +256,202 @@ class UrlSchemeInMessagesTest(unittest.TestCase):
             'log(LoggerLevel::INFO, "%s", parse_url(url).protocol);\n'
             'throw "X", sprintf("%y", uh{"protocol"});\n'
             'throw "X", sprintf("%y", uh{"host"});\n'
-            'throw "X", sprintf("%y %y", name, urlh.protocol);\n'
             'error("%y", uh.protocol); /* a comment\n'
-            ' that ends here */\n'
-        )
-        self.assertEqual(["t.qm:2: uh.protocol", "t.qm:3: uh.protocol", "t.qm:5: parse_url(url).protocol",
-                          't.qm:6: uh{"protocol"}', "t.qm:8: urlh.protocol",
-                          "t.qm:9: uh.protocol"], offenders_in("t.qm", bad))
-        good = (
+            ' that ends here */\n',
+            ["t.qm:2: uh.protocol", "t.qm:3: uh.protocol", "t.qm:5: parse_url(url).protocol",
+             't.qm:6: uh{"protocol"}', "t.qm:8: uh.protocol"])
+
+    def test_wrapped_and_not_values(self):
+        self.check(
             'hash<UrlInfo> uh = parse_url(url);\n'
             'throw "X", sprintf("scheme %y unknown", get_masked_url_scheme(uh.protocol));\n'
+            'throw "X", sprintf("%y", get_masked_url_scheme(uh.protocol) ?? "");\n'
             'if (uh.protocol == "http") { x(); }\n'
             'string u = sprintf("%s://%s", uh.protocol ?? "https", uh.host);\n'
+            'string mime = "*/*"; if (x =~ /"/) { y(); }\n'
             '# throw "X", sprintf("%y", uh.protocol);\n'
             'throw "X", sprintf("uh.protocol %y", get_masked_url(url));\n'
             '/** @code{.py}\n'
             'throw "X", sprintf("%y", uh.protocol);\n'
             '    @endcode\n'
             '*/\n'
-            'string mime = "*/*"; if (x =~ /"/) { y(); }\n'
-            'throw "X", sprintf("%y", get_masked_url_scheme(urlh.protocol));\n'
-        )
-        self.assertEqual([], offenders_in("t.qm", good))
+            '*hash ph = Protocols{uh.protocol};\n'
+            'throw "X", sprintf("%y", ph.port);\n'
+            'bool ssl = uh.protocol == "https";\n'
+            'throw "X", sprintf("%y", ssl);\n',
+            [])
+
+    def test_members(self):
+        self.check('throw "X", sprintf("%y %y", name, urlh.protocol);\n'
+                   'throw "X", sprintf("%y", get_masked_url_scheme(urlh.protocol));\n',
+                   ["t.qm:1: urlh.protocol"])
+
+    def test_qore_namespace_and_parse_url_method(self):
+        self.check(
+            'hash<auto> a = Qore::parse_url(url);\n'
+            'throw "X", sprintf("%y", a.protocol);\n'
+            'hash<auto> b = parseUrl(url);\n'
+            'throw "X", sprintf("%y", b.protocol);\n'
+            'hash<auto> c = AbstractConnection::parseUrl(url);\n'
+            'throw "X", sprintf("%y", c.protocol);\n'
+            'hash<auto> d = self.parseUrl(url);\n'
+            'throw "X", sprintf("%y", d.protocol);\n',
+            ["t.qm:2: a.protocol", "t.qm:4: b.protocol", "t.qm:6: c.protocol", "t.qm:8: d.protocol"])
+
+    def test_urlinfo_declarations_and_parameters(self):
+        self.check(
+            'private check(hash<UrlInfo> info) {\n'
+            '    throw "X", sprintf("%y", info.protocol);\n'
+            '}\n'
+            'other() {\n'
+            '    throw "X", sprintf("%y", info.protocol);\n'
+            '    hash<UrlInfo> h;\n'
+            '    throw "X", sprintf("%y", h.protocol);\n'
+            '}\n',
+            ["t.qm:2: info.protocol", "t.qm:7: h.protocol"])
+
+    def test_concatenation(self):
+        self.check(
+            'hash<UrlInfo> uh = parse_url(url);\n'
+            'throw "X", "scheme " + uh.protocol + " unknown";\n'
+            'throw "X", "scheme " + uh.protocol;\n',
+            ["t.qm:2: uh.protocol", "t.qm:3: uh.protocol"])
+
+    def test_copied_into_a_local(self):
+        self.check(
+            'hash<UrlInfo> uh = parse_url(url);\n'
+            'string p = uh.protocol;\n'
+            'throw "X", sprintf("%y", p);\n'
+            'string q = parse_url(url).protocol;\n'
+            'throw "X", sprintf("%y", q);\n'
+            'string s = get_masked_url_scheme(uh.protocol);\n'
+            'throw "X", sprintf("%y", s);\n'
+            'string h = parse_url(url).host;\n'
+            'throw "X", sprintf("%y", h);\n',
+            ["t.qm:3: p", "t.qm:5: q"])
+
+    def test_built_string(self):
+        """A URL built from the protocol and given in a message, as in an on_error handler"""
+        self.check(
+            'on_error {\n'
+            '    hash<UrlInfo> url_info = parse_url(getSafeURL());\n'
+            '    string url = sprintf("%s://", url_info.protocol);\n'
+            '    url += url_info.host;\n'
+            '    rethrow $1.err, sprintf("%s (REST URL %y)", $1.desc, url);\n'
+            '}\n'
+            'throw "X", sprintf("%y", url);\n',
+            ["t.qm:5: url"])
+
+    def test_exception_arg(self):
+        self.check(
+            'hash<UrlInfo> uh = parse_url(url);\n'
+            'throw "X", "unknown scheme", {"scheme": uh.protocol};\n'
+            'throw "X", "unknown scheme", {"scheme": get_masked_url_scheme(uh.protocol)};\n',
+            ["t.qm:2: uh.protocol"])
+
+    def test_merged_hash(self):
+        """A parsed URL merged into options that another method gives the protocol of"""
+        self.check(
+            'constructor(hash<auto> conf) {\n'
+            '    throw "X", sprintf("invalid URL scheme %y", conf.protocol);\n'
+            '}\n'
+            'factory(string url) {\n'
+            '    hash<auto> copts = {};\n'
+            '    hash<UrlInfo> url_info = parse_url(url);\n'
+            '    copts += url_info;\n'
+            '}\n',
+            ["t.qm:2: conf.protocol"])
+        self.check(
+            'hash<UrlInfo> url_info = parse_url(url);\n'
+            'hash<auto> opts = {"a": 1} + url_info;\n'
+            'throw "X", sprintf("%y", opts.protocol);\n',
+            ["t.qm:3: opts.protocol"])
+        # merged directly from the call: the protocol of another hash of the file is given
+        self.check(
+            'a(hash<auto> conf) {\n'
+            '    throw "X", sprintf("%y", conf.protocol);\n'
+            '}\n'
+            'b(string url) {\n'
+            '    hash<auto> opts = {};\n'
+            '    opts += parse_url(url);\n'
+            '}\n',
+            ["t.qm:2: conf.protocol"])
+        self.check(
+            'a(hash<auto> conf) {\n'
+            '    throw "X", sprintf("%y", conf.protocol);\n'
+            '}\n'
+            'b(string url) {\n'
+            '    hash<auto> opts = parse_url(url) + {"a": 1};\n'
+            '}\n',
+            ["t.qm:2: conf.protocol"])
+        # only another key of a parsed URL: no protocol
+        self.check(
+            'a(hash<auto> conf) {\n'
+            '    throw "X", sprintf("%y", conf.protocol);\n'
+            '}\n'
+            'b(string url) {\n'
+            '    string h = parse_url(url).host;\n'
+            '}\n',
+            [])
+
+    def test_default(self):
+        """A "??" default gives the protocol whenever there is one"""
+        self.check(
+            'hash<UrlInfo> uh = parse_url(url);\n'
+            'throw "X", sprintf("%y", uh.protocol ?? "http");\n',
+            ["t.qm:2: uh.protocol"])
+
+    def test_assigned_in_an_inner_block(self):
+        """A variable declared outside a try block and assigned the parsed URL in it"""
+        self.check(
+            'f(string url) {\n'
+            '    hash<auto> purl;\n'
+            '    try {\n'
+            '        purl = parse_url(url);\n'
+            '    } catch (hash<ExceptionInfo> ex) {\n'
+            '        throw "X", "cannot be parsed";\n'
+            '    }\n'
+            '    throw "X", sprintf("%y", purl.protocol);\n'
+            '    hash<UrlInfo> info;\n'
+            '    try {\n'
+            '        info = parse_url(url);\n'
+            '    } catch () {\n'
+            '    }\n'
+            '    throw "X", sprintf("%y", info.protocol);\n'
+            '}\n'
+            'g() {\n'
+            '    throw "X", sprintf("%y", purl.protocol);\n'
+            '}\n',
+            ["t.qm:8: purl.protocol", "t.qm:14: info.protocol"])
+
+    def test_block_scope(self):
+        """A tainted name is forgotten at the end of its block"""
+        self.check(
+            'a() {\n'
+            '    string url = parse_url(u).protocol;\n'
+            '}\n'
+            'b(string url) {\n'
+            '    throw "X", sprintf("%y", url);\n'
+            '}\n',
+            [])
 
     def test_qlib_messages(self):
         files = sorted(p for p in QLIB.rglob("*") if p.suffix in (".qm", ".qc") and p.is_file())
         self.assertGreater(len(files), 100, "the user modules are found")
         found = []
         for path in files:
-            text = path.read_text(encoding="utf-8", errors="replace")
-            if "parse_url" not in text:
-                continue
-            found += offenders_in(path.relative_to(QLIB).as_posix(), text)
+            found += offenders_in(path.relative_to(QLIB).as_posix(), path.read_text(encoding="utf-8",
+                                                                                     errors="replace"))
         self.assertEqual([], found, "the protocol of a parsed URL is given in a message without "
                          "get_masked_url_scheme(): it can hold the password of a URL without a scheme (qore#8912)")
 
     def test_allowed_entries_exist(self):
-        for (rel, name), reason in ALLOWED.items():
+        for (rel, line), reason in ALLOWED.items():
             path = QLIB / rel
             self.assertTrue(path.is_file(), rel)
-            self.assertRegex(path.read_text(encoding="utf-8"), r"\b%s\s*=\s*parse_url\s*\(" % re.escape(name),
-                             "%s: %s" % (rel, reason))
+            lines = path.read_text(encoding="utf-8").splitlines()
+            self.assertGreaterEqual(len(lines), line, "%s:%d: %s" % (rel, line, reason))
+            self.assertRegex(lines[line - 1], r"\bprotocol\b", "%s:%d: %s" % (rel, line, reason))
 
 
 if __name__ == "__main__":

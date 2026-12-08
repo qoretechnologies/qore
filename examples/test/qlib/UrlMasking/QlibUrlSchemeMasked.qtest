@@ -33,6 +33,7 @@
 %requires Util
 %requires QUnit
 %requires ConnectionProvider
+%requires FtpPoller
 %requires HttpClientIo
 %requires ImapClient
 %requires MllpUtil
@@ -69,6 +70,7 @@ public class QlibUrlSchemeMaskedTest inherits QUnit::Test {
         addTestCase("TelnetClient", \telnetClientTest());
         addTestCase("InvalidConnection", \invalidConnectionTest());
         addTestCase("FilesystemConnection", \filesystemConnectionTest());
+        addTestCase("FtpPoller data provider", \ftpPollerTest());
         addTestCase("a valid scheme is given", \validSchemeTest());
 
         set_return_value(main());
@@ -158,6 +160,14 @@ public class QlibUrlSchemeMaskedTest inherits QUnit::Test {
         assertEq(-1, conn.safe_url.find(Secret), conn.safe_url);
         assertEq("<masked>://y", conn.safe_url);
         checkError("INVALID-CONNECTION", "type \"<masked>\" url \"<masked>://y\"", NOTHING, \conn.get());
+    }
+
+    #! the data provider merges the parsed URL into the options of its poller, whose constructor checks the scheme
+    ftpPollerTest() {
+        # the URL is not given in this error
+        checkError("FTPPOLLER-CONSTRUCTOR-ERROR", "invalid URL scheme \"<masked>\"", NOTHING, sub () {
+            new FtpPollerDataProvider({"url": Url});
+        });
     }
 
     filesystemConnectionTest() {

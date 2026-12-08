@@ -2667,7 +2667,8 @@ struct qore_httpclient_priv {
         std::string base_path = connection.path.empty()
             ? (default_path.empty() ? std::string("/") : default_path)
             : connection.path;
-        // the URL is given with any password masked in an error (qore#8912)
+        // the URL is given with any password masked in an error (qore#8912); the text ends at any NUL character, as
+        // the message always did, while the reference is resolved with its whole size
         HttpRefName what{str->c_str(), strlen(str->c_str()), nullptr, 0};
         return resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-URL-ERROR", what, str->c_str(),
             str->size(), connection, base_path, rv.conn, rv.target);
