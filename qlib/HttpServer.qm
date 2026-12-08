@@ -780,8 +780,11 @@ log("started listener on %s", lh.desc);
       body, and a \c Content-Length only if it is the length of the \c GET response's message body (it was always
       \c 0), and an error response to a \c HEAD request has no message body; a \c HEAD request to a handler answering
       \c text/event-stream (including a socket SSE handler) now returns the headers of the \c GET response without
-      starting an SSE stream (in 2.2.1, a \c HEAD request to a socket handler answering \c text/event-stream started
-      the dedicated handler)
+      starting an SSE stream, and for \c GET (and other non-\c HEAD requests) a socket handler answering exactly
+      \c text/event-stream starts a dedicated SSE stream only on a bodyless \c 2xx response other than \c 204
+      (responses with a message body, \c 204, \c 3xx, or \c 4xx/5xx are sent as finite responses; in 2.2.1, a socket
+      handler answering \c text/event-stream started the dedicated handler on \c HEAD and on \c GET even with a
+      message body, a \c 3xx, or a \c 4xx)
     - new @ref HttpServer::HttpServer::acceptsHttpMethod() "acceptsHttpMethod()" method
     - the time allowed for an I/O operation of a connection, which was always 30 seconds, can be set with the new
       \c io_operation_timeout option in @ref HttpServer::HttpServerOptionInfo "HttpServerOptionInfo"
