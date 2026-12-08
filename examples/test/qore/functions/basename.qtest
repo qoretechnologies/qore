@@ -176,6 +176,31 @@ public class BasenameTest inherits QUnit::Test {
             assertEq(ec.trunc, binary(basename(p3)), enc + " basename with truncated lead byte keeps bytes");
             assertEq(binary("/dir"), binary(dirname(p3)), enc + " dirname with truncated lead byte");
         }
+
+        # SF1: on POSIX, byte 0x2f is always a path separator (even in ISO 6937 after a diacritic lead byte 0xc1)
+        if (!PlatformOS || PlatformOS != "Windows") {
+            string iso6937 = binary_to_string(<2f612fc12f62>, "ISO6937");
+            assertEq(<62>, binary(basename(iso6937)), "ISO6937 POSIX basename splits on byte 0x2f");
+            assertEq(<2f612fc1>, binary(dirname(iso6937)), "ISO6937 POSIX dirname splits on byte 0x2f");
+        }
+
+        # SF2: test the Windows DBCS character-boundary walk directly on all platforms in debug builds
+%ifdef QoreDebug
+        # CP932 / Shift_JIS: "C:\\dir\\" (len 7, sep at 6) + <95 5c> ('表', trail byte 0x5c at index 8) -> sep must be 6
+        assertEq(6, dbg_find_last_path_sep_windows(binary_to_string(binary("C:\\dir\\") + <955c>, "CP932")),
+            "CP932 Windows walk skips 0x5c trail byte");
+        assertEq(6, dbg_find_last_path_sep_windows(binary_to_string(binary("C:\\dir\\") + <955c>, "Shift_JIS")),
+            "Shift_JIS Windows walk skips 0x5c trail byte");
+        # GBK / WINDOWS-936: "C:\\" (sep at 2) + <81 5c> (trail byte 0x5c at index 4) -> sep must be 2
+        assertEq(2, dbg_find_last_path_sep_windows(binary_to_string(binary("C:\\") + <815c>, "WINDOWS-936")),
+            "WINDOWS-936 Windows walk skips 0x5c trail byte");
+        # Big5: "C:\\" (sep at 2) + <a5 5c> (trail byte 0x5c at index 4) -> sep must be 2
+        assertEq(2, dbg_find_last_path_sep_windows(binary_to_string(binary("C:\\") + <a55c>, "Big5")),
+            "Big5 Windows walk skips 0x5c trail byte");
+        # Plain ASCII with both '/' and '\\'
+        assertEq(6, dbg_find_last_path_sep_windows("C:/dir\\file"), "ASCII Windows walk finds last separator");
+        assertEq(-1, dbg_find_last_path_sep_windows("plainfile"), "ASCII Windows walk returns -1 when no separator");
+%endif
     }
 
     test_absolute_path_encodings() {

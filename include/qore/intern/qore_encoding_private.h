@@ -375,4 +375,12 @@ DLLLOCAL const QoreEncoding* qore_find_untrusted_encoding(const char* name, size
 */
 DLLLOCAL const QoreEncoding* qore_find_untrusted_encoding(const char* name);
 
+//! Returns true if path functions must convert \a enc via UTF-8 (UTF-16*, UTF-32*, stateful, EBCDIC)
+/** ASCII-compatible multi-byte encodings (Shift_JIS, CP932, GBK, Big5, EUC-*) have needs_boundary_check == true
+    and keep their raw bytes without a lossy UTF-8 round trip (qore#9026).
+*/
+static inline bool q_path_needs_utf8_roundtrip(const QoreEncoding* enc) {
+    return enc != QCS_UTF8 && !enc->isAsciiCompat() && !qore_encoding_private::get(*enc)->needs_boundary_check;
+}
+
 #endif

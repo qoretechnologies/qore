@@ -50,6 +50,7 @@
 #include "qore/intern/QC_Channel.h"
 #include "qore/intern/QoreChannel.h"
 #include "qore/intern/ql_file.h"
+#include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreDir.h"
 #include "qore/intern/HttpClientDrainDebug.h"
@@ -53788,6 +53789,17 @@ static QoreValue f_dbg_socket_reverify_peer(const QoreListNode* params, RuntimeC
 }
 #endif
 
+#ifdef DEBUG
+//! Debug-only: returns the byte offset of the last Windows path separator ('/' or '\\') using the DBCS boundary walk
+/** Returns -1 if no separator is found (qore#9026).
+*/
+static QoreValue f_dbg_find_last_path_sep_windows(const QoreListNode* params, RuntimeConfig&, ExceptionSink*) {
+    const QoreStringNode* path = get_param_value(params, 0).get<const QoreStringNode>();
+    size_t pos = q_find_last_path_sep_windows(*path);
+    return pos == (size_t)-1 ? QoreValue(-1) : QoreValue(static_cast<int64>(pos));
+}
+#endif
+
 void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_jit_lv_path_delete_count", f_dbg_jit_lv_path_delete_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
@@ -55709,6 +55721,8 @@ void init_debug_functions(QoreNamespace& qns) {
         boolTypeInfo, QoreValue(true), "preverify_ok");
     qns.addBuiltinVariant("dbg_socket_reverify_peer", f_dbg_socket_reverify_peer, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashOrNothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_find_last_path_sep_windows", f_dbg_find_last_path_sep_windows, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "path");
 #endif
 }
 

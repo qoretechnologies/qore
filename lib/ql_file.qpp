@@ -2079,8 +2079,7 @@ bool abs = absolute_path(path);
     @since %Qore 0.8.12 this function is a native function in %Qore; moved from the <a href="../../modules/Util/html/index.html">Util</a> module
 */
 bool absolute_path(string path) [flags=CONSTANT,NAMED_ARGS] {
-    const QoreEncoding* enc = path->getEncoding();
-    if (enc != QCS_UTF8 && !enc->isAsciiCompat() && !qore_encoding_private::get(*enc)->needs_boundary_check) {
+    if (q_path_needs_utf8_roundtrip(path->getEncoding())) {
         TempEncodingHelper utf8_path(path, QCS_UTF8, xsink);
         if (!utf8_path) {
             return QoreValue();
@@ -2110,8 +2109,7 @@ bool abs = absolute_path_unix(path);
     @since %Qore 0.8.12 this function is a native function in %Qore; moved from the <a href="../../modules/Util/html/index.html">Util</a> module
 */
 bool absolute_path_unix(string path) [flags=CONSTANT,NAMED_ARGS] {
-    const QoreEncoding* enc = path->getEncoding();
-    if (enc != QCS_UTF8 && !enc->isAsciiCompat() && !qore_encoding_private::get(*enc)->needs_boundary_check) {
+    if (q_path_needs_utf8_roundtrip(path->getEncoding())) {
         TempEncodingHelper utf8_path(path, QCS_UTF8, xsink);
         if (!utf8_path) {
             return QoreValue();
@@ -2141,8 +2139,7 @@ bool abs = absolute_path_windows(path);
     @since %Qore 0.8.12 this function is a native function in %Qore; moved from the <a href="../../modules/Util/html/index.html">Util</a> module
 */
 bool absolute_path_windows(string path) [flags=CONSTANT,NAMED_ARGS] {
-    const QoreEncoding* enc = path->getEncoding();
-    if (enc != QCS_UTF8 && !enc->isAsciiCompat() && !qore_encoding_private::get(*enc)->needs_boundary_check) {
+    if (q_path_needs_utf8_roundtrip(path->getEncoding())) {
         TempEncodingHelper utf8_path(path, QCS_UTF8, xsink);
         if (!utf8_path) {
             return QoreValue();

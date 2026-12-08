@@ -3620,6 +3620,8 @@ DLLLOCAL const char* q_find_last_path_sep(const char* path);
 // find the byte offset of the last path separator in the whole string, including any part after a NUL character, or
 // (size_t)-1 if there is none
 DLLLOCAL size_t q_find_last_path_sep(const QoreString& path);
+//! Finds the byte offset of the last Windows path separator ('/' or '\\'), walking character boundaries for DBCS
+DLLLOCAL size_t q_find_last_path_sep_windows(const QoreString& path);
 
 // reutrns the given file's mode or 0 if the stat() call fails
 DLLLOCAL int q_get_mode(const QoreString& path);

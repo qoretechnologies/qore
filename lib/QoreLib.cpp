@@ -2384,46 +2384,41 @@ const char* q_find_last_path_sep(const char* path) {
 #endif
 }
 
-size_t q_find_last_path_sep(const QoreString& path) {
+size_t q_find_last_path_sep_windows(const QoreString& path) {
     const QoreEncoding* enc = path.getEncoding();
     if (enc != QCS_UTF8) {
         const qore_char_boundary b = qore_string_private::get_char_alignment(enc);
         if (b.charlen) {
             // ASCII-compatible multi-byte encodings (Shift_JIS, CP932, GBK, Big5, EUC-*): walk character
-            // boundaries from the start so a trail byte equal to '\\' (0x5c on Windows) or '/' is never
-            // mistaken for a separator, while keeping the raw bytes intact (no lossy UTF-8 round trip)
+            // boundaries from the start so a trail byte equal to '\\' (0x5c on Windows) is never mistaken
+            // for a separator, while keeping the raw bytes intact (no lossy UTF-8 round trip, qore#9026)
             const char* p = path.c_str();
             const size_t len = path.size();
             size_t last = (size_t)-1;
             size_t i = 0;
             while (i < len) {
                 qore_offset_t clen = b.charlen(p + i, len - i);
-                if (clen == 1) {
-#ifdef _Q_WINDOWS
-                    if (p[i] == '/' || p[i] == '\\') {
-                        last = i;
-                    }
-#else
-                    if (p[i] == QORE_DIR_SEP) {
-                        last = i;
-                    }
-#endif
+                if (clen == 1 && (p[i] == '/' || p[i] == '\\')) {
+                    last = i;
                 }
                 i += (clen > 0 ? static_cast<size_t>(clen) : 1);
             }
             return last;
         }
     }
-#ifdef _Q_WINDOWS
-    // on windows we have to find either '\\' (standard directory separator character) or '/' (UNIX-style, also
-    // accepted on Windows)
-    static constexpr const char* seps = "/\\";
-#else
-    static constexpr const char* seps = QORE_DIR_SEP_STR;
-#endif
-    // the whole string is searched, including any part after a NUL character
-    size_t pos = std::string_view(path.c_str(), path.size()).find_last_of(seps);
+    // on Windows find either '\\' (standard directory separator) or '/' (UNIX-style, also accepted on Windows)
+    size_t pos = std::string_view(path.c_str(), path.size()).find_last_of("/\\");
     return pos == std::string_view::npos ? (size_t)-1 : pos;
+}
+
+size_t q_find_last_path_sep(const QoreString& path) {
+#ifdef _Q_WINDOWS
+    return q_find_last_path_sep_windows(path);
+#else
+    // POSIX kernels treat byte 0x2f as a path separator anywhere, regardless of character encoding (qore#9026)
+    size_t pos = std::string_view(path.c_str(), path.size()).find_last_of(QORE_DIR_SEP_STR);
+    return pos == std::string_view::npos ? (size_t)-1 : pos;
+#endif
 }
 
 // thread-safe basename function (resulting pointer must be free()ed)

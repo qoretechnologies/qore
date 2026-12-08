@@ -1430,7 +1430,8 @@ string fn = basename("/usr/local/bin/file_name");
     @endcode
 
     @note This function only processes the string; it does not access the filesystem, and it processes the whole
-    string, including any NUL characters in it
+    string, including any NUL characters in it. For generic \c UTF-16 and \c UTF-32 inputs (including inputs with a
+    little-endian BOM), the returned string is encoded in big-endian without a BOM.
 
     @throw ENCODING-CONVERSION-ERROR raised if \a path is in a non-ASCII-compatible encoding and cannot be converted
     to or from UTF-8
@@ -1441,7 +1442,7 @@ string fn = basename("/usr/local/bin/file_name");
  */
 string basename(string path) [flags=CONSTANT,NAMED_ARGS] {
     const QoreEncoding* enc = path->getEncoding();
-    if (enc != QCS_UTF8 && !enc->isAsciiCompat() && !qore_encoding_private::get(*enc)->needs_boundary_check) {
+    if (q_path_needs_utf8_roundtrip(enc)) {
         // non-ASCII-compatible encodings (UTF-16*, UTF-32*, stateful, EBCDIC): find the separator in UTF-8 and
         // convert the result back to the path's encoding; ASCII-compatible multi-byte encodings including Shift_JIS
         // and CP932 (which have needs_boundary_check == true) keep their raw bytes and are scanned at character
@@ -1482,7 +1483,8 @@ string dir = dirname("/usr/local/bin/file_name");
     @endcode
 
     @note This function only processes the string; it does not access the filesystem, and it processes the whole
-    string, including any NUL characters in it
+    string, including any NUL characters in it. For generic \c UTF-16 and \c UTF-32 inputs (including inputs with a
+    little-endian BOM), the returned string is encoded in big-endian without a BOM.
 
     @throw ENCODING-CONVERSION-ERROR raised if \a path is in a non-ASCII-compatible encoding and cannot be converted
     to or from UTF-8
@@ -1493,7 +1495,7 @@ string dir = dirname("/usr/local/bin/file_name");
  */
 string dirname(string path) [flags=CONSTANT,NAMED_ARGS] {
     const QoreEncoding* enc = path->getEncoding();
-    if (enc != QCS_UTF8 && !enc->isAsciiCompat() && !qore_encoding_private::get(*enc)->needs_boundary_check) {
+    if (q_path_needs_utf8_roundtrip(enc)) {
         // non-ASCII-compatible encodings (UTF-16*, UTF-32*, stateful, EBCDIC): find the separator in UTF-8 and
         // convert the result back to the path's encoding; ASCII-compatible multi-byte encodings including Shift_JIS
         // and CP932 (which have needs_boundary_check == true) keep their raw bytes and are scanned at character
