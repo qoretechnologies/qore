@@ -51,6 +51,7 @@ list<auto> sub mk() { list<Foo> a = (); list<hash<HD>> b = (); list<E> c = (); r
         addTestCase("cancellation of a thread in a quiescent wait", \cancelledWait());
         addTestCase("errno is kept across the free", \errnoKept());
         addTestCase("a registered foreign thread outside an entry", \foreignThread());
+        addTestCase("a helper that spans the deregistration of a foreign thread", \deregisterInScope());
         addTestCase("Qore code run in a quiescent wait is a misuse", \misuse());
         set_return_value(main());
     }
@@ -326,6 +327,27 @@ list<auto> sub mk() { list<Foo> a = (); list<hash<HD>> b = (); list<E> c = (); r
         assertTrue(QuiescentWaitProbe::foreignThread());
         assertEq(0, call_function("dbg_quiescent_wait_misuse", False));
         assertEq(0, call_function("dbg_quiescent_wait_depth"));
+    }
+
+    #! a helper's scope that spans q_deregister_foreign_thread() is a misuse (debug builds assert; here they count it),
+    #! and the helper must write nothing to the freed thread data when it is left: run in a release build under
+    #! valgrind, the unfixed library reports an invalid write (qore#8758)
+    deregisterInScope() {
+        # the hook of a debug build only: a release build has no assertion to avoid and no hook
+        bool debug = Option::HAVE_LIBRARY_DEBUGGING;
+        if (debug) {
+            call_function("dbg_quiescent_wait_misuse", True);
+        }
+        assertTrue(QuiescentWaitProbe::deregisterInScope(False), "without re-registration");
+        if (debug) {
+            assertGe(1, call_function("dbg_quiescent_wait_misuse", False), "the misuse is counted");
+            call_function("dbg_quiescent_wait_misuse", True);
+        }
+        assertTrue(QuiescentWaitProbe::deregisterInScope(True), "with re-registration (the data may reuse the address)");
+        if (debug) {
+            assertGe(1, call_function("dbg_quiescent_wait_misuse", False), "the misuse is counted");
+            assertEq(0, call_function("dbg_quiescent_wait_depth"));
+        }
     }
 
     misuse() {

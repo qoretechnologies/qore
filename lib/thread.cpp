@@ -3321,15 +3321,30 @@ void* qore_quiescent_wait_enter() noexcept {
     return reinterpret_cast<void*>(state);
 }
 
+#ifdef DEBUG
+static void qore_quiescent_scope_misuse(const char* what);
+#endif
+
 void qore_quiescent_wait_leave(void* state) noexcept {
     if (!state) {
         return;
     }
     uintptr_t s = reinterpret_cast<uintptr_t>(state);
     ThreadData* td = reinterpret_cast<ThreadData*>(s & ~QORE_QUIESCENT_WAIT_CLEARED);
-    // left in the thread that entered it, which has not been deregistered meanwhile
-    assert(td == thread_data.get());
-    assert(td->quiescent_wait_depth);
+    // A scope that spans q_deregister_foreign_thread() is refused (debug builds assert), but a release build must not
+    // write to the ThreadData that the deregistration freed, so the thread's live data is compared by address first
+    // (the freed pointer is only compared, never dereferenced).  The thread has no live data after the
+    // deregistration, or a new one after a re-registration, which can be allocated at the address of the freed one
+    // (ABA): its quiescent_wait_depth is 0 then, as every scope that is open in the thread when it is left was entered
+    // before the deregistration, and the scopes entered after it are strictly nested in it and are left first, so a
+    // depth of 0 identifies the stale scope.
+    if (reinterpret_cast<uintptr_t>(td) != reinterpret_cast<uintptr_t>(thread_data.get())
+        || !td->quiescent_wait_depth) {
+#ifdef DEBUG
+        qore_quiescent_scope_misuse("a quiescent wait left after the thread was deregistered");
+#endif
+        return;
+    }
     --td->quiescent_wait_depth;
     if (s & QORE_QUIESCENT_WAIT_CLEARED) {
         qore_publish_type_epoch(td->type_epoch);
@@ -3357,6 +3372,16 @@ int64 qore_dbg_quiescent_wait_misuse(bool arm) {
     }
     qore_quiescent_misuse_armed.store(false, std::memory_order_release);
     return qore_quiescent_misuse_count.exchange(0, std::memory_order_relaxed);
+}
+
+//! a misuse of a quiescent wait that is counted while armed, else reported and asserted (qore#8758)
+static void qore_quiescent_scope_misuse(const char* what) {
+    if (qore_quiescent_misuse_armed.load(std::memory_order_acquire)) {
+        qore_quiescent_misuse_count.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    fprintf(stderr, "%s (qore#8758)\n", what);
+    assert(false);
 }
 
 void qore_quiescent_wait_check_entry(const char* what) {
@@ -20173,8 +20198,13 @@ int q_deregister_foreign_thread() {
     if (!td || !td->foreign) {
         return -1;
     }
-    // the ThreadData is freed below, and a quiescent wait in scope would write to it when it is left (qore#8758)
-    assert(!td->quiescent_wait_depth);
+    // the ThreadData is freed below; a quiescent wait in scope is left without touching it (qore#8758), but the scope
+    // is a misuse that debug builds refuse
+#ifdef DEBUG
+    if (td->quiescent_wait_depth) {
+        qore_quiescent_scope_misuse("q_deregister_foreign_thread() in a quiescent wait");
+    }
+#endif
 
     // the thread is terminating; cleanup below must not be aborted by a cancellation
     end_thread_cancellation(true);
