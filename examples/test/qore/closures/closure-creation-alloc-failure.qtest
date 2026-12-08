@@ -1,0 +1,325 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The creation of a closure or of a call reference that cannot allocate the memory that it needs releases everything
+# that it took (qore#8942): each step of the creation that can fail (the capture of the closure's variables, its type
+# context and the receiver type of its object, the record of its origin, the allocation of the closure itself) fails
+# in turn (dbg_fail_allocation(n, -8), debug builds; the test is skipped in a release build), and the values that the
+# closure or the reference would have held (objects that count their destruction) must all be destroyed once the code
+# that holds them releases them.  Before the fix, a closure whose type context could not be captured leaked its parse
+# node and its captured variables (debug builds asserted), a failure after the capture of its variables leaked them,
+# and a pseudo-method reference leaked its value.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%exec-class ClosureCreationAllocFailureTest
+
+#! a value held by a closure or a call reference, which counts its destruction
+class Counted {
+    public {
+        static int destroyed = 0;
+        string name;
+        #! decremented when the object is destroyed, if set
+        *Counter done;
+    }
+
+    constructor(string name, *Counter done) {
+        self.name = name;
+        self.done = done;
+    }
+
+    destructor() {
+        ++Counted::destroyed;
+        if (done) {
+            done.dec();
+        }
+    }
+
+    string get() {
+        return name;
+    }
+
+    static string getStatic() {
+        return "static";
+    }
+}
+
+#! a generic class whose method creates a closure with the receiver type of its object
+class Box<T> {
+    public {
+        T val;
+    }
+
+    constructor(T val) {
+        self.val = val;
+    }
+
+    #! the n th step of the creation of the closure fails
+    code make(int n) {
+        Counted t("box");
+        ClosureCreationAllocFailureTest::arm(n);
+        code c = auto sub () { return sprintf("%s:%y", t.name, val); };
+        ClosureCreationAllocFailureTest::disarm();
+        return c;
+    }
+}
+
+#! a class that is not generic, whose method creates a closure bound to its object
+class Plain {
+    #! the n th step of the creation of the closure fails
+    code make(int n) {
+        Counted t("plain-method");
+        ClosureCreationAllocFailureTest::arm(n);
+        code c = auto sub () { return t.name; };
+        ClosureCreationAllocFailureTest::disarm();
+        return c;
+    }
+}
+
+#! the n th step of the creation of a closure in generic code with a type argument fails (the case of the issue)
+code sub make_generic<X>(X v, int n) {
+    Counted t("generic");
+    ClosureCreationAllocFailureTest::arm(n);
+    code c = auto sub () { return sprintf("%s:%y", t.name, v); };
+    ClosureCreationAllocFailureTest::disarm();
+    return c;
+}
+
+#! the n th step of the creation of a closure that is not in generic code fails
+code sub make_plain(int n) {
+    Counted t("plain");
+    Counted u("plain-2");
+    ClosureCreationAllocFailureTest::arm(n);
+    code c = auto sub () { return t.name + "," + u.name; };
+    ClosureCreationAllocFailureTest::disarm();
+    return c;
+}
+
+#! the n th step of the creation of a closure that captures no variable fails
+code sub make_empty(int n) {
+    ClosureCreationAllocFailureTest::arm(n);
+    code c = auto sub () { return "empty"; };
+    ClosureCreationAllocFailureTest::disarm();
+    return c;
+}
+
+#! the n th step of the creation of a closure for a background thread fails; the thread returns the closure's value
+/** The captured object is destroyed when the background thread releases the closure, which can be after this returns:
+    the caller waits for \a done, which its destructor decrements
+*/
+string sub make_background(int n, Counter done) {
+    Counted t("background", done);
+    Queue q();
+    ClosureCreationAllocFailureTest::arm(n);
+    background q.push(string sub () { return t.name; });
+    ClosureCreationAllocFailureTest::disarm();
+    code c = q.get();
+    return c();
+}
+
+#! the n th step of the creation of a pseudo-method reference fails
+code sub make_pseudo_ref(int n) {
+    hash<auto> h = {"t": new Counted("pseudo")};
+    ClosureCreationAllocFailureTest::arm(n);
+    code c = \h.size();
+    ClosureCreationAllocFailureTest::disarm();
+    return c;
+}
+
+#! the n th step of the creation of a method reference to the object fails; the reference does not keep the object
+code sub make_method_ref(Counted t, int n) {
+    ClosureCreationAllocFailureTest::arm(n);
+    code c = \t.get();
+    ClosureCreationAllocFailureTest::disarm();
+    return c;
+}
+
+#! the n th step of the creation of a static method reference fails
+code sub make_static_ref(int n) {
+    ClosureCreationAllocFailureTest::arm(n);
+    code c = \Counted::getStatic();
+    ClosureCreationAllocFailureTest::disarm();
+    return c;
+}
+
+#! the target of a function reference
+string sub ref_target() {
+    return "function";
+}
+
+#! the n th step of the creation of a function reference fails
+code sub make_function_ref(int n) {
+    ClosureCreationAllocFailureTest::arm(n);
+    code c = \ref_target();
+    ClosureCreationAllocFailureTest::disarm();
+    return c;
+}
+
+class ClosureCreationAllocFailureTest inherits QUnit::Test {
+    public {
+        #! the most failures that one case makes before none fails
+        const MaxFailures = 100;
+    }
+
+    constructor() : QUnit::Test("ClosureCreationAllocFailure", "1.0", \ARGV) {
+        addTestCase("a closure in generic code with a type argument", \genericTest());
+        addTestCase("a closure in a method of a generic class", \genericMethodTest());
+        addTestCase("a closure in a method", \methodTest());
+        addTestCase("a closure that is not in generic code", \plainTest());
+        addTestCase("a closure that captures no variable", \emptyTest());
+        addTestCase("a closure for a background thread", \backgroundTest());
+        addTestCase("call references", \callRefTest());
+        set_return_value(main());
+    }
+
+    genericTest() {
+%ifndef QoreDebug
+        testSkip("the allocation failure hooks need a debug build");
+%else
+        # the capture of its two variables, the closure, the environment of its two variables, the type context, the
+        # record of its origin
+        check("generic", 1, "generic:1", string sub (int n) {
+            return make_generic<int>(1, n)();
+        }, 7);
+%endif
+    }
+
+    genericMethodTest() {
+%ifndef QoreDebug
+        testSkip("the allocation failure hooks need a debug build");
+%else
+        Box<int> b(2);
+        # the capture of its variable, the closure, the environment, the receiver type of its object, the record of
+        # its origin
+        check("generic method", 1, "box:2", string sub (int n) {
+            return b.make(n)();
+        }, 6);
+%endif
+    }
+
+    methodTest() {
+%ifndef QoreDebug
+        testSkip("the allocation failure hooks need a debug build");
+%else
+        Plain p();
+        # the capture of its variable, the closure, the environment, the record of its origin
+        check("method", 1, "plain-method", string sub (int n) {
+            return p.make(n)();
+        }, 4);
+%endif
+    }
+
+    plainTest() {
+%ifndef QoreDebug
+        testSkip("the allocation failure hooks need a debug build");
+%else
+        # the capture of its two variables, the closure, the environment of its two variables, the record of its origin
+        check("plain", 2, "plain,plain-2", string sub (int n) {
+            return make_plain(n)();
+        }, 6);
+%endif
+    }
+
+    emptyTest() {
+%ifndef QoreDebug
+        testSkip("the allocation failure hooks need a debug build");
+%else
+        # the closure and the record of its origin
+        check("empty", 0, "empty", string sub (int n) {
+            return make_empty(n)();
+        }, 2);
+%endif
+    }
+
+    backgroundTest() {
+%ifndef QoreDebug
+        testSkip("the allocation failure hooks need a debug build");
+%else
+        # the capture of its variable, the closure, the environment, the record of its origin
+        check("background", 1, "background", string sub (int n) {
+            Counter done(1);
+            on_exit {
+                # the background thread holds the closure until it ends; bounded so that a leaked object, which is
+                # never destroyed, fails the assertion that follows instead of blocking the test
+                done.waitForZero(60s);
+            }
+            return make_background(n, done);
+        }, 4);
+%endif
+    }
+
+    callRefTest() {
+%ifndef QoreDebug
+        testSkip("the allocation failure hooks need a debug build");
+%else
+        # each fails at the record of its origin
+        check("pseudo-method reference", 1, "1", string sub (int n) {
+            return make_pseudo_ref(n)().toString();
+        }, 1);
+        {
+            Counted t("method");
+            check("method reference", 0, "method", string sub (int n) {
+                return make_method_ref(t, n)();
+            }, 1);
+        }
+        check("static method reference", 0, "static", string sub (int n) {
+            return make_static_ref(n)();
+        }, 1);
+        check("function reference", 0, "function", string sub (int n) {
+            return make_function_ref(n)();
+        }, 1);
+%endif
+    }
+
+%ifdef QoreDebug
+    #! runs the operation with each step of the creation failing in turn (n = 1, 2, ...) until it succeeds
+    /** @param label the label of the case
+        @param values the objects that the operation creates, each of which must be destroyed when it returns
+        @param expected the value that the operation returns once the creation succeeds
+        @param op the operation: creates the closure or the reference with the n th step failing, calls it and
+        returns its value
+        @param steps the steps of the creation that the hook fails
+    */
+    private check(string label, int values, string expected, code<string(int)> op, int steps) {
+        on_exit {
+            ClosureCreationAllocFailureTest::disarm();
+        }
+        int failures = 0;
+        for (int n = 1; n <= MaxFailures; ++n) {
+            int destroyed = Counted::destroyed;
+            string rv = ClosureCreationAllocFailureTest::guard(string sub () {
+                return op(n);
+            });
+            assertEq(destroyed + values, Counted::destroyed, sprintf("%s %d: the values are destroyed", label, n));
+            if (rv != "MEMORY-ALLOCATION-ERROR") {
+                assertEq(expected, rv, sprintf("%s %d: the value of the call", label, n));
+                break;
+            }
+            ++failures;
+        }
+        assertEq(steps, failures, label + ": the steps that failed");
+    }
+
+    #! arms the hook for the n th step of the creation of a closure or of a call reference that follows
+    static arm(int n) {
+        dbg_fail_allocation(n, -8);
+    }
+
+    #! disarms the hook
+    static disarm() {
+        dbg_fail_allocation(0, -8);
+    }
+
+    #! returns the result of the call, or the error of an exception that it raises
+    static string guard(code c) {
+        try {
+            return c();
+        } catch (hash<ExceptionInfo> ex) {
+            ClosureCreationAllocFailureTest::disarm();
+            return ex.err;
+        }
+    }
+%endif
+}

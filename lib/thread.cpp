@@ -5713,7 +5713,9 @@ cvv_vec_t* thread_get_closure_vars_for_vlist(const LVarSet* vlist) {
         return nullptr;
     }
 
-    cvv_vec_t* cv = nullptr;
+    // a variable is referenced once it is in the vector, so that an allocation that fails releases exactly the
+    // references taken (qore#8942)
+    ClosureVarVecHolder cv;
     for (lvar_set_t::const_iterator i = vlist->begin(), e = vlist->end(); i != e; ++i) {
         LocalVar* lv = *i;
         ClosureVarValue* frame_cvv = thread_try_find_closure_var_in_current_frame(lv->getName());
@@ -5726,12 +5728,27 @@ cvv_vec_t* thread_get_closure_vars_for_vlist(const LVarSet* vlist) {
         if (!cvv) {
             continue;
         }
-        if (!cv) {
-            cv = new cvv_vec_t;
+        if (!*cv) {
+            cv.reset(new cvv_vec_t);
         }
-        cv->push_back(cvv->refSelf());
+        (*cv)->push_back(cvv);
+        cvv->ref();
+#ifdef DEBUG
+        qore_dbg_closure_creation_fail_point();
+#endif
     }
-    return cv;
+    return cv.release();
+}
+
+void thread_release_closure_vars(cvv_vec_t* cv) {
+    assert(cv);
+    // each variable is normally still held by the frame that it belongs to; an exception that the release of one
+    // raises is handled here
+    ExceptionSink xsink;
+    for (ClosureVarValue* cvv : *cv) {
+        cvv->deref(&xsink);
+    }
+    delete cv;
 }
 
 const QoreTypeInfo* parse_set_implicit_arg_type_info(const QoreTypeInfo* ti) {

@@ -5235,7 +5235,51 @@ DLLLOCAL const QoreClosureBase* thread_set_runtime_closure_env(const QoreClosure
 DLLLOCAL bool thread_has_runtime_closure_env();
 
 typedef std::vector<ClosureVarValue*> cvv_vec_t;
+//! returns the closure-bound variables of \a vlist, each referenced, or nullptr if it has none
+/** @throw std::bad_alloc nothing is then referenced (qore#8942)
+*/
 DLLLOCAL cvv_vec_t* thread_get_closure_vars_for_vlist(const LVarSet* vlist);
+//! releases the references of the closure-bound variables of \a cv and deletes it (see ClosureVarVecHolder)
+DLLLOCAL void thread_release_closure_vars(cvv_vec_t* cv);
+
+//! holds the referenced closure-bound variables of a closure that is created until the closure takes them (qore#8942)
+/** The closure's constructor leaves them to the caller if it fails (see QoreClosureBase)
+*/
+class ClosureVarVecHolder {
+public:
+    DLLLOCAL explicit ClosureVarVecHolder(cvv_vec_t* cv = nullptr) : cv(cv) {
+    }
+
+    DLLLOCAL ~ClosureVarVecHolder() {
+        if (cv) {
+            thread_release_closure_vars(cv);
+        }
+    }
+
+    ClosureVarVecHolder(const ClosureVarVecHolder&) = delete;
+    ClosureVarVecHolder& operator=(const ClosureVarVecHolder&) = delete;
+
+    //! returns the variables held, which the holder keeps
+    DLLLOCAL cvv_vec_t* operator*() const {
+        return cv;
+    }
+
+    //! holds \a n; nothing must be held
+    DLLLOCAL void reset(cvv_vec_t* n) {
+        assert(!cv);
+        cv = n;
+    }
+
+    //! returns the variables held, which the caller then owns
+    DLLLOCAL cvv_vec_t* release() {
+        cvv_vec_t* rv = cv;
+        cv = nullptr;
+        return rv;
+    }
+
+private:
+    cvv_vec_t* cv;
+};
 
 DLLLOCAL void thread_push_frame_boundary();
 DLLLOCAL void thread_pop_frame_boundary();

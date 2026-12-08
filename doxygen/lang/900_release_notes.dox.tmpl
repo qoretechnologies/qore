@@ -3806,6 +3806,10 @@
       value, a quoted name or a cast in the column is given as in the select list (see
       @ref select_option_column_positions)
 
+    - an Oracle select limited with \c ROWNUM (see @ref ora_paging), an Oracle page selected with \c forupdate and a
+      SQL Server create-as-select are generated from their parts, so a value or a quoted name with an SQL keyword in
+      the select list is given as in the select list
+
     - @ref Qore::ReadOnlyFile::getchar() "ReadOnlyFile::getchar()" returned the byte order mark at the start of a file
       or a pipe as a character, and in \c "UTF-16" read the text after a little-endian mark in the wrong byte order
       (see @ref utf16_byte_order) (<a href="https://github.com/qoretechnologies/qore/issues/8779">issue 8779</a>)
