@@ -58,7 +58,7 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             \rolledBackRedeclaration());
         addTestCase("a class that the parent Program's own code declared is kept and not exported", sub () {
             noOriginRedeclaration("Class", "public class Api {\n    public {\n        const Value = 1;\n    }\n}\n",
-                "Api::Value", NOTHING, "'Api'");
+                "Api::Value", NOTHING, "'ReinjectedNoOriginClassNs::Api::Value'");
         });
         addTestCase("a constant that the parent Program's own code declared is kept", sub () {
             # exported, as inherited constants are today (pre-existing, qore#8994): this assertion is to be flipped
@@ -349,7 +349,7 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         @param decl the declaration, the same as in the namespace of this Program
         @param expr the expression in the namespace that reads the declaration's value
         @param value the value of \a expr if a module that requires the module can read it, else NOTHING
-        @param missing the name in the parse error of a module that requires the module if it cannot read it
+        @param missing the reference in the parse error of a module that requires the module if it cannot read it
     */
     private noOriginRedeclaration(string kind, string decl, string expr, auto value, *string missing) {
         string ns = "ReinjectedNoOrigin" + kind + "Ns";
