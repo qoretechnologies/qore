@@ -6,9 +6,19 @@ In Python, a second ``def``, ``class``, or module/class-level assignment with th
 scope silently replaces the first one.  In a ``unittest.TestCase``, a duplicated ``test_*`` method
 silently hides the earlier test so its assertions never run.  This guard walks the AST of every Python
 file under ``examples/test/runner/`` and fails on any duplicate definition in the same block (allowing
-``@<name>.setter``/``@<name>.deleter`` matching the defined name, ``@<name>.register`` or
-``@<x>.register`` on ``_``, ``@overload``, augmented assignments, local variable rebinding inside
-functions, and mutually exclusive ``if``/``else``, ``try``/``except``, or ``match``/``case`` branches).
+``@<name>.getter``/``@<name>.setter``/``@<name>.deleter`` matching the defined name, ``@<x>.register``
+on ``_``, ``@overload``, augmented assignments, self-referencing rebinding such as ``X = f(X)``, and
+mutually exclusive ``if``/``else``, ``try``/``except``, or ``match``/``case`` branches).
+
+Blocks intentionally not checked for duplicate assignments (though still checked for duplicate
+``def``/``class``):
+- ``def`` and ``async def`` bodies (local variable rebinding is normal);
+- ``for``, ``async for``, ``while``, ``with``, and ``async with`` bodies, even at module or class level;
+- separate conditional branches (``if``/``elif``/``else``, ``try``/``except``/``else``/``finally``,
+  ``match``/``case``) relative to each other or to their enclosing block (duplicates within the same
+  conditional branch at module/class level are checked).
+
+``import``/``from ... import`` bindings and ``del`` statements are not tracked.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -27,13 +37,11 @@ _CONDITIONAL_NODES = tuple(
 )
 
 
-def _register_attr(dec):
-    """Return the ``Attribute`` node for ``@x.register`` or ``@x.register(...)``, else ``None``."""
+def _is_register_decorator(dec):
+    """True for ``@x.register`` or ``@x.register(...)`` decorators."""
     if isinstance(dec, ast.Attribute) and dec.attr == "register":
-        return dec
-    if isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute) and dec.func.attr == "register":
-        return dec.func
-    return None
+        return True
+    return isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute) and dec.func.attr == "register"
 
 
 def _is_allowed_redefinition(node):
@@ -47,17 +55,22 @@ def _is_allowed_redefinition(node):
             if dec.attr == "overload":
                 return True
             if (
-                dec.attr in ("setter", "deleter")
+                dec.attr in ("getter", "setter", "deleter")
                 and isinstance(dec.value, ast.Name)
                 and dec.value.id == node.name
             ):
                 return True
-        reg = _register_attr(dec)
-        if reg is not None and (
-            node.name == "_" or (isinstance(reg.value, ast.Name) and reg.value.id == node.name)
-        ):
+        if node.name == "_" and _is_register_decorator(dec):
             return True
     return False
+
+
+def _references_name(expr, name):
+    """True if ``expr`` reads ``name`` as a variable (not as an attribute, keyword, or store target)."""
+    return any(
+        isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Load) and sub.id == name
+        for sub in ast.walk(expr)
+    )
 
 
 def _target_names(target):
@@ -101,11 +114,14 @@ def _walk_block(stmts, label, scope, problems, check_assigns=False):
             if isinstance(node, ast.Assign):
                 for target in node.targets:
                     for name in _target_names(target):
+                        if name in seen and _references_name(node.value, name):
+                            continue
                         _record_name(seen, name, node.lineno, "Assign", label, scope, problems)
                 continue
             if isinstance(node, ast.AnnAssign) and node.value is not None and isinstance(node.target, ast.Name):
-                if node.target.id != "_":
-                    _record_name(seen, node.target.id, node.lineno, "AnnAssign", label, scope, problems)
+                name = node.target.id
+                if name != "_" and not (name in seen and _references_name(node.value, name)):
+                    _record_name(seen, name, node.lineno, "AnnAssign", label, scope, problems)
                 continue
 
         sub_check_assigns = check_assigns and isinstance(node, _CONDITIONAL_NODES)
@@ -226,15 +242,11 @@ class DuplicateDefinitionsTest(unittest.TestCase):
             "@fmt.register\n"
             "def _(x: bytes):\n"
             "    return x.hex()\n"
-            "def reg_same(x):\n"
-            "    return x\n"
-            "@reg_same.register\n"
-            "def reg_same(x: int):\n"
-            "    return x + 1\n"
-            "@reg_same.register(str)\n"
-            "def reg_same(x):\n"
-            "    return x\n"
             "class Holder:\n"
+            "    prop = property()\n"
+            "    @prop.getter\n"
+            "    def prop(self):\n"
+            "        return 0\n"
             "    @property\n"
             "    def val(self):\n"
             "        return 1\n"
@@ -254,7 +266,7 @@ class DuplicateDefinitionsTest(unittest.TestCase):
         self.assertEqual([], find_duplicate_definitions(src, "ok.py"))
 
     def test_rejects_mismatched_decorator_exemptions(self):
-        """A @x.setter, @x.deleter, or @x.register decorator does not exempt a different function name"""
+        """A @x.getter/@x.setter/@x.deleter for another name or @x.register on a non-'_' function is rejected"""
         src = (
             "class Holder:\n"
             "    def test_a(self):\n"
@@ -290,6 +302,9 @@ class DuplicateDefinitionsTest(unittest.TestCase):
             "    @other.something(int)\n"
             "    def _(self):\n"
             "        pass\n"
+            "    @deco(1)\n"
+            "    def _(self):\n"
+            "        pass\n"
             "    def test_f(self):\n"
             "        pass\n"
             "    @a.test_f.register\n"
@@ -308,6 +323,19 @@ class DuplicateDefinitionsTest(unittest.TestCase):
             "    @test_h.something(int)\n"
             "    def test_h(self):\n"
             "        pass\n"
+            "    def test_i(self):\n"
+            "        pass\n"
+            "    @other.getter\n"
+            "    def test_i(self):\n"
+            "        pass\n"
+            "def reg_same(x):\n"
+            "    return x\n"
+            "@reg_same.register\n"
+            "def reg_same(x: int):\n"
+            "    return x + 1\n"
+            "@reg_same.register(str)\n"
+            "def reg_same(x):\n"
+            "    return x\n"
             "class Dup:\n"
             "    pass\n"
             "@overload\n"
@@ -324,11 +352,15 @@ class DuplicateDefinitionsTest(unittest.TestCase):
                 "mismatch.py:25: duplicate FunctionDef 'Holder.test_e' (first defined at line 22)",
                 "mismatch.py:30: duplicate FunctionDef 'Holder._' (first defined at line 27)",
                 "mismatch.py:33: duplicate FunctionDef 'Holder._' (first defined at line 27)",
-                "mismatch.py:38: duplicate FunctionDef 'Holder.test_f' (first defined at line 35)",
-                "mismatch.py:43: duplicate FunctionDef 'Holder.test_g' (first defined at line 40)",
-                "mismatch.py:48: duplicate FunctionDef 'Holder.test_h' (first defined at line 45)",
-                "mismatch.py:51: duplicate FunctionDef 'Holder.test_h' (first defined at line 45)",
-                "mismatch.py:56: duplicate ClassDef 'Dup' (first defined at line 53)",
+                "mismatch.py:36: duplicate FunctionDef 'Holder._' (first defined at line 27)",
+                "mismatch.py:41: duplicate FunctionDef 'Holder.test_f' (first defined at line 38)",
+                "mismatch.py:46: duplicate FunctionDef 'Holder.test_g' (first defined at line 43)",
+                "mismatch.py:51: duplicate FunctionDef 'Holder.test_h' (first defined at line 48)",
+                "mismatch.py:54: duplicate FunctionDef 'Holder.test_h' (first defined at line 48)",
+                "mismatch.py:59: duplicate FunctionDef 'Holder.test_i' (first defined at line 56)",
+                "mismatch.py:64: duplicate FunctionDef 'reg_same' (first defined at line 61)",
+                "mismatch.py:67: duplicate FunctionDef 'reg_same' (first defined at line 61)",
+                "mismatch.py:72: duplicate ClassDef 'Dup' (first defined at line 69)",
             ],
             problems,
         )
@@ -448,6 +480,19 @@ class DuplicateDefinitionsTest(unittest.TestCase):
             "    class LocalCfg:\n"
             "        Z = 1\n"
             "        Z = 2\n"
+            "KW = 1\n"
+            "KW = f(KW=2)\n"
+            "ATTR = 1\n"
+            "ATTR = obj.ATTR\n"
+            "WAL = 1\n"
+            "WAL = (WAL := 2)\n"
+            "WRAP = wrap(WRAP)\n"
+            "WRAP = 2\n"
+            "WRAP_ANN: int = wrap(WRAP_ANN)\n"
+            "WRAP_ANN: int = 2\n"
+            "REBIND_DUP = 1\n"
+            "REBIND_DUP = f(REBIND_DUP)\n"
+            "REBIND_DUP = 2\n"
         )
         problems = find_duplicate_definitions(src, "assigns.py")
         self.assertEqual(
@@ -466,6 +511,12 @@ class DuplicateDefinitionsTest(unittest.TestCase):
                 "assigns.py:29: duplicate Assign 'TRY_CONST' (first defined at line 28)",
                 "assigns.py:33: duplicate Assign 'CHAIN_B' (first defined at line 32)",
                 "assigns.py:37: duplicate Assign 'make_cls.LocalCfg.Z' (first defined at line 36)",
+                "assigns.py:39: duplicate Assign 'KW' (first defined at line 38)",
+                "assigns.py:41: duplicate Assign 'ATTR' (first defined at line 40)",
+                "assigns.py:43: duplicate Assign 'WAL' (first defined at line 42)",
+                "assigns.py:45: duplicate Assign 'WRAP' (first defined at line 44)",
+                "assigns.py:47: duplicate AnnAssign 'WRAP_ANN' (first defined at line 46)",
+                "assigns.py:50: duplicate Assign 'REBIND_DUP' (first defined at line 48)",
             ],
             problems,
         )
@@ -482,10 +533,14 @@ class DuplicateDefinitionsTest(unittest.TestCase):
             )
 
     def test_allows_augmented_conditional_and_local_assignments(self):
-        """Augmented assignments, conditional branches, local rebinding, loops, and annotations are allowed"""
+        """Augmented, self-referencing, conditional, local, loop, and bare-annotation assignments are allowed"""
         src = (
             "COUNT = 0\n"
             "COUNT += 1\n"
+            "REBOUND = (1, 2)\n"
+            "REBOUND = f(REBOUND)\n"
+            "REBOUND_ANN: int = 1\n"
+            "REBOUND_ANN: int = REBOUND_ANN + 1\n"
             "TYPED: int\n"
             "TYPED = 1\n"
             "_: int = 1\n"
@@ -511,6 +566,9 @@ class DuplicateDefinitionsTest(unittest.TestCase):
             "class Cfg:\n"
             "    N = 1\n"
             "    N += 2\n"
+            "    def test_a(self):\n"
+            "        pass\n"
+            "    test_a = unittest.skip('r')(test_a)\n"
             "    if True:\n"
             "        OPT = 1\n"
             "    else:\n"
