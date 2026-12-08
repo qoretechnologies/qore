@@ -332,7 +332,7 @@ class RestClientIoSslVerifyCertStringsTest inherits QUnit::Test {
         foreach auto val in (badValues()) {
             checkRefused("RESTCLIENT-ERROR", moduleError("accept_all_certs", val), sub () {
                 rest_tls_options_for_url({"ssl_pinned_cert": pem, "accept_all_certs": val}, client_url, other_url);
-            }, sprintf("accept_all_certs %y", val));
+            }, sprintf("accept_all_certs: %s", bool_option_label(val)));
         }
         assertEq({"ssl_verify_cert": True}, rest_tls_options_for_url({"ssl_pinned_cert": pem,
             "accept_all_certs": "yes"}, client_url, other_url));
