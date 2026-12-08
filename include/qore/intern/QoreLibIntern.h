@@ -2799,7 +2799,7 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
 
 //! checks the names and string values of HTTP headers to be sent
 /** Names, string values and the strings in list values cannot contain NUL or other control characters than
-    horizontal tab (see q_check_http_text()); a value is not shown in the exception, as a header can carry credentials
+    horizontal tab, or a NEL character, in any encoding (see q_check_http_string()); a value is not shown in the exception, as a header can carry credentials
     (ex: \c Authorization or \c Cookie)
 
     @return 0 if the headers can be sent, -1 if not and an exception was raised
@@ -2834,6 +2834,23 @@ DLLLOCAL int q_check_http_request(const QoreString* method, const QoreString* pa
 */
 DLLLOCAL int q_check_http_text(const char* str, size_t len, const char* what, const char* what_plural,
         const char* err, bool secret, ExceptionSink* xsink);
+
+//! checks a string written to a line or field of an HTTP message as text, in any encoding
+/** The text of the string in UTF-8 is checked as by q_check_http_text(), and it cannot contain a NEL character
+    (U+0085), which some parsers read as a line end either: in an encoding whose bytes are not those of its characters
+    in UTF-8 (EBCDIC, UTF-7), a CR, LF or NEL character is another byte, and the string is converted before it is
+    sent (qore#9022).  A string that cannot be converted to UTF-8 is refused without its text.
+
+    @param secret if true, the string is not shown in the exception, and neither is the position of the character
+    @param check_bytes if true, the bytes of a string in another encoding than UTF-8 are checked as by
+    q_check_http_text() too, for a string that can be written as it is (so that a string in UTF-16, which has NUL
+    bytes, is refused); false for a string that is always converted to UTF-8 or the default encoding before it is
+    used, such as a URL
+
+    @return 0 if the string can be sent, -1 if not and an exception was raised
+*/
+DLLLOCAL int q_check_http_string(const QoreString& str, const char* what, const char* what_plural,
+        const char* err, bool secret, ExceptionSink* xsink, bool check_bytes = true);
 
 //! checks a string written to a command line of a line-based protocol such as FTP
 /** The string cannot contain a NUL character, which would cut it, or a CR or LF character, which would end the

@@ -2819,16 +2819,18 @@ int q_check_http_header_values(const QoreHashNode* headers, const char* err, Exc
         if (v.getType() != NT_STRING) {
             return 0;
         }
-        // a string can be held in inline short string storage, which has no QoreStringNode
-        QoreStringDataHelper str(v);
+        // a string can be held in inline short string storage, which has no QoreStringNode; it is checked as text, as
+        // it is converted before it is sent (qore#9022)
+        QoreStringValueHelper str(v);
         QoreStringMaker what("HTTP header '%s' value", name);
-        return q_check_http_text(str.c_str(), str.size(), what.c_str(), "HTTP header values", err, true, xsink);
+        return q_check_http_string(**str, what.c_str(), "HTTP header values", err, true, xsink);
     };
     ConstHashIterator hi(headers);
     while (hi.next()) {
         // the name is a hash key, which has no NUL character; a CR or LF in it would start another header
         const char* key = hi.getKey();
-        if (q_check_http_text(key, strlen(key), "HTTP header name", "HTTP header names", err, false, xsink)) {
+        QoreString name(key, QCS_DEFAULT);
+        if (q_check_http_string(name, "HTTP header name", "HTTP header names", err, false, xsink)) {
             return -1;
         }
         const QoreValue v = hi.get();
@@ -2852,13 +2854,11 @@ int q_check_http_request(const QoreString* method, const QoreString* path, const
     // the method and request target are written to the request line or HTTP/2 and HTTP/3 pseudo-headers as C strings,
     // which would be cut at a NUL character, and a CR or LF would end the request line and start a header or another
     // request
-    if (method && q_check_http_text(method->c_str(), method->size(), "HTTP method", "HTTP methods", method_err, false,
-            xsink)) {
+    if (method && q_check_http_string(*method, "HTTP method", "HTTP methods", method_err, false, xsink)) {
         return -1;
     }
     if (path && (path_sent_as_is
-            ? q_check_http_text(path->c_str(), path->size(), "HTTP request target", "HTTP request targets", path_err,
-                true, xsink)
+            ? q_check_http_string(*path, "HTTP request target", "HTTP request targets", path_err, true, xsink)
             : q_check_secret_no_nul(path->c_str(), path->size(), "HTTP request target", "HTTP request targets",
                 path_err, xsink))) {
         return -1;
@@ -2915,6 +2915,57 @@ int q_check_http_text(const char* str, size_t len, const char* what, const char*
     }
     return q_raise_bad_char(str, len, p - str, what, what_plural, "a control character",
         "control characters other than horizontal tab", err, secret, xsink);
+}
+
+// sets utf8 to the text of a string of an HTTP message in UTF-8, if it is in another encoding; a string that cannot be
+// converted is refused without its text
+static int q_http_utf8_text(const QoreString& str, TempEncodingHelper& utf8, const char* what,
+        const char* what_plural, const char* err, ExceptionSink* xsink) {
+    if (str.getEncoding() == QCS_UTF8) {
+        return 0;
+    }
+    ExceptionSink conv_xsink;
+    if (utf8.set(&str, QCS_UTF8, &conv_xsink)) {
+        return 0;
+    }
+    // an exception that is not a conversion error (ex: the cancellation of the thread) is raised as it is
+    QoreStringDataHelper conv_err(conv_xsink.getExceptionErr());
+    if (!conv_err || strcmp(conv_err.c_str(), "ENCODING-CONVERSION-ERROR")) {
+        xsink->assimilate(conv_xsink);
+        return -1;
+    }
+    conv_xsink.clear();
+    xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("%s is not valid in its encoding \"%s\"; %s must be "
+        "text", what, str.getEncoding()->getCode(), what_plural));
+    return -1;
+}
+
+int q_check_http_string(const QoreString& str, const char* what, const char* what_plural, const char* err,
+        bool secret, ExceptionSink* xsink, bool check_bytes) {
+    // the bytes are checked, as some paths write the string as it is (and a string in UTF-16 has NUL bytes) ...
+    if (check_bytes && str.getEncoding() != QCS_UTF8
+        && q_check_http_text(str.c_str(), str.size(), what, what_plural, err, secret, xsink)) {
+        return -1;
+    }
+    // ... and the text in UTF-8: in an encoding whose bytes are not those of its characters in UTF-8 (EBCDIC, UTF-7),
+    // a CR, LF or NEL character is another byte, and the string is converted from it before it is sent by others
+    // (qore#9022)
+    TempEncodingHelper utf8;
+    if (q_http_utf8_text(str, utf8, what, what_plural, err, xsink)) {
+        return -1;
+    }
+    const char* p = utf8 ? utf8->c_str() : str.c_str();
+    size_t len = utf8 ? utf8->size() : str.size();
+    if (q_check_http_text(p, len, what, what_plural, err, secret, xsink)) {
+        return -1;
+    }
+    // a NEL character (U+0085, "\xc2\x85" in UTF-8) is read as a line end by some parsers
+    std::string_view text(p, len);
+    size_t i = text.find("\xc2\x85");
+    if (i == std::string_view::npos) {
+        return 0;
+    }
+    return q_raise_bad_char(p, len, i, what, what_plural, "a NEL character", "NEL characters", err, secret, xsink);
 }
 
 int q_check_line_text(const char* str, size_t len, const char* what, const char* what_plural, const char* err,

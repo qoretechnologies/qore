@@ -1,0 +1,265 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# the names and values of the headers of an HTTP request, and its method, are checked as text, in any encoding, and
+# as bytes: a CR, LF or NEL character in an encoding in which it is another byte (EBCDIC, UTF-7) is refused, as it is
+# in UTF-8, since the string is converted before it is sent; a string in UTF-16 is refused for its NUL bytes, as some
+# paths send the bytes of a string (qore#9022)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class HttpClientHeaderEncodingTest
+
+#! a minimal HTTP server that records the bytes received on every connection
+class RecordingHttpServer {
+    private {
+        Socket listener();
+        Mutex m();
+        binary received = binary();
+        Counter running(1);
+        bool stopped;
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        background run();
+    }
+
+    int getPort() {
+        return listener.getPort();
+    }
+
+    #! returns all bytes received
+    binary getReceived() {
+        m.lock();
+        on_exit m.unlock();
+        return received;
+    }
+
+    #! stops the server and waits for it to end
+    stop() {
+        stopped = True;
+        listener.shutdown();
+        listener.close();
+        running.waitForZero();
+    }
+
+    private add(binary b) {
+        m.lock();
+        on_exit m.unlock();
+        received += b;
+    }
+
+    #! accepts connections until the listener is closed; each is served in a thread of its own
+    private run() {
+        on_exit running.dec();
+        while (!stopped) {
+            Socket ns;
+            try {
+                ns = listener.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                # the listener was closed
+                return;
+            }
+            running.inc();
+            background serve(ns);
+        }
+    }
+
+    #! answers each request (without a body) with an empty response until the client closes the connection
+    private serve(Socket ns) {
+        on_exit running.dec();
+        binary buf = binary();
+        while (True) {
+            binary c;
+            try {
+                c = ns.recvBinary(-1, 30s);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            if (!c.size()) {
+                return;
+            }
+            add(c);
+            buf += c;
+            int end;
+            while ((end = buf.find(<0d0a0d0a>)) >= 0) {
+                buf = buf.substr(end + 4);
+                try {
+                    ns.send("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                } catch (hash<ExceptionInfo> ex) {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+public class HttpClientHeaderEncodingTest inherits QUnit::Test {
+    private {
+        # the text that would start an injected header
+        const Injected = "X-Injected: 1";
+
+        # (description, the bytes of the string, its encoding): strings with a line end in an encoding in which it is
+        # another byte than in ASCII, or with a NEL character
+        const Bad = (
+            ("IBM037 LF", <c125c1>, "IBM037"),
+            ("IBM037 CR", <c10dc1>, "IBM037"),
+            ("IBM037 NEL", <c115c1>, "IBM037"),
+            ("IBM500 LF", <c125c1>, "IBM500"),
+            ("IBM1047 NEL", <c115c1>, "IBM1047"),
+            ("UTF-7 LF", binary("a+AAo-b"), "UTF-7"),
+            ("UTF-7 CR", binary("a+AA0-b"), "UTF-7"),
+            ("UTF-7 NEL", binary("a+AIU-b"), "UTF-7"),
+            ("UTF-16LE LF", <61000a006200>, "UTF-16LE"),
+            ("UTF-16BE CR", <0061000d0062>, "UTF-16BE"),
+            ("UTF-16LE NEL", <610085006200>, "UTF-16LE"),
+            ("UTF-8 NEL", <61c28562>, "UTF-8"),
+            ("ISO-8859-1 NEL", <618562>, "ISO-8859-1"),
+            ("UTF-8 LF", <610a62>, "UTF-8"),
+            ("UTF-8 CR", <610d62>, "UTF-8"),
+        );
+    }
+
+    constructor() : Test("HttpClientHeaderEncodingTest", "1.0") {
+        addTestCase("header values in other encodings", \valueTest());
+        addTestCase("header names", \nameTest());
+        addTestCase("default headers", \defaultTest());
+        addTestCase("methods and request targets", \requestTest());
+        addTestCase("socket messages", \socketTest());
+        addTestCase("text in other encodings is sent", \sentTest());
+        set_return_value(main());
+    }
+
+    #! returns the string with the injected header after the given string
+    private static string makeBad(binary b, string enc) {
+        string s = b.toString(enc);
+        return s + convert_encoding(Injected, enc);
+    }
+
+    #! asserts that the call raises err for a control, NEL or NUL character
+    private assertRefused(string err, code call, string desc) {
+        try {
+            call();
+            assertTrue(False, desc + ": no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, desc);
+            # a string in UTF-16 is refused for its NUL bytes, as some paths send its bytes
+            assertRegex("contains (a control character|a NEL character|a NUL character)", ex.desc, desc);
+        }
+    }
+
+    private assertNotInjected(RecordingHttpServer server, string desc) {
+        assertEq(-1, server.getReceived().find(binary(Injected)), desc + ": no header injected");
+    }
+
+    valueTest() {
+        RecordingHttpServer server();
+        on_exit server.stop();
+        HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
+        on_exit h.disconnect();
+        foreach list<auto> c in (Bad) {
+            string v = makeBad(c[1], c[2]);
+            assertRefused("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {"X-Test": v}); }, c[0] + " get");
+            assertRefused("HTTP-CLIENT-HEADER-ERROR", sub () { h.head("/", {"X-Test": v}); }, c[0] + " head");
+            assertRefused("HTTP-CLIENT-HEADER-ERROR", sub () { h.post("/", "x", {"X-Test": v}); }, c[0] + " post");
+            assertRefused("HTTP-CLIENT-HEADER-ERROR", sub () { h.send("x", "PUT", "/", {"X-Test": (v,)}); },
+                c[0] + " send list");
+        }
+        # a value in UTF-16 is refused for its NUL bytes even without a line end, as some paths send its bytes
+        foreach string enc in ("UTF-16LE", "UTF-16BE") {
+            string v = convert_encoding("clean", enc);
+            try {
+                h.get("/", {"X-Test": v});
+                assertTrue(False, enc + ": no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-HEADER-ERROR", ex.err, enc);
+                assertRegex("contains a NUL character", ex.desc, enc);
+            }
+        }
+        assertNotInjected(server, "values");
+    }
+
+    nameTest() {
+        RecordingHttpServer server();
+        on_exit server.stop();
+        HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
+        on_exit h.disconnect();
+        # a hash key is kept in UTF-8; a NEL character in it is refused as a line end
+        foreach string name in ("X-A\u0085" + Injected, "X-A\n" + Injected, "X-A\r" + Injected,
+                convert_encoding("X-A\u0085" + Injected, "IBM037")) {
+            assertRefused("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {name: "v"}); }, sprintf("%y", name));
+        }
+        assertNotInjected(server, "names");
+    }
+
+    defaultTest() {
+        RecordingHttpServer server();
+        on_exit server.stop();
+        foreach list<auto> c in (Bad) {
+            string v = makeBad(c[1], c[2]);
+            assertRefused("HTTP-CLIENT-OPTION-ERROR", sub () {
+                HTTPClient h({"url": "http://127.0.0.1:" + server.getPort(), "headers": {"X-Test": v}});
+            }, c[0] + " headers option");
+            HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
+            assertRefused("HTTP-CLIENT-OPTION-ERROR", sub () { h.addDefaultHeaders({"X-Test": v}); },
+                c[0] + " addDefaultHeaders");
+            h.get("/");
+            h.disconnect();
+        }
+        assertNotInjected(server, "default headers");
+    }
+
+    requestTest() {
+        RecordingHttpServer server();
+        on_exit server.stop();
+        HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
+        on_exit h.disconnect();
+        foreach list<auto> c in (Bad) {
+            string v = makeBad(c[1], c[2]);
+            # the request target is percent-encoded before it is sent: it is refused only for a NUL byte, which would
+            # cut it, and starts no header otherwise
+            try {
+                h.send(NOTHING, "GET", "/a" + v);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-URL-ERROR", ex.err, c[0] + " path");
+                assertRegex("contains a NUL character", ex.desc, c[0] + " path");
+            }
+            assertRefused("HTTP-CLIENT-METHOD-ERROR", sub () { h.send(NOTHING, "GET" + v, "/"); }, c[0] + " method");
+        }
+        assertNotInjected(server, "requests");
+    }
+
+    socketTest() {
+        RecordingHttpServer server();
+        on_exit server.stop();
+        Socket s();
+        s.connect("127.0.0.1:" + server.getPort());
+        on_exit s.close();
+        foreach list<auto> c in (Bad) {
+            string v = makeBad(c[1], c[2]);
+            assertRefused("SOCKET-SEND-ERROR", sub () { s.sendHTTPMessage("GET", "/", "1.1", {"X-Test": v}); },
+                c[0] + " sendHTTPMessage");
+        }
+        assertNotInjected(server, "socket");
+    }
+
+    #! a header value in another encoding without a line end is sent in UTF-8
+    sentTest() {
+        RecordingHttpServer server();
+        on_exit server.stop();
+        foreach string enc in ("IBM037", "IBM500", "UTF-7", "ISO-8859-1") {
+            string v = convert_encoding("val-é-" + enc, enc);
+            HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
+            h.get("/", {"X-Test": v});
+            h.disconnect();
+            assertNeq(-1, server.getReceived().find(binary("\r\nX-Test: val-é-" + enc + "\r\n")), enc);
+        }
+    }
+}
