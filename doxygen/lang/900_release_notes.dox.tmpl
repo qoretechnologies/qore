@@ -600,10 +600,10 @@
     @ref SqlUtil::sql_check_cast_type() "sql_check_cast_type()"; the type is written into the SQL (issue #6572).
 
     @par SqlUtil Writes No Caller Text Into the SQL of a Select
-    In @ref sqlutilintro "SqlUtil", a \c "comment" or \c "hint" select option that could end its SQL comment or that has
-    a \c "%" placeholder character raises \c OPTION-ERROR; a value given with @ref SqlUtil::cop_value() "cop_value()" to
-    an arithmetic column operator is an SQL literal, an alias referenced in a superquery or a window is an identifier,
-    and a string first argument of the Oracle \c in expression is bound (issue #6574).
+    In @ref sqlutilintro "SqlUtil", a \c "comment" or \c "hint" select option that could end its SQL comment, has a
+    \c "%" or an unclosed quote raises \c OPTION-ERROR; a @ref SqlUtil::cop_value() "cop_value()" value of an arithmetic
+    column operator is an SQL literal, an alias referenced in a superquery or a window is an identifier, and a string
+    first argument of the Oracle \c in expression is bound (issue #6574).
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     Every regular expression match (operators, functions and classes) raises an \c INVALID-ENCODING exception for a
@@ -3801,6 +3801,15 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
+      @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a
+      value, a quoted name or a cast in the column is given as in the select list (see
+      @ref select_option_column_positions)
+
+    - an Oracle select limited with \c ROWNUM (see @ref ora_paging), an Oracle page selected with \c forupdate and a
+      SQL Server create-as-select are generated from their parts, so a value or a quoted name with an SQL keyword in
+      the select list is given as in the select list
+
     - @ref Qore::ReadOnlyFile::getchar() "ReadOnlyFile::getchar()" returned the byte order mark at the start of a file
       or a pipe as a character, and in \c "UTF-16" read the text after a little-endian mark in the wrong byte order
       (see @ref utf16_byte_order) (<a href="https://github.com/qoretechnologies/qore/issues/8779">issue 8779</a>)
@@ -3919,6 +3928,10 @@
       without synchronization, nor use it once destroyed, when the Program that owns the namespace is destroyed while
       the copies are in use: in method calls and in the C++ API's \c QoreClass::getProgram() and \c getNamespace()
       (<a href="https://github.com/qoretechnologies/qore/issues/8155">issue 8155</a>)
+    - a closure created in the code of a class no longer reads the class after it is freed when the closure outlives
+      the @ref Qore::Program "Program" that defines the class (ex: a callback that Java keeps until the JVM is
+      destroyed): releasing or calling such a closure that sandboxed code created crashed the process; the closure now
+      references the class (<a href="https://github.com/qoretechnologies/qore/issues/8894">issue 8894</a>)
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
 

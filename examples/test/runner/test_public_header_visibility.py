@@ -151,29 +151,6 @@ def split_category(reason):
     return category.strip(), text.strip()
 
 
-CATEGORIES = ("constructor", "destructor", "virtual", "operator", "used-inline", "to-move")
-
-
-def kind_of(owner, declaration):
-    """The kind of a declaration: 'destructor', 'operator', 'constructor', 'virtual' or 'member'"""
-    if re.match(r"(virtual\s+)?~", declaration):
-        return "destructor"
-    if re.search(r"\boperator\b", declaration):
-        return "operator"
-    name = re.search(r"(~?\w+)\s*\(", declaration)
-    if name and name.group(1) == owner:
-        return "constructor"
-    if re.search(r"\b(virtual|override)\b", declaration):
-        return "virtual"
-    return "member"
-
-
-def split_category(reason):
-    """('category', 'text') of the part after ' # ': 'category' or 'category: text'"""
-    category, _, text = reason.partition(":")
-    return category.strip(), text.strip()
-
-
 class PublicHeaderVisibilityTest(unittest.TestCase):
     def test_no_new_hidden_declaration(self):
         """A header of the module API does not declare a function that the library does not export"""
@@ -194,24 +171,6 @@ class PublicHeaderVisibilityTest(unittest.TestCase):
         """An entry is listed once"""
         duplicates = sorted(key for key, lines in allowlist_entries().items() if len(lines) > 1)
         self.assertEqual([], duplicates)
-
-    def test_every_entry_has_a_category_that_fits(self):
-        """An entry says why it is in a public header, and the reason fits the declaration"""
-        problems = []
-        for key, lines in sorted(allowlist_entries().items()):
-            header, owner, declaration = key.split("|", 2)
-            category, text = split_category(lines[0][1])
-            kind = kind_of(owner, declaration)
-            if category not in CATEGORIES:
-                problems.append("%s: category '%s' is not one of %s" % (key, category, ", ".join(CATEGORIES)))
-            elif kind != "member" and category != kind:
-                problems.append("%s: a %s is filed as '%s'" % (key, kind, category))
-            elif kind == "member" and category not in ("used-inline", "to-move"):
-                problems.append("%s: a member function can only be 'used-inline' or 'to-move', not '%s'"
-                                % (key, category))
-            elif category == "used-inline" and not text:
-                problems.append("%s: 'used-inline' needs the inline code that calls it, after a colon" % key)
-        self.assertEqual([], problems, "allowlist entries without a fitting category (see the docstring of this file)")
 
     def test_every_entry_has_a_category_that_fits(self):
         """An entry says why it is in a public header, and the reason fits the declaration"""
@@ -256,18 +215,6 @@ DLLLOCAL void free_function(const char* s);
 """)
             self.assertEqual([("X", "void hidden(int a)"), ("X", "static void helper()"),
                               ("", "void free_function(const char* s)")], declarations(header))
-
-    def test_kind_of(self):
-        """The kind of a declaration follows its text"""
-        self.assertEqual("destructor", kind_of("X", "~X()"))
-        self.assertEqual("destructor", kind_of("X", "virtual ~X()"))
-        self.assertEqual("operator", kind_of("X", "X& operator=(const X&)"))
-        self.assertEqual("operator", kind_of("X", "void* operator new(size_t)"))
-        self.assertEqual("constructor", kind_of("X", "X(int a)"))
-        self.assertEqual("virtual", kind_of("X", "virtual int f() const"))
-        self.assertEqual("virtual", kind_of("X", "int f() const override"))
-        self.assertEqual("member", kind_of("X", "int f() const"))
-        self.assertEqual("member", kind_of("X", "static void helper()"))
 
     def test_kind_of(self):
         """The kind of a declaration follows its text"""

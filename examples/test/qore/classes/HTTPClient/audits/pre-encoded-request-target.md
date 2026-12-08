@@ -20,7 +20,9 @@ The Debug library SHA-256 is
 The source and test digests are in /tmp/wsdl-p3-37-core-uri-manifest.json.
 
 Run python3 examples/test/qore/classes/HTTPClient/test_pre_encoded_request_target.py -v
-with the tested Qore in PATH and its library in LD_LIBRARY_PATH. QORE_EXEC_MODE
+with QORE_BINARY set to the tested Qore: it runs the Qore that
+examples/test/runner/qore_executable.py selects (QORE_BINARY, else QORE_TEST_BUILD_DIR,
+else the build of the source tree; never the qore on PATH). QORE_EXEC_MODE
 selects AST, IR, JIT or tiered execution. QORE_TEST_VALGRIND_DIR enables separate,
 unfiltered Valgrind diagnostic logs. Each run covers ten exact successful request
 targets and 39 rejected unencoded paths, including reuse after rejection. Both the

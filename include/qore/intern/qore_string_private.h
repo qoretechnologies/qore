@@ -353,6 +353,20 @@ public:
         return blen;
     }
 
+    //! Validates the trailing bytes [start, len) not yet walked, raising INVALID-ENCODING if invalid (qore#8830)
+    DLLLOCAL int validateTail(const char* b, size_t start, ExceptionSink* xsink) const {
+        if (start >= len) {
+            return 0;
+        }
+        bool invalid = false;
+        getLengthFrom(b, start, invalid);
+        if (invalid) {
+            raiseInvalidEncoding(xsink);
+            return -1;
+        }
+        return 0;
+    }
+
     //! Returns the number of characters from byte offset \a start to the end of the string
     /** As getEncoding()->getLength(b + start, b + len, invalid); \a start must be the offset of a character
 
@@ -1137,8 +1151,9 @@ public:
         }
 
         const char* b = effective_buf();
-        // do simple index
-        if (!getEncoding()->isMultiByte()) {
+        // do simple index (single-byte encodings and UTF-8 strings known to be pure ASCII; qore#8830)
+        if (!getEncoding()->isMultiByte()
+                || (getEncoding() == QCS_UTF8 && getAsciiPrefix(b, 0) == len)) {
             if (pos < 0) {
                 pos = len + pos;
                 if (pos < 0) {
@@ -1151,23 +1166,74 @@ public:
             return index_simple(b, len, needle->c_str(), needle->size(), pos, getCharAlignment());
         }
 
-        // do multibyte index()
-        if (findByteOffset(pos, xsink))
-            return -1;
-        if (pos < 0)
-            pos = 0;
-        else if (pos >= (qore_offset_t)len)
-            return -1;
-
-        qore_offset_t ind = index_simple(b + pos, len - pos, needle->c_str(), needle->size(), 0,
-            getCharAlignment(), pos);
-        if (ind != -1) {
-            ind = getCharPosTo(b, pos + ind, xsink);
-            if (*xsink)
+        // do multibyte index() in a single prefix walk: keep char_pos at byte_pos so only [byte_pos, match_byte)
+        // is scanned when converting the match back to a character index (qore#8830)
+        const bool is_utf8 = (getEncoding() == QCS_UTF8);
+        size_t char_pos;
+        size_t byte_pos;
+        if (pos < 0) {
+            size_t clen;
+            if (getCharLength(clen, xsink)) {
                 return -1;
+            }
+            pos += clen;
+            if (pos <= 0) {
+                char_pos = 0;
+                byte_pos = 0;
+            } else {
+                char_pos = static_cast<size_t>(pos);
+                if (is_utf8 && clen == len) {
+                    return index_simple(b, len, needle->c_str(), needle->size(), pos, 1);
+                }
+                byte_pos = getByteLenFrom(b, 0, char_pos, xsink);
+                if (*xsink) {
+                    return -1;
+                }
+            }
+        } else if (pos == 0) {
+            char_pos = 0;
+            byte_pos = 0;
+        } else {
+            char_pos = static_cast<size_t>(pos);
+            byte_pos = getByteLenFrom(b, 0, char_pos, xsink);
+            if (*xsink) {
+                return -1;
+            }
+        }
+        if (byte_pos >= len) {
+            return -1;
         }
 
-        return ind;
+        qore_offset_t ind = index_simple(b + byte_pos, len - byte_pos, needle->c_str(), needle->size(), 0,
+            getCharAlignment(), byte_pos);
+        if (ind == -1) {
+            return -1;
+        }
+        if (ind == 0) {
+            return static_cast<qore_offset_t>(char_pos);
+        }
+        if (is_utf8) {
+            size_t match_byte = byte_pos + static_cast<size_t>(ind);
+            size_t prefix = getAsciiPrefix(b, match_byte);
+            if (match_byte <= prefix) {
+                return static_cast<qore_offset_t>(match_byte);
+            }
+            size_t scan_start = byte_pos >= prefix ? byte_pos : prefix;
+            size_t base_chars = byte_pos >= prefix ? char_pos : prefix;
+            bool invalid;
+            QORE_DBG_STRING_SCAN(match_byte - scan_start);
+            size_t delta = QCS_UTF8->getCharPos(b + scan_start, b + match_byte, invalid);
+            if (invalid) {
+                raiseInvalidEncoding(xsink);
+                return -1;
+            }
+            return static_cast<qore_offset_t>(base_chars + delta);
+        }
+        size_t delta = getEncoding()->getCharPos(b + byte_pos, b + byte_pos + ind, xsink);
+        if (*xsink) {
+            return -1;
+        }
+        return static_cast<qore_offset_t>(char_pos + delta);
     }
 
     DLLLOCAL qore_offset_t bindex(const QoreString& needle, qore_offset_t pos) const {

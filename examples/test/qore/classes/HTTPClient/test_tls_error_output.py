@@ -2,10 +2,12 @@
 """Caught TLS handshake failures preserve diagnostics without writing to stderr.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
-Run with a Debug Qore in PATH and LD_LIBRARY_PATH pointing to its build directory.
+Runs a Debug Qore: the one that examples/test/runner/qore_executable.py selects (QORE_BINARY,
+else QORE_TEST_BUILD_DIR, else the build of the source tree; never the qore on PATH).
 QORE_TEST_VALGRIND_DIR enables Valgrind with separate, unfiltered diagnostic logs.
 """
 from contextlib import contextmanager
+import importlib.util
 import os
 from pathlib import Path
 import socket
@@ -17,6 +19,18 @@ import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parent
+
+
+def load_qore_executable():
+    """Loads examples/test/runner/qore_executable.py, which selects the Qore under test (never the one on PATH)."""
+    path = ROOT.parents[2] / "runner" / "qore_executable.py"
+    spec = importlib.util.spec_from_file_location("qore_executable", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+QORE_EXECUTABLE = load_qore_executable()
 
 
 @contextmanager
@@ -70,6 +84,7 @@ def peer(context):
 
 class TlsErrorOutputTest(unittest.TestCase):
     def exchange(self, trusted, matching_name):
+        qore = QORE_EXECUTABLE.select_qore()
         with tempfile.TemporaryDirectory(prefix="qore-tls-output-") as directory:
             directory = Path(directory)
             key = directory / "key.pem"
@@ -81,11 +96,11 @@ class TlsErrorOutputTest(unittest.TestCase):
                            check=True, capture_output=True, timeout=30)
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(certificate, key)
-            environment = dict(os.environ)
+            environment = QORE_EXECUTABLE.child_environment(qore)
             # Isolate trust from the host and from the caller's OpenSSL settings.
             environment["SSL_CERT_DIR"] = str(directory)
             environment["SSL_CERT_FILE"] = str(certificate if trusted else directory / "absent.pem")
-            command = ["qore", "-b", "--enable-debug", "--exec-mode=" + os.getenv("QORE_EXEC_MODE", "jit")]
+            command = [qore, "-b", "--enable-debug", "--exec-mode=" + os.getenv("QORE_EXEC_MODE", "jit")]
             if log_directory := os.getenv("QORE_TEST_VALGRIND_DIR"):
                 log = Path(log_directory) / (self._testMethodName + ".log")
                 command = ["valgrind", "--fair-sched=yes", "--error-exitcode=90", "--leak-check=full",

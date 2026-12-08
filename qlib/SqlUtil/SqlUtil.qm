@@ -278,10 +278,13 @@ module SqlUtil {
       6572</a>)
     - no text given to a select is written into its SQL where it could change the query: a
       @ref select_option_comment "comment" or @ref select_option_hint "hint" that could end its SQL comment or that
-      has a \c "%" placeholder character raises \c OPTION-ERROR (it is written right after the \c select keyword,
-      a hint first), a value given with
+      has a \c "%" placeholder character or a quote that is not closed in it raises \c OPTION-ERROR (it is written
+      right after the \c select keyword, a hint first), a value given with
       @ref SqlUtil::cop_value() "cop_value()" to an arithmetic column operator is an SQL literal of the database, as
       in the select list, and an alias referenced in a superquery or a window is given as an identifier (<a href="https://github.com/qoretechnologies/qore/issues/6574">issue 6574</a>)
+    - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option is
+      the expression of the column without its alias, generated as SQL, so a value, a quoted name or a cast in the
+      column is given as in the select list (see @ref select_option_column_positions)
     - added @ref SqlUtil::AbstractSqlUtilBase::getSqlStringLiteral() "AbstractSqlUtilBase::getSqlStringLiteral()" and
       @ref SqlUtil::AbstractSqlUtilBase::checkSqlStringValue() "AbstractSqlUtilBase::checkSqlStringValue()": a string
       given in an SQL string literal whose encoding is invalid or that has a NUL character is refused with
@@ -1141,8 +1144,9 @@ select /* foo bar *<!--%%-->/ ...
     @endcode
     @warning Oracle: using different comments in the same SQL can lead to new optimizer statement hard parsing.
     @note The comment is written into an SQL comment right after the \c select keyword, so a comment that contains
-    \c "/<!--%%-->*", \c "*<!--%%-->/", \c "%" (which some database drivers read as a placeholder) or a NUL
-    character raises an \c OPTION-ERROR exception
+    \c "/<!--%%-->*", \c "*<!--%%-->/", \c "%" (which some database drivers read as a placeholder), a NUL
+    character, or a single or double quote that is not closed in it (a doubled quote in a quoted text is a quote
+    character, as in SQL) raises an \c OPTION-ERROR exception
 
     @subsubsection select_option_hint Select Option "hint"
     In database query operations, various SQL implementations use hints as additions to the SQL standard that instruct the database engine on how to execute the query. For example, a hint may tell the engine to use as little memory as possible (even if the query will run slowly), or to use or not to use an index (even if the query optimizer would decide otherwise).
@@ -1157,8 +1161,8 @@ select /*+ full(a) *<!--%%-->/ ...
     @endcode
     The string is taken as-is and it's up to the caller to handle correct aliases in join functions etc.; as it is
     written into an SQL comment right after the \c select keyword, a hint that contains \c "/<!--%%-->*",
-    \c "*<!--%%-->/", \c "%" or a NUL character raises an \c OPTION-ERROR exception; a hint is written before a
-    comment
+    \c "*<!--%%-->/", \c "%", a NUL character or a single or double quote that is not closed in it raises an
+    \c OPTION-ERROR exception, as a @ref select_option_comment "comment" does; a hint is written before a comment
     @note Hints are platform dependent. Curently only Oracle and some versions of PostgreSQL hints are supported in Sqlutil module.
     @warning Use hints only when you know what you are doing.
 
@@ -1239,7 +1243,8 @@ hash<auto> sh = {
     - a simple string giving a column name; ex: \c "name"
     - a simple string with a column name preceded by a \c "-" sign; ex: \c "-name", meaning that that column should be sorted in descending order
     - a string giving a table or table alias and a column name in dot notation (for use with @ref select_option_join "joins"); ex: \c "q.name"
-    - a positive integer giving the column number for the ordering
+    - a positive integer giving the column number for the ordering: the expression of the column of the select list
+      in that position without its alias (see @ref select_option_column_positions)
     - a column alias of the query (made with @ref SqlUtil::cop_as() "cop_as()"), whose definition is used, except
       for an alias of a distinct column (@ref SqlUtil::cop_distinct() "cop_distinct()"), which is given by its name
     - a hash with the following keys:
@@ -1348,6 +1353,13 @@ hash<auto> sh = {
     The \c "groupby" option allows for aggregate SQL column operator functions to be used (ex: @ref cop_max(), cop_min()) in select statements.
     The \c "groupby" hash key should be assigned to a list of column specifiers or a single column specifier.  Column specifiers for the \c "groupby"
     key are strings giving column names, optionally in dot notation or positive column numbers.
+
+    @anchor select_option_column_positions
+    A positive column number in the \c "groupby" or @ref select_option_orderby "orderby" option stands for the
+    expression of the column of the select list in that position, without its alias: for a column given with
+    @ref SqlUtil::cop_as() "cop_as()", with another column operator that gives an alias (such as
+    @ref SqlUtil::cop_seq() "cop_seq()") or with an alias expression, the SQL of the expression is generated without
+    the alias, so a value, a quoted name or a cast in the column is given as in the select list.
 
     @subsubsection select_option_having Select Option "having"
     <b>Having Example:</b>
@@ -3861,6 +3873,13 @@ public namespace SqlUtil {
             @since %SqlUtil 3.11.0
         */
         *string column_prefix;
+
+        #! The select list of the select generated, as written after the \c select keyword
+        /** For a driver that makes another select with the same columns from the select generated
+
+            @since %SqlUtil 3.11.0
+        */
+        *string select_list;
     }
 
     #! a hash of default column operator descriptions
