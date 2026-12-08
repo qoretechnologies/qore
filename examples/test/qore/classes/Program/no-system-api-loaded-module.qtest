@@ -43,13 +43,14 @@ class NoSystemApiLoadedModuleTest inherits QUnit::Test {
         addTestCase("a child of a child", \grandchildTest());
         addTestCase("a child that inherits the system API has the module and the feature", \inheritedTest());
         addTestCase("a child that keeps part of the system API out keeps the inherited module", \partialTest());
+        addTestCase("a definition of another origin is still refused by importSystemApi()", \otherOriginTest());
+        addTestCase("a binary module that the process has not loaded before", \unloadedModuleTest());
         set_return_value(main());
     }
 
     private bool hasNamespace(Program pgm) {
         try {
-            Namespace::forName(pgm, NsPath);
-            return True;
+            return exists Namespace::forName(pgm, NsPath);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "UNKNOWN-NAMESPACE") {
                 rethrow;
@@ -146,5 +147,29 @@ class NoSystemApiLoadedModuleTest inherits QUnit::Test {
         # the namespace that the child inherited is not merged over
         pgm.loadModule("cppapiuser");
         assertTrue(hasClass(pgm));
+    }
+
+    otherOriginTest() {
+        # (a) the child loads json; user code that defines a definition of json is refused when it is parsed: the
+        # definition of the module is the only one of its name
+        Program pgm(PO_NO_SYSTEM_API | PO_NO_CHILD_PO_RESTRICTIONS);
+        pgm.loadModule("json");
+        assertThrows("PARSE-EXCEPTION", sub () {
+            pgm.parse("namespace Qore { namespace Json { sub make_json() {} } }\n", "other");
+        });
+        # (b) a child that has not loaded json and defines the name of a function of json: refused as on a Program
+        # that has no loaded module
+        Program pgm2(PO_NO_SYSTEM_API | PO_NO_CHILD_PO_RESTRICTIONS);
+        pgm2.parse("namespace Qore { namespace Json { sub make_json() {} } }\n", "user-json");
+        assertThrows("IMPORT-SYSTEM-API-ERROR", \pgm2.importSystemApi());
+    }
+
+    unloadedModuleTest() {
+        # a module that no code of the process has loaded before is loaded into the child as always
+        string mod = "cppapitest";
+        assertFalse(exists get_module_hash(){mod}, "the module is not loaded in the process before the test");
+        Program pgm(PO_NO_SYSTEM_API);
+        pgm.loadModule(mod);
+        assertTrue(inlist(mod, pgm.getFeatureList()));
     }
 }
