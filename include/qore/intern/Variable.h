@@ -1492,8 +1492,6 @@ private:
     // helper is limited in size (see the static_assert after the class), and a bool of its own takes a byte
     //! true if a container of ocvec was reached through a weak reference (qore#7321)
     bool path_has_weak_step : 1 = false;
-    // flag if the changed value was a container before the assignment
-    bool before : 1 = false;
     // flag to suppress the recursive-reference scan of the target RObject in the destructor; set only when the
     // caller can guarantee that the set of objects reachable from the lvalue is unchanged (see
     // suppressObjectScan())
@@ -1504,13 +1502,6 @@ private:
     bool removal_object_reported : 1 = false;
     //! set when a value removed from an object needs a recursive-reference scan; see objectRemoved()
     bool removal_object_scan : 1 = false;
-    //! true for the helper of an assignment (the for_assignment argument), whose store site has a retry (qore#7391)
-    /** Every store site that makes a helper for an assignment tests isBindPending() after a failed store and makes the
-        store again (see deferBinds()): the AST assignments (QoreAssignmentOperatorNode, QoreListAssignmentOperatorNode)
-        and the IR, JIT and AOT stores, which also enable their retry with enableBindRetry().  The retry of an AST
-        assignment thus costs its helper nothing.  Next to the flags above, in their padding (see rdt).
-    */
-    bool assignment_only : 1 = false;
     //! set when the caller needs isWriteProtected(): only then is the variable that a reference names checked
     bool track_write_protection : 1 = false;
     //! set with read_access when the variable read could not have been written; see isWriteProtected()
@@ -1519,6 +1510,16 @@ private:
     //! true if the path is resolved for delete or remove (startRemovalPath())
     bool removal_path : 1 = false;
 #endif
+    // these two are set by every assignment and are bytes of their own: a bit is a read, a change and a write
+    // flag if the changed value was a container before the assignment
+    bool before = false;
+    //! true for the helper of an assignment (the for_assignment argument), whose store site has a retry (qore#7391)
+    /** Every store site that makes a helper for an assignment tests isBindPending() after a failed store and makes the
+        store again (see deferBinds()): the AST assignments (QoreAssignmentOperatorNode, QoreListAssignmentOperatorNode)
+        and the IR, JIT and AOT stores, which also enable their retry with enableBindRetry().  The retry of an AST
+        assignment thus costs its helper nothing.  Next to the flags above, in their padding (see rdt).
+    */
+    bool assignment_only = false;
     //! The kind of container whose value type produced the current lvalue's type, if any
     /** Assigning through a complex hash or list gives the target the container's value type, so
         a rejected assignment there can be explained by that value type.  Assigning to a plain
