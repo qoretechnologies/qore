@@ -576,6 +576,9 @@ results."foreign-runtime-frame-unknown" = call_function("dbg_attest_call_with_fo
     results."embedder-marked" = sprintf("mark=%d after=%d attested=%y", h.mark_rc, h.mark_after_rc, h.result);
     h = call_function("dbg_attest_embedder_thread", auto sub () { return svc() == "OK"; }, False);
     results."embedder-unmarked" = sprintf("attested=%y", h.result);
+    h = call_function("dbg_attest_embedder_thread", auto sub () { throw "EMBEDDER-ERR", "boom"; }, True);
+    results."embedder-exception" = sprintf("mark=%d after=%d result=%y error=%s", h.mark_rc, h.mark_after_rc, h.result,
+        h.error);
     results."embedder-mark-from-qore" = call_function("dbg_attest_mark_current_thread_clean");
     # a thread that the library starts for a binary module, before any Qore code runs on it: not a foreign thread, so
     # never marked, whatever the origin of the code that started it
