@@ -1052,6 +1052,9 @@ printf(\"%s\\n\", make_json({
             assertFalse(data.controls.envConnection.before, mode_label + " control premise: env fixture");
             assertNothing(data.controls.envConnection.rv, mode_label + " control: no such connection");
             assertTrue(data.controls.envConnection.after, mode_label + " control: trusted code loads the env module");
+            assertFalse(data.controls.getType.before, mode_label + " control premise: FtpPollerUtil not loaded");
+            assertEq("hash<auto>", data.controls.getType.rv, mode_label + " control: trusted getType()");
+            assertTrue(data.controls.getType.after, mode_label + " control: trusted code loads FtpPollerUtil");
             assertFalse(data.controls.getActionHash.before, mode_label + " control premise: app fixture");
             # the module of the fixture registers the app's action
             assertEq(exists idx_dir ? ("run",) : (), data.controls.getActionHash.rv,
@@ -1164,6 +1167,17 @@ printf(\"%s\\n\", make_json({
             case "envConnection":
                 assertTrue(row.res.ok, lbl + ": " + sprintf("%y", row.res));
                 assertNothing(row.res.val, lbl + " no connection");
+                break;
+            case "getType":
+            case "getTypeEx":
+                assertFalse(row.res.ok, lbl + " refused");
+                assertEq("PROVIDER-ERROR", row.res.err, lbl + " exact error code");
+                assertEq("data provider type \"qore/ftp/event\" is not loaded and cannot be loaded from a sandbox",
+                    row.res.desc, lbl);
+                break;
+            case "getType-unknown":
+                assertTrue(row.res.ok, lbl + ": " + sprintf("%y", row.res));
+                assertNothing(row.res.val, lbl + " unknown type");
                 break;
             default:
                 fail(lbl + ": unknown probe");

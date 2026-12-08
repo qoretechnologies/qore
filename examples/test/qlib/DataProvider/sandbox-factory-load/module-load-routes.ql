@@ -199,6 +199,23 @@ list<hash<auto>> probes = (
         "code": "return DataProvider::tryLoadProviderForConnectionFromEnv('sbx-9062-none');",
         "cap": auto sub () { return DataProvider::tryLoadProviderForConnectionFromEnv("sbx-9062-none"); },
     },
+    # qore#9062 S2: a type of a known type module loaded the module
+    {
+        "name": "getType",
+        "code": "return DataProvider::getType('qore/ftp/event');",
+        "cap": auto sub () { return DataProvider::getType("qore/ftp/event"); },
+    },
+    {
+        "name": "getTypeEx",
+        "code": "return DataProvider::getTypeEx('qore/ftp/event');",
+        "cap": auto sub () { return DataProvider::getTypeEx("qore/ftp/event"); },
+    },
+    # a type that no type module provides is unknown, as before
+    {
+        "name": "getType-unknown",
+        "code": "return DataProvider::getType('qore/no-such-9062/type');",
+        "cap": auto sub () { return DataProvider::getType("qore/no-such-9062/type"); },
+    },
 );
 
 list<hash<auto>> rows = ();
@@ -241,6 +258,17 @@ hash<auto> controls;
         "before": before,
         "rv": dp ? dp.getName() : NOTHING,
         "after": get_module_hash().hasKey("SbxEnvFixtureMod"),
+    };
+}
+
+# trusted code loads the type module, as before qore#9062
+{
+    bool before = get_module_hash().hasKey("FtpPollerUtil");
+    *AbstractDataProviderType t = DataProvider::getType("qore/ftp/event");
+    controls.getType = {
+        "before": before,
+        "rv": t ? t.getName() : NOTHING,
+        "after": get_module_hash().hasKey("FtpPollerUtil"),
     };
 }
 

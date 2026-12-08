@@ -1240,6 +1240,9 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
 
         @return the given data provider type; @ref NOTHING is returned if the type cannot be resolved
 
+        @throw PROVIDER-ERROR the caller is governed by a sandbox and the path is in a type module of
+        @ref TypeMap that is not loaded: sandboxed code loads no type module on demand (qore#9062)
+
         @note types are stored based on the path provided which may differ from their type names (which may be generic
         and therefore not suitable for indexing)
     */
@@ -1254,7 +1257,8 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
 
         @return the given data provider type; an exception is thrown if the data provide is unknown
 
-        @throw PROVIDER-ERROR the given data provider type path is unknown
+        @throw PROVIDER-ERROR the given data provider type path is unknown, or the caller is governed by a sandbox and
+        the path is in a type module of @ref TypeMap that is not loaded (qore#9062)
 
         @note types are stored based on the path provided which may differ from their type names (which may be generic
         and therefore not suitable for indexing)
@@ -2470,6 +2474,14 @@ if (action.data_provider_info) {
     #! Tries to load the given type
     private static *DataProviderTypeEntry tryLoadTypeFromPath(list<string> type_path) {
         string key = type_path[0 .. (type_path.size() - 2)].join("/");
+        # sandboxed code loads no type module, neither a known one nor one of the environment (qore#9062)
+        if (SandboxManager::isSandboxed()) {
+            if (TypeMap{key}) {
+                throw "PROVIDER-ERROR", sprintf("data provider type %y is not loaded and cannot be loaded from a "
+                    "sandbox", type_path.join("/"));
+            }
+            return;
+        }
         *string module_name = TypeMap{key} ?? DataProvider::tryGetTypeModuleName(key);
         if (!module_name) {
             return;
