@@ -2,12 +2,12 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# Code that a sandbox governs, that is restricted, or that a parse option restricts from any functional domain (also
-# without a sandbox) gets no table of a connection that it does not own from a table name: sub-selects, joins, set
-# operations and the members of recursive queries refuse other names, through SqlUtil and through a DbDataProvider
-# (also in updates and deletes, which raise TABLE-ACCESS-DENIED); the table's own name, table objects and, for
-# sandboxed code, the names of tables of a connection that its sandbox created still work, and trusted code is
-# unchanged (qore#8947).
+# Code that a sandbox governs or that may not access a database (PO_NO_DATABASE, also without a sandbox) gets no table
+# of a connection that it does not own from a table name: sub-selects, joins, set operations and the members of
+# recursive queries refuse other names, through SqlUtil and through a DbDataProvider (also in updates and deletes,
+# which raise TABLE-ACCESS-DENIED); the table's own name, table objects and, for sandboxed code, the names of tables of
+# a connection that its sandbox created still work.  Trusted code and code that other parse options restrict (thread
+# or process control, for example) are unchanged (qore#8947).
 
 %modern
 
@@ -102,8 +102,9 @@ list<auto> sub own_connection(string connstr) {
         addTestCase("sandboxed code: its own connection", \ownConnectionTest());
         addTestCase("code restricted from database access", \noDatabaseTest());
         addTestCase("sandboxed code: DbDataProvider updates and deletes", \providerUpdateDeleteTest());
-        addTestCase("code that a parse option restricts, without a sandbox", \parseOptionRestrictedTest());
-        addTestCase("each domain parse option confines the code", \eachDomainOptionTest());
+        addTestCase("code that may not access a database, without a sandbox", \noDatabaseProviderTest());
+        addTestCase("code restricted from thread and process control is not confined", \threadProcessControlTest());
+        addTestCase("parse options of other domains do not confine the code", \otherDomainOptionsTest());
         addTestCase("parse options of no functional domain do not confine the code", \nonDomainOptionsTest());
         set_return_value(main());
     }
@@ -343,10 +344,10 @@ list<auto> sub select(object t, hash<auto> sh) {
         return p;
     }
 
-    parseOptionRestrictedTest() {
+    noDatabaseProviderTest() {
         skipNoDb();
-        # a classic restricted Program: no sandbox, and it may use databases
-        Program p = restrictedProgram(PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_PROCESS_CONTROL | PO_NO_EXTERNAL_INFO);
+        # code that may not access a database, with no sandbox, that is given the host's provider and table objects
+        Program p = restrictedProgram(PO_NO_DATABASE);
         AbstractDataProvider t = dp.getChildProviderEx("pub_t");
         # the provider gives no other table of the connection by its name (a search would tell whether a guess is
         # right)
@@ -362,6 +363,8 @@ list<auto> sub select(object t, hash<auto> sh) {
         assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(), ("subtable", pub, "secret_t"));
         assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(),
             ("select", pub, {"columns": "id", "join": join_inner("secret_t", "s", {"id": "id"})}));
+        # nothing was changed
+        assertEq(("a", "b", "c"), map $1.name, pub.selectRows({"orderby": "id"}));
         # its own table and table objects still work
         assertEq((1, 2, 3), p.callFunction("dp_search", t, inSelect("pub_t")));
         assertEq((1, 2, 3), p.callFunction("dp_search", t, {}, {"recursive": recursive("pub_t")}));
@@ -371,7 +374,20 @@ list<auto> sub select(object t, hash<auto> sh) {
         assertEq("secret_t", pub.getSubtableFromString("secret_t").getName());
     }
 
-    eachDomainOptionTest() {
+    threadProcessControlTest() {
+        skipNoDb();
+        # thread and process control limits say nothing about which tables a name may reach: such code resolves names
+        # as trusted code does
+        Program p = restrictedProgram(PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL);
+        AbstractDataProvider t = dp.getChildProviderEx("pub_t");
+        assertEq((2,), p.callFunction("dp_search", t, inSelect("secret_t")));
+        assertEq((2,), p.callFunction("dp_search", t, inSelectExp("secret_t")));
+        assertEq("secret_t", p.callFunction("subtable", pub, "secret_t"));
+        assertEq((2,), p.callFunction("select", pub, {"columns": "id",
+            "join": join_inner("secret_t", "s", {"id": "id"})}));
+    }
+
+    otherDomainOptionsTest() {
         skipNoDb();
         AbstractDataProvider t = dp.getChildProviderEx("pub_t");
         foreach int po in (PO_NO_FILESYSTEM, PO_NO_NETWORK, PO_NO_PROCESS_CONTROL, PO_NO_EXTERNAL_PROCESS,
@@ -380,9 +396,8 @@ list<auto> sub select(object t, hash<auto> sh) {
                 PO_NO_REFLECTION) {
             Program p = restrictedProgram(po);
             string label = sprintf("parse option 0x%x", po);
-            assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(), ("dp_search", t, inSelect("secret_t")),
-                label);
-            assertEq((1, 2, 3), p.callFunction("dp_search", t, inSelect("pub_t")), label);
+            assertEq((2,), p.callFunction("dp_search", t, inSelect("secret_t")), label);
+            assertEq("secret_t", p.callFunction("subtable", pub, "secret_t"), label);
         }
     }
 

@@ -605,17 +605,17 @@
     column operator is an SQL literal, an alias referenced in a superquery or a window is an identifier, and a string
     first argument of the Oracle \c in expression is bound (issue #6574).
 
-    @par SqlUtil Resolves No Table Names of Other Connections for Sandboxed or Restricted Code
-    In @ref sqlutilintro "SqlUtil", code that a sandbox governs or that a \c PO_NO_* parse option restricts gets from a
-    table name in a sub-select, join, set operation or recursive query only its own table or, if sandboxed, a table of
-    a connection that its sandbox created; any other name raises \c TABLE-ACCESS-DENIED (see
-    @ref SqlUtil::AbstractTable::getSubtableFromString() "AbstractTable::getSubtableFromString()"; issue #8947).
+    @par SqlUtil Resolves No Table Names of Other Connections for Sandboxed Code or Code Without Database Access
+    In @ref sqlutilintro "SqlUtil", code that a sandbox governs or that may not access a database (\c PO_NO_DATABASE)
+    gets from a table name in a sub-select, join, set operation or recursive query only its own table or, if
+    sandboxed, a table of a connection that its sandbox created; any other name raises \c TABLE-ACCESS-DENIED (see
+    @ref sqlutil_sandbox_table_names; issue #8947).
 
     @par Sandboxed Code Gives Table Objects, Not Names, on a Datasource That the Host Lent It
-    Code that a sandbox governs or that a \c PO_NO_* parse option restricts, and that holds a datasource or table that
-    the host created, gives table objects in SqlUtil joins, sub-selects, set operations and recursive queries on it, as
-    a name of another table raises \c TABLE-ACCESS-DENIED (see
-    @ref SqlUtil::AbstractTable::getSubtableFromString() "AbstractTable::getSubtableFromString()"; issue #8947).
+    Code that a sandbox governs or that may not access a database (\c PO_NO_DATABASE), and that holds a datasource or
+    table that the host created, gives table objects in SqlUtil joins, sub-selects, set operations and recursive
+    queries on it, as a name of another table raises \c TABLE-ACCESS-DENIED (see @ref sqlutil_sandbox_table_names;
+    issue #8947).
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     Every regular expression match (operators, functions and classes) raises an \c INVALID-ENCODING exception for a

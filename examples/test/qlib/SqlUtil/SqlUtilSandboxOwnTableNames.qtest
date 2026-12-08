@@ -2,7 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# Code that is confined to the tables that it is given (sandboxed code, and code that a parse option restricts) gets a
+# Code that is confined to the tables that it is given (sandboxed code, and code that may not access a database) gets a
 # table from a name only for the table's own name: AbstractTable::getSubtableFromString() gives it the table for every
 # name that host code resolves to the same table (with or without a schema, and in the case that the database
 # resolves), and refuses every other name; checked on SQLite and on the PostgreSQL connection of the test, if any
@@ -70,16 +70,16 @@ class SqlUtilSandboxOwnTableNamesTest inherits QUnit::Test {
         remove_tree(dir);
     }
 
-    #! the Programs whose code is confined: sandboxed, and restricted by parse options without a sandbox
+    #! the Programs whose code is confined: sandboxed, and without database access (no sandbox)
     private static hash<string, Program> confinedPrograms() {
         Program sandboxed(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
         sandboxed.parse(ConfinedSource, "sandboxed");
         sandboxed.setSandboxManager(new SandboxManager());
-        Program restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_FILESYSTEM | PO_NO_NETWORK, True);
-        restricted.parse(ConfinedSource, "restricted");
+        Program no_db(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_DATABASE, True);
+        no_db.parse(ConfinedSource, "no-database");
         return {
             "sandboxed": sandboxed,
-            "restricted": restricted,
+            "no-database": no_db,
         };
     }
 

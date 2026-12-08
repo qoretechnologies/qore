@@ -541,9 +541,9 @@ mv.doRequest({"concurrent": True});
       that a datasource string can show (issue #7017, issue #7070)
     - code that a sandbox governs cannot give SQL text: the \c exec-sql child provider, the \c sql search option and
       an index column that is not a field (an expression) raise \c DB-SANDBOX-ERROR (issue #6578)
-    - code that a sandbox governs, that is restricted, or that a parse option restricts from any functional domain
-      (a \c PO_NO_* option such as \c PO_NO_DATABASE or \c PO_NO_FILESYSTEM) names no other table of the connection
-      in a search, update or delete: a table name in an \c in_select sub-select (also in the expression form) or a
+    - code that a sandbox governs, that is restricted, or that may not access a database (\c PO_NO_DATABASE) names
+      no other table of the connection in a search, update or delete: a table name in an \c in_select sub-select
+      (also in the expression form) or a
       member of the \c "recursive" search option other than the provider's own table raises \c TABLE-ACCESS-DENIED,
       also in an update or delete (see \c SqlUtil::AbstractTable::getSubtableFromString();
       <a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)

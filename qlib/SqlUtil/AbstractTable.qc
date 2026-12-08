@@ -7819,14 +7819,13 @@ string sql = table.getSelectSql(sh, \args);
         description of every referenced table.  Register
         @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()" to use the cache provided by this module instead.
 
-        Code that is confined to the tables that it is given gets no table from the name of a table of a connection
-        that it does not own: code that a sandbox governs (also a trusted sandbox), code that is restricted or acts for
-        restricted code, and code that a @ref parse_options "parse option" restricts from any functional domain (any
-        \c PO_NO_* option of a domain, such as @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE" or
-        @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", also without a sandbox; see
-        @ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()").  Such code can be
-        given a table, for example through a @ref dbdataproviderintro "DbDataProvider", whose connection it has no
-        access to, and a name would give it any other table of that connection.  For such code:
+        Code that has no access of its own to the application's data gets no table from the name of a table of a
+        connection that it does not own (see @ref sqlutil_sandbox_table_names): code that a sandbox governs (also a
+        trusted sandbox), code that is restricted or acts for restricted code, and code restricted from database
+        access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also without a sandbox; other parse options, such as
+        those of thread or process control, do not limit which tables a name reaches.  Such code can be given a table,
+        for example through a @ref dbdataproviderintro "DbDataProvider", whose connection it has no access to, and a
+        name would give it any other table of that connection.  For such code:
         - this table's own name gives this table: a name that the database resolves to this table as the table's own
           driver resolves names, without a query of another table (see isOwnTableName())
         - on a connection that its sandbox created (not one that the host created and lent it, such as a datasource
@@ -7834,9 +7833,7 @@ string sql = table.getSelectSql(sh, \args);
           @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"), a name is
           resolved with the \c "tablecode" option, if present, or with a new table object, never with the resolver
           that the application registered, which such code does not get either (see
-          @ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()"); code that no sandbox governs
-          owns every object, so code that only parse options restrict resolves no other name, also on a connection
-          that it created itself
+          @ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()")
         - any other name raises \c TABLE-ACCESS-DENIED; code that holds a connection or the table objects itself gives
           table objects wherever a table name can be given (join tables, \c in_select sub-selects, set operations
           and the members of recursive queries)
@@ -7847,8 +7844,8 @@ string sql = table.getSelectSql(sh, \args);
         @return the table for the given name
 
         @throw TABLE-ACCESS-DENIED the caller is code that a sandbox governs, that is restricted or acts for
-        restricted code, or that a parse option restricts from a functional domain, the name is not this table's own
-        name, and the table's connection was not created by the caller's sandbox
+        restricted code, or that is restricted from database access, the name is not this table's own name, and the
+        table's connection was not created by the caller's sandbox
 
         @note No table object is retained by this object; whoever resolves the name owns the object's lifecycle,
         so a table whose definition changes is discarded by the same code that cached it
@@ -7858,16 +7855,15 @@ string sql = table.getSelectSql(sh, \args);
         - @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()"
     */
     AbstractTable getSubtableFromString(string table, *hash<auto> opt) {
-        # the policy of sqlutil_get_table_resolver(): code that is confined to the tables that it is given gets no
-        # table of a connection that it does not own from a name (qore#8947)
-        if (sqlutil_is_caller_confined()) {
+        # the policy of sqlutil_get_table_resolver(): code without access of its own to the application's data gets
+        # no table of a connection that it does not own from a name (qore#8947)
+        if (sqlutil_caller_lacks_host_data_access()) {
             if (isOwnTableName(table)) {
                 return self;
             }
-            # only a sandbox tells the connections that the code created from those that it was given: code without
-            # one owns every object; code that may not access a database has no connection of its own
-            if (!sqlutil_is_caller_sandboxed() || SandboxManager::isCallerRestricted(DOM_DATABASE)
-                || !SandboxManager::isObjectOwnedByCaller(ds)) {
+            # code that may not access a database has no connection of its own; otherwise the code is sandboxed, and
+            # its sandbox tells the connections that it created from those that it was given
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE) || !SandboxManager::isObjectOwnedByCaller(ds)) {
                 throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is sandboxed or restricted, so it cannot "
                     "resolve the table name %y on a connection that it did not create; give a table object instead",
                     getDesc(), table);
@@ -7885,7 +7881,7 @@ string sql = table.getSelectSql(sh, \args);
     #! Returns @ref True if the given name is this table's own name
     /** A name is the table's own name if the database resolves it to this table as the driver of the table resolves
         a name for a new table object, also with the schema of the table where the driver supports one, without a
-        query of another table; code that is confined to the tables that it is given gets this table from it in
+        query of another table; code without access of its own to the application's data gets this table from it in
         getSubtableFromString(), and the host code gets the same table from it.
 
         The default implementation compares the name without a schema, ignoring case, as the identifiers of most
