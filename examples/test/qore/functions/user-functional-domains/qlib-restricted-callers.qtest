@@ -71,7 +71,7 @@ class QlibRestrictedCallersTest inherits QUnit::Test {
         bool have_sqlite3;
 
         #! the execution modes of the restricted Program
-        const Modes = ("ast", "ir", "jit");
+        const Modes = ("ast", "ir", "jit", "tiered");
 
         #! the output of the index case
         const ExpectedIndex = "db module before: False
@@ -89,11 +89,12 @@ set context: CONTEXT-ERROR: Application \"QoreTestRcNoSuchApp\" is unknown
 db module after: True
 ";
 
-        #! the output of the DPQL case for a sandboxed caller: miss without a startup index loads no factory modules (qore#9002)
-        const ExpectedDpqlSandbox = "db module before: False
-set context: CONTEXT-ERROR: Application \"QoreTestRcNoSuchApp\" is unknown
-db module after: False
-";
+        #! the output of the DPQL case for a sandboxed caller: miss without a startup index loads no factory
+        #! modules (qore#9002)
+        const ExpectedDpqlSandbox = "db module before: False\n"
+            + "set context: CONTEXT-ERROR: Application \"QoreTestRcNoSuchApp\" is unknown: its module is not loaded "
+            + "and sandboxed code does not load data provider modules on demand without a configured provider index\n"
+            + "db module after: False\n";
 
         #! the output of the file API case
         const ExpectedFileApi = "factory: null
