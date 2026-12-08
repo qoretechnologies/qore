@@ -76,13 +76,13 @@ DLLLOCAL extern const char* QY_EMIT_ERR;
 
 DLLLOCAL extern const char* QY_PARSE_ERR;
 
-DLLLOCAL extern QoreString NullStr;
-DLLLOCAL extern QoreString SqlNullStr;
+DLLLOCAL extern QoreString& NullStr;
+DLLLOCAL extern QoreString& SqlNullStr;
 
 DLLLOCAL extern yaml_version_directive_t yaml_ver_1_0, yaml_ver_1_1, yaml_ver_1_2;
 
 typedef std::map<int, const char*> event_map_t;
-DLLLOCAL extern event_map_t event_map;
+DLLLOCAL extern event_map_t& event_map;
 
 DLLLOCAL extern const char* get_event_name(yaml_event_type_t type);
 

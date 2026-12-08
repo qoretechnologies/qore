@@ -140,12 +140,12 @@ private:
     SimpleRefHolder<QoreStringNode> origPattern;
 
     //! Token extraction regexes
-    static QoreRegexInterface te;
-    static QoreRegexInterface t1;
-    static QoreRegexInterface t2;
-    static QoreRegexInterface t3;
-    static QoreRegexInterface t4;
-    static QoreRegexSubstInterface t5;
+    static QoreRegexInterface& te;
+    static QoreRegexInterface& t1;
+    static QoreRegexInterface& t2;
+    static QoreRegexInterface& t3;
+    static QoreRegexInterface& t4;
+    static QoreRegexSubstInterface& t5;
 };
 
 //! the private data visitor of the class (qore#7848)
