@@ -7894,18 +7894,17 @@ int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* 
             continue;
         }
         std::unordered_set<const void*> new_nodes;
+        // the bound that stopped the collection of the new value, if any: what it collected before the bound is
+        // still compared, and an object of the old value that it did not reach refuses the change with the bound
+        // (qore#6947)
+        QoreWalkBound new_bound;
         {
             QoreRegisteredHeldCollector c(new_nodes, xsink, &new_count);
             c.collect(nv, 0);
             if (c.stoppedByLimit()) {
                 return -2;
             }
-            // a bound of the collection of the new value refuses the change, rather than taking what it did not
-            // collect as dropped
-            if (c.bound()) {
-                qore_registered_held_bound_desc(c.bound(), desc);
-                return -1;
-            }
+            new_bound = c.bound();
         }
         for (const void* n : old_nodes) {
             // a bound or a stop of either collection returned above
@@ -7918,6 +7917,11 @@ int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* 
                 return -1;
             }
             if (new_nodes.find(n) == new_nodes.end()) {
+                // not reached by a collection that a bound stopped: the change cannot be compared
+                if (new_bound) {
+                    qore_registered_held_bound_desc(new_bound, desc);
+                    return -1;
+                }
                 if (desc) {
                     *desc = "a value that drops an object or code that the member held";
                 }

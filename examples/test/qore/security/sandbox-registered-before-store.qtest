@@ -26,6 +26,14 @@ class HostBox {
     }
 }
 
+#! an object of the host with two values
+class HostPair {
+    public {
+        auto a;
+        auto b;
+    }
+}
+
 #! an object of the host with two values and a number
 class HostHolder {
     public {
@@ -1854,6 +1862,25 @@ int sub decision_of(code c) {
             "new values of the members with the values that they replace: ",
             p.callFunction("set_desc", "bound-messages", "v", 1));
         assertEq(1000000, h.v.size());
+        # the members of a merge share the bound of the collection of their new values: the objects of the old values
+        # that it reached before the bound are compared, and one that it did not reach refuses the change with the
+        # bound, not as an object that the change drops
+        HostPair pair();
+        set_app_registry(key("bound-messages-pair"), pair);
+        HostBox box_a();
+        HostBox box_b();
+        pair.a = box_a;
+        pair.b = box_b;
+        list<int> l600 = map $1, xrange(600000);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot .* an object of class "
+            "'HostPair' with a value that holds more than 1000000 values .*the value bound of the comparison of the "
+            "new values of the members with the values that they replace: ",
+            p.callFunction("call_desc", sub () { pair += {"a": (box_a, l600), "b": (l600, box_b)}; }));
+        assertEq(box_a, pair.a);
+        assertEq(box_b, pair.b);
+        # the same merge with each object before the list that follows it passes
+        assertEq("changed", p.callFunction("call_desc", sub () { pair += {"a": (box_a, l600), "b": (box_b, l600)}; }));
+        assertEq(box_b, pair.b[0]);
         # values within the bounds pass
         h.v = nested_list(200);
         assertEq("changed", p.callFunction("set_desc", "bound-messages", "v", nested_list(200)));
