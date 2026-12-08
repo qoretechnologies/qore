@@ -15,6 +15,7 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires ../../../TestCertificates.qm
+%requires ../../../BoolOptionTestValues.qm
 
 %exec-class HttpClientSslVerifyCertStringsTest
 
@@ -76,7 +77,7 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         const NoServerUrl = "https://127.0.0.1:1";
 
         #! a string that the error must not show: it is in the values that can hold it
-        const Sentinel = "SENTINEL-8875-VALUE";
+        const Sentinel = BoolOptionSentinel;
 
         #! the start of the error for a string that is not a boolean value
         const StringError = "the \"ssl_verify_cert\" option was passed a string that is not a boolean value; "
@@ -117,37 +118,11 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         }
     }
 
-    #! Returns values of other types than bool, int and string, which are not boolean values
-    static list<auto> otherTypeValues() {
-        return (0.0, 1.5, -1.0, 0n, 1n, (), {}, (Sentinel,), (True,), {Sentinel: Sentinel}, {"a": True}, binary(),
-            binary(Sentinel), 2026-12-07, 0s, NULL, new Mutex());
-    }
-
-    #! Returns a label for a value: a string that is not valid in its encoding cannot be written with %y
-    static string lbl(auto v) {
-        if (v.typeCode() == NT_STRING && !v.isEncodingValid()) {
-            return sprintf("invalid %s string %y", v.encoding(), binary(v));
-        }
-        return sprintf("%y", v);
-    }
-
-    #! Returns strings that are not valid in their encoding; the sentinel is in those that can hold it (qore#8875)
-    static list<string> invalidStrings() {
-        return (
-            # UTF-8 with an invalid byte, an overlong form and an encoded surrogate
-            binary_to_string(binary("SENTINEL-8875-VALUE") + <ff>, "UTF-8"),
-            binary_to_string(<c0af>, "UTF-8"),
-            binary_to_string(<eda080>, "UTF-8"),
-            # UTF-16LE with a lone surrogate
-            binary_to_string(binary(convert_encoding("SENTINEL-8875-VALUE", "UTF-16LE")) + <00d8>, "UTF-16LE"),
-        );
-    }
-
     badStrings() {
-        foreach string str in (BadStrings + (Sentinel,) + invalidStrings()) {
+        foreach string str in (BadStrings + (Sentinel,) + bool_option_invalid_strings()) {
             hash<auto> ex = createClient(str);
-            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, lbl(str));
-            assertEq(StringError, ex.desc, lbl(str));
+            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, bool_option_label(str));
+            assertEq(StringError, ex.desc, bool_option_label(str));
         }
     }
 
@@ -220,12 +195,12 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
             binary_to_string(binary(Sentinel) + <ff>, "UTF-8"),
             convert_encoding(Sentinel, "UTF-16LE"),
             " " + Sentinel + " ",
-        ) + invalidStrings() + otherTypeValues();
+        ) + bool_option_invalid_strings() + bool_option_other_type_values();
         foreach auto val in (vals) {
             hash<auto> ex = createClient(val);
-            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, lbl(val));
-            assertEq(-1, ex.desc.find("SENTINEL"), lbl(val));
-            assertNothing(ex.arg, lbl(val));
+            assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, bool_option_label(val));
+            assertEq(-1, ex.desc.find("SENTINEL"), bool_option_label(val));
+            assertNothing(ex.arg, bool_option_label(val));
         }
     }
 
@@ -241,7 +216,7 @@ class HttpClientSslVerifyCertStringsTest inherits QUnit::Test {
         assertEq(True, createClient(-(1 << 40)));
         assertEq(False, createClient(0));
         # any other type is refused; 0.0, an empty list and an empty hash turned verification off before
-        foreach auto val in (otherTypeValues()) {
+        foreach auto val in (bool_option_other_type_values()) {
             hash<auto> ex = createClient(val);
             assertEq("HTTP-CLIENT-OPTION-ERROR", ex.err, sprintf("%y", val));
             assertEq(sprintf("the \"ssl_verify_cert\" option was passed a value of type \"%s\", which is not a "
