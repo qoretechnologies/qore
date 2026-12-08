@@ -3059,27 +3059,34 @@ QoreValue qore_aot_resolve_constant_path_value(QoreProgram* pgm, const char* pat
 
     if (!aot_is_encoded_constant_path(path)) {
         ConstantEntry* ce = aot_resolve_constant_by_fqn(pgm, path);
-        if (trace_const) {
-            fprintf(stderr, "[aot-init] resolve constant simple path=%s ce=%p has=%d pending=%d\n",
-                path, (void*)ce, ce ? (int)ce->hasValue() : -1,
-                ce ? (int)ce->aot_shell_pending : -1);
-        }
         if (!ce) {
+            if (trace_const) {
+                fprintf(stderr, "[aot-init] resolve constant simple path=%s ce=%p has=-1 pending=-1 wrapped=0\n",
+                    path, (void*)ce);
+            }
             return QoreValue();
         }
         if (resolved) {
             *resolved = true;
         }
+        bool wrapped = false;
+        QoreValue rv;
         if ((wrap_top_level_if_ready || ce->getDomain()) && ce->hasValue()) {
-            return QoreValue(new RuntimeConstantRefNode(&loc_builtin, ce));
+            rv = QoreValue(new RuntimeConstantRefNode(&loc_builtin, ce));
+            wrapped = true;
+        } else if (ce->hasValue()) {
+            rv = ce->getReferencedValue();
+        } else if (defer_if_pending) {
+            rv = QoreValue(new RuntimeConstantRefNode(&loc_builtin, ce, true));
+            wrapped = true;
+        } else {
+            rv = ce->getReferencedValue();
         }
-        if (ce->hasValue()) {
-            return ce->getReferencedValue();
+        if (trace_const) {
+            fprintf(stderr, "[aot-init] resolve constant simple path=%s ce=%p has=%d pending=%d wrapped=%d\n",
+                path, (void*)ce, (int)ce->hasValue(), (int)ce->aot_shell_pending, (int)wrapped);
         }
-        if (defer_if_pending) {
-            return QoreValue(new RuntimeConstantRefNode(&loc_builtin, ce, true));
-        }
-        return ce->getReferencedValue();
+        return rv;
     }
 
     std::string encoded(path);
