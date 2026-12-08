@@ -158,6 +158,33 @@ class AzureEntraProbe inherits AzureOpenAiRestClient::AzureOpenAiLlmProvider {
     }
 }
 
+#! Gives the tests the options of the client of the Bedrock provider
+class BedrockProbe inherits BedrockRestClient::BedrockLlmProvider {
+    constructor(hash<LlmBackendConfig> config) : BedrockLlmProvider(config) {
+    }
+
+    #! Returns the options of the client, which is created by a request
+    hash<auto> clientOptions() {
+        try {
+            complete("s", "u");
+        } catch (hash<ExceptionInfo> ex) {
+            # the request fails: there is no server
+        }
+        return rest_client.getConstructorOptions();
+    }
+}
+
+#! Gives the tests the options of the client of the Cohere provider
+class CohereProbe inherits CohereRestClient::CohereLlmProvider {
+    constructor(hash<LlmBackendConfig> config) : CohereLlmProvider(config) {
+    }
+
+    hash<auto> clientOptions() {
+        ensureRestClient();
+        return rest_client.getConstructorOptions();
+    }
+}
+
 class LlmBackendTlsOptionsTest inherits QUnit::Test {
     public {
         #! AWS credentials of the tests: no request reaches AWS
@@ -205,6 +232,7 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
         addTestCase("a token endpoint verified under the Tolerant mode with ssl_verify_cert True or a pin",
             \tolerantTokenTest());
         addTestCase("the TLS options of the Entra token exchange", \otherOriginTest());
+        addTestCase("the protocol reaches the clients of the providers", \protocolTest());
         addTestCase("invalid options are refused", \invalidOptionsTest());
         addTestCase("without tls_options the behaviour is unchanged", \absentTest());
         set_return_value(main());
@@ -572,6 +600,32 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
                     "ssl_ca_file": pki.ca_file}));
         }, NOTHING, "Entra, Tolerant, pin");
         assertEq(before, e.count(False), "no request of a pinned client reached the untrusted Entra endpoint");
+    }
+
+    protocolTest() {
+        # the clients of the Vertex AI, Bedrock and Cohere providers take LlmBackendConfig::protocol, as those of the
+        # other providers do
+        hash<auto> tls = {"ssl_ca_file": "/ca.pem"};
+        VertexAiRestClient::VertexAiLlmProvider vx(with(<LlmBackendConfig>{"mode": "vertex-ai",
+            "url": "https://localhost:1", "model": "gemini-2.0-flash", "protocol": "h2",
+            "provider_options": {"gcp_project_id": "p"}}, {"tls_options": tls}));
+        hash<auto> opts = vx.createRestClient().getConstructorOptions();
+        assertEq("h2", opts.protocol, "vertex-ai");
+        assertEq("/ca.pem", opts.ssl_ca_file, "vertex-ai");
+        BedrockProbe br(with(<LlmBackendConfig>{"mode": "bedrock", "url": "https://localhost:1",
+            "model": "anthropic.claude-3-haiku-20240307-v1:0", "protocol": "h2", "max_retries": 0,
+            "provider_options": AwsOpts}, {"tls_options": tls}));
+        opts = br.clientOptions();
+        assertEq("h2", opts.protocol, "bedrock");
+        assertEq("/ca.pem", opts.ssl_ca_file, "bedrock");
+        CohereProbe co(with(<LlmBackendConfig>{"mode": "cohere", "url": "https://localhost:1", "api_key": "k",
+            "protocol": "h2"}, {"tls_options": tls}));
+        opts = co.clientOptions();
+        assertEq("h2", opts.protocol, "cohere");
+        assertEq("/ca.pem", opts.ssl_ca_file, "cohere");
+        # without the option, no protocol is set: the client's default applies
+        co = new CohereProbe(<LlmBackendConfig>{"mode": "cohere", "url": "https://localhost:1", "api_key": "k"});
+        assertFalse(co.clientOptions().hasKey("protocol"), "cohere without protocol");
     }
 
     invalidOptionsTest() {

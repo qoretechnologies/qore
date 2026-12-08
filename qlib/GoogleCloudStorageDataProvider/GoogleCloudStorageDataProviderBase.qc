@@ -59,10 +59,21 @@ public hashdecl GcsAuthContext {
     */
     *string access_token;
 
-    #! The trust options that verify the TLS peers of the token and IAM endpoints
-    /** \c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path (see
-        @ref RestClient::ServiceTlsTrustOptions "ServiceTlsTrustOptions"), taken from the \c restclient_options
-        option; without them, the system's default CA certificates verify those endpoints
+    #! The TLS options that verify the TLS peers of the token and IAM endpoints
+    /** The options that @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" gives of the
+        options of the REST client (that of the \c restclient option, or the one created with
+        \c restclient_options): the trust options (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path) and
+        \c ssl_verify_cert @ref True "True" for a setting that turns verification on; without trust options, the
+        system's default CA certificates verify those endpoints.
+
+        A context given to a constructor with a REST client keeps its own trust options, or else takes those of the
+        client (the trust options of the two are never combined), and takes \c ssl_verify_cert
+        @ref True "True" when either turns verification on; an opt-out, a pin or a client certificate in it is
+        ignored.
+
+        It holds only trust options (CA files, CA directories or a trust store) and that flag, no secret; it is
+        readable with @ref GoogleCloudStorageDataProvider::GoogleCloudStorageDataProviderBase::getAuthContext()
+        "getAuthContext()".
     */
     *hash<auto> tls_trust;
 }
@@ -161,7 +172,8 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                     new Type("GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo"), NOTHING, {
                         DTT_ClientOnly: True,
                     }),
-                "desc": "The Google Cloud Storage REST client object to use",
+                "desc": "The Google Cloud Storage REST client object to use; the token and IAM exchanges take "
+                    "its trust options and its setting that turns TLS verification on",
             },
             "restclient_options": <DataProviderOptionInfo>{
                 "display_name": "REST client options",
@@ -197,6 +209,31 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
             hash<GcsAuthContext> auth) {
         self.rest = rest;
         self.auth = auth;
+        # the token and IAM exchanges are verified as the client is, and with the context's own settings
+        self.auth.tls_trust = GoogleCloudStorageDataProviderBase::combineCredentialTls(
+            RestClient::rest_credential_tls_options(rest.getConstructorOptions()), auth.tls_trust);
+    }
+
+    #! Returns the TLS options of the credential exchanges of a client and of a credential context
+    /** @param client the credential TLS options of the client (see
+        @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()")
+        @param given the TLS options of a credential context given by the caller
+
+        @return the trust options of \a given when it gives any, else those of \a client (the trust options of
+        two sources are never combined, as one could take precedence over the other: a trust store over a CA file),
+        and \c ssl_verify_cert @ref True "True" when either turns verification on; never an opt-out, a pin or a
+        client certificate
+    */
+    static *hash<auto> combineCredentialTls(*hash<auto> client, *hash<auto> given) {
+        *hash<auto> ctx = RestClient::rest_credential_tls_options(given);
+        # the result has values of different types (a trust store, strings and a bool)
+        hash<auto!> rv = {};
+        *hash<auto> ctx_trust = ctx{RestClient::ServiceTlsTrustOptions};
+        rv += ctx_trust ?* client{RestClient::ServiceTlsTrustOptions};
+        if (ctx.ssl_verify_cert || client.ssl_verify_cert) {
+            rv.ssl_verify_cert = True;
+        }
+        return rv ?* NOTHING;
     }
 
     #! Creates the object from constructor options
@@ -212,7 +249,6 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
             "quota_project_id": copts.gcp_quota_project_id,
             "signer_email": copts.gcp_signer_email,
             "access_token": copts.gcp_access_token,
-            "tls_trust": copts.restclient_options{RestClient::ServiceTlsTrustOptions},
         };
         # validate the access level now rather than at the first request
         GoogleCloudStorageRestClient::gcsScopes(auth.access);
@@ -223,6 +259,9 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
             rest = new GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo(
                 copts.restclient_options);
         }
+        # the token and IAM exchanges carry credentials to other servers: they take the options of a credential
+        # exchange of the client's TLS options, also of a client object given by the caller (qore#8724)
+        auth.tls_trust = RestClient::rest_credential_tls_options(rest.getConstructorOptions());
     }
 
     #! Returns the REST client object
