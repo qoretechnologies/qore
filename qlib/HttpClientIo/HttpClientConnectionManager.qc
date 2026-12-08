@@ -2796,7 +2796,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
             log(LoggerLevel::DEBUG, "closeAll: cancelByOwner error: %s: %s", ex.err, ex.desc);
         }
 
-        # a test hook point: the manager's operations are cancelled, and closeAll() waits for its in-flight calls next
+        # a test hook point: the manager's operations are cancelled, and closeAll() waits for its in-flight calls next;
+        # an exception of the hook is raised to the caller of closeAll(), as one of the drain is
         callAsyncRaceStepHook("", "closing");
 
         # Drain in-flight user-thread callers before this object's Mutex members
@@ -2824,6 +2825,11 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # complete because every blocked caller was cancelled and every retry
         # fails fast under shutdown.  If it ever fires it means a caller did not
         # observe the cancellation — logged rather than hung on.
+        #
+        # A drain that a cancellation or an interruption of the calling thread ends raises it to the caller of
+        # closeAll() before the barrier and before the pool is closed: the manager is shut down, and nothing that the
+        # drain waits for is lost, so a later closeAll() or the destructor, which runs closeAllIntern() again, drains,
+        # waits in the barrier and closes the pool then.
         int drain_timeout_ms = opts.connect_timeout + 5000;
         if (in_flight.waitForZero(drain_timeout_ms)) {
             log(LoggerLevel::WARN, "closeAll: timed out after %d ms waiting for %d "
@@ -2952,8 +2958,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         callback worker; a cancellation of the thread in the hook stays pending, while any other exception fails the
         step there (at \c "ended" and \c "stepped" the step's work is done, or there was none: the exception only
         goes to the callback worker of the I/O controller, and a cancellation stays pending into it).  Four points
-        are called without the lock of the async races: \c "watch" (heWatchAsyncRaceIntern(): a watch of the race is counted in the in-flight calls and not yet
-        submitted to the I/O controller),
+        are called without the lock of the async races: \c "watch" (heWatchAsyncRaceIntern(): a watch of the race is
+        counted in the in-flight calls and not yet submitted to the I/O controller),
         \c "ended" (the step of a watch that finds the race ended, before it releases the watch's count in the
         in-flight calls), \c "stepped" (the step of a watch has run, and armed the next watch if the race goes
         on, before it releases the watch's count in the in-flight calls), and \c "closing" (closeAll(), with an empty
@@ -5706,8 +5712,10 @@ printf("%d connection(s) migrated\n", migrated);
         (@ref heWatchBackgroundRace()): its completion takes the next step of the race (@ref heStepAsyncRace()) on a
         callback worker of the controller, counted for the manager's owner id.  Each watch is counted in @ref in_flight
         from before it is submitted until its step has run, so that @ref closeAll() and the destructor wait for the step
-        even when the watch is submitted after the callback barrier of @ref closeAll() (as the count of a synchronous
-        race that goes on in the background is kept across each watch that it submits again).
+        even when the watch is submitted after @ref closeAll() cancelled the manager's operations: its drain of the
+        in-flight calls comes before its callback barrier, so the completion of the watch is delivered and its step
+        runs (as the count of a synchronous race that goes on in the background is kept across each watch that it
+        submits again).
         A safety timer, the race's bound plus @ref AsyncQueueSafetyGraceMs later, takes the step if the controller
         ever fails to deliver the watch's completion; each watch has a sequence number, so that the race is stepped
         once per watch.
@@ -5743,7 +5751,8 @@ printf("%d connection(s) migrated\n", migrated);
             wait_ms = max(1, ceilMs(race.race_deadline - clock_get_monotonic_us()));
             # the watch is counted in the in-flight calls from here until its step runs (heStepAsyncRace()), also when
             # the race ends before it is submitted: closeAll() and the destructor then wait for the step, which runs
-            # on a callback worker after the callback barrier of closeAll() whenever the watch is submitted after it
+            # on a callback worker before the callback barrier of closeAll(), also for a watch submitted after
+            # closeAll() cancelled the manager's operations
             in_flight.inc();
         }
         bool submitted;

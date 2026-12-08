@@ -758,12 +758,15 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
 
         Queue watch_events();
         Queue ended1();
+        Queue stepped2();
         Queue ended2();
         Queue closing();
         Queue go_watch();
+        Queue go_stepped2();
         Queue go_step2();
         Mutex hm();
         bool held_watch;
+        bool held_stepped2;
         setStepHook(sub (string hook_key, string point) {
             if (hook_key == "" && point == "closing") {
                 closing.push(True);
@@ -781,25 +784,46 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
                 } else if (point == "ended") {
                     ended1.push(True);
                 }
-            } else if (hook_key == key2 && point == "ended") {
-                ended2.push(True);
-                go_step2.get(GuardMs);
+            } else if (hook_key == key2) {
+                if (point == "stepped") {
+                    {
+                        AutoLock al(hm);
+                        if (held_stepped2) {
+                            return;
+                        }
+                        held_stepped2 = True;
+                    }
+                    stepped2.push(True);
+                    go_stepped2.get(GuardMs);
+                } else if (point == "ended") {
+                    ended2.push(True);
+                    go_step2.get(GuardMs);
+                }
             }
         });
         on_exit setStepHook();
+        # every hold is released, and the threads of the case are waited for, also when an assertion fails
+        Counter caller_done();
+        Counter close_done();
         on_exit {
             go_watch.push(True);
+            go_stepped2.push(True);
             go_step2.push(True);
+            caller_done.waitForZero(GuardMs);
+            close_done.waitForZero(GuardMs);
         }
 
-        # the second race goes on in the background with its watch submitted
+        # the second race goes on in the background; the step that its stagger timer takes (no candidate of the race
+        # completes: the server is gated) has armed its next watch, which is counted, and is held: a step of the race
+        # cannot fall between closeAll()'s abandonment of the race and its drain
         *HttpClientConnection conn2;
         mgr.acquireConnectionAsync(url2, \conn2);
         assertTrue(mgr.hasAsyncRace(key2), "the second race goes on");
+        assertTrue(stepped2.get(GuardMs), "the second race has taken its step and armed its next watch");
 
         # the caller that starts the first race is held before it submits its watch
-        Counter caller_done(1);
         *hash<ExceptionInfo> caller_err;
+        caller_done.inc();
         background sub () {
             on_exit caller_done.dec();
             try {
@@ -811,8 +835,8 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
         }();
         assertTrue(watch_events.get(GuardMs), "the caller is held before it submits its watch");
 
-        Counter close_done(1);
         *hash<ExceptionInfo> close_err;
+        close_done.inc();
         background sub () {
             on_exit close_done.dec();
             try {
@@ -821,8 +845,10 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
                 close_err = ex;
             }
         }();
-        # closeAll() ended both races and cancelled the manager's operations; the step of the second race is held
+        # closeAll() ended both races and cancelled the manager's operations; the held step of the second race ends,
+        # and the step of its next watch finds the race ended and is held
         assertTrue(closing.get(GuardMs), "closeAll() cancelled the manager's operations");
+        go_stepped2.push(True);
         assertTrue(ended2.get(GuardMs), "the step of the second race is held");
 
         # the watch of the first race completes while closeAll() waits for the held step
