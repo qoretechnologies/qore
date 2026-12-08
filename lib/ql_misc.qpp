@@ -2167,7 +2167,9 @@ string get_http_accept_charset(*string accept_charset) [flags=RET_VALUE_ONLY,NAM
     the parser does not find there (see @ref get_masked_url()), the URL is returned as @ref get_masked_url() returns it,
     as given with the passwords masked, and not rebuilt from its parts, so that the scheme keeps its case and a port 0
     is kept, where %Qore 2 gave the URL rebuilt from the parts that it read (with the scheme in lower case and without a
-    port 0); a \c "#" in a password must be given as \c "%23"
+    port 0); a \c "#" in a password must be given as \c "%23"; a URL whose text before the first \c "://" is not a
+    scheme and that has no password that the parser finds is returned as @ref get_masked_url() returns it too, as
+    that text can hold user information
 
     @see get_masked_url() for a function that never throws, for messages and logs
 
@@ -2187,6 +2189,12 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
         return new QoreStringNode(q_mask_url_password(raw), url->getEncoding());
     }
     if (!qurl.getPassword()) {
+        // a URL whose text before the first "://" is not a scheme has that text taken for the scheme, with any user
+        // information in it, which get_masked_url() masks (qore#8827)
+        std::string masked = q_mask_url_password(raw);
+        if (masked != raw) {
+            return new QoreStringNode(masked, url->getEncoding());
+        }
         url->ref();
         return url;
     }
@@ -2239,7 +2247,10 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
     URL that cannot be parsed: a URL that can be parsed has the password that the parser finds replaced with
     \c "<masked>" where it appears, and in any other string the text between the first \c ':' (not one of an IPv6
     address in brackets at the start of the host) and the last \c '@' is masked, as a password can have a raw
-    \c '?', \c '#' or \c '/'.  The rest of the string is returned as given.
+    \c '?', \c '#' or \c '/'.  The parser takes all text before the first \c "://" for the scheme, also text that is
+    not a scheme (a scheme has only letters, digits, \c '+', \c '-' and \c '.'), as in a URL without a scheme that has
+    a \c "://" in its path or query: such a URL is masked as one that cannot be parsed.  The rest of the string is
+    returned as given.
 
     A URL with an ambiguous authority, in which a raw \c '#' or \c '?' comes before an \c '@' that %Qore 2 took for the
     end of the user information, cannot be parsed (see @ref parse_url()), but %Qore 2 read a password with the raw

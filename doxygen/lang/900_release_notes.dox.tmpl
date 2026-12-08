@@ -5990,6 +5990,8 @@
       in the fragment made another host) nor at a \c "?" followed by a \c "/", took any text in brackets and an IPv6
       host without brackets as a host (now errors), and the HTTP client sent the fragment, encoded, in the request
       target (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+    - @ref Qore::get_safe_url() "get_safe_url()" returned the password of a URL whose text before the first \c "://"
+      is not a scheme unmasked (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
     - @ref Qore::Logger::LoggerPattern::setPattern() "LoggerPattern::setPattern()" and
       @ref Qore::Logger::LoggerAppenderWithLayout::setLayout() "LoggerAppenderWithLayout::setLayout()" no longer free
       a pattern or layout that an event being formatted in this or another thread still uses, which could crash

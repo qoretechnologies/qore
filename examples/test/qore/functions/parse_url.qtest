@@ -422,9 +422,9 @@ public class parseUrlTest inherits QUnit::Test {
             "http://1234?x@proxy/p",
             "http://host?a@b/c",
         );
-        string msg = "URL has a raw '#' or '?' before an '@' that ends the user information; a '#' or '?' in a user "
-            "name or a password must be given as \"%23\" or \"%3F\", and an '@' in a fragment or a query that follows "
-            "the host or port directly as \"%40\"";
+        string msg = "URL has an ambiguous authority: it ends at a raw '#', '?' or '/' before an '@' that can end "
+            "user information; a '#', '?' or '/' in a user name or a password must be given as \"%23\", \"%3F\" or "
+            "\"%2F\", and an '@' in a path, a query or a fragment as \"%40\"";
         foreach string url in (refused) {
             foreach int opts in (0, QURL_KEEP_BRACKETS, QURL_DECODE, QURL_MAINTAIN_CASE) {
                 *hash<ExceptionInfo> ex = getException(\parse_url(), (url, opts));

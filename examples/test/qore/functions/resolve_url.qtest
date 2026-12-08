@@ -97,6 +97,7 @@ public class ResolveUrlTest inherits QUnit::Test {
         addTestCase("encodings", \encodingTest());
         addTestCase("strict option", \strictTest());
         addTestCase("strict component grammar", \strictGrammarTest());
+        addTestCase("strict authority errors without user information", \strictAuthoritySecretTest());
         addTestCase("ascii option", \asciiOptionTest());
         addTestCase("no fragment option", \noFragmentTest());
         addTestCase("relative base option", \relativeBaseTest());
@@ -365,6 +366,34 @@ public class ResolveUrlTest inherits QUnit::Test {
         assertEq("http://[bad", resolve_url("", "http://[bad", RESOLVE_URL_RELATIVE_BASE));
     }
 
+    # a raw '#' in a password ends the authority before its '@': the text before the '#' is then read as the host and
+    # the port, or as an IP literal, so the error for an invalid port or IP literal gives neither (qore#8827)
+    strictAuthoritySecretTest() {
+        int opt = RESOLVE_URL_STRICT | RESOLVE_URL_RELATIVE_BASE;
+        # (reference, expected error, text of the user information that must not be in the message)
+        list<list<string>> cases = (
+            ("http://user:12ab#SECRET@h/x", "has an invalid port in its authority", "12ab"),
+            ("http://user:pw#SECRET@h/x", "has an invalid port in its authority", "pw"),
+            ("http://[u:SECRET]#x@h/x", "has an invalid IP literal in its authority", "u:"),
+        );
+        int i = 0;
+        foreach list<string> c in (cases) {
+            ++i;
+            # the case is named by its index: the reference holds a password
+            string label = sprintf("case %d", i);
+            foreach bool base in (False, True) {
+                *hash<ExceptionInfo> ex = getException(\resolve_url(), base ? (c[0], "y", opt) : ("", c[0], opt));
+                assertEq("RESOLVE-URL-ERROR", ex.err, label + ": error");
+                assertTrue(ex.desc =~ /has an invalid (port|IP literal) in its authority; RFC 3986/,
+                    label + ": message");
+                assertNRegex("SECRET", ex.desc, label + ": the password is not in the message");
+                assertEq(-1, ex.desc.find("'" + c[2]), label + ": the start of the user information is not quoted");
+                assertEq(-1, ex.desc.find(c[2] + "'"), label + ": the end of the user information is not quoted");
+                assertNRegex(c[1] + " '", ex.desc, label + ": no text of the authority follows the message");
+            }
+        }
+    }
+
     #! RESOLVE_URL_ASCII requires a URI (RFC 3986) where RESOLVE_URL_STRICT accepts an IRI (RFC 3987)
     asciiOptionTest() {
         # the IRI policy of RESOLVE_URL_STRICT is unchanged
@@ -494,5 +523,13 @@ public class ResolveUrlTest inherits QUnit::Test {
         ready.waitForZero();
         cancel_thread(tid);
         assertEq("THREAD-CANCELLED", result.get());
+    }
+
+    private static *hash<ExceptionInfo> getException(code c, list<auto> args) {
+        try {
+            call_function_args(c, args);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
     }
 }

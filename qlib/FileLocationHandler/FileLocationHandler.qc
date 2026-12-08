@@ -679,9 +679,9 @@ public class AbstractFileLocationHandler {
     /** The user information is found as @ref Qore::parse_url() "parse_url()" and the HTTP client find it, so a
         password can contain unencoded \c "/", \c "?", \c ":", and \c "@" characters, but not \c "#", which ends
         the authority (it must be encoded as \c "%23").  A password that %Qore 2 read in the location, with a raw
-        \c "#" (as in \c "http://user:12#pw@host", which has no password now), is removed with the user information
-        that it ends, up to the \c "@" after it, as @ref Qore::get_masked_url() "get_masked_url()" masks it.  If the
-        location cannot be parsed, everything up to the last \c "@" is removed.
+        \c "#" (which the parser does not find, as the raw \c "#" ends the authority), is removed with the user
+        information that it ends, up to the \c "@" after it, as @ref Qore::get_masked_url() "get_masked_url()" masks
+        it.  If the location cannot be parsed, everything up to the last \c "@" is removed.
 
         @param location a location string
 

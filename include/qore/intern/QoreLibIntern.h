@@ -3514,10 +3514,10 @@ DLLLOCAL std::string qore_describe_missing_ir_parse_options(const QoreParseOptio
 
 //! Returns a URL with any password replaced by \c "<masked>", for messages; never fails
 /** The password that the parser finds is masked where it appears, and so is the password that release 2.2.1 read in
-    the URL as given (a raw \c '#' ends the authority now, but it did not then: \c "http://user:12#pw@host" has no
-    password now; see q_url_legacy_password_differs()); when they differ, the text between them is masked too.  In a
-    URL that cannot be parsed, any text between the first \c ':' (outside an IPv6 address in brackets at the start of
-    the authority) and the last \c '@' is taken for a password and masked as well.
+    the URL as given (a raw \c '#' ends the authority now, but it did not then, so that the parser does not find a
+    password with a raw \c '#'; see q_url_legacy_password_differs()); when they differ, the text between them is masked
+    too.  In a URL that cannot be parsed, any text between the first \c ':' (outside an IPv6 address in brackets at the
+    start of the authority) and the last \c '@' is taken for a password and masked as well.
 */
 DLLLOCAL std::string q_mask_url_password(const char* url);
 // masks the password in the whole string, including any part after a NUL character
@@ -3534,6 +3534,33 @@ DLLLOCAL bool q_url_legacy_password_differs(const std::string& url);
     with the RFC 6874 delimiter) (qore#8827)
 */
 DLLLOCAL bool q_url_is_ip_literal(const char* p, size_t len);
+
+//! Returns true if the authority of a URL ends at or before the '@' that release 2.2.1 took for the end of its user
+//! information
+/** The authority ends at a raw '#', '?' or '/' (RFC 3986 section 3.2), but release 2.2.1 ended the user information
+    at an '@' after them: then the text before the '#', '?' or '/' can be a user name and a password that looks like a
+    port, which would be read as the host and the port, and the text after it a fragment, a query or a path with an
+    '@', which would be read as user information followed by another host.  Such a URL is refused by parse_url() and
+    by the proxy URL parser of the HTTP client connection manager, so that the two cannot read it differently
+    (qore#8827).
+
+    @param url the URL as given, without a NUL character
+    @param authority_end the offset in \a url of the end of the authority as the caller's parser ends it
+*/
+DLLLOCAL bool q_url_authority_is_ambiguous(const std::string& url, size_t authority_end);
+
+//! Returns true if parse_url() reads a user name or a password in a URL that it can parse
+/** A parser that ends the authority at the first '/', '?' or '#' and that finds no '@' before it reads another host
+    than parse_url() in such a URL (parse_url() reads a password with a raw '?' up to the '@', as release 2.2.1 did
+    with a '/'), so that URL is ambiguous for it too (qore#8827).
+
+    @param url the URL as given, without a NUL character
+*/
+DLLLOCAL bool q_url_parser_reads_user_info(const std::string& url);
+
+//! The fixed text of the error for a URL with an ambiguous authority (see q_url_authority_is_ambiguous()); it follows
+//! the name of the URL ("URL ", "the proxy URL ") and gives no text of the URL
+DLLLOCAL extern const char q_url_ambiguous_authority_text[];
 
 DLLLOCAL extern QoreString& YamlNullString;
 

@@ -21,6 +21,7 @@ class GetMaskedUrlTest inherits QUnit::Test {
         addTestCase("URL parse errors", \parseErrorTest());
         addTestCase("HTTP and FTP client URL errors", \clientErrorTest());
         addTestCase("URL resolution errors", \resolveErrorTest());
+        addTestCase("text before a \"://\" that is not a scheme", \nonSchemeTest());
         set_return_value(main());
     }
 
@@ -55,10 +56,12 @@ class GetMaskedUrlTest inherits QUnit::Test {
             "http://user:@#SECRET@proxy:3128": "http://user:<masked>@proxy:3128",
             "http://[u:SECRET]#x@proxy:3128": "http://[u:<masked>@proxy:3128",
             "mailto:x#a@b": "mailto:<masked>@b",
-            # release 2.2.1 read the users "host/a" and "host/p?t=1" with the passwords "b#c" and "2#x" in these
+            # release 2.2.1 read user information with the host, the path or the query and a password with a raw
+            # "#" in these
             "http://host/a:b#c@d": "http://host/a:<masked>@d",
             "http://host/p?t=1:2#x@y": "http://host/p?t=1:<masked>@y",
-            # release 2.2.1 read the user "[" and the password ":1]/p#a" or ":1]#a" in these
+            # release 2.2.1 read a user name that ends in the address in brackets and a password with the rest of it
+            # and a raw "#" in these
             "http://[::1]/p#a@b": "http://[:<masked>@b",
             "http://[fe80::1]#a@b": "http://[fe80:<masked>@b",
             # a ']' after the fragment or the '@' does not close an IPv6 address in brackets
@@ -120,6 +123,47 @@ class GetMaskedUrlTest inherits QUnit::Test {
         ex = getException(\fc.setURL(), ("ftp://user:" + secret + "@/x",));
         assertEq("FTP-URL-ERROR", ex.err);
         assertEq("no hostname given in URL 'ftp://user:<masked>@/x'", ex.desc);
+    }
+
+    # the parser takes all text before the first "://" for the scheme, also user information and a host before a
+    # "://" in the path or the query of a URL without a scheme, so that the password in it was not masked (qore#8827)
+    nonSchemeTest() {
+        string secret = "SEC" + "RET";
+        # (URL, URL with the password masked)
+        list<list<string>> cases = (
+            ("user:" + secret + "@host/x://y", "user:<masked>@host/x://y"),
+            ("user:" + secret + "@host:80/a://b", "user:<masked>@host:80/a://b"),
+            ("user:" + secret + "@host?u=http://x", "user:<masked>@host?u=http://x"),
+            ("user:" + secret + "@host://x", "user:<masked>@host://x"),
+            ("user:" + secret + "@[::1]/a://b", "user:<masked>@[::1]/a://b"),
+            (":" + secret + "@host/a://b", ":<masked>@host/a://b"),
+            ("x@y:" + secret + "@host/a://b", "x@y:<masked>@host/a://b"),
+            ("user:" + secret + "/a://x@h:1", "user:<masked>@h:1"),
+            ("user:SEC://RET@host", "user:<masked>@host"),
+            ("user:" + secret + "://@host", "user:<masked>@host"),
+        );
+        int i = 0;
+        foreach list<string> c in (cases) {
+            ++i;
+            # the case is named by its index: the URL holds a password
+            string label = sprintf("case %d", i);
+            assertEq(c[1], get_masked_url(c[0]), label + ": get_masked_url()");
+            string safe;
+            try {
+                safe = get_safe_url(c[0]);
+            } catch (hash<ExceptionInfo> ex) {
+                safe = ex.desc;
+            }
+            assertEq(-1, safe.find(secret), label + ": get_safe_url() has no password");
+            assertEq(-1, safe.find("RET@"), label + ": get_safe_url() has no part of the password");
+        }
+        # a scheme followed by "://" is a scheme: the parser finds the password, and nothing else is masked
+        assertEq("a://b:<masked>@host/c://d", get_masked_url("a://b:" + secret + "@host/c://d"));
+        assertEq("a://b:<masked>@host/c://d", get_safe_url("a://b:" + secret + "@host/c://d"));
+        # without user information, nothing is masked
+        assertEq("host/a://b", get_masked_url("host/a://b"));
+        assertEq("host/a://b", get_safe_url("host/a://b"));
+        assertEq("h:80/a:b://c", get_masked_url("h:80/a:b://c"));
     }
 
     resolveErrorTest() {

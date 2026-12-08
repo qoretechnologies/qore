@@ -117,9 +117,9 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
     // to 65535.  User information ("user:pass@") is not supported: the proxy credentials are given separately in
     // Options::proxy_authorization (qore#8674)
     if (!opts_.proxy_url.empty()) {
-        // the URL is parsed as a C string, which would be cut at a NUL character: "http://proxy\0:secret@x" gave the
-        // proxy "proxy" on port 80; a URL with a NUL character is refused, as parse_url() refuses it, and the message
-        // gives no text of the URL, which can contain the password for the proxy (qore#8674)
+        // the URL is parsed as a C string, which would be cut at a NUL character, so that the text before a NUL
+        // character in the host gave the proxy; a URL with a NUL character is refused, as parse_url() refuses it, and
+        // the message gives no text of the URL, which can contain the password for the proxy (qore#8674)
         if (q_check_secret_no_nul(opts_.proxy_url.data(), opts_.proxy_url.size(), "proxy URL", "proxy URLs",
                 "HTTPCLIENT-OPTION-ERROR", xsink)) {
             return;
@@ -174,6 +174,16 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
             // the proxy URL is not given in errors, since it can contain the password for the proxy
             xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL has user information, which is not "
                 "supported; the proxy credentials are given separately");
+            return;
+        }
+        // when the authority ends at a raw '/', '?' or '#' before the '@' that release 2.2.1 or parse_url() take for
+        // the end of the user information, a user name and a password that looks like a port before it would be read
+        // as the host and the port, where they read another host; such a URL is refused with the rule of parse_url()
+        // and the same fixed message, which gives no text of the URL, so that the parsers cannot read it differently
+        // (qore#8827)
+        if (q_url_authority_is_ambiguous(opts_.proxy_url, (host_start - url) + hostport.size())
+                || q_url_parser_reads_user_info(opts_.proxy_url)) {
+            xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL %s", q_url_ambiguous_authority_text);
             return;
         }
 

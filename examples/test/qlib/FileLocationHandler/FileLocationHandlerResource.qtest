@@ -703,7 +703,8 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
             "http://user:@#secret@proxy:3128": "http://proxy:3128",
             "http://[u:secret]#x@proxy:3128": "http://proxy:3128",
             "http://user:pw@host#x@y": "http://y",
-            # release 2.2.1 read the user "[" and the password ":1]/f#a" in this one
+            # release 2.2.1 read a user name of "[" and a password with the rest of the address, the path and the
+            # fragment up to its "@" in this one
             "http://[::1]/f#a@b": "http://b",
             # cannot be parsed
             "http://[#user:secret@proxy]": "http://proxy]",

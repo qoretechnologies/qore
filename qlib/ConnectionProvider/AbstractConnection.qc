@@ -3269,14 +3269,14 @@ scheme://user:pass@hostname:port/path
             url += ":" + urlh.port;
         if (urlh.path && urlh.path != "/")
             url += urlh.path;
-        # Qore 2 read a password that parse_url() does not find where a raw '#' now ends the authority, as in
-        # "http://user:12#pw@host" (the host "user", the port 12 and no password now): get_masked_url() masks it in
+        # Qore 2 read a password that parse_url() does not find where a raw '#' now ends the authority, as in a URL
+        # with an empty authority before a raw '#' and user information: get_masked_url() masks it in
         # the URL as given, which is then returned, as get_safe_url() returns it, as the parts do not have that
         # password; the rebuilt URL would show it (qore#8827).  This applies only to the parts of the connection's URL:
         # other parts, such as those of the root directory that FilesystemConnection gives (qore#7954), are rebuilt,
         # and the rebuilt URL is masked by get_masked_url(); text of a password that Qore 2 read and that the parser
-        # takes for another part (such as the host in "http://user:pw@host/d#a:b@c") then appears in such a URL as
-        # the part that it is now, as the caller gives the parts (FilesystemConnection gives no host)
+        # takes for another part (such as the host, when a fragment after the path has an '@' and a ':') then appears
+        # in such a URL as the part that it is now, as the caller gives the parts (FilesystemConnection gives no host)
         if (urlh != self.urlh) {
             return get_masked_url(url);
         }

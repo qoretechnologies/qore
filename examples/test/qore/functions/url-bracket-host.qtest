@@ -16,12 +16,13 @@
 %exec-class UrlBracketHostTest
 
 #! A host in brackets must be an IPv6 address with a zone without a ':'; a '[' or ']' only encloses one (qore#8827)
-/** A raw '#' ends the authority, so that "http://[u:SECRET]#x@proxy:3128", which release 2.2.1 read as the user "[u",
-    the password "SECRET]#x" and the host "proxy", would have the host "[u:SECRET]": the password would be given to
-    name resolution and in every URL rebuilt from the host (HTTPClient::getSafeURL(), getSafeProxyURL(), the safe URL
-    of a connection, the URLs of the Redis and Memcached clients) and in connection errors.  Such a host is refused
-    with a message that gives no text of the URL, as is a zone with a ':' ("http://[::1%u:SECRET]#x@proxy") and a '['
-    or ']' in a host that is not in brackets ("http://[u:S@CRET]/x", where the host would be "CRET]").
+/** A raw '#' ends the authority, so that a URL with user information in brackets before a raw '#', which release 2.2.1
+    read as a user name that starts with '[', a password with a raw '#' and the host after the last '@', would have the
+    user information in brackets as its host: the password would be given to name resolution and in every URL rebuilt
+    from the host (HTTPClient::getSafeURL(), getSafeProxyURL(), the safe URL of a connection, the URLs of the Redis and
+    Memcached clients) and in connection errors.  Such a host is refused with a message that gives no text of the URL,
+    as is a zone with a ':' and a '[' or ']' in a host that is not in brackets, where the host would hold the rest of
+    a password.
 */
 class UrlBracketHostTest inherits QUnit::Test {
     public {
@@ -43,7 +44,8 @@ class UrlBracketHostTest inherits QUnit::Test {
             "http://user@[u:SECRET]#x@proxy",
             "http://[fe80::1:SECRET]#x@proxy",
             "http://[::1%]#SECRET@proxy",
-            # a zone cannot have a ':': release 2.2.1 read the user "[" and the password ":1%u:SECRET]#x" here
+            # a zone cannot have a ':': release 2.2.1 read a user name of "[" and a password with the rest of the
+            # address here
             "http://[::1%u:SECRET]#x@proxy",
             # in a host list
             "http://a,[u:SECRET]:1#x@proxy",
@@ -52,10 +54,10 @@ class UrlBracketHostTest inherits QUnit::Test {
 
         #! URLs with a password whose rest would be a host with a '[' or ']' that is not in brackets
         const OutsideUrls = (
-            # release 2.2.1 read the user "[u", the password "S@CRET]#x" and the host "proxy" here
+            # release 2.2.1 read a password with an '@', a ']' and a raw '#', and the host after the last '@' here
             "http://[u:S@CRET]#x@proxy",
             "http://[u:S@CRET]#x@proxy:3128",
-            # release 2.2.1 read the user "[u", the password "S" and the host "CRET]" here
+            # release 2.2.1 read a password up to the first '@' and the rest of it with the ']' as the host here
             "http://[u:S@CRET]/x",
             "http://[u:S@CRET]",
             "http://[u:S@CRET]:3128",
@@ -97,7 +99,7 @@ class UrlBracketHostTest inherits QUnit::Test {
             "http://[1:2:3:4:5:6:7:8:9]",
             "http://[v7.fe80::a+en1]/x",
             "http://[a[b]",
-            # release 2.2.1 read the user "[user]#x" and no password here
+            # release 2.2.1 read a user name in brackets with a raw '#' and no password here
             "http://[user]#x@proxy",
             "mongodb://h1:1,[]:2/db",
             "mongodb://h1:1,[h2]:2/db",

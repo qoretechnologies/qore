@@ -33,9 +33,9 @@ public class getSafeUrlTest inherits QUnit::Test {
                 "http://user:@#password@proxy:3128", "http://user:pw@host#x@y",
                 convert_encoding("http://user:12#pässword@proxy", "ISO-8859-1")) {
             # the message is exactly the fixed one, which gives no text of the URL
-            assertThrows("PARSE-URL-ERROR", "^URL has a raw '#' or '\\?' before an '@' that ends the user "
-                "information; a '#' or '\\?' in a user name or a password must be given as \"%23\" or \"%3F\", and "
-                "an '@' in a fragment or a query that follows the host or port directly as \"%40\"$",
+            assertThrows("PARSE-URL-ERROR", "^URL has an ambiguous authority: it ends at a raw '#', '\\?' or '/' "
+                "before an '@' that can end user information; a '#', '\\?' or '/' in a user name or a password must "
+                "be given as \"%23\", \"%3F\" or \"%2F\", and an '@' in a path, a query or a fragment as \"%40\"$",
                 \get_safe_url(), url);
         }
         # a host in brackets that is not an IPv6 address is refused, with no text of the URL in the message
