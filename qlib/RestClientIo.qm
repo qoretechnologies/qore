@@ -2036,8 +2036,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
         #! Verifies that this client is a newly constructed copy before copyWithUrl() propagates owner state
         private:internal nothing claimFreshCopy(int min_copy_seq, *int expected_owner_pgm_id, RestClientIo original) {
-            if (self == original || instance_seq <= min_copy_seq || copy_owner_sealed
-                    || owner_pgm_id != expected_owner_pgm_id) {
+            # self/seq/sealed are defense-in-depth freshness guards; the owner_pgm_id check applies only to
+            # restricted/sandboxed contexts, allowing non-sandbox cross-Program copies and host copies of a
+            # restricted subclass whose ownership does not change (qore#8630)
+            bool owner_ok = !SandboxManager::isRestricted()
+                || owner_pgm_id == expected_owner_pgm_id
+                || (owner_pgm_id == original.owner_pgm_id && SandboxManager::isFromRestrictedProgram(self));
+            if (self == original || instance_seq <= min_copy_seq || copy_owner_sealed || !owner_ok) {
                 throw "REST-COPY-ERROR", "copySelf() must return a newly constructed RestClientIo instance";
             }
             copy_owner_sealed = True;
