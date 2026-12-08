@@ -76,8 +76,12 @@ class FileLocationHandlerDataProvider inherits AbstractFileLocationHandler {
     private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
         data rv = read(location, opts);
         string str = rv.typeCode() == NT_STRING ? rv : rv.toString(opts.encoding ?? "UTF-8");
+        # the location is given with any password masked: the connection name is kept masked, and the path is
+        # masked on its own, as masking the whole location would take everything up to the last "@" in the path as
+        # user information (qore#9022)
         return AbstractFileLocationHandler::checkTextEncoding(AbstractFileLocationHandler::forceEncoding(str,
-            opts.encoding), opts.encoding_errors, sprintf("%s://%s/%s", scheme, conn_name, location));
+            opts.encoding), opts.encoding_errors, sprintf("%s://%s/%s", scheme, conn_name,
+            get_masked_url(location)));
     }
 
     #! Retrieves a binary file from the given location

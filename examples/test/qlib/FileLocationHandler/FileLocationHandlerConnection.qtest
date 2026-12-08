@@ -611,6 +611,19 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
         ex = getError(\FileLocationHandler::getTextFileFromLocation(), ("conn://testapp/bad.txt",));
         assertEq("INVALID-ENCODING", ex.err);
         assertRegex("^conn://testapp/bad\\.txt: ", ex.desc);
+        # ... and the path after the connection name with any password masked too
+        TestStore::files{"usr:" + PasswordMarker + "@hostx/bad.txt"} = <61ff62>;
+        ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://testapp/usr:" + PasswordMarker + "@hostx/bad.txt",));
+        assertEq("INVALID-ENCODING", ex.err);
+        assertRegex("^conn://testapp/usr:<masked>@hostx/bad\\.txt: ", ex.desc);
+        assertNRegex(PasswordMarker, get_exception_string(ex));
+        # ... also with user information in both
+        ex = getError(\FileLocationHandler::getTextFileFromLocation(),
+            ("conn://nfuser:" + PasswordMarker + "@testapp/usr:" + PasswordMarker + "@hostx/bad.txt",));
+        assertEq("INVALID-ENCODING", ex.err);
+        assertRegex("^conn://nfuser:<masked>@testapp/usr:<masked>@hostx/bad\\.txt: ", ex.desc);
+        assertNRegex(PasswordMarker, get_exception_string(ex));
     }
 
     #! Reads where the application returns a URL rather than content, and writes
