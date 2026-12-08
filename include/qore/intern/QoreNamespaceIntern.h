@@ -228,6 +228,11 @@ public:
     std::vector<std::string> pending_enum_names;     // Enums added in pending parse
     std::vector<std::string> pending_typedef_names;  // Typedefs added in pending parse
     std::vector<std::string> pending_ns_names;       // Child namespaces added in pending parse
+    // the names of the inherited classes, constants and enums that the pending parse declares too and that are
+    // exported as the Program's own declarations from then on (qore#8948)
+    std::vector<std::string> pending_class_exports;
+    std::vector<std::string> pending_const_exports;
+    std::vector<std::string> pending_enum_exports;
 
     // 0 = root namespace, ...
     unsigned depth = 0;

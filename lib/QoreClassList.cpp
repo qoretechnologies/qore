@@ -395,8 +395,17 @@ void QoreClassList::namespaceDeleted(const qore_ns_private* ns) {
     }
 }
 
+bool QoreClassList::setExported(const char* name, bool exported) {
+    hm_qc_t::iterator i = hm.find(name);
+    if (i == hm.end() || i->second.priv != exported) {
+        return false;
+    }
+    i->second.priv = !exported;
+    return true;
+}
+
 void QoreClassList::assimilate(QoreClassList& n, qore_ns_private& ns,
-        std::vector<std::string>* pending_names) {
+        std::vector<std::string>* pending_names, std::vector<std::string>* pending_exports) {
     for (auto& i : n.hm) {
         if (ns.hashDeclList.find(i.first)) {
             parse_error(*qore_class_private::get(*i.second.cls)->loc, "hashdecl '%s' has already been defined in " \
@@ -406,7 +415,18 @@ void QoreClassList::assimilate(QoreClassList& n, qore_ns_private& ns,
             if (ns.imported && qore_class_private::isPublic(*existing)
                 && qore_class_private::isPublic(*i.second.cls)) {
                 // A child Program can parse a user module that redeclares public API classes inherited from the
-                // parent Program. Keep the inherited class and drop the redundant parsed declaration.
+                // parent Program. Keep the inherited class and drop the redundant parsed declaration.  The Program
+                // declares the class, so it exports the inherited one as its own from now on: a module loaded into
+                // it exports its API (qore#8948)
+                // the record for the rollback is allocated before the setting is changed, so that the change is
+                // always recorded
+                std::string export_name(i.first);
+                if (pending_exports) {
+                    pending_exports->reserve(pending_exports->size() + 1);
+                }
+                if (ns.classList.setExported(i.first, true) && pending_exports) {
+                    pending_exports->push_back(std::move(export_name));
+                }
             } else if (!qore_class_private::injected(*existing)) {
                 parse_error(*qore_class_private::get(*i.second.cls)->loc,
                     "class '%s' has already been defined in namespace '%s'", i.first, ns.name.c_str());
