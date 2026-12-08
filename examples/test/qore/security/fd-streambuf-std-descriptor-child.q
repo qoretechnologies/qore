@@ -69,6 +69,10 @@ try {
         push lines, sprintf("read_cloexec %d", r.read_cloexec ? 1 : 0);
         push lines, sprintf("write_stdout_ebadf %d", r.write_stdout_ebadf ? 1 : 0);
         push lines, sprintf("tell_unsupported %d", r.tell_unsupported ? 1 : 0);
+        push lines, sprintf("write_seek_refused %d", r.write_seek_refused ? 1 : 0);
+        foreach hash<auto> kv in (r.seek_checks.pairIterator()) {
+            push lines, sprintf("seek_%s %d", kv.key, kv.value ? 1 : 0);
+        }
         push lines, sprintf("write_ok %d", r.write_ok ? 1 : 0);
         push lines, sprintf("putback_ok %d", r.putback_ok ? 1 : 0);
         push lines, sprintf("content_eq %d", r.content == payload ? 1 : 0);
