@@ -1,0 +1,200 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The user modules refuse a URL whose text before the first "://" is not a valid URL scheme, as parse_url() refuses
+    it: a connection or a client does not take the rest of the URL for a URL without a scheme, and so connect to its
+    host with a default scheme, or get_file_from_url() read a local file; the error gives no user information
+    (qore#8959)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires FsUtil
+%requires QUnit
+%requires ConnectionProvider
+%requires SmtpClient
+%requires Pop3Client
+%requires RedisDataProvider
+%requires MllpUtil
+
+%exec-class QlibUrlSchemeRefusedTest
+
+public class QlibUrlSchemeRefusedTest inherits QUnit::Test {
+    public {
+        #! the scheme separator, given apart so that no string below is a URL as written
+        const Sep = ":" + "//";
+
+        #! the message of parse_url() for such a URL
+        const ParseDesc = "URL cannot be parsed: the text before \"://\" is not a valid URL scheme; a scheme is a "
+            "letter followed by letters, digits, '+', '-' or '.' (RFC 3986 section 3.1)";
+    }
+
+    private {
+        #! the placeholder password given in the URLs
+        string secret = "pw" + get_random_string(12);
+        #! the placeholder user name given in the URLs
+        string user = "us" + get_random_string(12);
+        #! a listener at the host after the "://" of the URLs
+        Socket listener();
+        #! the host and port of the listener
+        string host;
+    }
+
+    constructor() : QUnit::Test("user module URL scheme refusal test", "1.0") {
+        addTestCase("HttpConnection", \httpConnectionTest());
+        addTestCase("FtpConnection", \ftpConnectionTest());
+        addTestCase("SmtpConnection", \smtpConnectionTest());
+        addTestCase("Pop3Connection", \pop3ConnectionTest());
+        addTestCase("RedisClient", \redisClientTest());
+        addTestCase("MllpClient", \mllpClientTest());
+        addTestCase("get_file_from_url()", \getFileFromUrlTest());
+
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        host = sprintf("127.0.0.1:%d", listener.getSocketInfo().port);
+        on_exit listener.close();
+
+        set_return_value(main());
+    }
+
+    #! returns the URLs to refuse, each with user information and the host of the listener
+    list<string> getBadUrls() {
+        return (
+            # user information before the "://"
+            user + ":" + secret + "@" + host + "/p?u=x" + Sep + "y",
+            # a character that is not in a scheme, with user information after the "://"
+            "my" + "_x" + Sep + user + ":" + secret + "@" + host + "/p",
+            # a space in the scheme
+            "a" + " b" + Sep + user + ":" + secret + "@" + host + "/p",
+            # a '/' before the "://"
+            host + "/a" + Sep + user + ":" + secret + "@b",
+        );
+    }
+
+    httpConnectionTest() {
+        foreach string url in (getBadUrls()) {
+            checkRefused(sprintf("HttpConnection case %d", $#), sub () {
+                HttpConnection conn({"name": "test", "url": url});
+                conn.get().get("/");
+            });
+        }
+        checkNoConnection();
+    }
+
+    ftpConnectionTest() {
+        foreach string url in (getBadUrls()) {
+            checkRefused(sprintf("FtpConnection case %d", $#), sub () {
+                FtpConnection conn({"name": "test", "url": url});
+                conn.get();
+            });
+        }
+        checkNoConnection();
+    }
+
+    smtpConnectionTest() {
+        foreach string url in (getBadUrls()) {
+            checkRefused(sprintf("SmtpConnection case %d", $#), sub () {
+                SmtpConnection conn({"name": "test", "url": url});
+                conn.get();
+            });
+            checkRefused(sprintf("SmtpClient case %d", $#), sub () {
+                SmtpClient client(url, {});
+                client.connect();
+            });
+        }
+        checkNoConnection();
+    }
+
+    pop3ConnectionTest() {
+        foreach string url in (getBadUrls()) {
+            checkRefused(sprintf("Pop3Connection case %d", $#), sub () {
+                Pop3Connection conn({"name": "test", "url": url});
+                conn.get();
+            });
+        }
+        checkNoConnection();
+    }
+
+    redisClientTest() {
+        foreach string url in (getBadUrls()) {
+            checkRefused(sprintf("RedisClient case %d", $#), sub () {
+                RedisClient client(url, True);
+            });
+        }
+        checkNoConnection();
+    }
+
+    mllpClientTest() {
+        foreach string url in (getBadUrls()) {
+            checkRefused(sprintf("MllpClient case %d", $#), sub () {
+                MllpClient client(url, True);
+            });
+        }
+        checkNoConnection();
+    }
+
+    #! the path after the "://" is not read as a local file
+    getFileFromUrlTest() {
+        TmpDir tmp("url-scheme-refused");
+        string path = tmp.path + DirSep + "f";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("file content");
+        f.close();
+
+        foreach string url in (("x" + "_y" + Sep + path, "a" + " b" + Sep + path,
+                user + ":" + secret + "@x" + Sep + path)) {
+            checkRefused(sprintf("get_file_from_url() case %d", $#), \get_file_from_url(), url);
+        }
+        foreach string url in (getBadUrls()) {
+            checkRefused(sprintf("get_file_from_url() URL case %d", $#), \get_file_from_url(), url);
+        }
+        # the file can be read with a file URL (the control of the cases above)
+        assertEq("file content", get_file_from_url("file" + Sep + path));
+        checkNoConnection();
+    }
+
+    #! no connection reached the listener at the host after the "://"
+    private checkNoConnection() {
+        assertFalse(listener.isDataAvailable(0), "no connection to the host after the \"://\"");
+    }
+
+    #! Checks that the call is refused by parse_url() with its fixed message, which gives no user information
+    private checkRefused(string label, code c, ...) {
+        try {
+            call_function_args(c, argv);
+            fail(label + ": expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-URL-ERROR", ex.err, label + ": " + ex.desc);
+            assertEq(ParseDesc, ex.desc, label);
+            string arg = exists ex.arg ? sprintf("%y", ex.arg) : "";
+            foreach string s in ((secret, user, secret.lwr(), user.lwr())) {
+                assertEq(-1, ex.desc.find(s), label + ": the message gives no user information");
+                assertEq(-1, arg.find(s), label + ": the argument gives no user information");
+            }
+        }
+    }
+}
