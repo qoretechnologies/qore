@@ -1138,12 +1138,24 @@ Further rules of the generic path:
   `qore/security/sandbox-registered-before-store.qtest` (`hostFromTenantTest`) checks that classification, so that a
   change that makes the barrier reachable fails a test and gets one of its own
 - an update scope exempts a change only if no code that any sandbox governs, also trusted (governed) code, was
-  entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, true)`); a registered object can open
-  one as a shared object can.  Library code that fills a cache of its own object, or freezes it, for its caller (who
-  can be restricted) does so in an update scope when the object is shared or registered, as every host registration
-  marks its graph: `AbstractDataProviderType::freeze()`, `AbstractDataField::freeze()`, the caches of
-  `DataProviderSandboxCheck`, `HashDataType`, `OpenApi3`, `Swagger` and `RestSchemaValidator`; a cache write outside a
-  scope is refused to restricted code once a registration has marked the object
+  entered since the scope opened (`qore_thread_sandboxed_entered_since(marker, true)`).  Only a shared object opens a
+  scope (qore#8934): the class code that writes a cache in a scope tests the shared mark only (a caller's data goes to
+  the per-Program cache only for a shared object), so a scope for a registered object that is not shared let
+  restricted readers store their own objects in it and change what every reader gets.  A registered object is not
+  shared when restricted code created it and host code registered it, and also when host code created it without
+  sharing it (a DataProvider type that is not frozen yet, which a registration reached through the graph of another
+  value).  Library code that fills a cache of its own object, or freezes it, for its caller uses a scope when the
+  object is shared and writes directly otherwise: `AbstractDataProviderType::freeze()`, `AbstractDataField::freeze()`,
+  the caches of `DataProviderSandboxCheck`, `HashDataType`, `OpenApi3`, `Swagger` and `RestSchemaValidator`.  For a
+  registered object that is not shared, code that a sandbox governs makes the write with the checks of a registered
+  object (plain data passes, an object that no registration accepted is refused), and code under an isolation domain
+  cannot make it at all.  DataProvider skips a cache write that these checks refuse (`Priv::write_unshared_cache()`):
+  its caches only save work, so the caller uses what it computed, and a read does not fail.  `freeze()` is not a cache:
+  its flag guards the object against changes, so a type or field that does not have it yet and whose flag these
+  checks refuse is refused with `SANDBOX-REGISTRATION-ERROR` (one that has it is left as it is).  The schema modules
+  refuse it
+  (`update_shared_cache()`): a typed read of a schema document that restricted code built and host code registered
+  fails closed with `SANDBOX-REGISTRATION-ERROR`
 - a path that follows a reference that a member of a registered object holds is refused to governed code, and leaves
   the registered write for host code
 - the variables that a registered closure captured (`ClosureVarValue`, qore#7937): a registration marks each captured

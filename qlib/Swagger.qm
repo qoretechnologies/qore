@@ -378,16 +378,32 @@ public namespace Swagger {
     @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()").  Each caller computes the
     new state of the cache from the object itself, never from data that its caller gives.
 
+    An object that a process-wide registration accepted and that is not shared gets no update scope: code that a
+    sandbox governs changes it with the checks of a registered object, which refuse it to store an object that no
+    registration accepted (qore#8934)
+
     @param obj the object whose cache is updated
     @param update a closure created by a method of a class of \a obj in this module
 
     @return the value that \a update returns
 */
 auto sub update_shared_cache(object obj, code update) {
-    if (SandboxManager::isSharedObject(obj) || SandboxManager::isRegisteredObject(obj)) {
+    if (SandboxManager::isSharedObject(obj)) {
         return SandboxManager::updateSharedObject(obj, update);
     }
-    return update();
+    if (!SandboxManager::isRegisteredObject(obj)) {
+        return update();
+    }
+    # a registered object that is not shared: the write is checked as a change of a registered object, which is
+    # refused to code that a sandbox governs if it stores an object that no registration accepted (qore#8934)
+    try {
+        return update();
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == "SANDBOX-REGISTRATION-ERROR" && ex.desc !~ /^an object of class '[^']*' cannot store a cache/) {
+            throw ex.err, sprintf("an object of class '%s' cannot store a cache that it builds for this caller: a process-wide registration accepted the object, but it is not shared, so the code of its class gets no update scope and the cache is checked as a change of a registered object, which refuses it (qore#8934); the module shares the objects that code that is not restricted (and that does not act for restricted code) creates, so create the document with such code, or do not register it: %s", obj.className(), ex.desc), ex.arg;
+        }
+        rethrow;
+    }
 }
 
 /** @defgroup ParseOptionFlags Parse Option Flags

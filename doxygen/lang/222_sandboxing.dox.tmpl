@@ -1745,9 +1745,11 @@ authenticate();
       its use, which stays allowed
 
     A change that is refused raises \c SANDBOX-REGISTRATION-ERROR and leaves the object as it was; the rule fails
-    closed if the governing sandbox cannot be resolved.  The code of the object's own class changes it in an update
-    scope (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), as for a shared
-    object, as long as no code that a sandbox governs has been entered since the scope opened.  What code that no
+    closed if the governing sandbox cannot be resolved.  A registered object that is not also a
+    @ref sandbox_shared_objects "shared object" gets no update scope
+    (@ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"): the code of its class,
+    also when it fills a cache of the object for its caller, changes it with the checks above, so that code that a
+    sandbox governs cannot store in it an object that no registration accepted.  What code that no
     sandbox governs adds to a registered object is marked in full before the change stores it, waiting for any lock
     that another thread holds on an object of it; if it cannot be marked in full (the thread holds the lock of one
     of its objects itself, the data of an object cannot be read now, memory
