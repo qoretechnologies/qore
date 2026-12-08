@@ -40,6 +40,8 @@ class DataProviderSandboxFactoryLoadTest inherits QUnit::Test {
             \trustedCallersUnchangedTest());
         addTestCase("qdp listing commands use provider index without loading modules",
             \qdpIndexedListingLoadsZeroModulesTest());
+        addTestCase("module-loading routes refused for all sandbox kinds",
+            \moduleLoadRoutesRefusedTest());
 
         set_return_value(main());
     }
@@ -265,11 +267,15 @@ module %s {
 
     private static string sandboxHarnessHelper() {
         return "
+# the modules that the sandboxed Program uses; a child script may add to them before its first call
+our list<string> sbx_mods = (\"DataProvider\", \"ProviderIndexUtil\");
+
 SandboxManager sub makeSandbox(string kind) {
     SandboxManager sm();
     switch (kind) {
         case \"default\":
         case \"sandbox+po-no-proc\":
+        case \"sandbox+po-no-modules\":
         case \"system-policy-cap\":
         case \"sandbox-provenance\":
         case \"background-thread\":
@@ -288,17 +294,36 @@ SandboxManager sub makeSandbox(string kind) {
     return sm;
 }
 
-hash<auto> sub invokeInSandbox(string kind, string body_code, *code host_cap) {
+# the parse header of the sandboxed code: a PO_NO_MODULES Program cannot load modules itself, so the host loads
+# them into it, and its code has no %requires
+string sub sbxHeader(string kind) {
+    if (kind == \"sandbox+po-no-modules\") {
+        return \"%modern\\n\";
+    }
+    return \"%modern\\n\" + (foldl $1 + $2, (map \"%requires \" + $1 + \"\\n\", sbx_mods));
+}
+
+Program sub makeSandboxProgram(string kind) {
     int po = PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES;
     if (kind == \"sandbox+po-no-proc\") {
         po |= PO_NO_PROCESS_CONTROL;
     }
-    SandboxManager sm = makeSandbox(kind);
     Program sp(po);
-    sp.setSandboxManager(sm);
+    if (kind == \"sandbox+po-no-modules\") {
+        map sp.loadModule($1), sbx_mods;
+    }
+    sp.setSandboxManager(makeSandbox(kind));
+    if (kind == \"sandbox+po-no-modules\") {
+        sp.setParseOptions(PO_NO_MODULES);
+    }
+    return sp;
+}
+
+hash<auto> sub invokeInSandbox(string kind, string body_code, *code host_cap) {
+    Program sp = makeSandboxProgram(kind);
+    string hdr = sbxHeader(kind);
     if (kind == \"system-policy-cap\") {
-        sp.parse(\"%modern\n%requires DataProvider\n%requires ProviderIndexUtil\nauto sub run(code c) { return c(); }\",
-            \"sbx-cap\");
+        sp.parse(hdr + \"auto sub run(code c) { return c(); }\", \"sbx-cap\");
         code cap = SandboxManager::createSystemPolicyCall(host_cap);
         try {
             auto v = sp.callFunction(\"run\", cap);
@@ -308,8 +333,8 @@ hash<auto> sub invokeInSandbox(string kind, string body_code, *code host_cap) {
         }
     }
     if (kind == \"call-with-system-policy\") {
-        sp.parse(sprintf(\"%%modern\n%%requires DataProvider\n%%requires ProviderIndexUtil\nauto sub run() { \"
-            \"return SandboxManager::callWithSystemPolicy(auto sub () { %s }); }\", body_code), \"sbx-cwsp\");
+        sp.parse(sprintf(\"%sauto sub run() { \"
+            \"return SandboxManager::callWithSystemPolicy(auto sub () { %s }); }\", hdr, body_code), \"sbx-cwsp\");
         try {
             auto v = sp.callFunction(\"run\");
             return {\"ok\": True, \"val\": v.typeCode() == NT_OBJECT ? v.className() : v};
@@ -318,8 +343,8 @@ hash<auto> sub invokeInSandbox(string kind, string body_code, *code host_cap) {
         }
     }
     if (kind == \"sandbox-provenance\") {
-        sp.parse(sprintf(\"%%modern\n%%requires DataProvider\n%%requires ProviderIndexUtil\ncode sub make_cb() { \"
-            \"return auto sub () { %s }; }\", body_code), \"sbx-prov\");
+        sp.parse(sprintf(\"%scode sub make_cb() { \"
+            \"return auto sub () { %s }; }\", hdr, body_code), \"sbx-prov\");
         code cb = sp.callFunction(\"make_cb\");
         try {
             auto v = cb();
@@ -329,16 +354,15 @@ hash<auto> sub invokeInSandbox(string kind, string body_code, *code host_cap) {
         }
     }
     if (kind == \"background-thread\") {
-        sp.parse(sprintf(\"%%modern\n%%requires DataProvider\n%%requires ProviderIndexUtil\nhash<auto> sub run() { \"
+        sp.parse(sprintf(\"%shash<auto> sub run() { \"
             \"Queue q(); background sub () { try { auto v = (auto sub () { %s })(); \"
             \"q.push({\\\"ok\\\": True, \\\"val\\\": v.typeCode() == NT_OBJECT ? v.className() : v}); } \"
             \"catch (hash<ExceptionInfo> ex) { \"
             \"q.push({\\\"ok\\\": False, \\\"err\\\": ex.err, \\\"desc\\\": ex.desc}); } }(); \"
-            \"return q.get(); }\", body_code), \"sbx-bg\");
+            \"return q.get(); }\", hdr, body_code), \"sbx-bg\");
         return sp.callFunction(\"run\");
     }
-    sp.parse(sprintf(\"%%modern\n%%requires DataProvider\n%%requires ProviderIndexUtil\nauto sub run() { %s }\",
-        body_code), \"sbx-\" + kind);
+    sp.parse(sprintf(\"%sauto sub run() { %s }\", hdr, body_code), \"sbx-\" + kind);
     try {
         auto v = sp.callFunction(\"run\");
         return {\"ok\": True, \"val\": v.typeCode() == NT_OBJECT ? v.className() : v};
@@ -366,6 +390,7 @@ hash<auto> sub invokeInSandbox(string kind, string body_code, *code host_cap) {
             "sandbox-provenance",
             "background-thread",
             "sandbox+po-no-proc",
+            "sandbox+po-no-modules",
         );
 
         foreach *string idx_dir in ((NOTHING, idx.path)) {
@@ -473,6 +498,7 @@ printf(\"%%s\\n\", make_json({\"results\": results, \"parse_errs\": parse_errs})
             "call-with-system-policy",
             "sandbox-provenance",
             "background-thread",
+            "sandbox+po-no-modules",
         );
 
         string env_reg_mod = "%modern
@@ -962,6 +988,60 @@ printf(\"%s\\n\", make_json({
         assertEq("FileDataProviderFactory", d2.file_fac);
         assertTrue(d2.failures_is_list);
         assertTrue(d2.has_qore_hash);
+    }
+
+    #! The routes that load a module for their caller refuse sandboxed callers (qore#9062)
+    /** The probes are in sandbox-factory-load/module-load-routes.ql; each row records the modules that the call
+        loaded, which must be none, and trusted code loads the modules on demand as a control
+    */
+    moduleLoadRoutesRefusedTest() {
+        TmpDir idx("qore-9062-idx-routes-");
+        writeTestIndex(idx.path, "SbxIdxFixtureMod");
+        string child = ReadOnlyFile::readTextFile(get_script_dir() + "/sandbox-factory-load/module-load-routes.ql");
+
+        foreach *string idx_dir in ((NOTHING, idx.path)) {
+            string mode_label = exists idx_dir ? "with-index" : "no-index";
+            string script = "%modern\n%requires DataProvider\n%requires ProviderIndexUtil\n%requires json\n"
+                + sandboxHarnessHelper() + child;
+            hash<auto> r = runChild(script, idx_dir, {"SbxIdxFixtureMod.qm": fixtureModSource("SbxIdxFixtureMod")});
+            assertEq(0, r.rc, mode_label + " child stderr: " + r.err);
+            hash<auto> data = parse_json(r.out);
+            assertGt(0, data.rows.size(), mode_label + " premise: probes ran");
+            foreach hash<auto> row in (data.rows) {
+                string lbl = sprintf("%s %s %s", mode_label, row.kind, row.probe);
+                assertEq((), row.new_mods, lbl + ": no module loaded");
+                checkRouteRow(lbl, exists idx_dir, data.factory_modules, row);
+            }
+            # the controls: the routes still load modules for trusted code
+            assertFalse(data.controls.tryLoadModule.before, mode_label + " control premise: fixture not loaded");
+            assertTrue(data.controls.tryLoadModule.rv, mode_label + " control: trusted tryLoadModule() loads");
+            assertTrue(data.controls.tryLoadModule.after, mode_label + " control: fixture loaded");
+        }
+    }
+
+    #! Checks the result of one probe of moduleLoadRoutesRefusedTest()
+    private checkRouteRow(string lbl, bool has_idx, int factory_modules, hash<auto> row) {
+        # code restricted from PROCESS_CONTROL calls the PROCESS_CONTROL methods dynamically, and is refused by the
+        # functional domain check before the method runs
+        bool po_no_proc = row.kind == "sandbox+po-no-proc";
+        switch (row.probe) {
+            case "tryLoadModule":
+                assertFalse(row.res.ok, lbl + " refused");
+                assertEq(po_no_proc ? "INVALID-FUNCTION-ACCESS" : "PROVIDER-INDEX-REGISTRATION-DENIED", row.res.err,
+                    lbl + " exact error code");
+                if (!po_no_proc) {
+                    assertRegex("sandboxed code cannot load module \"SbxIdxFixtureMod\"", row.res.desc, lbl);
+                }
+                break;
+            case "tryLoadModule-bulk":
+                assertTrue(row.res.ok, lbl + " loop completed: " + sprintf("%y", row.res));
+                assertEq(0, row.res.val.loaded, lbl + " nothing loaded");
+                assertEq(0, row.res.val.other, lbl + " no other result");
+                assertEq(factory_modules, row.res.val.refused, lbl + " every module refused");
+                break;
+            default:
+                fail(lbl + ": unknown probe");
+        }
     }
 
     qdpIndexedListingLoadsZeroModulesTest() {

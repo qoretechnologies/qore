@@ -581,6 +581,7 @@ getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderInd
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryGetActionMetadataForApp
 getter handed-out-live:d qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryGetAppInfo
 reader - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryGetConnectionAlternativeActions
+gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::tryLoadModule
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeDataProviderIndex provider-index
 entry data-only qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeDataProviderIndexByApp provider-index
 gate - qlib/ProviderIndexUtil/ProviderIndexUtil.qc ProviderIndexUtil::writeModuleDiagnostic

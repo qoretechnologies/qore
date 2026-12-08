@@ -2566,8 +2566,16 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     /** @param mod the module to load
 
         @return @ref True if the module was loaded, @ref False if it was not
+
+        @throw PROVIDER-INDEX-REGISTRATION-DENIED the calling code is governed by a sandbox: sandboxed code cannot load
+        modules through this module, also when its sandbox or its parse options (\c PO_NO_MODULES) do not let it load
+        them itself (qore#9062)
     */
     static bool tryLoadModule(string mod) [dom=PROCESS_CONTROL,FILESYSTEM] {
+        if (SandboxManager::isSandboxed()) {
+            throw "PROVIDER-INDEX-REGISTRATION-DENIED", sprintf("sandboxed code cannot load module %y with "
+                "ProviderIndexUtil::tryLoadModule(); module loading is restricted to trusted host code", mod);
+        }
         return ProviderIndexUtil::loadIndexModule(mod);
     }
 

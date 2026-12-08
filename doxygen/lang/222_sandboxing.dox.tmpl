@@ -1282,8 +1282,11 @@ authenticate();
       @ref DataProvider::DataProvider::getFactory() "DataProvider::getFactory()" and
       @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction() "DataProviderActionCatalog::getDataProviderForAction()"
       refuse to load unloaded factory or action modules on demand for a sandbox-governed caller (\c PROVIDER-ERROR),
-      and @ref ProviderIndexUtil::ProviderIndexUtil::checkFactoryModule() "ProviderIndexUtil::checkFactoryModule()"
-      returns @ref False; where a provider index is configured, metadata lookups
+      @ref ProviderIndexUtil::ProviderIndexUtil::checkFactoryModule() "ProviderIndexUtil::checkFactoryModule()"
+      returns @ref False, and
+      @ref ProviderIndexUtil::ProviderIndexUtil::tryLoadModule() "ProviderIndexUtil::tryLoadModule()" is refused
+      (\c PROVIDER-INDEX-REGISTRATION-DENIED), also when the sandbox or \c PO_NO_MODULES does not let the code load
+      modules itself; where a provider index is configured, metadata lookups
       (@ref DataProvider::DataProvider::tryGetFactoryInfoAsData() "tryGetFactoryInfoAsData()",
       @ref DataProvider::DataProviderActionCatalog::getApp() "DataProviderActionCatalog::getApp()",
       @ref DataProvider::DataProviderActionCatalog::getActionProcessing() "getActionProcessing()", and
