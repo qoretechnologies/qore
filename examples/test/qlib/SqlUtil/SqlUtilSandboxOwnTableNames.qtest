@@ -19,6 +19,9 @@
 %requires QUnit
 %requires FsUtil
 %requires SqlUtil
+%ifndef NoSqlite
+%requires Sqlite3SqlUtil
+%endif
 
 %prepend-module-path "${SCRIPT_DIR}"
 %requires ./PgsqlTestIsolation.qm
@@ -41,6 +44,7 @@ class SqlUtilSandboxOwnTableNamesTest inherits QUnit::Test {
     constructor() : Test("SqlUtil own table names of confined code", "1.0") {
         dir = make_tmp_dir();
         addTestCase("SQLite: own table names", \sqliteTest());
+        addTestCase("the default rule for a name with the table's schema", \defaultSchemaRuleTest());
         # the PostgreSQL connection of the test, if any: QORE_DB_CONNSTR_PGSQL, else QORE_DB_CONNSTR for pgsql
         *string pg;
         foreach string var in (("QORE_DB_CONNSTR_PGSQL", "QORE_DB_CONNSTR")) {
@@ -151,6 +155,37 @@ class SqlUtilSandboxOwnTableNamesTest inherits QUnit::Test {
 %endif
     }
 
+    defaultSchemaRuleTest() {
+%ifdef NoSqlite
+        testSkip("the sqlite3 module is not available");
+%else
+        Datasource ds(sprintf("sqlite3:x/x@%s", dir + DirSep + "schema.db"));
+        on_exit ds.close();
+        ds.exec("create table pub_t (id integer)");
+        ds.commit();
+        # AbstractTable::isOwnTableNameImpl() with a driver whose tables have a schema (as Oracle, MySQL and SQL
+        # Server tables do); those drivers cannot be tested without their servers
+        SchemaTable t(ds, "pub_t", "app");
+        list<string> own = ("pub_t", "PUB_T", "app.pub_t", "APP.Pub_T", "App.pub_t");
+        list<string> other = ("x.pub_t", "app.secret_t", "secret_t", "app.pub_t.x", "app.", ".pub_t", "app..pub_t",
+            "\"app\".pub_t", "app.\"pub_t\"", "pub_t.app", "app pub_t", "app.pub_tx", "xapp.pub_t");
+        map assertTrue(t.isOwnTableName($1), $1), own;
+        map assertFalse(t.isOwnTableName($1), $1), other;
+        # without a schema of the driver, a name with a schema is never the table's own name
+        SchemaTable none(ds, "pub_t");
+        assertTrue(none.isOwnTableName("pub_t"));
+        assertFalse(none.isOwnTableName("app.pub_t"));
+        # confined code gets the table itself from each of its own names, and no table from any other name
+        foreach hash<auto> i in (confinedPrograms().pairIterator()) {
+            Program p = i.value;
+            map assertTrue(p.callFunction("is_self", t, $1), i.key + ": " + $1), own;
+            foreach string name in (other) {
+                assertThrows("TABLE-ACCESS-DENIED", \p.callFunction(), ("is_self", t, name), i.key + ": " + name);
+            }
+        }
+%endif
+    }
+
     pgsqlTest(string connstr) {
         Datasource ds;
         try {
@@ -206,3 +241,20 @@ class SqlUtilSandboxOwnTableNamesTest inherits QUnit::Test {
             checkNames(ds, "schema.shadow_t", (new Table(ds, schema + ".shadow_t")).getTable(), names));
     }
 }
+
+%ifndef NoSqlite
+#! an SQLite table whose driver gives the table the given schema, to test the default own-name rule of AbstractTable
+class SchemaTable inherits Sqlite3SqlUtil::Sqlite3Table {
+    private {
+        *string own_schema;
+    }
+
+    constructor(AbstractDatasource ds, string name, *string schema) : Sqlite3Table(ds, name) {
+        own_schema = schema;
+    }
+
+    private *string getOwnTableSchemaName() {
+        return own_schema;
+    }
+}
+%endif
