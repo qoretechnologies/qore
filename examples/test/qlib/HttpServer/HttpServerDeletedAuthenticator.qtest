@@ -606,6 +606,13 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
         }();
         object request = created.get(HangGuard);
         delete request;
+        # a lookup of this thread after the scope ended on the other one must not use up what the other thread's lookup
+        # needs (the invalid entry is dropped by the lookup of the thread that created the scope)
+        CountingAuthenticator c();
+        ServingHandler other(c);
+        hash<auto> ocx = {"handler_name": "other"};
+        other.authenticateRequest(new TestListener(), {"authorization": GoodCredentials}, \ocx);
+        assertEq(1, c.authed, "the lookup of this thread works while the other thread's entry is invalid");
         destroyed.push(True);
         assertEq(True, result.get(HangGuard), "the authentication ran");
         assertEq(1, b.authed, "the member's authenticator authenticates: the entry of the destroyed scope is dropped");
