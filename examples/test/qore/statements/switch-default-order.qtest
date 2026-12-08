@@ -1,0 +1,427 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SwitchDefaultOrderTest
+
+const BAD_ENC = force_encoding("x", "NO-SUCH-ENCODING");
+const UTF16_FOO = convert_encoding("foo", "UTF-16LE");
+const UTF16_BAR = convert_encoding("bar", "UTF-16LE");
+
+#! Pins switch default: ordering and exception short-circuiting across all execution modes (qore#8986)
+class SwitchDefaultOrderTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SwitchDefaultOrderTest", "1.0", \ARGV) {
+        addTestCase("leading default before throwing case == on NOTHING", \leadingDefaultThrowingCaseEq());
+        addTestCase("leading default before case NOTHING and soft-matching cases", \leadingDefaultMatchingCases());
+        addTestCase("middle default skipped when checking subsequent cases", \middleDefaultSkipped());
+        addTestCase("mixed ASCII string switches skip default and stop on exception", \mixedAsciiStringSwitch());
+        addTestCase("pure ASCII string switch with leading default on NOTHING", \pureAsciiStringSwitch());
+        addTestCase("fallthrough from leading and middle default when no case matches", \defaultFallthrough());
+        addTestCase("exception stops case matching without chaining later cases", \stopOnFirstException());
+        set_return_value(main());
+    }
+
+    private hash<auto> callExpectError(code fn, auto arg) {
+        try {
+            auto v = fn(arg);
+            return {"threw": False, "val": v};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"threw": True, "err": ex.err, "has_next": exists ex.next};
+        }
+    }
+
+    private string swLeadingDefaultThrow(auto v) {
+        switch (v) {
+            default:
+                return "D";
+            case == BAD_ENC:
+                return "M";
+        }
+    }
+
+    private string swLeadingDefaultThrowFallthrough(auto v) {
+        string out = "";
+        switch (v) {
+            default:
+                out += "D";
+            case == BAD_ENC:
+                out += "bad";
+                break;
+        }
+        return out;
+    }
+
+    private string swLeadingDefaultNothing(auto v) {
+        switch (v) {
+            default:
+                return "D";
+            case NOTHING:
+                return "N";
+        }
+    }
+
+    private string swLeadingDefaultEq0(auto v) {
+        switch (v) {
+            default:
+                return "D";
+            case == 0:
+                return "Z";
+        }
+    }
+
+    private string swLeadingDefaultEqEmpty(auto v) {
+        switch (v) {
+            default:
+                return "D";
+            case == "":
+                return "E";
+        }
+    }
+
+    private string swLeadingDefaultLt(auto v) {
+        switch (v) {
+            default:
+                return "D";
+            case < 1:
+                return "LT";
+        }
+    }
+
+    private string swLeadingDefaultLe(auto v) {
+        switch (v) {
+            default:
+                return "D";
+            case <= 0:
+                return "LE";
+        }
+    }
+
+    private string swLeadingDefaultNRegex(auto v) {
+        switch (v) {
+            default:
+                return "D";
+            case !~ /abc/:
+                return "NR";
+        }
+    }
+
+    private string swMidDefaultNothing(auto v) {
+        switch (v) {
+            case 1:
+                return "1";
+            default:
+                return "D";
+            case NOTHING:
+                return "N";
+        }
+    }
+
+    private string swMidDefaultThrow(auto v) {
+        switch (v) {
+            case 1:
+                return "1";
+            default:
+                return "D";
+            case == BAD_ENC:
+                return "M";
+        }
+    }
+
+    private string swMixedAsciiThrow(auto v) {
+        switch (v) {
+            default:
+                return "D";
+            case "foo":
+                return "FOO";
+            case == BAD_ENC:
+                return "BAD";
+        }
+    }
+
+    private string swMixedAsciiNothing(auto v) {
+        switch (v) {
+            default:
+                return "D";
+            case "foo":
+                return "FOO";
+            case NOTHING:
+                return "N";
+        }
+    }
+
+    private string swPureAscii(auto v) {
+        string out = "";
+        switch (v) {
+            default:
+                out += "D";
+            case "alpha":
+                out += "A";
+                break;
+            case "beta":
+                out += "B";
+                break;
+        }
+        return out;
+    }
+
+    private string swLeadFallthrough(auto v) {
+        string out = "";
+        switch (v) {
+            default:
+                out += "D";
+            case 1:
+                out += "1";
+                break;
+            case 2:
+                out += "2";
+                break;
+        }
+        return out;
+    }
+
+    private string swLeadFallthroughNothing(auto v) {
+        string out = "";
+        switch (v) {
+            default:
+                out += "D";
+            case NOTHING:
+                out += "N";
+                break;
+        }
+        return out;
+    }
+
+    private string swMidFallthrough(auto v) {
+        string out = "";
+        switch (v) {
+            case 1:
+                out += "1";
+                break;
+            default:
+                out += "D";
+            case 2:
+                out += "2";
+                break;
+        }
+        return out;
+    }
+
+    private string swTwoThrowEq(auto v) {
+        switch (v) {
+            case == BAD_ENC:
+                return "M1";
+            case == BAD_ENC:
+                return "M2";
+            default:
+                return "D";
+        }
+    }
+
+    private string swThrowBeforeNothing(auto v) {
+        switch (v) {
+            case == BAD_ENC:
+                return "M";
+            case NOTHING:
+                return "N";
+            default:
+                return "D";
+        }
+    }
+
+    private string swNothingBeforeThrow(auto v) {
+        switch (v) {
+            case NOTHING:
+                return "N";
+            case == BAD_ENC:
+                return "M";
+            default:
+                return "D";
+        }
+    }
+
+    private string swMixedTwoThrow(auto v) {
+        switch (v) {
+            case "a":
+                return "A";
+            case == BAD_ENC:
+                return "M1";
+            case == BAD_ENC:
+                return "M2";
+            default:
+                return "D";
+        }
+    }
+
+    private string swTwoThrowRegex(auto v) {
+        switch (v) {
+            case =~ /abc/:
+                return "R1";
+            case =~ /def/:
+                return "R2";
+            default:
+                return "D";
+        }
+    }
+
+    private string swTwoThrowNRegex(auto v) {
+        switch (v) {
+            case !~ /abc/:
+                return "NR1";
+            case !~ /def/:
+                return "NR2";
+            default:
+                return "D";
+        }
+    }
+
+    leadingDefaultThrowingCaseEq() {
+        # Exact qore#8986 reproducer: leading default: followed by throwing case == on NOTHING
+        hash<auto> r = callExpectError(\swLeadingDefaultThrow(), NOTHING);
+        assertTrue(r.threw, "leading default must not short-circuit before throwing case == on NOTHING");
+        assertEq("ENCODING-CONVERSION-ERROR", r.err);
+        assertFalse(r.has_next, "must not chain a second exception");
+
+        # Also check with leading default: + no break (fallthrough body)
+        hash<auto> rf = callExpectError(\swLeadingDefaultThrowFallthrough(), NOTHING);
+        assertTrue(rf.threw, "leading fallthrough default must not run before throwing case == on NOTHING");
+        assertEq("ENCODING-CONVERSION-ERROR", rf.err);
+        assertFalse(rf.has_next);
+
+        # Also check with non-NOTHING string value hitting the same throwing case ==
+        hash<auto> rs = callExpectError(\swLeadingDefaultThrow(), "hello");
+        assertTrue(rs.threw);
+        assertEq("ENCODING-CONVERSION-ERROR", rs.err);
+        assertFalse(rs.has_next);
+    }
+
+    leadingDefaultMatchingCases() {
+        # Leading default: before plain case NOTHING:
+        assertEq("N", swLeadingDefaultNothing(NOTHING), "leading default must not match NOTHING before case NOTHING");
+        assertEq("D", swLeadingDefaultNothing(1), "non-matching value falls back to leading default");
+
+        # Leading default: before soft-matching operator cases on NOTHING
+        assertEq("Z", swLeadingDefaultEq0(NOTHING), "NOTHING soft-equals 0 after leading default");
+        assertEq("D", swLeadingDefaultEq0(1));
+
+        assertEq("E", swLeadingDefaultEqEmpty(NOTHING), "NOTHING soft-equals empty string after leading default");
+        assertEq("D", swLeadingDefaultEqEmpty("x"));
+
+        assertEq("LT", swLeadingDefaultLt(NOTHING), "NOTHING < 1 matches after leading default");
+        assertEq("D", swLeadingDefaultLt(5));
+
+        assertEq("LE", swLeadingDefaultLe(NOTHING), "NOTHING <= 0 matches after leading default");
+        assertEq("D", swLeadingDefaultLe(5));
+
+        assertEq("NR", swLeadingDefaultNRegex(NOTHING), "NOTHING !~ /abc/ matches after leading default");
+        assertEq("D", swLeadingDefaultNRegex("abc"));
+    }
+
+    middleDefaultSkipped() {
+        assertEq("1", swMidDefaultNothing(1));
+        assertEq("N", swMidDefaultNothing(NOTHING), "middle default skipped before case NOTHING");
+        assertEq("D", swMidDefaultNothing(2), "unmatched value uses middle default");
+
+        assertEq("1", swMidDefaultThrow(1), "earlier match succeeds without evaluating later throwing case");
+        hash<auto> r = callExpectError(\swMidDefaultThrow(), NOTHING);
+        assertTrue(r.threw, "middle default skipped before throwing case == on NOTHING");
+        assertEq("ENCODING-CONVERSION-ERROR", r.err);
+        assertFalse(r.has_next);
+    }
+
+    mixedAsciiStringSwitch() {
+        # Exercises SwitchStatement::matchCase() has_ascii_string_cases fast paths (qore#8806)
+        assertEq("FOO", swMixedAsciiThrow("foo"), "ASCII string case matches before later throwing case");
+        assertEq("FOO", swMixedAsciiThrow(UTF16_FOO), "UTF-16LE string case matches before later throwing case");
+
+        hash<auto> rn = callExpectError(\swMixedAsciiThrow(), NOTHING);
+        assertTrue(rn.threw, "mixed ASCII switch on NOTHING skips leading default and hits throwing case ==");
+        assertEq("ENCODING-CONVERSION-ERROR", rn.err);
+        assertFalse(rn.has_next);
+
+        hash<auto> ra = callExpectError(\swMixedAsciiThrow(), "bar");
+        assertTrue(ra.threw, "mixed ASCII switch on unmatched ASCII string hits throwing case ==");
+        assertEq("ENCODING-CONVERSION-ERROR", ra.err);
+        assertFalse(ra.has_next);
+
+        hash<auto> ru = callExpectError(\swMixedAsciiThrow(), UTF16_BAR);
+        assertTrue(ru.threw, "mixed ASCII switch on unmatched UTF-16LE string hits throwing case ==");
+        assertEq("ENCODING-CONVERSION-ERROR", ru.err);
+        assertFalse(ru.has_next);
+
+        assertEq("FOO", swMixedAsciiNothing("foo"));
+        assertEq("N", swMixedAsciiNothing(NOTHING),
+            "mixed ASCII switch skips leading default to match case NOTHING");
+        assertEq("D", swMixedAsciiNothing("bar"));
+        assertEq("D", swMixedAsciiNothing(42));
+    }
+
+    pureAsciiStringSwitch() {
+        # Pure ASCII string switch (all_ascii_string_cases path) with leading default on NOTHING
+        assertEq("DA", swPureAscii(NOTHING), "pure ASCII switch on NOTHING enters leading default and falls through");
+        assertEq("A", swPureAscii("alpha"));
+        assertEq("B", swPureAscii("beta"));
+        assertEq("DA", swPureAscii("gamma"));
+    }
+
+    defaultFallthrough() {
+        assertEq("D1", swLeadFallthrough(NOTHING), "unmatched NOTHING enters leading default and falls through");
+        assertEq("1", swLeadFallthrough(1));
+        assertEq("2", swLeadFallthrough(2));
+        assertEq("D1", swLeadFallthrough(99));
+
+        assertEq("N", swLeadFallthroughNothing(NOTHING),
+            "NOTHING matches case NOTHING without entering leading default");
+        assertEq("DN", swLeadFallthroughNothing("other"),
+            "unmatched value enters leading default and falls through to case NOTHING");
+
+        assertEq("1", swMidFallthrough(1));
+        assertEq("2", swMidFallthrough(2));
+        assertEq("D2", swMidFallthrough(NOTHING),
+            "unmatched NOTHING enters middle default and falls through to case 2");
+        assertEq("D2", swMidFallthrough(99));
+    }
+
+    stopOnFirstException() {
+        # Two throwing case == in a row: must stop on the first without chaining a second exception
+        hash<auto> r1 = callExpectError(\swTwoThrowEq(), NOTHING);
+        assertTrue(r1.threw);
+        assertEq("ENCODING-CONVERSION-ERROR", r1.err);
+        assertFalse(r1.has_next, "second throwing case == must not be evaluated after first throws");
+
+        # Throwing case == followed by matching case NOTHING: must throw, not match case NOTHING
+        hash<auto> r2 = callExpectError(\swThrowBeforeNothing(), NOTHING);
+        assertTrue(r2.threw);
+        assertEq("ENCODING-CONVERSION-ERROR", r2.err);
+        assertFalse(r2.has_next);
+
+        # Matching case NOTHING before throwing case ==: must match without throwing
+        assertEq("N", swNothingBeforeThrow(NOTHING));
+
+        # Mixed ASCII string switch with two throwing cases (ASCII, UTF-16LE, char, and NOTHING switch values)
+        assertEq("A", swMixedTwoThrow(c'a'), "char matches single-char ASCII case before throwing case");
+        foreach auto val in ("z", UTF16_BAR, c'z', NOTHING) {
+            hash<auto> rm = callExpectError(\swMixedTwoThrow(), val);
+            assertTrue(rm.threw, sprintf("mixed switch throws on %y", val));
+            assertEq("ENCODING-CONVERSION-ERROR", rm.err);
+            assertFalse(rm.has_next, sprintf("mixed switch stops on first exception for %y", val));
+        }
+
+        # Two throwing regex cases in a row: must stop on first without chaining
+        hash<auto> rr = callExpectError(\swTwoThrowRegex(), BAD_ENC);
+        assertTrue(rr.threw);
+        assertEq("ENCODING-CONVERSION-ERROR", rr.err);
+        assertFalse(rr.has_next, "second throwing regex case must not be evaluated after first throws");
+
+        # Two throwing negated-regex cases in a row: must stop on first without chaining or matching
+        hash<auto> rnr = callExpectError(\swTwoThrowNRegex(), BAD_ENC);
+        assertTrue(rnr.threw);
+        assertEq("ENCODING-CONVERSION-ERROR", rnr.err);
+        assertFalse(rnr.has_next, "negated regex error must not match or chain a second exception");
+    }
+}

@@ -150,6 +150,9 @@ bool QoreSwitchStringValue::equalsConverted(const char* case_str, size_t case_le
 }
 
 bool CaseNode::matches(QoreValue lhs_value, ExceptionSink* xsink) const {
+    if (def) {
+        return false;
+    }
     ValueEvalOptimizedRefHolder case_val(val, xsink);
     if (xsink && *xsink) {
         return false;
@@ -333,21 +336,31 @@ CaseNode* SwitchStatement::matchCase(QoreValue switch_val, ExceptionSink* xsink)
             if (sv.isAsciiIdentical()) {
                 for (CaseNode* w = head; w; w = w->next) {
                     if (w->has_ascii_str) {
-                        if (!(xsink && *xsink) && sv.equalsAscii(arena + w->ascii_str_offset, w->ascii_str_len)) {
+                        if (sv.equalsAscii(arena + w->ascii_str_offset, w->ascii_str_len)) {
                             return w;
                         }
-                    } else if (w->matches(switch_val, xsink)) {
-                        return w;
+                    } else if (!w->isDefault()) {
+                        if (w->matches(switch_val, xsink)) {
+                            return w;
+                        }
+                        if (xsink && *xsink) {
+                            return nullptr;
+                        }
                     }
                 }
             } else {
                 for (CaseNode* w = head; w; w = w->next) {
                     if (w->has_ascii_str) {
-                        if (!(xsink && *xsink) && sv.equals(arena + w->ascii_str_offset, w->ascii_str_len)) {
+                        if (sv.equals(arena + w->ascii_str_offset, w->ascii_str_len)) {
                             return w;
                         }
-                    } else if (w->matches(switch_val, xsink)) {
-                        return w;
+                    } else if (!w->isDefault()) {
+                        if (w->matches(switch_val, xsink)) {
+                            return w;
+                        }
+                        if (xsink && *xsink) {
+                            return nullptr;
+                        }
                     }
                 }
             }
@@ -355,11 +368,14 @@ CaseNode* SwitchStatement::matchCase(QoreValue switch_val, ExceptionSink* xsink)
         }
         if (vt != NT_CHAR) {
             for (CaseNode* w = head; w; w = w->next) {
-                if (w->has_ascii_str) {
+                if (w->has_ascii_str || w->isDefault()) {
                     continue;
                 }
                 if (w->matches(switch_val, xsink)) {
                     return w;
+                }
+                if (xsink && *xsink) {
+                    return nullptr;
                 }
             }
             return deflt;
@@ -367,8 +383,14 @@ CaseNode* SwitchStatement::matchCase(QoreValue switch_val, ExceptionSink* xsink)
     }
 
     for (CaseNode* w = head; w; w = w->next) {
+        if (w->isDefault()) {
+            continue;
+        }
         if (w->matches(switch_val, xsink)) {
             return w;
+        }
+        if (xsink && *xsink) {
+            return nullptr;
         }
     }
     return deflt;
@@ -922,5 +944,6 @@ bool CaseNodeRegex::matches(QoreValue lhs_value, ExceptionSink* xsink) const {
 bool CaseNodeNegRegex::matches(QoreValue lhs_value, ExceptionSink* xsink) const {
     QoreStringValueHelper str(lhs_value);
 
-    return !re->exec(*str, xsink);
+    bool rv = re->exec(*str, xsink);
+    return !(xsink && *xsink) && !rv;
 }
