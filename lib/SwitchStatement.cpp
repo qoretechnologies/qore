@@ -333,21 +333,31 @@ CaseNode* SwitchStatement::matchCase(QoreValue switch_val, ExceptionSink* xsink)
             if (sv.isAsciiIdentical()) {
                 for (CaseNode* w = head; w; w = w->next) {
                     if (w->has_ascii_str) {
-                        if (!(xsink && *xsink) && sv.equalsAscii(arena + w->ascii_str_offset, w->ascii_str_len)) {
+                        if (sv.equalsAscii(arena + w->ascii_str_offset, w->ascii_str_len)) {
                             return w;
                         }
-                    } else if (w->matches(switch_val, xsink)) {
-                        return w;
+                    } else if (w != deflt) {
+                        if (w->matches(switch_val, xsink)) {
+                            return w;
+                        }
+                        if (xsink && *xsink) {
+                            return nullptr;
+                        }
                     }
                 }
             } else {
                 for (CaseNode* w = head; w; w = w->next) {
                     if (w->has_ascii_str) {
-                        if (!(xsink && *xsink) && sv.equals(arena + w->ascii_str_offset, w->ascii_str_len)) {
+                        if (sv.equals(arena + w->ascii_str_offset, w->ascii_str_len)) {
                             return w;
                         }
-                    } else if (w->matches(switch_val, xsink)) {
-                        return w;
+                    } else if (w != deflt) {
+                        if (w->matches(switch_val, xsink)) {
+                            return w;
+                        }
+                        if (xsink && *xsink) {
+                            return nullptr;
+                        }
                     }
                 }
             }
@@ -355,11 +365,14 @@ CaseNode* SwitchStatement::matchCase(QoreValue switch_val, ExceptionSink* xsink)
         }
         if (vt != NT_CHAR) {
             for (CaseNode* w = head; w; w = w->next) {
-                if (w->has_ascii_str) {
+                if (w->has_ascii_str || w == deflt) {
                     continue;
                 }
                 if (w->matches(switch_val, xsink)) {
                     return w;
+                }
+                if (xsink && *xsink) {
+                    return nullptr;
                 }
             }
             return deflt;
@@ -367,8 +380,14 @@ CaseNode* SwitchStatement::matchCase(QoreValue switch_val, ExceptionSink* xsink)
     }
 
     for (CaseNode* w = head; w; w = w->next) {
+        if (w == deflt) {
+            continue;
+        }
         if (w->matches(switch_val, xsink)) {
             return w;
+        }
+        if (xsink && *xsink) {
+            return nullptr;
         }
     }
     return deflt;
