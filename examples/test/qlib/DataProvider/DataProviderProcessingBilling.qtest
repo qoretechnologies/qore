@@ -9,6 +9,7 @@
 %requires FsUtil
 %requires DataProvider
 %requires ProviderIndexUtil
+%requires ../../ProviderIndexTestHelper.qm
 
 %try-module msgpack
 %define NoMsgPack
@@ -189,19 +190,9 @@ class DataProviderProcessingBillingTest inherits QUnit::Test {
         testSkip("no msgpack module");
 %endif
         TmpDir tmp("dp-proc-bill-index-");
-        bool had_env = exists ENV{ProviderIndexEnvVar};
-        string old_env = had_env ? ENV{ProviderIndexEnvVar} : "";
+        *string old_env = ProviderIndexTestHelper::save_provider_index_dir();
         ProviderIndexUtil::setEnvironmentVariable(tmp.path);
-        on_exit {
-            if (had_env) {
-                ProviderIndexUtil::setEnvironmentVariable(old_env);
-            } else {
-                unsetenv(ProviderIndexEnvVar);
-                remove ENV{ProviderIndexEnvVar};
-            }
-            ProviderIndexUtil::setBuildMode(True);
-            ProviderIndexUtil::setBuildMode(False);
-        }
+        on_exit ProviderIndexTestHelper::restore_provider_index_dir(old_env, True);
         string app = getAppName("idx");
         hash<DataProviderProcessingInfo> app_processing = <DataProviderProcessingInfo>{"locality": "external",
             "external_recipient": "x.com"};

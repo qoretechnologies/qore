@@ -10,6 +10,7 @@
 %requires FsUtil
 %requires DataProvider
 %requires ProviderIndexUtil
+%requires ../../ProviderIndexTestHelper.qm
 %requires Logger
 
 %requires yaml
@@ -81,20 +82,11 @@ public class ProviderIndexMetadataCacheTest inherits QUnit::Test {
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
 
-        bool had_env = exists ENV{ProviderIndexEnvVar};
-        string old_env = had_env ? ENV{ProviderIndexEnvVar} : "";
-        on_exit {
-            if (had_env) {
-                ProviderIndexUtil::setEnvironmentVariable(old_env);
-            } else {
-                unsetenv(ProviderIndexEnvVar);
-                remove ENV{ProviderIndexEnvVar};
-            }
-        }
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir);
+        on_exit restore_index_dir();
 
         string indexed_app = "QoreTestCachedApp";
         string indexed_action = "cached-action";
-        ProviderIndexUtil::setEnvironmentVariable(dir);
         ProviderIndexUtil::writeDataProviderIndex(<DataProviderIndexInfo>{
             "factorymap": {},
             "appmap": {},
@@ -153,12 +145,8 @@ public class ProviderIndexMetadataCacheTest inherits QUnit::Test {
                 "create-order": {"app": "QoreTestApp", "action": "create-order", "created": 2026-09-25T10:00:00Z},
             },
         };
-        bool had_env = exists ENV{ProviderIndexEnvVar};
-        string old_env = had_env ? ENV{ProviderIndexEnvVar} : "";
-        on_exit if (had_env) {
-            ProviderIndexUtil::setEnvironmentVariable(old_env);
-        }
-        ProviderIndexUtil::setEnvironmentVariable(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir);
+        on_exit restore_index_dir();
         ProviderIndexUtil::writeDataProviderIndexByApp(maps, keys actions, *hash<auto> sub (string app) {
             return actions{app};
         }, 0s, {}, True);
@@ -221,12 +209,8 @@ public class ProviderIndexMetadataCacheTest inherits QUnit::Test {
 
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
-        bool had_env = exists ENV{ProviderIndexEnvVar};
-        string old_env = had_env ? ENV{ProviderIndexEnvVar} : "";
-        on_exit if (had_env) {
-            ProviderIndexUtil::setEnvironmentVariable(old_env);
-        }
-        ProviderIndexUtil::setEnvironmentVariable(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir);
+        on_exit restore_index_dir();
 
         hash<auto> actions = {
             "QoreTestOrders": {"create-order": {"app": "QoreTestOrders", "action": "create-order"}},
@@ -257,12 +241,8 @@ public class ProviderIndexMetadataCacheTest inherits QUnit::Test {
 
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
-        bool had_env = exists ENV{ProviderIndexEnvVar};
-        string old_env = had_env ? ENV{ProviderIndexEnvVar} : "";
-        on_exit if (had_env) {
-            ProviderIndexUtil::setEnvironmentVariable(old_env);
-        }
-        ProviderIndexUtil::setEnvironmentVariable(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir);
+        on_exit restore_index_dir();
 
         hash<auto> actions = {
             "QoreTestOrders": {"create-order": {"app": "QoreTestOrders", "action": "create-order"}},
@@ -295,12 +275,8 @@ public class ProviderIndexMetadataCacheTest inherits QUnit::Test {
 
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
-        bool had_env = exists ENV{ProviderIndexEnvVar};
-        string old_env = had_env ? ENV{ProviderIndexEnvVar} : "";
-        on_exit if (had_env) {
-            ProviderIndexUtil::setEnvironmentVariable(old_env);
-        }
-        ProviderIndexUtil::setEnvironmentVariable(dir);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir);
+        on_exit restore_index_dir();
 
         ProviderIndexUtil::writeDataProviderIndex(<DataProviderIndexInfo>{
             "factorymap": {},
@@ -356,19 +332,10 @@ public class ProviderIndexMetadataCacheTest inherits QUnit::Test {
 
     #! Sets the index directory for a test case; the previous one is restored on exit by the returned code
     private static code useIndexDir(string dir) {
-        bool had_env = exists ENV{ProviderIndexEnvVar};
-        string old_env = had_env ? ENV{ProviderIndexEnvVar} : "";
+        *string old_env = ProviderIndexTestHelper::save_provider_index_dir();
         ProviderIndexUtil::setEnvironmentVariable(dir);
         return sub () {
-            if (had_env) {
-                ProviderIndexUtil::setEnvironmentVariable(old_env);
-            } else {
-                unsetenv(ProviderIndexEnvVar);
-                remove ENV{ProviderIndexEnvVar};
-            }
-            # no later test case reads this index
-            ProviderIndexUtil::setBuildMode(True);
-            ProviderIndexUtil::setBuildMode(False);
+            ProviderIndexTestHelper::restore_provider_index_dir(old_env, True);
         };
     }
 

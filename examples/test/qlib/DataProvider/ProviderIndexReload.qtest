@@ -10,6 +10,7 @@
 %requires FsUtil
 %requires DataProvider
 %requires ProviderIndexUtil
+%requires ../../ProviderIndexTestHelper.qm
 
 %requires yaml
 
@@ -680,18 +681,10 @@ public class ProviderIndexReloadTest inherits QUnit::Test {
 
     #! Sets the index directory for a test case; the previous one is restored on exit by the returned code
     private static code<nothing()> useIndexDir(string dir) {
-        bool had_env = exists ENV{ProviderIndexEnvVar};
-        string old_env = had_env ? ENV{ProviderIndexEnvVar} : "";
+        *string old_env = ProviderIndexTestHelper::save_provider_index_dir();
         ProviderIndexUtil::setEnvironmentVariable(dir);
         return sub () {
-            if (had_env) {
-                ProviderIndexUtil::setEnvironmentVariable(old_env);
-            } else {
-                unsetenv(ProviderIndexEnvVar);
-                remove ENV{ProviderIndexEnvVar};
-            }
-            # no later test case reads this index, and the cache edits of a test case are discarded
-            resetIndexState();
+            ProviderIndexTestHelper::restore_provider_index_dir(old_env, True);
         };
     }
 
