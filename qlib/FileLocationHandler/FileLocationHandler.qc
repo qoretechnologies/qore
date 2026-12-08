@@ -681,52 +681,60 @@ public class AbstractFileLocationHandler {
         the authority (it must be encoded as \c "%23").  A password that %Qore 2 read in the location, with a raw
         \c "#" (which the parser does not find, as the raw \c "#" ends the authority), is removed with the user
         information that it ends, up to the \c "@" after it, as @ref Qore::get_masked_url() "get_masked_url()" masks
-        it.  If the location cannot be parsed, everything up to the last \c "@" is removed.
+        it.  A location that @ref Qore::parse_url() "parse_url()" refuses is returned as \c "<masked>", as the user
+        information in it cannot be found reliably (see @ref Qore::get_masked_url() "get_masked_url()"), and a
+        location without a scheme is returned as @ref Qore::get_masked_url() "get_masked_url()" returns it, with any
+        password masked.
 
         @param location a location string
 
-        @return the location string without user information
+        @return the location string without user information, or \c "<masked>" if it cannot be parsed
 
         @since FileLocationHandler 3.0
     */
     static string removeUserInfo(string location) {
-        *list<*string> parts = (location =~ x/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s);
-        if (!parts || parts[1] !~ /@/) {
-            return location;
-        }
         # get_masked_url() masks the password that parse_url() finds and the password that Qore 2 read in the
         # location as given (with a raw '#', which ends the authority now; qore#8827), both from the first ':' after
         # the scheme to an '@', and all text between them when they differ: the user information is then removed up
-        # to that '@'; it returns "<masked>" for a location that cannot be parsed (qore#8959), whose text up to its
-        # last '@' is removed below
+        # to that '@'; it returns "<masked>" for a location that cannot be parsed, which is given in no other form
+        # (qore#8959)
         string masked = get_masked_url(location);
-        if (masked != location && masked != "<masked>") {
+        if (masked == "<masked>") {
+            return masked;
+        }
+        *list<*string> parts = (location =~ x/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s);
+        # a location without a scheme is given with any password masked
+        if (!parts) {
+            return masked;
+        }
+        if (parts[1] !~ /@/) {
+            return location;
+        }
+        if (masked != location) {
             string masked_rest = masked.substr(parts[0].length());
             *list<*string> after = (masked_rest =~ x/^[^:]*:<masked>@(.*)$/s);
             if (after) {
                 return parts[0] + after[0];
             }
             # the masked text does not start at the first ':' (a location masked as one that cannot be parsed, with an
-            # IPv6 address in brackets): everything up to the last '@' is removed, as for a location that cannot be
-            # parsed
+            # IPv6 address in brackets): everything up to the last '@' is removed
             masked_rest =~ s/^.*@//s;
             return parts[0] + masked_rest;
         }
         string rest = parts[1];
-        *hash<UrlInfo> url;
+        # the location can be parsed, as get_masked_url() did not return "<masked>"
+        hash<UrlInfo> url;
         try {
             url = parse_url(location);
         } catch (hash<ExceptionInfo> ex) {
-            # the location cannot be used; never report anything that could be user information
+            return "<masked>";
         }
-        if (url) {
-            if (!exists url.username && !exists url.password) {
-                return location;
-            }
-            string user_info = (url.username ?? "") + (exists url.password ? ":" + url.password : "") + "@";
-            if (rest.startsWith(user_info)) {
-                return parts[0] + rest.substr(user_info.length());
-            }
+        if (!exists url.username && !exists url.password) {
+            return location;
+        }
+        string user_info = (url.username ?? "") + (exists url.password ? ":" + url.password : "") + "@";
+        if (rest.startsWith(user_info)) {
+            return parts[0] + rest.substr(user_info.length());
         }
         rest =~ s/^.*@//s;
         return parts[0] + rest;

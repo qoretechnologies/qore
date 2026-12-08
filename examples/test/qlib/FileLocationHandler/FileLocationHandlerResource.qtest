@@ -728,21 +728,17 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
             "ftp://user@host/f": "ftp://host/f",
             # a password with the separators of a path and of the user information
             "http://user:a/b@c@host/x": "http://host/x",
-            # cannot be parsed
-            "http://user:pass@[bad": "http://[bad",
-            # a raw '#' ends the authority, so these parse with no password (or another one), but release 2.2.1 read
-            # a password with a raw '#' in them, which is removed with the user information that it ends
-            "http://user:12#secret@proxy/f": "http://proxy/f",
-            "http://user:pw@host:1#secret@proxy": "http://proxy",
-            "http://host#user:secret@proxy": "http://proxy",
-            "http://user:@#secret@proxy:3128": "http://proxy:3128",
-            "http://[u:secret]#x@proxy:3128": "http://proxy:3128",
-            "http://user:pw@host#x@y": "http://y",
-            # release 2.2.1 read a user name of "[" and a password with the rest of the address, the path and the
-            # fragment up to its "@" in this one
-            "http://[::1]/f#a@b": "http://b",
-            # cannot be parsed
-            "http://[#user:secret@proxy]": "http://proxy]",
+            # these cannot be parsed: no form of them is given (qore#8959), also when release 2.2.1 read a password
+            # with a raw '#' in them
+            "http://user:pass@[bad": "<masked>",
+            "http://user:12#secret@proxy/f": "<masked>",
+            "http://user:pw@host:1#secret@proxy": "<masked>",
+            "http://host#user:secret@proxy": "<masked>",
+            "http://user:@#secret@proxy:3128": "<masked>",
+            "http://[u:secret]#x@proxy:3128": "<masked>",
+            "http://user:pw@host#x@y": "<masked>",
+            "http://[::1]/f#a@b": "<masked>",
+            "http://[#user:secret@proxy]": "<masked>",
             # the fragment of a location whose password the parser finds is kept
             "http://user:secret@proxy/p#frag@x": "http://proxy/p#frag@x",
             # nothing to remove: release 2.2.1 read no password after a port
@@ -755,7 +751,8 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
             "http://host/p#a@b": "http://host/p#a@b",
             "http://host:80/p#frag": "http://host:80/p#frag",
             "http://host:80/a@b#c": "http://host:80/a@b#c",
-            "no scheme user:pw@host": "no scheme user:pw@host",
+            # a location without a scheme is given with its password masked
+            "no scheme user:pw@host": "no scheme user:<masked>@host",
         }.pairIterator();
         # the user information that the parser finds is removed, and a fragment without an '@' is kept
         assertEq("http://host:80/p#frag", AbstractFileLocationHandler::removeUserInfo("http://u:p@host:80/p#frag"));
