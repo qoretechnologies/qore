@@ -521,10 +521,11 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
       (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
     - fixed reading text from \c rest:// and \c rests:// locations with options whose values all have the same type,
       such as a literal <tt>{"encoding": "utf-8"}</tt>; adding the \c Accept header raised \c RUNTIME-TYPE-ERROR
-    - a location with a scheme that has no handler, also one with a \c "+", \c "-" or \c "." in it, is refused
-      and not opened as a local file, the error for an unknown scheme gives no user information of the location,
-      and the errors of a local file path that may hold a password do not give the path (see
-      @ref filelocationhandler_schemes;
+    - a location whose scheme has a \c "+", \c "-" or \c "." and no handler is refused and not opened as a
+      local file; the error for an unknown scheme (which was refused before when it had only word characters)
+      gives no user information of the location; the errors of a local file path that may hold a password do not
+      give the path; and a location that cannot be used as a file path (with a NUL byte or not valid in its
+      encoding) is refused with an error that does not give it (see @ref filelocationhandler_schemes;
       <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
 
     @section filelocationhandler_v2_3 FileLocationHandler v2.3

@@ -6064,10 +6064,10 @@
       \c :authority, the \c CONNECT target and the request target sent to a proxy, and the user modules in the URLs
       that they rebuild from @ref Qore::parse_url() "parse_url()", such as the safe URL of a connection
       (<a href="https://github.com/qoretechnologies/qore/issues/8645">issue 8645</a>)
-    - the @ref filelocationhandlerintro "FileLocationHandler" module opened a location with an unknown scheme as a
-      file, and its errors gave the location with any user information; such a location is now refused, and the
-      errors of a file path that may hold a password do not give it (see @ref filelocationhandler_schemes;
-      <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
+    - the @ref filelocationhandlerintro "FileLocationHandler" module opened a location whose scheme has a \c "+",
+      \c "-" or \c "." as a file, and its errors for it, for an unknown scheme and for a file path gave any user
+      information; such a location is now refused, and those errors do not give it (see
+      @ref filelocationhandler_schemes; <a href="https://github.com/qoretechnologies/qore/issues/9022">issue 9022</a>)
     - @ref Qore::parse_url() "parse_url()" took the text after the last \c ":" as the port of an IPv6 address in
       brackets and dropped the rest (as in a URL with several hosts); anything but a port after it is now an error
       (<a href="https://github.com/qoretechnologies/qore/issues/8673">issue 8673</a>)
