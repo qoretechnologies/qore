@@ -262,6 +262,29 @@ class ConnLocationBoundRequestsTest inherits QUnit::Test {
         }
         assertEq(start, handler.getRequests().size(), "a request reached the server");
 
+        # no character of a name that is not a token is given: a header given as "name: value" would give its value,
+        # and a name with a final newline (or a secret swapped into the name) would give the secret
+        foreach string name in ("Authorization: Bearer zqvSECRETzqv", "0123456789abcdef0123456789abcdefzqvSECRETzqv\n",
+                "zqvSECRETzqv\n") {
+            string label = sprintf("name of length %d", name.length());
+            hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
+                ("conn://rest-rec/f.txt", {"headers": {name: "1"}}));
+            assertEq("LOCATION-ERROR", ex.err, label + " (rest)");
+            assertRegex("the header whose name is not an HTTP token \\(length " + name.length()
+                + ", first character that is not allowed at offset [0-9]+\\) cannot be given", ex.desc,
+                label + " (rest)");
+            assertEq(-1, get_exception_string(ex).find("zqvSECRET"), label + " (rest): the name is given");
+            ex = getError(\h.getTextFile(), ("http", "/f.txt", {"headers": {name: "1"}}));
+            assertEq("LOCATION-ERROR", ex.err, label + " (http)");
+            assertEq(-1, get_exception_string(ex).find("zqvSECRET"), label + " (http): the name is given");
+            assertEq(-1, get_exception_string(ex).find("0123456789abcdef"), label + " (http): the name is given");
+        }
+        # a refused name that is a token is named
+        hash<ExceptionInfo> tex = getError(\h.getTextFile(), ("http", "/f.txt",
+            {"headers": {"X-Real-IP": "zqvval"}}));
+        assertRegex("the \"X-Real-IP\" header cannot be given", tex.desc);
+        assertEq(-1, tex.desc.find("zqvval"), "the value is given");
+
         # a headers option that is not a hash (qore#8931)
         foreach auto hdr in ("Host: evil", ("Host", "evil"), 1) {
             hash<ExceptionInfo> ex = getError(\FileLocationHandler::getResourceFromLocation(),
