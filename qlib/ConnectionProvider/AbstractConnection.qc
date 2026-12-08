@@ -3328,7 +3328,7 @@ scheme://user:pass@hostname:port/path
         @ref Qore::get_masked_url() "get_masked_url()"; where they differ, the result differs from the URL that
         get_masked_url() returns, which getSafeUrl() then returns: the URL with more of it masked
     */
-    private static string maskParsedPassword(string url, *string password) {
+    private:internal static string maskParsedPassword(string url, *string password) {
         if (!password) {
             return url;
         }
