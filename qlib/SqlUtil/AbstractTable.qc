@@ -15687,15 +15687,23 @@ on_exit printf("SQL> %s\n", sql);
         }
 
         getColumnsUnlocked();
-        foreignConstraints @= getForeignConstraintsImpl(opt);
+        ForeignConstraints fcs = getForeignConstraintsImpl(opt);
+        # the targets that the table cache gets are under the policy of getSubtableFromString(), as in
+        # getReferencedTableColumnsUnlocked() (qore#8947); they are checked before the constraints are stored, so that
+        # a refusal leaves them undescribed and a later call is checked again
+        if (opt.table_cache) {
+            foreach AbstractForeignConstraint fk in (fcs.iterator()) {
+                if (!opt.table_cache.hasKey(fk.target.table)) {
+                    checkCallerTableCacheName(fk.target.table);
+                }
+            }
+        }
+        foreignConstraints @= fcs;
 
         # update cached tables with foreign constraint source info
         if (opt.table_cache) {
             foreach AbstractForeignConstraint fk in (foreignConstraints.iterator()) {
                 if (!opt.table_cache.hasKey(fk.target.table)) {
-                    # under the policy of getSubtableFromString(), as in getReferencedTableColumnsUnlocked()
-                    # (qore#8947)
-                    checkCallerTableCacheName(fk.target.table);
                     Table t(ds, fk.target.table);
                     opt.table_cache.add(fk.target.table, t.getTable());
                     #printf("ERROR: missing %y in table cache (adding fk %y to %y)\n", fk.target.table, fk.getName(),
