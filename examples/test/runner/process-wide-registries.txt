@@ -194,6 +194,7 @@ entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc Async
 entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::setLogger
 entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::trySetControllerLogger
 entry shared-trusted-mutable qlib/AsyncSocketIo/AsyncSocketIoController.qc GlobalAsyncIoControllerHolder::controller global-async-io-controller  # created once at module initialization
+entry shared-trusted-mutable qlib/AsyncSocketIo/AsyncSocketIoController.qc GlobalAsyncIoControllerHolder::restricted_controller global-async-io-controller  # created once at module initialization
 share - qlib/AsyncSocketIo/AsyncSocketIoController.qc GlobalAsyncIoControllerHolder::create global-async-io-controller
 getter shared-trusted-mutable qlib/AsyncSocketIo/AsyncSocketIoController.qc getGlobalAsyncIoController global-async-io-controller
 entry never-handed-out+code qlib/AwsS3DataProvider/AwsS3DataProvider.qc AwsS3DataProvider::registerChild

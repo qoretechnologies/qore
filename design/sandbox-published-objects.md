@@ -552,14 +552,24 @@ for a deferred initialization of trusted code: the publication decides with the 
   hashes) before they store it, outside of the registry's lock (the private `publish()` helpers), in place of the
   shared mark alone.  The registration adds the registered mark, so code that a trusted (governed) sandbox governs
   cannot delete a stored schema (it changes plain data as the rules of registered objects allow), and the walk
-  checks the whole schema.  Only code that may change the process-wide cache stores a schema, and the
-  schema that it stores is one that it built itself; other code gets a schema of its own.  A refused or busy
+  checks the whole schema.  A load (`loadRelease()`, `loadFile()`, `loadVersion()` and the two schema data
+  providers) stores a schema only for code that may change the process-wide cache and that no parse option restricts:
+  sandboxed code, code that a sandbox governs, and code that a restricting parse option (such as `PO_NO_TERMINAL_IO`)
+  restricts without a sandbox (`SandboxManager::isCallerRestricted(-1)`, the test that DataProvider uses for its
+  deferred registrations) get a schema of their own, which they read with their own policy and which is not stored:
+  the last may change the registry, but a schema that it builds records its restrictions, so that its publication
+  would be refused.  `registerSchema()` stores the schema that it is given: one that such a caller created is
+  refused by the publication, and the refusal names the cause and the remedy (create the schema in code that is not
+  restricted); one that unrestricted code created is registered.  A refused or busy
   publication fails the load or registration and stores nothing (the EDIFACT disk cache is written only after the
   publication).  The storage of both registries is `private:internal`, so a subclass cannot reach it.
   `Hl7v2SchemaRegistry::registerSchema()` also accepts code that a trusted (governed) sandbox governs; its publication
   freezes only what that sandbox created detached, so a schema of the host that it registers is only registered,
   which would let restricted readers change its plain data: the helper then marks it as shared as well
   (`shareObject()`, as before, qore#7683; `Hl7v2SchemaProcessWideRegistrations.qtest`).
+  Residual: an object of another class that a subclass of a schema class holds is registered with the schema, not
+  frozen (the selected class is the schema class): restricted code that gets it through the schema can change it (as
+  for DataProvider's free-form type information).  The schemas of the library hold only hashes.
 - **The global controller.** `GlobalAsyncIoControllerHolder`'s wrappers are identity-bearing (one process-wide
   controller) and trusted code keeps changing them (the logger), so they are neither frozen nor copied: the registry
   is `shared-trusted-mutable`.  Trusted code marks each wrapper as shared when it creates it (`create()`, the `share`

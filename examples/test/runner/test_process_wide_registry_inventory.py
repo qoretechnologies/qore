@@ -1019,9 +1019,10 @@ FROZEN_ON_PUBLISH = "frozen-on-publish"
 
 #! the groups of handed-out-live registries whose migration step of qore#8245 has landed: a registry of such a group
 #! that publishes what it stores cannot be listed as handed out live again (publication_problems()); a registry of a
-#! group still to migrate may publish ahead of its step (as the Hl7v2 schema registry marks its schemas); each step
-#! adds its group
-MIGRATED_GROUPS = {"a", "e"}
+#! group still to migrate may publish ahead of its step (as the Hl7v2 schema registry marked its schemas); each step
+#! adds its group: group f, which more than one step migrates, is added by its first step (3f, the EDIFACT and HL7 v2
+#! schema registries), as no other registry of the group publishes what it stores
+MIGRATED_GROUPS = {"a", "e", "f"}
 
 
 def publishing_names(listed, comments, paths=None):
@@ -1699,6 +1700,8 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
                             "    static S create() {\n        S s();\n        SandboxManager::shareObject(s);\n"
                             "        return s;\n    }\n"
                             "    static setQualified() {\n        h.v = S::create();\n    }\n"
+                            "    static setOther() {\n        h.v = Other::create();\n    }\n"
+                            "    static setViaStore() {\n        S::setQualified();\n    }\n"
                             "    noMark() {\n    }\n}\n",
                             encoding="utf-8")
             paths = {"s.qc": path}
@@ -1714,15 +1717,20 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
                 ("s.qc", "S::get"): ("getter", SHARED_TRUSTED, 9, "s"),
                 ("s.qc", "S::create"): ("share", "-", 10, "s"),
                 ("s.qc", "S::setQualified"): ("entry", SHARED_TRUSTED, 11, "s"),
+                ("s.qc", "S::setOther"): ("entry", SHARED_TRUSTED, 12, "s"),
+                ("s.qc", "S::setViaStore"): ("entry", SHARED_TRUSTED, 13, "s"),
             }
             comments = {("s.qc", "S::remove"): "stores no object: a removal"}
             # a store through a chain of share lines and through another store counts, also a static call of a share
-            # line by its qualified name (S::create()); a bare store and a share line that marks nothing do not; a
-            # removal that says so is not a store
+            # line by its qualified name (S::create()) and of another store by its qualified name
+            # (S::setQualified()); a bare store, a call of a method of another class with the name of a share line
+            # (Other::create()) and a share line that marks nothing do not; a removal that says so is not a store
             self.assertEqual([
                 "line 8: share line S::noMark neither marks nor publishes (it calls none of "
                 "SandboxManager::shareObject, SandboxManager::freezePublishedObjects or the other share lines)",
                 "line 6: S::setBare stores in registry s without marking or publishing what it stores (and its line "
+                "does not say \"# stores no object\")",
+                "line 12: S::setOther stores in registry s without marking or publishing what it stores (and its line "
                 "does not say \"# stores no object\")"], shared_trusted_problems(listed, comments, paths))
             # no creation site
             del listed[("s.qc", "S::constructor")]
@@ -1730,6 +1738,8 @@ class ProcessWideRegistryInventoryTest(unittest.TestCase):
             del listed[("s.qc", "S::setBare")]
             del listed[("s.qc", "S::create")]
             del listed[("s.qc", "S::setQualified")]
+            del listed[("s.qc", "S::setOther")]
+            del listed[("s.qc", "S::setViaStore")]
             self.assertEqual(["registry s: no share line marks its objects as shared objects where they are created "
                               "(a definition that calls SandboxManager::shareObject())"],
                              shared_trusted_problems(listed, comments, paths))

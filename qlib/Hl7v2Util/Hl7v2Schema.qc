@@ -431,7 +431,8 @@ public namespace Hl7v2Util {
         /** The file is read with Hl7v2SchemaValueSerializer::deserialize(), which reads the files that
             Hl7v2SchemaValueSerializer::serializeSchema() writes.
 
-            For code that may change the process-wide cache, the schema is cached for every caller: it is published
+            For code that may change the process-wide cache and that no parse option restricts, the schema is cached
+            for every caller: it is published
             (registered process-wide and frozen; see @ref Qore::SandboxManager::freezePublishedObjects()
             "SandboxManager::freezePublishedObjects()") before it is stored, so that restricted code cannot change,
             delete, copy or serialize it, and code that a trusted (governed) sandbox governs cannot delete it; other
@@ -444,8 +445,10 @@ public namespace Hl7v2Util {
         public static Hl7v2Schema loadFile(string path, bool reload = False) {
             # the cache is process-wide: sandboxed code reads the file itself, with its own policy, and neither gets a
             # schema that other code cached nor caches one for other code (qore#6747); any manager: a cache built on
-            # the caller's thread (qore#7838)
-            if (!DataProvider::mayRegisterShared()) {
+            # the caller's thread (qore#7838); code that a parse option restricts without a sandbox (such as
+            # PO_NO_TERMINAL_IO) as well: a schema that it reads records its restrictions, so that its publication
+            # would be refused (qore#8245)
+            if (!DataProvider::mayRegisterShared() || SandboxManager::isCallerRestricted(-1)) {
                 return new Hl7v2Schema(cast<hash>(Hl7v2SchemaValueSerializer::deserialize(
                     FileLocationHandler::getTextFileFromLocation(path))));
             }
@@ -488,8 +491,16 @@ public namespace Hl7v2Util {
             getRegisteredSchema() returns it to every caller: restricted code cannot change, delete, copy or serialize
             it, and code that a trusted (governed) sandbox governs cannot delete it
 
+            @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code may not register a schema process-wide (see
+            DataProvider::DataProvider::checkSharedRegistrationOf())
+            @throw SANDBOX-REGISTRATION-ERROR the publication of the schema was refused, also because code that a
+            parse option restricts (such as @ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO") created it, which the
+            message names with the remedy (create the schema in code that is not restricted); nothing is stored
             @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock of the schema, so that it cannot be published;
             nothing is stored
+
+            @note an object of another class that a subclass of Hl7v2Schema holds is registered with the schema, but
+            not frozen: restricted code that gets it through the schema can change it
         */
         public static registerSchema(Hl7v2Schema schema) {
             # a schema that sandboxed code registered would be used by other callers (qore#6747); code that a trusted
@@ -498,7 +509,19 @@ public namespace Hl7v2Util {
             # a registered schema is returned to every caller: it is published (registered, and frozen) before it is
             # stored, outside of the registry's lock, so that restricted code cannot change, delete, copy or serialize
             # it; a refused publication stores nothing (issues #7683, #8245)
-            Hl7v2SchemaRegistry::publish(schema);
+            try {
+                Hl7v2SchemaRegistry::publish(schema);
+            } catch (hash<ExceptionInfo> ex) {
+                # code that a parse option restricts without a sandbox may register, but a schema that it created
+                # records its restrictions: the refusal names the cause and the remedy (qore#8245)
+                if (ex.err == "SANDBOX-REGISTRATION-ERROR" && SandboxManager::isCallerRestricted(-1)) {
+                    throw ex.err, sprintf("%s; the calling code is restricted by a parse option (such as "
+                        "PO_NO_TERMINAL_IO), and a schema that restricted code created records its restrictions, so "
+                        "it cannot be registered for every Program: create the schema in code that is not restricted",
+                        ex.desc), ex.arg;
+                }
+                rethrow;
+            }
             AutoLock al(schema_mutex);
             schema_cache{"version:" + schema.version} = schema;
         }

@@ -43,8 +43,8 @@ public namespace EdifactUtil {
                 - dir: directory containing flat files for the release
                 - loader_opts: options passed to EdifactDirectoryLoader
 
-            @return the schema; for code that no sandbox governs, the schema that the registry keeps for every caller,
-            which is published (registered process-wide and frozen; see
+            @return the schema; for code that no sandbox governs and that no parse option restricts, the schema that
+            the registry keeps for every caller, which is published (registered process-wide and frozen; see
             @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()") before it
             is stored, so that restricted code cannot change, delete, copy or serialize it, and code that a trusted
             (governed) sandbox governs cannot delete it; for other code, a schema of its own, which is not stored
@@ -61,8 +61,10 @@ public namespace EdifactUtil {
             bool reload = opts.reload ?? False;
             # the registry and the directory cache are process-wide: sandboxed code neither gets a schema that other
             # code loaded (from a directory that it may not read) nor places one that other code then gets
-            # (qore#6750)
-            bool shared = SandboxManager::isProcessWideRegistrationAllowed();
+            # (qore#6750); neither does code that a parse option restricts without a sandbox (such as
+            # PO_NO_TERMINAL_IO): it may change the registry, but a schema that it loads records its restrictions, so
+            # that its publication would be refused (qore#8245)
+            bool shared = SandboxManager::isProcessWideRegistrationAllowed() && !SandboxManager::isCallerRestricted(-1);
             if (shared && !reload && registry{release}) {
                 return registry{release};
             }
