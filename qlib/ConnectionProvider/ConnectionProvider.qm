@@ -445,7 +445,12 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       - @ref ConnectionProvider::FtpConnection::getAsync() "FtpConnection::getAsync()" returns a
         @ref FtpClientIo::FtpClientPollOperation "FtpClientPollOperation"
     - added support for named-connection file locations (\c "conn://" in the \c FileLocationHandler module):
-      - @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect"
+      - @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect", whose \c fixed_opts and
+        \c secret_opts members name the options that a location cannot change or give (issue #8931)
+      - @ref ConnectionProvider::HttpConnection::HttpFileLocationFixedOptions
+        "HttpConnection::HttpFileLocationFixedOptions" and
+        @ref ConnectionProvider::HttpConnection::HttpFileLocationSecretOptions
+        "HttpConnection::HttpFileLocationSecretOptions"
       - @ref ConnectionProvider::AbstractConnection::getFileLocationRedirect() "AbstractConnection::getFileLocationRedirect()"
       - @ref ConnectionProvider::AbstractConnection::supportsFileLocations() "AbstractConnection::supportsFileLocations()"
       - @ref ConnectionProvider::AbstractConnection::getFileLocationHandler() "AbstractConnection::getFileLocationHandler()"
@@ -518,16 +523,6 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       option nor an \c "ftppoller" option can set another verification than the connection's, which the new
       \c fixed_opts member of @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect" declares
       (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
-    - the \c conn:// file locations of a connection cannot change the security settings or the target of the
-      connection: the new \c secret_opts member of @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect"
-      names options that a location cannot give at all, and the new constants
-      @ref ConnectionProvider::HttpConnection::HttpFileLocationFixedOptions
-      "HttpConnection::HttpFileLocationFixedOptions" and
-      @ref ConnectionProvider::HttpConnection::HttpFileLocationSecretOptions
-      "HttpConnection::HttpFileLocationSecretOptions" list the options that an HTTP connection fixes and keeps
-      secret; the locations of an @ref ConnectionProvider::HttpConnection "HttpConnection" use its \c username and
-      \c password options and take the connection's \c max_response_body_size
-      (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
 
     @section connectionprovider_2_0_1 ConnectionProvider 2.0.1
     - make the original connection status available when pings are made so that status changes can be detected
@@ -983,8 +978,9 @@ public hashdecl FileLocationRedirect {
         \c ssl_verify_cert (its credentials are part of \c location, which no location option can change), and
         @ref ConnectionProvider::HttpConnection "HttpConnection" fixes the options of
         @ref ConnectionProvider::HttpConnection::HttpFileLocationFixedOptions
-        "HttpConnection::HttpFileLocationFixedOptions" (\c proxy, \c ssl_cert_data, \c ssl_cert_path,
-        \c ssl_key_data, \c ssl_key_password, \c ssl_key_path, \c ssl_pinned_cert and \c ssl_verify_cert)
+        "HttpConnection::HttpFileLocationFixedOptions" (\c max_response_body_size, \c proxy, \c ssl_cert_data,
+        \c ssl_cert_path, \c ssl_key_data, \c ssl_key_password, \c ssl_key_path, \c ssl_pinned_cert and
+        \c ssl_verify_cert)
         (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/8893">issue 8893</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
