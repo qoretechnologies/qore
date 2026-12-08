@@ -41,8 +41,9 @@ public namespace ReinjectedNoOriginEnumNs {
 
     A declaration that the parent Program's own code made (not in a module) is kept as well, and the redeclaration
     adds no export: an inherited class is not exported, while inherited constants and enums are exported anyway, as
-    the copies of the parent's own constants and enums are not marked as imported (pre-existing, qore#8994).  A declaration of another module, or a module's declaration that code outside a module makes
-    again, is a duplicate, and the parse fails.
+    the copies of the parent's own constants and enums are not marked as imported (pre-existing, qore#8994).  A
+    declaration of another module, or a module's declaration that code outside a module makes again, is a duplicate,
+    and the parse fails.
 
     Every case uses modules of its own, and the cases do not depend on their order.
 */
@@ -58,18 +59,18 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
             \rolledBackRedeclaration());
         addTestCase("a class that the parent Program's own code declared is kept and not exported", sub () {
             noOriginRedeclaration("Class", "public class Api {\n    public {\n        const Value = 1;\n    }\n}\n",
-                "Api::Value", NOTHING, "'ReinjectedNoOriginClassNs::Api::Value'");
+                "Api::Value", 1, NOTHING, "'ReinjectedNoOriginClassNs::Api::Value'");
         });
         addTestCase("a constant that the parent Program's own code declared is kept", sub () {
             # exported, as inherited constants are today (pre-existing, qore#8994): this assertion is to be flipped
             # when that is fixed
-            noOriginRedeclaration("Constant", "public const Answer = 42;\n", "Answer", 42);
+            noOriginRedeclaration("Constant", "public const Answer = 42;\n", "Answer", 42, 42);
         });
         addTestCase("an enum that the parent Program's own code declared is kept", sub () {
             # exported, as inherited enums are today (pre-existing, qore#8994): this assertion is to be flipped when
             # that is fixed
             noOriginRedeclaration("Enum", "public enum Level : int {\n    Low = 1,\n    High = 2,\n}\n",
-                "Level::High", 2);
+                "Level::High", 2, 2);
         });
         addTestCase("another module that declares an inherited class is refused", sub () {
             otherModuleDuplicate("Class", "public class C {\n    public {\n        const Origin = \"%s\";\n    }\n}\n",
@@ -348,17 +349,19 @@ class ReinjectedModuleExportsTest inherits QUnit::Test {
         @param kind the kind of the declaration, which names the namespace and the modules of the case
         @param decl the declaration, the same as in the namespace of this Program
         @param expr the expression in the namespace that reads the declaration's value
+        @param inherited the value of \a expr in a Program created here
         @param value the value of \a expr if a module that requires the module can read it, else NOTHING
         @param missing the reference in the parse error of a module that requires the module if it cannot read it
     */
-    private noOriginRedeclaration(string kind, string decl, string expr, auto value, *string missing) {
+    private noOriginRedeclaration(string kind, string decl, string expr, auto inherited, auto value,
+            *string missing) {
         string ns = "ReinjectedNoOrigin" + kind + "Ns";
         string mod = "ReinjectedNoOrigin" + kind + "Module";
         string mod_path = writeModule(mod, moduleHeader(mod) + sprintf("public namespace %s {\n%s}\n", ns, decl));
         {
             Program probe = inheritingProgram();
             probe.parse(sprintf("auto sub value() { return %s::%s; }", ns, expr), "probe");
-            assertEq(value ?? 1, probe.callFunction("value"), "inherited");
+            assertEq(inherited, probe.callFunction("value"), "inherited");
         }
 
         # the module declares what this Program's own code declared: it is kept, without an error
