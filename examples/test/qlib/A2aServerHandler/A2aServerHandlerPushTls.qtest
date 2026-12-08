@@ -298,20 +298,36 @@ class A2aServerHandlerPushTlsTest inherits QUnit::Test {
     }
 
     #! The verification options are checked when they are set, not at the first delivery (qore#8875): a value that is
-    #! not a boolean value raises an error, which does not show the value, and leaves the handler without them
+    #! not a boolean value raises an error, which does not show the value, and the handler keeps the options that it
+    #! had
     setInvalidTest() {
-        A2aServerHandler handler;
-        HttpServer server;
-        string url;
-        (handler, server, url) = newHandler();
-        on_exit server.stop();
-        foreach auto val in (("", "ture", "SENTINEL-8875-VALUE", NULL, 0.0, 0n, (), {}, ("SENTINEL-8875-VALUE",),
-                {"SENTINEL-8875-VALUE": True}, binary(), 2026-12-07)) {
+        PushTlsOptionsHandler handler(logger, {
+            "name": "TlsAgent",
+            "description": "push notification TLS test agent",
+            "url": "http://localhost",
+            "version": "1.0",
+            "capabilities": <A2aAgentCapabilities>{"pushNotifications": True},
+            "defaultInputModes": ("text/plain",),
+            "defaultOutputModes": ("text/plain",),
+            "skills": (),
+        });
+        # valid options first
+        hash<auto> valid = {"ssl_ca_file": "/ca.pem", "ssl_verify_cert": False};
+        handler.setPushTlsOptions(valid);
+        assertEq(valid, handler.getPushTlsOptions());
+        list<auto> bad = ("", "ture", "SENTINEL-8875-VALUE", NULL, 0.0, 0n, (), {}, ("SENTINEL-8875-VALUE",),
+            {"SENTINEL-8875-VALUE": True}, binary(), 2026-12-07,
+            # strings that are not valid in their encoding
+            binary_to_string(binary("SENTINEL-8875-VALUE") + <ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("SENTINEL-8875-VALUE", "UTF-16LE")) + <00d8>, "UTF-16LE"));
+        foreach auto val in (bad) {
             foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
-                string label = sprintf("%s: %y", opt, val);
+                string label = sprintf("%s: %s", opt, (val.typeCode() == NT_STRING && !val.isEncodingValid())
+                    ? sprintf("invalid %s string %y", val.encoding(), binary(val))
+                    : sprintf("%y", val));
                 *hash<ExceptionInfo> ex;
                 try {
-                    handler.setPushTlsOptions({opt: val});
+                    handler.setPushTlsOptions({opt: val, "ssl_ca_file": "/other.pem"});
                 } catch (hash<ExceptionInfo> ex0) {
                     ex = ex0;
                 }
@@ -319,12 +335,24 @@ class A2aServerHandlerPushTlsTest inherits QUnit::Test {
                 assertRegex(sprintf("^option \"%s\" was passed with a (string that|value of type)", opt),
                     ex.desc ?? "", label);
                 assertEq(-1, (ex.desc ?? "").find("SENTINEL"), label);
+                # the handler keeps the options that it had
+                assertEq(valid, handler.getPushTlsOptions(), label);
             }
         }
-        # the refused options were not stored, and no manager was created: valid options can still be set, which
-        # raises an error once the handler has a manager
+        # valid options can still be set: no manager was created
         foreach auto val in ((True, False, "no", 0, 1)) {
             handler.setPushTlsOptions({"ssl_verify_cert": val});
+            assertEq(val, handler.getPushTlsOptions().ssl_verify_cert, sprintf("%y", val));
         }
+    }
+}
+
+#! Gives the TLS options of the push notification deliveries that the handler keeps
+class PushTlsOptionsHandler inherits A2aServerHandler {
+    constructor(Logger::LoggerInterface logger, hash<auto> agent_card) : A2aServerHandler(logger, agent_card) {
+    }
+
+    *hash<auto> getPushTlsOptions() {
+        return push_tls_opts;
     }
 }

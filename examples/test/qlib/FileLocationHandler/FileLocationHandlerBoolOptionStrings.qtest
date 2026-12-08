@@ -74,6 +74,24 @@ class FileLocationHandlerBoolOptionStringsTest inherits QUnit::Test {
             assertEq(-1, (ex.desc ?? "").find("-secret"), sprintf("%y: the value is not given", str));
         }
 
+        # a string that is not valid in its encoding raises LOCATION-ERROR, and not the INVALID-ENCODING of a regular
+        # expression; the error does not give the value (qore#8875)
+        foreach string str in ((binary_to_string(binary("SENTINEL-8875-VALUE") + <ff>, "UTF-8"),
+                binary_to_string(<c0af>, "UTF-8"),
+                binary_to_string(binary(convert_encoding("SENTINEL-8875-VALUE", "UTF-16LE")) + <00d8>, "UTF-16LE"))) {
+            string label = sprintf("invalid %s string %y", str.encoding(), binary(str));
+            *hash<ExceptionInfo> ex;
+            try {
+                FileLocationHandler::checkOptions(loc, https, {"ssl_verify_cert": str}, True);
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("LOCATION-ERROR", ex.err, label);
+            assertNeq(-1, (ex.desc ?? "").find("option \"ssl_verify_cert\" was passed with a string that is not a "
+                "boolean value; expecting"), label);
+            assertEq(-1, (ex.desc ?? "").find("SENTINEL"), label);
+        }
+
         # an option with a default value refuses an empty string too
         AbstractFileLocationHandler file = FileLocationHandler::getHandler("file");
         assertThrows("LOCATION-ERROR", "option \"stream_nonblock_open\" was passed with a string that",

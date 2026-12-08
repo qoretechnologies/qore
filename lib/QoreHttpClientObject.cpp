@@ -4045,18 +4045,21 @@ static int qore_http_client_get_bool_option(QoreValue n, const char* key, bool& 
             return 0;
 
         case NT_STRING: {
-            // in UTF-8, which is ASCII-compatible, for the parser
-            QoreStringValueHelper str(n, QCS_UTF8, xsink);
-            if (*xsink) {
-                return -1;
+            // a string that is not valid in its encoding is not a boolean value: it is not converted, so that the
+            // error is the option error and not that of the conversion (qore#8875)
+            if (qore_string_encoding_valid(*n.get<const QoreStringNode>())) {
+                // in UTF-8, which is ASCII-compatible, for the parser
+                QoreStringValueHelper str(n, QCS_UTF8, xsink);
+                if (*xsink) {
+                    return -1;
+                }
+                if (!qore_string_parse_bool_strict(str->c_str(), str->size(), rv)) {
+                    return 0;
+                }
             }
-            if (qore_string_parse_bool_strict(str->c_str(), str->size(), rv)) {
-                xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "the \"%s\" option was passed a string that is "
-                    "not a boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or "
-                    "\"0\"", key);
-                return -1;
-            }
-            return 0;
+            xsink->raiseException("HTTP-CLIENT-OPTION-ERROR", "the \"%s\" option was passed a string that is not a "
+                "boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", key);
+            return -1;
         }
 
         default:

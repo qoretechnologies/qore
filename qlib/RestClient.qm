@@ -1046,11 +1046,12 @@ bool sub rest_service_tls_trust_value(auto v) {
 /** The value must be a boolean value (qore#8875): a \c bool is returned as it is, an \c int is converted with
     @ref Qore::boolean() "boolean()" (\c 0 is @ref False "False", any other value @ref True "True"), and a string is
     converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()"; any other string, including an empty or
-    whitespace-only string, and a value of any other type (such as a list, a hash, a float, a number, a binary, a
-    date, an object or @ref NULL) raise an exception, so that it does not set the verification of the server other
-    than intended: before, such a value was converted as with \c toBool(), and an empty list or hash or \c 0.0 turned
-    verification off.  This is the rule of \c HttpClientIo::http_client_bool_option() and of a \c bool location
-    option of the FileLocationHandler module (\c FileLocationHandler::checkOptions(), qore#8897)
+    whitespace-only string and a string that is not valid in its encoding, and a value of any other type (such as a
+    list, a hash, a float, a number, a binary, a date, an object, a closure or @ref NULL) raise an exception, so that
+    it does not set the verification of the server other than intended: before, such a value was converted as with
+    \c toBool(), and an empty list or hash or \c 0.0 turned verification off.  This is the rule of
+    \c HttpClientIo::http_client_bool_option() and of a \c bool location option of the FileLocationHandler module
+    (\c FileLocationHandler::checkOptions(), qore#8897)
 
     @param opt the name of the option (\c ssl_verify_cert or \c accept_all_certs)
     @param v the value of the option
