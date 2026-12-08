@@ -770,8 +770,8 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
     /** The call is held inside the manager, before it takes the lock of the races, and closeAll() is called in another
         thread.  The call is counted in the in-flight calls, as the other public entry points are, so closeAll() (and
         the destructor, which would delete the lock of the races that the call is about to take, or holds) waits for
-        it.  Before the fix, abandonAsyncHEByKey() was not counted: closeAll() returned while the call was still
-        inside the manager.  No race is in flight, so the call is the only one counted
+        it.  Before the fix, abandonAsyncHEByKey() was not counted, so closeAll() could return while the call was still
+        inside the manager; the test checks the count, which is exact as no race is in flight
     */
     testAbandonByKeyDrain() {
         *RaceManager mgr = newManager();
@@ -815,9 +815,11 @@ class HttpClientAsyncRaceOwnerTest inherits QUnit::Test {
             }
         }();
         on_exit close_done.waitForZero();
-        # closeAll() waits in its drain for the call, which is still counted
+        # the count of the held call is what makes closeAll() wait in its drain, wherever its thread is now: a sanity
+        # check only, as closeAll() may not have reached its drain yet (no state of the manager shows it), so it is
+        # the count above and here that the fix is checked by
         assertEq(1, mgr.getInFlight(), "the held call is still counted");
-        assertEq(1, close_done.getCount(), "closeAll() has not returned while the call is inside the manager");
+        assertEq(1, close_done.getCount(), "closeAll() has not returned (sanity check)");
 
         go.push(True);
         assertEq(0, abandon_done.waitForZero(GuardMs), "the call of abandonAsyncHEByKey() returns");
