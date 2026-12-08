@@ -74,6 +74,10 @@ class JITExactScalarStoreTest inherits QUnit::Test {
             \testOnlyReduction());
         addTestCase("exact stores across qore#8411 guard budget skip re-lowering at default budget and pass strict size-reference checks",
             \testSizeReferenceWithExactStoresAndGuardBudget());
+        addTestCase("the size reference mode makes the exit cleanup decisions of the lowered code",
+            \testSizeReferenceExitDecisions());
+        addTestCase("the size reference mode makes the big-fn decisions of the lowered code",
+            \testSizeReferenceBigFunctionDecisions());
         set_return_value(main());
     }
 
@@ -182,9 +186,8 @@ class JITExactScalarStoreTest inherits QUnit::Test {
     testOnlyReduction() {
         # no debugging (no step events) and few locals and exits (no release with the cleanup table): the stores are
         # the only reduction of the size of the code, which the budget must not let more functions compile natively
-        # with (qore#8143, qore#8186); 4 stores make the code smaller (967 to 787 LLVM instructions, LLVM 21), while
-        # 7 or more make it larger, as without their coercion cleanup slots the exits release inline instead of with
-        # the cleanup table (8 stores: 1008 to 1363), which the budget, measured on the reference code, also covers
+        # with (qore#8143, qore#8186); 4 stores make the code smaller (about 780 to 570 LLVM instructions in a debug
+        # build, LLVM 21)
         string code = "%modern\n%no-debugging\n" + getFlatCode("int", "int", "-7", 4, False).substr(8);
         # measure both the reference and lowered sizes with QORE_JIT_CHECK_SIZE_REFERENCE=1
         hash<ExecModeHarness::ModeRunResult> r = runJit(code, ExecModeHarness::TraceEnv
@@ -301,9 +304,10 @@ class JITExactScalarStoreTest inherits QUnit::Test {
     #! followed by 50 converted stores (number <- int, *float <- int) sits right at the qore#8411
     #! gateExitCleanupCalls() temp-code budget (DefaultTempCodeBudget = 256): the reference mode's
     #! extra coercion temp used to push stores over 256 and drop exit guards while lowered mode kept
-    #! them.  With reference-only exact-store coercion temps excluded from the qore#8411 guard-budget
-    #! counts, both modes make the same guard decision and the strict per-function ref_size >= size
-    #! and step_saved_min checks hold under QORE_JIT_CHECK_SIZE_REFERENCE=1 and across budgets.
+    #! them.  The size reference mode does not register the cleanup slots of the coercions that only it
+    #! makes, so both modes have the same temporaries and make the same guard decision, and the strict
+    #! per-function ref_size >= size and step_saved_min checks hold under QORE_JIT_CHECK_SIZE_REFERENCE=1
+    #! and across budgets.
     testSizeReferenceWithExactStoresAndGuardBudget() {
         foreach hash<auto> spec in ((
             {"label": "number <- int (50)", "local": "number", "val_type": "int", "val": "3"},
@@ -337,6 +341,134 @@ class JITExactScalarStoreTest inherits QUnit::Test {
                 assertEq(expected, lim_r.stdout, sprintf("%s: budget %d output", spec.label, limit));
             }
         }
+    }
+
+    #! the size reference mode makes the decisions of the exits of the lowered code (qore#8143)
+    /** The coercions of the exact stores that only the size reference mode makes add instructions, exception checks
+        and edges into the exits, but no temporary (their cleanup slots are not registered) and no block or exit edge
+        that the big-fn threshold or the exit frame slots count: the forms of the releases of the temporaries, at the
+        exits and in the release sequences (qore#8350, qore#8411), and whether the exit's allocas become frame slots
+        (qore#8382) are those of the lowered code (where they do, the size reference mode also moves the slots of its
+        own coercions that its exit reads). With the cleanup slots registered, the top-level code of 1 exact and 5
+        converted stores had 32 temporaries in the size reference mode and 30 lowered (196 releases at its exits, not
+        182); with 40 exact and 30 converted stores, the edges of the checks took the exit over
+        QORE_JIT_EXIT_FRAME_SLOT_EDGES (256) in the size reference mode only (245 lowered, 286 there)
+    */
+    testSizeReferenceExitDecisions() {
+        foreach hash<auto> spec in ((
+            {"local": "float", "n": 5, "k": 1, "exact_first": False, "in_sub": False},
+            {"local": "float", "n": 5, "k": 1, "exact_first": True, "in_sub": False},
+            {"local": "float", "n": 30, "k": 40, "exact_first": False, "in_sub": False},
+            {"local": "*float", "n": 48, "k": 40, "exact_first": False, "in_sub": True},
+            {"local": "number", "n": 10, "k": 5, "exact_first": True, "in_sub": True},
+        )) {
+            string label = sprintf("%s n=%d k=%d%s%s", spec.local, spec.n, spec.k,
+                spec.exact_first ? " exact first" : "", spec.in_sub ? " in a sub" : "");
+            string code = getMixedCode(spec.local, spec.n, spec.k, spec.exact_first, spec.in_sub);
+            hash<ExecModeHarness::ModeRunResult> r = runJit(code, ExecModeHarness::TraceEnv
+                + " QORE_JIT_CHECK_SIZE_REFERENCE=1 QORE_IR_OPT_STATS=1");
+            assertEq(getAstOutput(code), r.stdout, label + ": output");
+            checkSameDecisions(r.stderr, label, True);
+        }
+    }
+
+    #! the size reference mode makes the big-fn decisions of the lowered code (qore#8143)
+    /** With QORE_AOT_BIG_FN_THRESHOLD, a function whose exit releases would take it over the threshold keeps the
+        calls of the exit cleanup (kept=big-fn), and the guards of the calls count its blocks too: the blocks of the
+        exception checks that only the size reference mode makes, and the release chains of their edges, are not
+        counted there (QoreIRToLLVM::getBigFunctionBlockCount()), so that both modes decide alike at every threshold.
+        Counting them made the size reference mode alone keep the calls of number n=5 k=16 at 330.
+    */
+    testSizeReferenceBigFunctionDecisions() {
+        foreach hash<auto> spec in ((
+            {"local": "float", "n": 20, "k": 5, "from": 300, "to": 460},
+            {"local": "number", "n": 5, "k": 16, "from": 260, "to": 420},
+        )) {
+            string code = getMixedCode(spec.local, spec.n, spec.k, False, True);
+            string expected = getAstOutput(code);
+            # the premise: in the range, the lowered code keeps its calls at some thresholds and not at others
+            int kept = 0;
+            int inlined = 0;
+            for (int t = spec.from; t <= spec.to; t += 10) {
+                string label = sprintf("%s n=%d k=%d threshold %d", spec.local, spec.n, spec.k, t);
+                hash<ExecModeHarness::ModeRunResult> r = runJit(code, ExecModeHarness::TraceEnv
+                    + " QORE_JIT_CHECK_SIZE_REFERENCE=1 QORE_IR_OPT_STATS=1 QORE_AOT_BIG_FN_THRESHOLD=" + t);
+                assertEq(expected, r.stdout, label + ": output");
+                hash<string, string> low = checkSameDecisions(r.stderr, label, False);
+                if (low.t) {
+                    if (low.t =~ / kept=big-fn/) {
+                        ++kept;
+                    } else {
+                        ++inlined;
+                    }
+                }
+            }
+            assertTrue(kept > 0 && inlined > 0, sprintf("%s n=%d k=%d: the range %d to %d has thresholds of both forms "
+                "(kept: %d, inlined: %d)", spec.local, spec.n, spec.k, spec.from, spec.to, kept, inlined));
+        }
+    }
+
+    #! checks that the exit cleanup lines (and, if \a frame, the exit frame slot lines) of the lowered code and of the
+    #! size reference mode in \a stats are the same for every function; returns the lowered lines by function name
+    #! (\c t@... as \c t)
+    private hash<string, string> checkSameDecisions(string stats, string label, bool frame) {
+        hash<string, hash<string, string>> lines = {"low": {}, "ref": {}};
+        foreach string line in (stats.split("\n")) {
+            *list<*string> m = line.regexExtract("^IR-OPT-LLVM(-REFERENCE)?: (temp-exit-cleanup|cleanup-frame) "
+                "function=([^ ]+) (.*)$");
+            if (!m) {
+                continue;
+            }
+            string fn = m[2];
+            string rest = m[3];
+            if (m[1] == "cleanup-frame") {
+                if (!frame) {
+                    continue;
+                }
+                # the decision (exit slots or none) and the edges that decide it; the number of slots moved, the
+                # frame's users and slot uses grow with the instructions of the coercions
+                *list<*string> f = rest.regexExtract("exit-edges=([0-9]+) exit-slots=([0-9]+)");
+                rest = f ? sprintf("exit-edges=%s exit-slots=%s", f[0], f[1].toInt() ? "some" : "none") : rest;
+            }
+            lines{m[0] ? "ref" : "low"}{m[1] + " " + fn} = rest;
+        }
+        assertTrue(lines.ref.size() > 0, label + ": the size reference mode lowered the code again");
+        foreach string key in (keys lines.ref) {
+            assertEq(lines.low{key}, lines.ref{key}, sprintf("%s: %s", label, key));
+        }
+        hash<string, string> rv = {};
+        foreach hash<auto> i in (lines.low.pairIterator()) {
+            if (i.key =~ /^temp-exit-cleanup t@/) {
+                rv.t = i.value;
+            }
+        }
+        return rv;
+    }
+
+    #! returns a script of \a k exact int stores and \a n stores of an int to locals of type \a local_type, the exact
+    #! stores first if \a exact_first, at top level or in a sub whose parameter is the value if \a in_sub
+    private static string getMixedCode(string local_type, int n, int k, bool exact_first, bool in_sub) {
+        string body = "";
+        for (int i = 0; i < k; ++i) {
+            body += sprintf("int e%d;\n", i);
+        }
+        for (int i = 0; i < n; ++i) {
+            body += sprintf("%s y%d;\n", local_type, i);
+        }
+        string exact = "";
+        for (int i = 0; i < k; ++i) {
+            exact += sprintf("e%d = x;\n", i);
+        }
+        string converted = "";
+        for (int i = 0; i < n; ++i) {
+            converted += sprintf("y%d = x;\n", i);
+        }
+        body += exact_first ? exact + converted : converted + exact;
+        body += sprintf("printf(\"%%y %%y %%y\\n\", y0, y%d, e%d);\n", n - 1, k - 1);
+        if (in_sub) {
+            return sprintf("%%modern\nsub t(int x) {\n%s}\nt(3);\n", body);
+        }
+        return sprintf("%%modern\nint x = 3;\n%s", body);
     }
 
     #! runs \a code in the jit mode with the environment \a env
