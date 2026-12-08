@@ -2374,8 +2374,9 @@ static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_help
       is over it as well: the step events are made there with all their instructions, and the coercions of the exact
       scalar stores only add theirs, with their exception checks; their cleanup slots are not registered there, and the
       blocks and exit edges of their checks are not counted for the big-fn threshold
-      (QoreIRToLLVM::getBigFunctionBlockCount()) or the exit frame slots (QoreIRToLLVM::exitEdges()), so the temporaries
-      of both modes and the forms of their releases and exits are the same. The size check below (in debug builds, and
+      (QoreIRToLLVM::getBigFunctionBlockCount()), the exit frame slots (QoreIRToLLVM::exitEdges()) or the choice of
+      the cleanup tables of the locals and iterators at the exits (QoreIRToLLVM::headEdges()), so the temporaries of
+      both modes and the forms of their releases and exits are the same. The size check below (in debug builds, and
       with QORE_JIT_CHECK_SIZE_REFERENCE) verifies, for every function of a module lowered again, that the code of the
       size reference mode is at least the lowered code;
     - otherwise (the release of locals or iterators with the cleanup table, whose saving has no bound, a split
