@@ -286,6 +286,12 @@ module SqlUtil {
       locks (<tt>FOR SHARE</tt> on PostgreSQL and MySQL 8.0+, <tt>LOCK IN SHARE MODE</tt> on MariaDB and MySQL
       before 8.0; raises \c FORSHARE-NOT-SUPPORTED on drivers without shared row lock syntax)
       (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
+    - @ref SqlUtil::AbstractTable::getStatement() "AbstractTable::getStatement()",
+      @ref SqlUtil::AbstractTable::getStatementWithInfo() "AbstractTable::getStatementWithInfo()", and
+      @ref SqlUtil::AbstractTable::getRowIterator() "AbstractTable::getRowIterator()" now implicitly start a
+      transaction for \c forupdate and \c forshare selects and roll it back on error when the calling thread was not
+      already in a transaction, matching \c selectRow(), \c selectRows(), and \c select()
+      (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - @ref sqlutil_timestamp_alignment "Timestamp alignment" requires a per-column time zone or an explicit
       migration to change the time-zone semantics of stored values (issue #8684)
     - @ref sqlutil_identity_columns "Identity columns" can be read from one database and created on another
@@ -1714,7 +1720,7 @@ hash<auto> sh = {
 };
 *list<auto> rows = table.selectRows(sh);
     @endcode
-    \n The \c "forupdate" option allows for the rows selected to be locked for updating; to release the locks, call commit() or rollback() on the underlying datasource object.
+    \n The \c "forupdate" option allows for the rows selected to be locked for updating; to release the locks, call commit() or rollback() on the underlying datasource object.  If the calling thread is not already in a transaction, \c selectRow(), \c selectRows(), \c select(), \c getStatement(), \c getStatementWithInfo(), and \c getRowIterator() implicitly begin a transaction and roll it back automatically if preparing or executing the query fails (preserving an already-open caller transaction).
   The above example results in an SQL commit equivalent to the following:
     @code{.py}
 *list<auto> rows = table.vselectRows("select serviceid,service_methodid from schema.service_methods for update");
