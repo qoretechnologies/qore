@@ -69,7 +69,8 @@ class qore_ns_private;
 //! How a public declaration that a parse makes again relates to the one that an imported namespace inherited
 /** A Program created by code that has loaded modules or declared public namespaces inherits their public classes,
     constants, enums, hashdecls, typedefs and functions from its parent (qore#5331), and does not export them
-    (qore#8994, qore#9051).  When a parse in it declares an inherited class, constant or enum again as public:
+    (qore#8994, qore#9051).  When a parse in it declares an inherited class, constant, enum or typedef again as public
+    (qore#8975 for typedefs):
     - the inherited declaration has no module (the parent Program's own code declared it): the inherited one is kept
       and the parsed one dropped, and the redeclaration adds no export (#5331);
     - the inherited declaration is of the module that the parse declares it in (the module is loaded or reinjected
@@ -150,6 +151,9 @@ struct TypedefEntry {
     //! copied into a Program from its parent, which does not export it (qore#9051); not copied: set by the namespace
     //! copy that makes the copy
     bool inherited = false;
+    //! the Program's own source declares the typedef again, so the Program exports it although it was copied in
+    //! (\c inherited or \c mod_imported, qore#8975); not copied
+    bool redeclared_export = false;
     std::string from_module;                     //!< module that defined this typedef
     //! the namespace that declares the typedef while the Program that declares it is parsed, in which its type is
     //! resolved; not copied: a copy imported into another Program has the resolved type
@@ -179,10 +183,11 @@ struct TypedefEntry {
 
     //! Returns true if the typedef is exported when the Program it belongs to is imported as a module
     /** A public typedef the Program received by importing another module or inherited from its parent is not: a
-        module exports only its own declarations and the modules it reexports (qore#9051)
+        module exports only its own declarations and the modules it reexports (qore#9051), unless the Program's own
+        source declares it again (qore#8975)
     */
     DLLLOCAL bool isUserPublic() const {
-        return pub && !mod_imported && !inherited;
+        return pub && (redeclared_export || (!mod_imported && !inherited));
     }
 
     DLLLOCAL ~TypedefEntry() {
@@ -296,6 +301,8 @@ public:
     std::vector<std::string> pending_class_exports;
     std::vector<std::string> pending_const_exports;
     std::vector<std::string> pending_enum_exports;
+    // the same for typedefs (qore#8975)
+    std::vector<std::string> pending_typedef_exports;
 
     // 0 = root namespace, ...
     unsigned depth = 0;
