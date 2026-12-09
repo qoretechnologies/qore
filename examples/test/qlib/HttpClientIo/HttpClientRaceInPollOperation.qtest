@@ -180,6 +180,9 @@ class CallInPollOperation inherits AbstractPollOperation<auto> {
         Queue result();
         #! signaled for the first step, which only asks for the second one
         EventNotifier first();
+        #! the TID of the thread that calls the code, once it calls it
+        Counter calling(1);
+        int tid;
     }
 
     private {
@@ -212,6 +215,8 @@ class CallInPollOperation inherits AbstractPollOperation<auto> {
             return;
         }
         first.acknowledge();
+        tid = gettid();
+        calling.dec();
         try {
             result.push(call());
         } catch (hash<ExceptionInfo> ex) {
@@ -808,11 +813,24 @@ public class HttpClientRaceInPollOperationTest inherits QUnit::Test {
             # the result is pushed before the operation ends
             return op.result.get(1s);
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "QUEUE-TIMEOUT") {
-                throw "TEST-TIMEOUT", sprintf("%s: the poll operation did not end in %d ms", what, BodyLimitWait);
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
             }
-            rethrow;
         }
+        # the code waits in the continuePoll(), which holds the other poll operations of the controller: its thread
+        # is canceled, so that the test ends with this error, and the manager's in-flight request, which closeAll()
+        # waits for, ends
+        if (op.calling.waitForZero(1s) == 0) {
+            cancel_thread(op.tid, "the poll operation did not end in time");
+            try {
+                q.get(BodyLimitWait);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "QUEUE-TIMEOUT") {
+                    rethrow;
+                }
+            }
+        }
+        throw "TEST-TIMEOUT", sprintf("%s: the poll operation did not end in %y", what, BodyLimitWait);
     }
 
     #! Returns the hook that closes the winner of the first race when its stream is acquired in a worker
