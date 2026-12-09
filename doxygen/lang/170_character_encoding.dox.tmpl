@@ -302,11 +302,11 @@ while (i.next()) {
     (ex: for parsing) decode its characters in the BOM's byte order without the BOM; such a string is converted even
     to its own encoding by @ref Qore::convert_encoding() "convert_encoding()" and @ref Qore::string() "string()",
     which give big-endian text without the BOM; without a BOM, the string is big-endian.  Slices and mutations that
-    drop or move the leading BOM (such as @ref Qore::substr() "substr()", \c splice, \c extract, \c ltrim,
+    drop or move a leading BOM (such as @ref Qore::substr() "substr()", \c splice, \c extract, \c ltrim,
     @ref Qore::split() "split()", @ref Qore::join() "join()", and @ref Qore::strmul() "strmul()") tag the resulting
-    string with the explicit byte-order encoding (\c "UTF-16LE" or \c "UTF-16BE"), and slices taken after byte 0 of a
-    big-endian or BOM-less generic string are tagged \c "UTF-16BE" so a leading U+FEFF or U+FFFE is preserved as a
-    character.  The generic \c "UTF-32" encoding behaves the same way (using \c "UTF-32LE" and \c "UTF-32BE"): text
+    string with the explicit byte-order encoding (\c "UTF-16LE" or \c "UTF-16BE"), and a post-offset-0 slice, split
+    piece, or BOM-less @ref Qore::join() "join()" result whose first code unit is U+FEFF or U+FFFE is tagged
+    \c "UTF-16BE" so that character is preserved while ordinary BOM-less slices keep the generic tag.  The generic \c "UTF-32" encoding behaves the same way (using \c "UTF-32LE" and \c "UTF-32BE"): text
     in it is big-endian with no BOM, a BOM in either byte order at its start gives its byte order and is not
     converted, and no BOM is written when text is converted to it.
 
