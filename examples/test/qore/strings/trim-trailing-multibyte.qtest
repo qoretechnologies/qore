@@ -1,0 +1,478 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - iconv encoding decoding and trailing whitespace trimming across UTF-8, UTF-16, UTF-32, DBCS, EBCDIC and stateful encodings
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Tests QoreString::trimTrailing() / rtrim() / trim() across encodings, invalid tails,
+# substring views, embedded NULs, and O(length) scan-byte complexity (qore#8952).
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%requires QUnit
+%requires EncodingCapability
+
+%exec-class TrimTrailingMultibyteTest
+
+class TrimTrailingMultibyteTest inherits QUnit::Test {
+    constructor() : Test("TrimTrailingMultibyteTest", "1.0", \ARGV) {
+        addTestCase("ASCII and UTF-8 trailing trim equality", \asciiAndUtf8Test());
+        addTestCase("UTF-16 (BE, LE, generic BOM) trailing trim equality", \utf16Test());
+        addTestCase("UTF-32 (BE, LE, generic BOM) trailing trim equality", \utf32Test());
+        addTestCase("single-byte, DBCS/CJK, EBCDIC, and stateful encodings", \otherEncodingsTest());
+        addTestCase("invalid UTF-8, UTF-16, and UTF-32 (prefix, middle, tail) raise without mutation", \invalidEncodingTest());
+        addTestCase("scan-byte budget: multi-byte UTF-8 O(len) for 1/50/1000 trailing spaces", \scanBytesDefaultTest());
+        addTestCase("scan-byte budget: multi-byte UTF-8 with custom non-ASCII trim chars", \scanBytesCustomNonAsciiTest());
+        addTestCase("scan-byte budget: cached pure-ASCII UTF-8 scans 0 bytes", \scanBytesCachedAsciiTest());
+        addTestCase("uncached ASCII-prefix parity and single-walk budget", \uncachedAsciiPrefixTest());
+        set_return_value(main());
+    }
+
+    asciiAndUtf8Test() {
+        # Empty strings
+        assertEq("", rtrim(""));
+        assertEq("", rtrim("", " "));
+        assertEq("", rtrim("", ""));
+        assertEq("", trim(""));
+
+        # US-ASCII encoding
+        string a = convert_encoding("hello \t\n\r\v  ", "US-ASCII");
+        assertEq("hello", rtrim(a));
+        assertEq("US-ASCII", rtrim(a).encoding());
+        string a_all = convert_encoding(" \t\n\r\v", "US-ASCII");
+        assertEq("", rtrim(a_all));
+        string a_none = convert_encoding("hello", "US-ASCII");
+        assertEq("hello", rtrim(a_none));
+        assertEq("he", rtrim(a_none, "lo"));
+        assertEq("hello", rtrim(a_none, ""));
+
+        # Pure-ASCII UTF-8: all default whitespace kinds
+        assertEq("abc", rtrim("abc \t\n\r\v"));
+        assertEq("", rtrim(" \t\n\r\v"));
+        assertEq("abc", rtrim("abc"));
+        assertEq("a", rtrim("abc", "bc"));
+        assertEq("abc   ", rtrim("abc   ", ""));
+
+        # Multi-byte UTF-8: 2-byte, 3-byte, 4-byte characters
+        string mb = "é€中😀";
+        assertEq(mb, rtrim(mb));
+        assertEq(mb, rtrim(mb + " "));
+        assertEq(mb, rtrim(mb + " \t\n\r\v  \t"));
+        assertEq(mb, rtrim(mb + strmul(" ", 50)));
+        assertEq(mb, rtrim(mb + strmul(" ", 1000)));
+        assertEq("   " + mb, rtrim("   " + mb + "   \t\n"));
+        assertEq(mb, trim("  \t" + mb + " \r\n\v "));
+
+        # In-place reference variants and trim operator
+        {
+            string s = "  " + mb + "  \t\n";
+            assertEq("  " + mb, rtrim(\s));
+            assertEq("  " + mb, s);
+            assertEq(mb, trim(\s));
+            assertEq(mb, s);
+            string s2 = "  " + mb + "  ";
+            trim s2;
+            assertEq(mb, s2);
+            # own-source trim (chars is the same string)
+            string own = "é€";
+            assertEq("", rtrim(own, own));
+            assertEq("", rtrim(\own, own));
+            assertEq("", own);
+        }
+
+        # Custom multi-byte chars (2B, 3B, 4B, NBSP U+00A0, ideographic space U+3000)
+        assertEq("abc", rtrim("abc   éé", "é "));
+        assertEq("", rtrim("   éé", "é "));
+        assertEq("", rtrim("éé", "é"));
+        assertEq("hello", rtrim("hello \u00A0\u3000€😀", " \u00A0\u3000€😀"));
+        assertEq("é€", rtrim("é€中😀", "中😀"));
+        assertEq("é€中😀", rtrim("é€中😀", "abc"));
+        # Pure ASCII prefix + all-trimmed non-ASCII tail
+        assertEq("abc", rtrim("abc   €€😀", " €😀"));
+        assertEq("", rtrim("   €€😀", " €😀"));
+
+        # Embedded NUL bytes are always trimmed (including with default whitespace, custom chars, and empty chars)
+        string nul_ascii = (<6162630000>).toString("UTF-8");
+        assertEq("abc", rtrim(nul_ascii));
+        assertEq("abc", rtrim(nul_ascii, " "));
+        assertEq("abc", rtrim(nul_ascii, ""));
+
+        string nul_mb = (("é").toBinary() + <002000>).toString("UTF-8");
+        assertEq("é", rtrim(nul_mb));
+        assertEq("é", rtrim(nul_mb, " "));
+        string nul_mb_only = (("é").toBinary() + <0000>).toString("UTF-8");
+        assertEq("é", rtrim(nul_mb_only, ""));
+
+        # Real substring views (byte_len >= 4096 and suffix slice reaching parent end -> view_parent != nullptr)
+        {
+            string body = "é" + strmul("a", 5000);
+            string parent_ws = "XX" + body + "   ";
+            string view_trim = parent_ws.substr(2);
+            assertEq(body, rtrim(\view_trim), "suffix view >= 4096B trimmed via materialize()");
+            assertEq(body, view_trim);
+            assertEq("XX" + body + "   ", parent_ws, "parent unchanged after view trim");
+
+            string parent_clean = "XX" + body;
+            string view_notrim = parent_clean.substr(2);
+            assertEq(body, rtrim(\view_notrim), "unchanged suffix view >= 4096B");
+            assertEq(body, view_notrim);
+            assertEq("XX" + body, parent_clean);
+
+            # Invalid UTF-8 suffix view >= 4096B raises without mutating view or parent
+            binary bad_parent_bin = ("XX" + body).toBinary() + <80>;
+            string bad_parent = bad_parent_bin.toString("UTF-8");
+            string bad_view = bad_parent.substr(2);
+            binary bad_view_bin = bad_view.toBinary();
+            assertThrows("INVALID-ENCODING", sub () { rtrim(\bad_view); }, NOTHING, "invalid suffix view throws");
+            assertEq(bad_view_bin, bad_view.toBinary(), "invalid suffix view unmutated");
+            assertEq(bad_parent_bin, bad_parent.toBinary(), "invalid suffix view parent unmutated");
+
+            # Single-byte ISO-8859-1 suffix view >= 4096B
+            string l1_parent = convert_encoding("XX" + strmul("a", 5000) + "   ", "ISO-8859-1");
+            string l1_view = l1_parent.substr(2);
+            assertEq(strmul("a", 5000), convert_encoding(rtrim(\l1_view), "UTF-8"));
+            assertEq("XX" + strmul("a", 5000) + "   ", convert_encoding(l1_parent, "UTF-8"));
+        }
+
+        # Short strings (inline short string range)
+        foreach string s in (("é ", "é  ", "a ", "😀\t", "€\n\r", "  ", "é", "😀")) {
+            string expected = regex_subst(s, "[ \\t\\n\\r\\v]+$", "");
+            assertEq(expected, rtrim(s), sprintf("short string %y", s));
+        }
+    }
+
+    utf16Test() {
+        foreach string enc in (("UTF-16BE", "UTF-16LE", "UTF-16")) {
+            string src = convert_encoding("é€中😀 \t\n\r\v  ", enc);
+            string trimmed = rtrim(src);
+            assertEq(enc, trimmed.encoding(), enc + ": encoding preserved");
+            assertEq("é€中😀", convert_encoding(trimmed, "UTF-8"), enc + ": default whitespace");
+
+            # All whitespace -> empty
+            string all_ws = convert_encoding(" \t\n\r\v", enc);
+            assertEq("", convert_encoding(rtrim(all_ws), "UTF-8"), enc + ": all whitespace");
+
+            # No trailing whitespace -> unchanged
+            string clean = convert_encoding("é€中😀", enc);
+            assertEq("é€中😀", convert_encoding(rtrim(clean), "UTF-8"), enc + ": no trailing whitespace");
+
+            # Custom chars including BMP and supplementary plane (surrogate pairs)
+            string custom = convert_encoding("héllo€😀  ", enc);
+            string ctrim = rtrim(custom, convert_encoding(" €😀", enc));
+            assertEq("héllo", convert_encoding(ctrim, "UTF-8"), enc + ": custom surrogate chars");
+
+            # Embedded NUL in UTF-16
+            string with_nul = convert_encoding("é", enc) + convert_encoding("\0 ", enc);
+            assertEq("é", convert_encoding(rtrim(with_nul), "UTF-8"), enc + ": embedded NUL");
+
+            # Long UTF-16 with 50 trailing spaces
+            string long_u16 = convert_encoding("é" + strmul("a", 1000) + strmul(" ", 50), enc);
+            assertEq("é" + strmul("a", 1000), convert_encoding(rtrim(long_u16), "UTF-8"), enc + ": 50 trailing spaces");
+        }
+
+        # Generic UTF-16 with explicit LE swapped BOM (\xff\xfe) and BE BOM (\xfe\xff)
+        binary le_bom = <fffe> + convert_encoding("é€😀 \t", "UTF-16LE").toBinary();
+        string le_str = le_bom.toString("UTF-16");
+        string le_trimmed = rtrim(le_str);
+        assertEq("UTF-16", le_trimmed.encoding());
+        assertEq(<fffe> + convert_encoding("é€😀", "UTF-16LE").toBinary(), le_trimmed.toBinary(),
+            "UTF-16 swapped LE BOM preserved after rtrim");
+
+        # Trimming everything including swapped LE BOM -> empty
+        binary le_bom_ws = <fffe> + convert_encoding("  ", "UTF-16LE").toBinary();
+        string le_bom_only = le_bom_ws.toString("UTF-16");
+        assertEq(0, rtrim(le_bom_only, "\uFEFF ").size(), "UTF-16 swapped LE BOM trimmed to empty");
+
+        binary be_bom = <feff> + convert_encoding("é€😀 \n", "UTF-16BE").toBinary();
+        string be_str = be_bom.toString("UTF-16");
+        assertEq(<feff> + convert_encoding("é€😀", "UTF-16BE").toBinary(), rtrim(be_str).toBinary(),
+            "UTF-16 BE BOM preserved after rtrim");
+    }
+
+    utf32Test() {
+        foreach string enc in (("UTF-32BE", "UTF-32LE", "UTF-32")) {
+            string src = convert_encoding("é€中😀 \t\n\r\v", enc);
+            string trimmed = rtrim(src);
+            assertEq(enc, trimmed.encoding(), enc + ": encoding preserved");
+            assertEq("é€中😀", convert_encoding(trimmed, "UTF-8"), enc + ": default whitespace");
+
+            string custom = convert_encoding("abc€😀 ", enc);
+            assertEq("abc", convert_encoding(rtrim(custom, " €😀"), "UTF-8"), enc + ": custom chars");
+
+            string all_ws = convert_encoding(" \t\r\n", enc);
+            assertEq("", convert_encoding(rtrim(all_ws), "UTF-8"), enc + ": all whitespace");
+        }
+
+        # Generic UTF-32 with swapped LE BOM (\xff\xfe\x00\x00)
+        binary le32 = <fffe0000> + convert_encoding("é😀  ", "UTF-32LE").toBinary();
+        string le32_str = le32.toString("UTF-32");
+        assertEq(<fffe0000> + convert_encoding("é😀", "UTF-32LE").toBinary(), rtrim(le32_str).toBinary(),
+            "UTF-32 swapped LE BOM preserved after rtrim");
+        binary le32_bom_ws = <fffe0000> + convert_encoding("  ", "UTF-32LE").toBinary();
+        assertEq(0, rtrim(le32_bom_ws.toString("UTF-32"), "\uFEFF ").size(),
+            "UTF-32 swapped LE BOM trimmed to empty");
+
+        # Fixed 2-byte encodings (UCS-2BE / UCS-2LE) where iconv supports encoding
+        foreach string enc in (("UCS-2BE", "UCS-2LE")) {
+            if (!encoding_cannot_encode(enc, "é ")) {
+                string u2 = convert_encoding("héllo \t\n", enc);
+                assertEq("héllo", convert_encoding(rtrim(u2), "UTF-8"), enc + ": default whitespace");
+            }
+        }
+    }
+
+    otherEncodingsTest() {
+        # ISO-8859-1 (single-byte encoding: getLength uses strlen, stopping at embedded NUL)
+        string l1 = convert_encoding("café \t\n", "ISO-8859-1");
+        assertEq("café", convert_encoding(rtrim(l1), "UTF-8"));
+        assertEq("caf", convert_encoding(rtrim(l1, "é \t\n"), "UTF-8"));
+        string l1_nul_no_trim = (convert_encoding("café", "ISO-8859-1").toBinary() + <0020>).toString("ISO-8859-1");
+        assertEq(l1_nul_no_trim.toBinary(), rtrim(l1_nul_no_trim).toBinary());
+        string l1_nul_trim = (convert_encoding("caf ", "ISO-8859-1").toBinary() + <0020>).toString("ISO-8859-1");
+        assertEq("caf", convert_encoding(rtrim(l1_nul_trim), "UTF-8"));
+        # Leading embedded NUL in single-byte encoding: strlen == 0, leaves string unchanged without assert
+        string l1_leading_nul = (<0020>).toString("ISO-8859-1");
+        assertEq(<0020>, rtrim(l1_leading_nul).toBinary());
+
+        # US-ASCII with byte >= 0x80 raises INVALID-ENCODING without mutation
+        binary bad_ascii_raw = <616263802020>;
+        string bad_ascii = bad_ascii_raw.toString("US-ASCII");
+        assertThrows("INVALID-ENCODING", sub () { rtrim(\bad_ascii); }, NOTHING, "US-ASCII >= 0x80 throws");
+        assertEq(bad_ascii_raw, bad_ascii.toBinary(), "US-ASCII >= 0x80 unmutated");
+
+        # WINDOWS-1252: unmapped byte 0x81 in prefix before valid ASCII tail does not fail
+        binary w1252_raw = <618162632020>; # "a\x81bc  "
+        string w1252 = w1252_raw.toString("WINDOWS-1252");
+        assertEq(<61816263>, rtrim(w1252).toBinary());
+
+        # EBCDIC (CP037 / IBM1047: fixed 1-byte non-ASCII-compat, space is 0x40; guarded for Alpine/musl)
+        foreach string enc in (("CP037", "IBM1047")) {
+            if (!encoding_cannot_encode(enc, "hello  \t")) {
+                string ebcdic = convert_encoding("hello  \t", enc);
+                assertEq("hello", convert_encoding(rtrim(ebcdic), "UTF-8"), enc + ": default whitespace");
+                assertEq("he", convert_encoding(rtrim(ebcdic, "lo \t"), "UTF-8"), enc + ": custom chars");
+            }
+        }
+
+        # Variable-width CJK / DBCS encodings (SHIFT_JIS, GBK, EUC-JP, Big5):
+        # use raw bytes when platform iconv is decode-only (e.g., Alpine/musl for GBK/Big5)
+        list<hash<auto>> dbcs_cases = (
+            # "日本語" + "abc \t\n  " and "日本語" + U+3000 + " "
+            {"enc": "SHIFT_JIS", "word": <93fa967b8cea>, "ws3000": <8140>},
+            {"enc": "GBK",       "word": <c8d5b1bed55a>, "ws3000": <a1a1>},
+            {"enc": "EUC-JP",    "word": <c6fccbdcb8ec>, "ws3000": <a1a1>},
+            {"enc": "Big5",      "word": <a4e9a5bbbb79>, "ws3000": <a140>},
+        );
+        int dbcs_tested = 0;
+        foreach hash<auto> tc in (dbcs_cases) {
+            if (encoding_cannot_decode(tc.enc, tc.word, "日本語")) {
+                continue;
+            }
+            ++dbcs_tested;
+            string s = binary_to_string(tc.word + ("abc \t\n  ").toBinary(), tc.enc);
+            assertEq("日本語abc", convert_encoding(rtrim(s), "UTF-8"), tc.enc + ": default whitespace");
+            string s2 = binary_to_string(tc.word + tc.ws3000 + (" ").toBinary(), tc.enc);
+            assertEq("日本語", convert_encoding(rtrim(s2, " \u3000"), "UTF-8"), tc.enc + ": custom ideographic space");
+        }
+        assertEq(4, dbcs_tested, "all 4 DBCS encodings (SHIFT_JIS, GBK, EUC-JP, Big5) decoded and tested");
+
+        # GB18030 4-byte supplementary character ('😀' = 94 39 fc 36) + trailing whitespace
+        if (!encoding_cannot_decode("GB18030", <9439fc36>, "😀")) {
+            string gb4 = binary_to_string(<9439fc3620090a>, "GB18030");
+            assertEq("😀", convert_encoding(rtrim(gb4), "UTF-8"), "GB18030: 4-byte char + trailing whitespace");
+            assertEq("", convert_encoding(rtrim(gb4, "😀 \t\n"), "UTF-8"), "GB18030: custom 4-byte trim char");
+        }
+
+        # ISO6937 2-byte diacritic + space ('´' = c2 20, whose trail byte IS 0x20 space!)
+        if (!encoding_cannot_decode("ISO6937", <c220>, "´")) {
+            string iso6937 = binary_to_string(<c2202020>, "ISO6937");
+            assertEq(<c220>, rtrim(iso6937).toBinary(), "ISO6937: trail byte 0x20 of '´' is not trimmed as space");
+        }
+
+        # Shift_JIS character '表' (0x95 0x5c, trail byte is ASCII backslash '\')
+        if (!encoding_cannot_decode("SHIFT_JIS", <955c>, "表")) {
+            string sjis_tricky = binary_to_string(<955c2020>, "SHIFT_JIS");
+            assertEq("表", convert_encoding(rtrim(sjis_tricky), "UTF-8"), "SHIFT_JIS: trail byte 0x5c");
+            assertEq("表", convert_encoding(rtrim(sjis_tricky, " \\"), "UTF-8"),
+                "SHIFT_JIS: trail byte 0x5c not trimmed as backslash");
+        }
+
+        # Unassigned DBCS/Shift_JIS byte sequences: consistent between default and custom non-ASCII chars,
+        # matching original trimTrailing() (unassigned stopping char throws; unassigned prefix before ASCII tail does not)
+        if (!encoding_cannot_decode("GBK", <c8d5>, "日")
+                && !encoding_decodes_invalid("GBK", <a140>)) {
+            binary gbk_stop_raw = <a1402020>;
+            string gbk_stop1 = binary_to_string(gbk_stop_raw, "GBK");
+            assertThrows("INVALID-ENCODING", sub () { rtrim(\gbk_stop1); }, NOTHING, "GBK unassigned stop default");
+            assertEq(gbk_stop_raw, gbk_stop1.toBinary(), "GBK unassigned stop default unmutated");
+            string gbk_stop2 = binary_to_string(gbk_stop_raw, "GBK");
+            assertThrows("INVALID-ENCODING", sub () { rtrim(\gbk_stop2, " é"); }, NOTHING, "GBK unassigned stop non-ASCII");
+            assertEq(gbk_stop_raw, gbk_stop2.toBinary(), "GBK unassigned stop non-ASCII unmutated");
+
+            binary gbk_pref_raw = <a1406162632020>;
+            assertEq(<a140616263>, rtrim(binary_to_string(gbk_pref_raw, "GBK")).toBinary(),
+                "GBK unassigned prefix preserved (default)");
+            assertEq(<a140616263>, rtrim(binary_to_string(gbk_pref_raw, "GBK"), " é").toBinary(),
+                "GBK unassigned prefix preserved (non-ASCII chars)");
+        }
+        if (!encoding_cannot_decode("SHIFT_JIS", <93fa>, "日")
+                && !encoding_decodes_invalid("SHIFT_JIS", <81ad>)) {
+            binary sjis_pref_raw = <81ad6162632020>;
+            assertEq(<81ad616263>, rtrim(binary_to_string(sjis_pref_raw, "SHIFT_JIS")).toBinary(),
+                "SHIFT_JIS unassigned prefix preserved (default)");
+            binary sjis_stop_raw = <81ad2020>;
+            string sjis_stop = binary_to_string(sjis_stop_raw, "SHIFT_JIS");
+            assertThrows("INVALID-ENCODING", sub () { rtrim(\sjis_stop); }, NOTHING, "SHIFT_JIS unassigned stop");
+            assertEq(sjis_stop_raw, sjis_stop.toBinary(), "SHIFT_JIS unassigned stop unmutated");
+        }
+
+        # Stateful encoding (ISO-2022-JP; guarded for platform iconv support)
+        if (!encoding_cannot_encode("ISO-2022-JP", "日本語 \t\n")) {
+            string iso2022 = convert_encoding("日本語 \t\n", "ISO-2022-JP");
+            assertEq("日本語", convert_encoding(rtrim(iso2022), "UTF-8"), "ISO-2022-JP: stateful trailing trim");
+        }
+    }
+
+    invalidEncodingTest() {
+        list<hash<auto>> cases = (
+            # UTF-8 invalid prefix / middle / tail (default whitespace)
+            {"name": "UTF-8 invalid prefix before spaces", "raw": <c328> + ("abc   ").toBinary(), "enc": "UTF-8"},
+            {"name": "UTF-8 invalid middle before spaces", "raw": ("éa").toBinary() + <80> + ("b   ").toBinary(), "enc": "UTF-8"},
+            {"name": "UTF-8 invalid tail stray continuation", "raw": ("éabc").toBinary() + <80>, "enc": "UTF-8"},
+            {"name": "UTF-8 invalid tail truncated 2B", "raw": ("éabc").toBinary() + <c3>, "enc": "UTF-8"},
+            {"name": "UTF-8 invalid tail truncated 4B", "raw": ("éabc").toBinary() + <f09f98>, "enc": "UTF-8"},
+            {"name": "UTF-8 invalid tail surrogate", "raw": ("éabc").toBinary() + <eda080>, "enc": "UTF-8"},
+            {"name": "UTF-8 invalid tail 0xff", "raw": ("éabc").toBinary() + <ff>, "enc": "UTF-8"},
+            {"name": "UTF-8 invalid tail after spaces", "raw": ("éabc   ").toBinary() + <ff>, "enc": "UTF-8"},
+            {"name": "UTF-8 ASCII prefix + invalid tail", "raw": ("abc   ").toBinary() + <80>, "enc": "UTF-8"},
+            {"name": "UTF-8 single stray continuation", "raw": <80>, "enc": "UTF-8"},
+            {"name": "UTF-8 valid 2B + stray continuation", "raw": <61c3a980>, "enc": "UTF-8"},
+            {"name": "UTF-8 valid 4B + stray continuation", "raw": <f09f988080>, "enc": "UTF-8"},
+            {"name": "UTF-8 overlong 2B", "raw": ("é").toBinary() + <c080>, "enc": "UTF-8"},
+            {"name": "UTF-8 > U+10FFFF", "raw": ("é").toBinary() + <f4908080>, "enc": "UTF-8"},
+            {"name": "UTF-8 empty chars + invalid tail", "raw": ("éabc").toBinary() + <ff>, "enc": "UTF-8", "chars": ""},
+            {"name": "UTF-8 4 stray continuations", "raw": ("é").toBinary() + <80808080>, "enc": "UTF-8"},
+            # UTF-8 invalid cases with custom non-ASCII trim chars (exercises backward UTF-8 decoding)
+            {"name": "UTF-8 custom non-ASCII: stray cont", "raw": ("éabc").toBinary() + <80>, "enc": "UTF-8", "chars": "é "},
+            {"name": "UTF-8 custom non-ASCII: 2B+cont", "raw": <61c3a980>, "enc": "UTF-8", "chars": "é "},
+            {"name": "UTF-8 custom non-ASCII: 4 conts", "raw": ("é").toBinary() + <80808080>, "enc": "UTF-8", "chars": "é "},
+            {"name": "UTF-8 custom non-ASCII: single cont", "raw": <80>, "enc": "UTF-8", "chars": "é "},
+            {"name": "UTF-8 custom non-ASCII: truncated 2B", "raw": ("éabc").toBinary() + <c3>, "enc": "UTF-8", "chars": "é "},
+            {"name": "UTF-8 custom non-ASCII: truncated 4B", "raw": ("éabc").toBinary() + <f09f98>, "enc": "UTF-8", "chars": "é "},
+            {"name": "UTF-8 custom non-ASCII: surrogate", "raw": ("éabc").toBinary() + <eda080>, "enc": "UTF-8", "chars": "é "},
+            {"name": "UTF-8 custom non-ASCII: invalid prefix + valid trimmed tail",
+                "raw": <c328> + ("abcé   ").toBinary(), "enc": "UTF-8", "chars": "é "},
+            # UTF-16BE / UTF-16LE invalid tails & unpaired surrogates
+            {"name": "UTF-16BE odd trailing byte", "raw": <0061002041>, "enc": "UTF-16BE"},
+            {"name": "UTF-16LE odd trailing byte", "raw": <6100200041>, "enc": "UTF-16LE"},
+            {"name": "UTF-16BE unpaired high surrogate tail", "raw": <0061d800>, "enc": "UTF-16BE"},
+            {"name": "UTF-16LE unpaired high surrogate tail", "raw": <610000d8>, "enc": "UTF-16LE"},
+            {"name": "UTF-16BE unpaired high surrogate prefix before spaces", "raw": <d800006100200020>, "enc": "UTF-16BE"},
+            {"name": "UTF-16LE unpaired low surrogate middle", "raw": <610000dc2000>, "enc": "UTF-16LE"},
+            # UTF-32BE / UTF-32LE invalid length & code points
+            {"name": "UTF-32BE non-multiple-of-4", "raw": <0000006100000020ff>, "enc": "UTF-32BE"},
+            {"name": "UTF-32LE non-multiple-of-4", "raw": <6100000020000000ff>, "enc": "UTF-32LE"},
+            {"name": "UTF-32BE surrogate codepoint", "raw": <0000d80000000020>, "enc": "UTF-32BE"},
+            {"name": "UTF-32LE > U+10FFFF", "raw": <0000110020000000>, "enc": "UTF-32LE"},
+        );
+
+        foreach hash<auto> tc in (cases) {
+            binary orig = tc.raw;
+            string s1 = orig.toString(tc.enc);
+            assertThrows("INVALID-ENCODING", sub () {
+                string _ = exists tc.chars ? rtrim(s1, tc.chars) : rtrim(s1);
+            }, NOTHING, tc.name + ": rtrim(val)");
+
+            string s2 = orig.toString(tc.enc);
+            assertThrows("INVALID-ENCODING", sub () {
+                if (exists tc.chars) {
+                    rtrim(\s2, tc.chars);
+                } else {
+                    rtrim(\s2);
+                }
+            }, NOTHING, tc.name + ": rtrim(ref)");
+            assertEq(orig, s2.toBinary(), tc.name + ": rtrim(ref) does not mutate on throw");
+        }
+    }
+
+    private code<int()> requireScanCounter() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_get_string_scan_bytes() requires a debug build");
+        }
+        return int sub () {
+            return call_function("dbg_get_string_scan_bytes");
+        };
+    }
+
+    scanBytesDefaultTest() {
+        code<int()> scanned = requireScanCounter();
+        int body_len = 200000;
+        string prefix_body = "é" + strmul("a", body_len);
+
+        foreach int spaces in ((1, 50, 1000)) {
+            string s = prefix_body + strmul(" ", spaces);
+            int before = scanned();
+            string out = rtrim(s);
+            int delta = scanned() - before;
+            assertEq(prefix_body, out, sprintf("rtrim with %d trailing spaces", spaces));
+            # O(len) single pass: <= s.size() + 64 bytes (unfixed base scans ~O(spaces * len), e.g. ~10.4M for 50)
+            assertTrue(delta <= s.size() + 64,
+                sprintf("rtrim(%d trailing spaces) scanned %d bytes (expected <= %d)", spaces, delta, s.size() + 64));
+        }
+
+        # Also check trim() (leading + trailing) on long multi-byte string with 50 trailing spaces
+        string s_both = "   " + prefix_body + strmul(" ", 50);
+        int b2 = scanned();
+        string out2 = trim(s_both);
+        int d2 = scanned() - b2;
+        assertEq(prefix_body, out2);
+        assertTrue(d2 <= s_both.size() + 64,
+            sprintf("trim(50 trailing spaces) scanned %d bytes (expected <= %d)", d2, s_both.size() + 64));
+    }
+
+    scanBytesCustomNonAsciiTest() {
+        code<int()> scanned = requireScanCounter();
+        int body_len = 200000;
+        string prefix_body = "€" + strmul("a", body_len);
+        string s = prefix_body + strmul("é", 50);
+        int before = scanned();
+        string out = rtrim(s, " é");
+        int delta = scanned() - before;
+        assertEq(prefix_body, out);
+        assertTrue(delta <= s.size() + 64,
+            sprintf("rtrim(50 trailing 'é') scanned %d bytes (expected <= %d)", delta, s.size() + 64));
+    }
+
+    scanBytesCachedAsciiTest() {
+        code<int()> scanned = requireScanCounter();
+        string s = strmul("a", 200000) + strmul(" ", 50);
+        assertEq(200050, s.length()); # prime ASCII prefix cache
+        int before = scanned();
+        string out = rtrim(\s);
+        int delta = scanned() - before;
+        assertEq(strmul("a", 200000), out);
+        assertEq(0, delta, "cached pure-ASCII UTF-8 rtrim(\\s) scans 0 bytes");
+    }
+
+    uncachedAsciiPrefixTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_set_ascii_prefix_cache() requires a debug build");
+        }
+        code<int()> scanned = requireScanCounter();
+        bool prev = call_function("dbg_set_ascii_prefix_cache", False);
+        on_exit call_function("dbg_set_ascii_prefix_cache", prev);
+
+        string s = strmul("a", 50000) + strmul(" ", 50);
+        int before = scanned();
+        string out = rtrim(s);
+        int delta = scanned() - before;
+        assertEq(strmul("a", 50000), out);
+        assertTrue(delta <= s.size() + 64,
+            sprintf("uncached ASCII rtrim scanned %d bytes (expected <= %d)", delta, s.size() + 64));
+
+        assertEq("é€中😀", rtrim("é€中😀   \t\n"));
+        assertEq("abc", rtrim("abc   éé", "é "));
+    }
+}

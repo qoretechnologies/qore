@@ -108,6 +108,21 @@ inline long q_utf8_char_len(const char* p, size_t len) {
     return (u[3] & 0xc0) == 0x80 ? 4 : 0;
 }
 
+//! Decodes a UTF-8 character of already-validated byte length \a bl (1 - 4) at \a p
+inline unsigned q_utf8_decode_valid(const char* p, size_t bl) {
+    const unsigned char* u = reinterpret_cast<const unsigned char*>(p);
+    switch (bl) {
+        case 1:
+            return u[0];
+        case 2:
+            return ((u[0] & 0x1fu) << 6) | (u[1] & 0x3fu);
+        case 3:
+            return ((u[0] & 0x0fu) << 12) | ((u[1] & 0x3fu) << 6) | (u[2] & 0x3fu);
+        default:
+            return ((u[0] & 0x07u) << 18) | ((u[1] & 0x3fu) << 12) | ((u[2] & 0x3fu) << 6) | (u[3] & 0x3fu);
+    }
+}
+
 //! A valid count cannot exceed the byte length of the string, which has storage for a trailing NUL.
 constexpr size_t Q_UTF8_INVALID_COUNT = SIZE_MAX;
 
