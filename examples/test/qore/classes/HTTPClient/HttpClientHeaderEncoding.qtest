@@ -101,6 +101,61 @@ class RecordingHttpServer {
     }
 }
 
+#! a peer that takes the place of an HTTP proxy: it records the request header that it receives on one connection
+#! and closes the connection
+class ProxyPeer {
+    private {
+        Socket listener();
+        binary received = binary();
+        Counter done(1);
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        background run();
+    }
+
+    int getPort() {
+        return listener.getPort();
+    }
+
+    #! waits for the connection to be closed, and returns the bytes received
+    binary getReceived() {
+        done.waitForZero();
+        return received;
+    }
+
+    #! closes the listener, after the connection was served
+    close() {
+        done.waitForZero();
+        listener.close();
+    }
+
+    private run() {
+        on_exit done.dec();
+        Socket ns;
+        try {
+            ns = listener.accept(30s);
+        } catch (hash<ExceptionInfo> ex) {
+            return;
+        }
+        on_exit ns.close();
+        while (received.find(<0d0a0d0a>) < 0) {
+            binary c;
+            try {
+                c = ns.recvBinary(-1, 30s);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            if (!c.size()) {
+                return;
+            }
+            received += c;
+        }
+    }
+}
+
 public class HttpClientHeaderEncodingTest inherits QUnit::Test {
     private {
         # the text that would start an injected header
@@ -136,6 +191,7 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         addTestCase("text in other encodings is sent", \sentTest());
         addTestCase("strings at the edges of the single pass", \edgeTest());
         addTestCase("error descriptions escape C1 controls", \escapeTest());
+        addTestCase("Proxy-Authorization values of the poll operations", \proxyAuthorizationTest());
         set_return_value(main());
     }
 
@@ -330,6 +386,89 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
             h.get("/", {"X-Test": v});
             h.disconnect();
             assertNeq(-1, server.getReceived().find(binary("\r\nX-Test: val-é-" + enc + "\r\n")), enc);
+        }
+    }
+
+    #! creates an HTTP/1.1 or HTTP/2 client poll operation that connects through the proxy at the port with a tunnel
+    /** the caller keeps the connection object while the operation exists: the operation does not hold it
+    */
+    private static object makeProxyOp(string cls, int port, AbstractHttpPollConnection conn) {
+        if (cls == "Http1ClientPollOperationBase") {
+            return new Http1ClientPollOperationBase(new Socket(), "127.0.0.1:" + port, "target.example", 443, True,
+                True, False, conn);
+        }
+        return new Http2ClientPollOperationBase(new Socket(), "127.0.0.1:" + port, "target.example", 443, True, True,
+            conn);
+    }
+
+    #! runs the operation until it ends: the proxy peer reads its CONNECT request and closes the connection
+    private static driveProxyOp(object op) {
+        *hash<SocketPollInfo> info = op.continuePoll();
+        while (info && !op.isReady()) {
+            if (!Socket::poll((info,), 30s)) {
+                throw "TEST-ERROR", sprintf("the operation's socket did not become ready in state %y",
+                    op.getState());
+            }
+            info = op.continuePoll();
+        }
+    }
+
+    #! sets the Proxy-Authorization value of an operation, and returns the CONNECT request that the proxy receives
+    private binary sendProxyConnect(string cls, string value, reference<*hash<ExceptionInfo>> ex) {
+        ProxyPeer peer();
+        on_exit peer.close();
+        AbstractHttpPollConnection conn();
+        object op = HttpClientHeaderEncodingTest::makeProxyOp(cls, peer.getPort(), conn);
+        try {
+            op.setProxyAuthorization(value);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        try {
+            HttpClientHeaderEncodingTest::driveProxyOp(op);
+        } catch (hash<ExceptionInfo> ex0) {
+            # the proxy closed the connection
+        }
+        delete op;
+        return peer.getReceived();
+    }
+
+    #! the Proxy-Authorization value of the poll operations is checked as the other header values are, as bytes and
+    #! as text in any encoding; a value that is refused is not sent with the CONNECT request
+    proxyAuthorizationTest() {
+        list<list<auto>> bad = Bad + (
+            ("UTF-8 VT", <610b>, "UTF-8"),
+            ("UTF-8 FF", <610c>, "UTF-8"),
+            ("UTF-8 C0", <6101>, "UTF-8"),
+            ("UTF-8 DEL", <617f>, "UTF-8"),
+            ("UTF-8 NUL", <6100>, "UTF-8"),
+        );
+        foreach string cls in ("Http1ClientPollOperationBase", "Http2ClientPollOperationBase") {
+            foreach list<auto> c in (bad) {
+                string desc = cls + " " + c[0];
+                # the whole value is in the encoding of the case: a string added to a string in another encoding is
+                # converted to it
+                string v = convert_encoding("Basic ", c[2]) + makeBad(c[1], c[2]);
+                assertEq(c[2], v.encoding(), desc + ": encoding of the value");
+                *hash<ExceptionInfo> ex;
+                binary got = sendProxyConnect(cls, v, \ex);
+                assertEq("HTTP-HEADER-ERROR", ex.err, desc);
+                assertRegex("^Proxy-Authorization value contains (a control character|a NEL character|a NUL "
+                    "character)", ex.desc ?? "", desc);
+                # the credentials are not shown
+                assertEq(-1, (ex.desc ?? "").find("Basic"), desc + ": no value in the error");
+                # the CONNECT request was sent, without the value
+                assertEq(0, got.find(binary("CONNECT target.example:443 HTTP/1.1\r\n")), desc + ": CONNECT sent");
+                assertEq(-1, got.find(binary(Injected)), desc + ": no header injected");
+                assertEq(-1, got.find(binary("Proxy-Authorization")), desc + ": no Proxy-Authorization sent");
+            }
+            # a value that can be sent is sent as it is
+            foreach string v in ("Basic dXNlcjpwYXNz", "Digest username=\"u\", realm=\"r\"\t") {
+                *hash<ExceptionInfo> ex;
+                binary got = sendProxyConnect(cls, v, \ex);
+                assertEq(NOTHING, ex, cls + " " + v);
+                assertNeq(-1, got.find(binary("\r\nProxy-Authorization: " + v + "\r\n")), cls + " " + v + ": sent");
+            }
         }
     }
 }

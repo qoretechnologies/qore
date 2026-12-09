@@ -4340,16 +4340,19 @@ nothing Http1ClientPollOperationBase::abort() {
 
     @param value the header value, for example \c "Basic dXNlcjpwYXNz"
 
-    @throw HTTP-HEADER-ERROR the value contains a CR or LF character
+    @throw HTTP-HEADER-ERROR the value contains a NUL, a NEL or another control character than horizontal tab in
+    any encoding, or is not valid in its encoding; the value is not given in the exception
 
     @since %Qore 3.0
 */
 nothing Http1ClientPollOperationBase::setProxyAuthorization(string value) [flags=NAMED_ARGS] {
-    if (strpbrk(value->c_str(), "\r\n")) {
-        xsink->raiseException("HTTP-HEADER-ERROR", "the Proxy-Authorization value must not contain CR or LF");
+    // the value is written to the Proxy-Authorization line of the request as it is: it is checked as the other header
+    // values are, as bytes and as text (qore#9022), and is not shown, as it holds the credentials for the proxy
+    if (q_check_http_string(*value, "Proxy-Authorization value", "Proxy-Authorization values", "HTTP-HEADER-ERROR",
+            true, xsink)) {
         return QoreValue();
     }
-    priv->setProxyAuthorization(value->c_str());
+    priv->setProxyAuthorization(std::string(value->c_str(), value->size()));
 }
 
 //! Sets the proactive idle timeout for this connection.
