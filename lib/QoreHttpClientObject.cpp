@@ -3962,6 +3962,19 @@ struct qore_httpclient_priv {
         return hex.c_str();
     }
 
+    //! Escapes a string for a quoted-string of an authorization parameter (RFC 9110 section 5.6.4)
+    static std::string quoteString(const std::string& str) {
+        std::string rv;
+        rv.reserve(str.size());
+        for (char c : str) {
+            if (c == '"' || c == '\\') {
+                rv += '\\';
+            }
+            rv += c;
+        }
+        return rv;
+    }
+
     //! Compute Digest auth response per RFC 7616
     /** @param method HTTP method
         @param uri request URI
@@ -4039,7 +4052,8 @@ struct qore_httpclient_priv {
         // Build the header value
         QoreStringNode* hdr = new QoreStringNode;
         hdr->sprintf("Digest username=\"%s\", realm=\"%s\", nonce=\"%s\", uri=\"%s\", response=\"%s\"",
-            username, realm.c_str(), nonce.c_str(), uri, response.c_str());
+            quoteString(username).c_str(), quoteString(realm).c_str(), quoteString(nonce).c_str(),
+            quoteString(uri).c_str(), response.c_str());
         if (has_qop) {
             hdr->sprintf(", qop=auth, nc=%s, cnonce=\"%s\"", nc, cnonce.c_str());
         }
@@ -4048,7 +4062,7 @@ struct qore_httpclient_priv {
         }
         auto opaque_it = ac.params.find("opaque");
         if (opaque_it != ac.params.end()) {
-            hdr->sprintf(", opaque=\"%s\"", opaque_it->second.c_str());
+            hdr->sprintf(", opaque=\"%s\"", quoteString(opaque_it->second).c_str());
         }
         return hdr;
     }
@@ -4094,6 +4108,14 @@ struct qore_httpclient_priv {
             return false;
         }
         SimpleRefHolder<QoreStringNode> auth_holder(auth_value);
+
+        // the header is built after the headers of the request were checked, from the credentials and from the
+        // challenge of the peer: it is checked as every other header value (qore#9093); the value is not shown, as
+        // it carries credentials; the caller ends the request when an exception was raised
+        if (q_check_http_string(*auth_holder, auth_hdr, "authorization headers", "HTTP-CLIENT-HEADER-ERROR", true,
+                xsink)) {
+            return true;
+        }
 
         // credentials that were already sent and rejected are not sent again: the request would be rejected again,
         // and the peer may have closed the connection after rejecting it
@@ -4505,11 +4527,11 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
             if (p.getType() == NT_STRING) {
                 QoreStringValueHelper user(n);
                 QoreStringValueHelper pass(p);
-                // they are sent as C strings, which would be cut at a NUL character; the password is not shown
-                if (q_check_no_nul(user->c_str(), user->size(), "user name", "user names", "HTTP-CLIENT-OPTION-ERROR",
-                        xsink)
-                    || q_check_secret_no_nul(pass->c_str(), pass->size(), "password", "passwords",
-                        "HTTP-CLIENT-OPTION-ERROR", xsink)) {
+                // they are sent as C strings, which would be cut at a NUL character, and are written to the header of
+                // an authorization (qore#9093); the password is not shown
+                if (q_check_http_string(*user, "user name", "user names", "HTTP-CLIENT-OPTION-ERROR", false, xsink)
+                    || q_check_http_string(*pass, "password", "passwords", "HTTP-CLIENT-OPTION-ERROR", true,
+                        xsink)) {
                     return -1;
                 }
                 http_priv->setUserPassword(user->c_str(), pass->c_str());
