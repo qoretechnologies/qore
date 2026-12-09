@@ -2526,6 +2526,32 @@ MACRO (QORE_BINARY_MODULE_INTERN2 _module_name _version _install_suffix _mod_suf
     set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} -Wl,-undefined -Wl,dynamic_lookup")
     endif(CMAKE_HOST_APPLE)
 
+    # a module's calls of its own functions bind to its own definitions (qore#9078): the instances of C++ templates
+    # (std::regex, for example) are exported with default visibility, which the libstdc++ headers give the std
+    # namespace whatever -fvisibility is, and a call of one from the module is otherwise bound at run time to the
+    # first definition in the global scope, where the libraries that qore depends on come before the module: libLLVM,
+    # built without exceptions, has instances of std::regex whose errors call abort(), so an invalid regular
+    # expression in a JSON schema ended the process.  Linux only, as for libqore: on Mach-O, a module's references to
+    # its own symbols are bound when it is linked; see design/libqore-symbol-binding.md
+    if (NOT DEFINED QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS)
+        if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+                OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
+            include(CheckCXXSourceCompiles)
+            include(CMakePushCheckState)
+            # the check state of the project that calls the macro is kept: a macro runs in the caller's scope
+            cmake_push_check_state(RESET)
+            set(CMAKE_REQUIRED_LINK_OPTIONS -shared -Wl,-Bsymbolic-functions)
+            check_cxx_source_compiles("int qore_module_symbolic_check() { return 0; }"
+                QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS)
+            cmake_pop_check_state()
+        else()
+            set(QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS 0 CACHE INTERNAL "")
+        endif()
+    endif()
+    if (QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS)
+        target_link_options(${_module_name} PRIVATE -Wl,-Bsymbolic-functions)
+    endif()
+
     # NOTE: install(TARGETS) for a shared module already unlinks-then-writes a
     # NEW inode on install (libqore.so itself showed "(deleted)" in the
     # rebuilt-under-a-live-process crash and did not tear), so a running
