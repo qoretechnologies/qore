@@ -1029,25 +1029,30 @@ public:
         if (enc == QCS_UTF8 || !byte_len) {
             return enc;
         }
-        const qore_encoding_private* ep = qore_encoding_private::get(*enc);
-        if (!ep->isGenericUnicode()) {
-            return enc;
-        }
         const char* buf = effective_buf();
-        if (ep->hasSwappedBom(buf, len)) {
-            return (byte_offset > 0 || byte_len < ep->swapped_bom.size()) ? ep->swapped_enc : enc;
-        }
-        return (byte_offset > 0 && ep->startsWithBom(buf + byte_offset, byte_len))
-            ? ep->getFragmentEncoding(enc) : enc;
+        return qore_encoding_private::get(*enc)->getPartEncoding(enc, buf, len,
+            buf + byte_offset, byte_len, byte_offset == 0);
     }
 
-    //! after mutating a string that had a swapped BOM (eff_enc == swapped_enc), promotes encoding to eff_enc if the
-    //! remaining non-empty bytes no longer start with the swapped BOM
-    DLLLOCAL void resolveSwappedBomAfterMutation(const QoreEncoding* eff_enc) {
-        if (eff_enc != getEncoding() && len
-                && eff_enc == qore_encoding_private::get(*getEncoding())->swapped_enc
-                && !hasSwappedBom()) {
-            encoding = eff_enc;
+    //! slow path for resolveGenericAfterMutation() on non-UTF-8 strings
+    DLLLOCAL void resolveGenericAfterMutationSlow(const QoreEncoding* eff_enc, bool keep_leading_bom);
+
+    //! updates a generic Unicode string's encoding tag after an in-place mutation
+    /** @param eff_enc the string's effective encoding before the mutation (from getEffectiveEncoding())
+        @param keep_leading_bom true if the string started with a leading BOM before the mutation and byte 0 was
+        not modified or removed by the mutation
+
+        For a generic Unicode encoding (\c "UTF-16", \c "UTF-32"):
+        - if the string had a swapped (LE) BOM (\c eff_enc == swapped_enc) and either the leading BOM was not
+          preserved (\c !keep_leading_bom) or the remaining non-empty bytes no longer start with that swapped BOM,
+          promotes \c encoding to \c swapped_enc;
+        - otherwise, if the leading BOM was not preserved (\c !keep_leading_bom) and the resulting non-empty bytes
+          now start with a BOM look-alike (\c startsWithBom()), promotes \c encoding to \c getFragmentEncoding() so
+          that literal character is not mistaken for a BOM.
+    */
+    DLLLOCAL inline void resolveGenericAfterMutation(const QoreEncoding* eff_enc, bool keep_leading_bom = false) {
+        if (getEncoding() != QCS_UTF8 && len) [[unlikely]] {
+            resolveGenericAfterMutationSlow(eff_enc, keep_leading_bom);
         }
     }
 
@@ -1816,11 +1821,13 @@ public:
     }
 
     DLLLOCAL int concat(const QoreString* str, ExceptionSink* xsink);
+    DLLLOCAL int concatGeneric(const QoreString* str, ExceptionSink* xsink);
 
     //! concat() with the conversion of the encoding, raising MEMORY-ALLOCATION-ERROR in \a xsink if the string cannot
     //! grow, which leaves it unchanged (qore#7466); for the runtime helpers of native code and the IR interpreter,
     //! whose callers check the sink: the other callers of concat() keep its code
     DLLLOCAL int concatRaising(const QoreString* str, ExceptionSink* xsink);
+    DLLLOCAL int concatRaisingGeneric(const QoreString* str, ExceptionSink* xsink);
 
     // return 0 for success
     //! Appends the output of a printf() format
@@ -1963,7 +1970,7 @@ public:
 
         targ.ownedBuffer()[len] = '\0';
         targ.len = len;
-        targ.resolveSwappedBomAfterMutation(eff_enc);
+        targ.resolveGenericAfterMutation(eff_enc, false);
     }
 
     DLLLOCAL int concatUnicode(unsigned code, ExceptionSink *xsink) {
