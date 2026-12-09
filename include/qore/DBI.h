@@ -800,10 +800,14 @@ DLLEXPORT bool qore_dbi_connect_restricted(Datasource* ds);
     needed the reconnect, and calls Datasource::connectionAborted(), so that the next use of the datasource reopens it
     with Datasource::open(), which checks the connection again.
 
-    @param ds the datasource whose connection the driver reconnects
-    @param xsink a denial is raised here
+    The sink may already hold an exception of the operation that needs the reconnect (for example the loss of the
+    transaction that the driver reports before it reconnects): the decision does not depend on it, and a denial is
+    added after it.
 
-    @return 0 if the driver may reconnect, -1 if an exception was raised
+    @param ds the datasource whose connection the driver reconnects
+    @param xsink a denial is raised here; it may already hold an exception, which does not affect the decision
+
+    @return 0 if the driver may reconnect, -1 if it may not (a denial was added to \a xsink)
 
     @since %Qore 3.0
 */

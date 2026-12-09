@@ -53,6 +53,7 @@ class SqlUtilOptionValidationTest inherits QUnit::Test {
         opt.desc = "1";
         opt.alias = 5;
         opt.forupdate = 0;
+        opt.forshare = 0;
         opt.columns = NOTHING;
         hash<auto> rv = t.validate(AbstractTable::SelectOptions, opt);
         assertEq(10, rv.limit);
@@ -62,6 +63,8 @@ class SqlUtilOptionValidationTest inherits QUnit::Test {
         assertEq("5", rv.alias);
         assertEq(False, rv.forupdate);
         assertEq("bool", rv.forupdate.type());
+        assertEq(False, rv.forshare);
+        assertEq("bool", rv.forshare.type());
         # an option with no value is not kept
         assertFalse(rv.hasKey("columns"));
 

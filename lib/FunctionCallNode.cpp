@@ -416,13 +416,13 @@ static int parse_init_complex_buffer_factory(const QoreProgramLocation* loc, con
 /** Outlined from AbstractMethodCallNode::exec(), whose frame is on the stack at every level of a recursion of a
     method (issue #5852)
 */
-static QORE_INTERN_NOINLINE void raise_method_call_deleted_object(ExceptionSink* xsink, const QoreClass* qc,
-        const QoreMethod* method, const AbstractQoreFunctionVariant* variant) {
+static QORE_INTERN_NOINLINE void raise_method_call_deleted_object(ExceptionSink* xsink, const QoreObject* obj,
+        const QoreClass* qc, const QoreMethod* method, const AbstractQoreFunctionVariant* variant) {
     if (variant) {
-        qore_raise_deleted_object(xsink, "cannot call %s::%s(%s) on an object that has already been deleted",
+        qore_raise_deleted_object_for(xsink, obj, "cannot call %s::%s(%s) on an object that has already been deleted",
             qc->getName(), method->getName(), variant->getSignature()->getSignatureText());
     } else {
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been deleted",
+        qore_raise_deleted_object_for(xsink, obj, "cannot call %s::%s() on an object that has already been deleted",
             qc->getName(), method->getName());
     }
 }
@@ -499,7 +499,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue AbstractMethodCallNode::execImpl(LexicalSema
         //    method->getClassName(), method->getName(), qc->getName(), o->getClass()->getName(), variant);
         assert(method);
         if (!o->isValid()) {
-            raise_method_call_deleted_object(xsink, qc, method, variant);
+            raise_method_call_deleted_object(xsink, o, qc, method, variant);
             return QoreValue();
         }
 
@@ -631,7 +631,7 @@ __attribute__((noinline, cold)) QoreValue AbstractMethodCallNode::execNamed(Lexi
     assert(runtime_arg_names);
     assert(!variant);
     if (!o->isValid()) {
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been deleted",
+        qore_raise_deleted_object_for(xsink, o, "cannot call %s::%s() on an object that has already been deleted",
             o->getClassName(), c_str);
         return QoreValue();
     }
@@ -1443,7 +1443,7 @@ bool SelfFunctionCallNode::tryEvalTmpArgs(QoreListNode* call_args, QoreValue& rv
     if (qc && method && (self->getClass() == qc || self->getClass() == method->getClass() || method->isStatic()
             || (call_method = get_same_class_copy_method(self, qc, method)))) {
         if (!self->isValid()) {
-            raise_method_call_deleted_object(xsink, qc, method, variant);
+            raise_method_call_deleted_object(xsink, self, qc, method, variant);
             rv = QoreValue();
             return true;
         }
@@ -2621,15 +2621,15 @@ void qore_raise_deleted_method_call(ExceptionSink* xsink, const QoreObject* o, c
     // the dynamic dispatch of qore_class_private::evalMethod()
     if (qc && method && (o->getClass() == qc || o->getClass() == method->getClass() || method->isStatic())) {
         if (variant) {
-            qore_raise_deleted_object(xsink, "cannot call %s::%s(%s) on an object that has " \
+            qore_raise_deleted_object_for(xsink, o, "cannot call %s::%s(%s) on an object that has " \
                 "already been deleted", qc->getName(), method->getName(),
                 variant->getSignature()->getSignatureText());
         } else {
-            qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has " \
+            qore_raise_deleted_object_for(xsink, o, "cannot call %s::%s() on an object that has " \
                 "already been deleted", qc->getName(), method->getName());
         }
     } else {
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has " \
+        qore_raise_deleted_object_for(xsink, o, "cannot call %s::%s() on an object that has " \
             "already been deleted", o->getClassName(), name);
     }
 }

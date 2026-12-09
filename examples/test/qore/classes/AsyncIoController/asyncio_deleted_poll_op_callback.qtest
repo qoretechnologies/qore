@@ -1,0 +1,782 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - AsyncIoController worker callback dispatch and concurrent poll operation deletion
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+
+%exec-class AsyncIoDeletedPollOpCallbackTest
+
+const HangGuard = 60s;
+
+class CapturingErrorLogger inherits LoggerInterfaceBase {
+    private {
+        Mutex m();
+        list<string> errors = ();
+    }
+
+    logArgs(int level, string message, *softlist<auto> format_args) {
+        if (level >= LoggerLevel::ERROR) {
+            string formatted = format_args ? vsprintf(message, format_args) : message;
+            AutoLock al(m);
+            push errors, formatted;
+        }
+    }
+
+    bool isEnabledFor(int level) {
+        return level >= LoggerLevel::ERROR;
+    }
+
+    list<string> takeErrors() {
+        AutoLock al(m);
+        list<string> rv = errors;
+        errors = ();
+        return rv;
+    }
+}
+
+class SimpleOkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok", {"Content-Type": MimeTypeText});
+    }
+}
+
+class DummyTarget {
+    public {
+        int val = 42;
+    }
+
+    int getVal() {
+        return val;
+    }
+}
+
+#! Shared state held outside the poll operation so the callback can coordinate with the test thread even after
+#! `delete op;` destroys the poll operation's own members
+class CallbackCoord {
+    public {
+        Counter step_entered(1);
+        Queue step_release();
+        Counter cb_entered(1);
+        Counter cb_proceed(1);
+        bool complete_immediately = True;
+        bool on_complete_ran = False;
+        bool abort_ran = False;
+        string on_complete_action = "none";
+        string abort_action = "none";
+        *DummyTarget deleted_other;
+        EventNotifier notifier();
+    }
+}
+
+class ControlledPollOp inherits AbstractPollOperation<auto> {
+    public {
+        int state_val = 123;
+    }
+
+    private {
+        CallbackCoord coord;
+        bool step_done = False;
+    }
+
+    constructor(CallbackCoord coord) {
+        self.coord = coord;
+    }
+
+    string getGoal() {
+        return "controlled";
+    }
+
+    string getState() {
+        return step_done ? "done" : "running";
+    }
+
+    bool goalReached() {
+        return step_done;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        CallbackCoord c = coord;
+        c.step_entered.dec();
+        c.step_release.get(HangGuard);
+        if (c.complete_immediately) {
+            return NOTHING;
+        }
+        return <SocketPollInfo>{
+            "events": SOCK_POLLIN,
+            "socket": c.notifier,
+        };
+    }
+
+    private runAction(CallbackCoord c, string action) {
+        switch (action) {
+            case "access-self-after-delete": {
+                c.cb_entered.dec();
+                c.cb_proceed.waitForZero(HangGuard);
+                # Access member on self after the test thread deleted self -> OBJECT-ALREADY-DELETED for self
+                int v = self.state_val;
+                if (v < 0) {
+                    throw "UNEXPECTED-STATE", "unexpected negative state";
+                }
+                break;
+            }
+            case "throw-custom": {
+                c.cb_entered.dec();
+                throw "TEST-CALLBACK-ERROR", "expected callback failure";
+            }
+            case "throw-custom-after-delete": {
+                c.cb_entered.dec();
+                c.cb_proceed.waitForZero(HangGuard);
+                throw "TEST-AFTER-DELETE-ERROR", "non-deleted error after self delete";
+            }
+            case "throw-short-after-delete": {
+                c.cb_entered.dec();
+                c.cb_proceed.waitForZero(HangGuard);
+                # Inline short string error code (<= 7 bytes, no QoreStringNode) after self delete
+                throw "ERR", "short-string error after self delete";
+            }
+            case "access-other-deleted": {
+                c.cb_entered.dec();
+                c.deleted_other.getVal();
+                break;
+            }
+            case "access-other-deleted-after-self-delete": {
+                c.cb_entered.dec();
+                c.cb_proceed.waitForZero(HangGuard);
+                c.deleted_other.getVal();
+                break;
+            }
+            case "throw-manual-deleted-after-self-delete": {
+                c.cb_entered.dec();
+                c.cb_proceed.waitForZero(HangGuard);
+                throw "OBJECT-ALREADY-DELETED", "manual user exception";
+            }
+            case "bare-rethrow-self-deleted": {
+                c.cb_entered.dec();
+                c.cb_proceed.waitForZero(HangGuard);
+                try {
+                    int v = self.state_val;
+                    if (v < 0) {
+                        throw "UNEXPECTED-STATE", "unexpected negative state";
+                    }
+                } catch () {
+                    rethrow;
+                }
+                break;
+            }
+            case "replace-rethrow-deleted-code": {
+                c.cb_entered.dec();
+                c.cb_proceed.waitForZero(HangGuard);
+                try {
+                    int v = self.state_val;
+                    if (v < 0) {
+                        throw "UNEXPECTED-STATE", "unexpected negative state";
+                    }
+                } catch () {
+                    rethrow "OBJECT-ALREADY-DELETED", "user-rewritten deleted error";
+                }
+                break;
+            }
+            case "chained-error-on-self-deleted": {
+                c.cb_entered.dec();
+                c.cb_proceed.waitForZero(HangGuard);
+                on_error {
+                    throw "CHAINED-CLEANUP-ERROR", "secondary error during on_error";
+                }
+                int v = self.state_val;
+                if (v < 0) {
+                    throw "UNEXPECTED-STATE", "unexpected negative state";
+                }
+                break;
+            }
+            case "none":
+            default:
+                break;
+        }
+    }
+
+    nothing onComplete(hash<SocketPollResultInfo> result) {
+        CallbackCoord c = coord;
+        c.on_complete_ran = True;
+        runAction(c, c.on_complete_action);
+    }
+
+    abort() {
+        CallbackCoord c = coord;
+        c.abort_ran = True;
+        runAction(c, c.abort_action);
+    }
+}
+
+#! Verifies that AsyncIoController drops onComplete()/abort() to a deleted poll operation quietly without suppressing
+#! other exceptions or OBJECT-ALREADY-DELETED raised for a different object (qore#9112)
+class AsyncIoDeletedPollOpCallbackTest inherits QUnit::Test {
+    private {
+        HttpServer srv;
+        string addr;
+        HttpClientConnectionManager mgr;
+        CapturingErrorLogger logger();
+    }
+
+    constructor() : Test("AsyncIoDeletedPollOpCallbackTest", "1.0", \ARGV) {
+        addTestCase("HttpClientRequestPollOperation delete after Future::get() produces no reports",
+            \testHttpClientRequestPollOpRepro());
+        addTestCase("deleted before onComplete()/abort() is dropped quietly without entering callback",
+            \testDeletedBeforeCallback());
+        addTestCase("deleted during onComplete()/abort() before self member access is suppressed",
+            \testDeletedDuringCallbackBeforeMemberAccess());
+        addTestCase("other exceptions from onComplete()/abort() are still reported",
+            \testOtherExceptionsReported());
+        addTestCase("OBJECT-ALREADY-DELETED for a different object or manual throw is still reported",
+            \testOtherObjectDeletedReported());
+%ifdef QoreDebug
+        addTestCase("race window: deleted between isCurrent() check and evalMethod() call is suppressed",
+            \testRaceBetweenCheckAndCall());
+%endif
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        srv = new HttpServer(<HttpServerOptionInfo>{"debug": True});
+        srv.setDefaultHandler("ok", new SimpleOkHandler());
+        addr = sprintf("127.0.0.1:%d",
+            srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+        mgr = new HttpClientConnectionManager();
+        AsyncIoController::setLogger(logger);
+    }
+
+    globalTearDown() {
+        if (mgr) {
+            mgr.closeAll();
+        }
+        AsyncIoController::setLogger();
+        delete srv;
+    }
+
+    setUp() {
+        logger.takeErrors();
+    }
+
+    private string makeOwner(string tag) {
+        return sprintf("qore-9112-%s-%d", tag, gettid());
+    }
+
+    #! Issue #9112 reproduction: temporary HttpClientRequestPollOperation drops its last Qore reference after
+    #! startAsync().get() while AsyncIoController still has onComplete() queued
+    testHttpClientRequestPollOpRepro() {
+        list<hash<HttpClientRequestPollOptions>> opt_sets = (
+            <HttpClientRequestPollOptions>{},
+            <HttpClientRequestPollOptions>{"headers_only": True},
+            <HttpClientRequestPollOptions>{"keep_stream": True},
+        );
+        foreach hash<HttpClientRequestPollOptions> opts in (opt_sets) {
+            for (int i = 0; i < 25; ++i) {
+                hash<auto> r = new HttpClientRequestPollOperation(mgr, "http://" + addr + "/ok", "GET", NOTHING,
+                    NOTHING, opts).startAsync().get(30s);
+                assertEq(200, r.status_code);
+            }
+        }
+        AsyncIoController::flushCallbacks();
+        list<string> errs = logger.takeErrors();
+        assertEq((), errs, sprintf("expected no callback errors, got: %y", errs));
+    }
+
+    #! Deleting the operation before onComplete()/abort() runs drops the callback quietly without entering it
+    testDeletedBeforeCallback() {
+        # 1. onComplete(): hold in continuePoll(), delete op, then complete continuePoll() -> onComplete skipped
+        {
+            string owner = makeOwner("pre-oncomplete");
+            CallbackCoord coord();
+            coord.complete_immediately = True;
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard), "continuePoll entered");
+            delete op;
+            coord.step_release.push(1);
+            rq.get(HangGuard);
+            AsyncIoController::waitForProcessing(HangGuard);
+            AsyncIoController::flushCallbacksByOwner(owner);
+            assertFalse(coord.on_complete_ran, "onComplete() was dropped before entry for deleted op");
+            assertEq((), logger.takeErrors(), "no error reported for pre-deleted onComplete()");
+        }
+
+        # 2. abort(): let continuePoll() park on notifier, delete op, then cancel -> abort & onComplete skipped
+        {
+            string owner = makeOwner("pre-abort");
+            CallbackCoord coord();
+            coord.complete_immediately = False;
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard), "continuePoll entered");
+            coord.step_release.push(1);
+            delete op;
+            AsyncIoController::cancel(coord.notifier);
+            rq.get(HangGuard);
+            AsyncIoController::waitForProcessing(HangGuard);
+            AsyncIoController::flushCallbacksByOwner(owner);
+            assertFalse(coord.abort_ran, "abort() was dropped before entry for deleted op");
+            assertFalse(coord.on_complete_ran, "onComplete() after abort() was dropped for deleted op");
+            assertEq((), logger.takeErrors(), "no error reported for pre-deleted abort()");
+        }
+    }
+
+    #! Deleting the operation while onComplete()/abort() is running suppresses self OBJECT-ALREADY-DELETED
+    testDeletedDuringCallbackBeforeMemberAccess() {
+        # 1. onComplete()
+        {
+            string owner = makeOwner("mid-oncomplete");
+            CallbackCoord coord();
+            coord.complete_immediately = True;
+            coord.on_complete_action = "access-self-after-delete";
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard));
+            coord.step_release.push(1);
+            assertEq(0, coord.cb_entered.waitForZero(HangGuard), "onComplete() entered");
+            delete op;
+            coord.cb_proceed.dec();
+            rq.get(HangGuard);
+            AsyncIoController::flushCallbacksByOwner(owner);
+            assertTrue(coord.on_complete_ran, "onComplete() ran before self delete");
+            assertEq((), logger.takeErrors(), "self OBJECT-ALREADY-DELETED during onComplete() was suppressed");
+        }
+
+        # 2. abort()
+        {
+            string owner = makeOwner("mid-abort");
+            CallbackCoord coord();
+            coord.complete_immediately = False;
+            coord.abort_action = "access-self-after-delete";
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard));
+            coord.step_release.push(1);
+            # Cancel triggers abort() on the callback worker
+            AsyncIoController::cancel(coord.notifier);
+            assertEq(0, coord.cb_entered.waitForZero(HangGuard), "abort() entered");
+            delete op;
+            coord.cb_proceed.dec();
+            rq.get(HangGuard);
+            AsyncIoController::flushCallbacksByOwner(owner);
+            assertTrue(coord.abort_ran, "abort() ran before self delete");
+            assertEq((), logger.takeErrors(), "self OBJECT-ALREADY-DELETED during abort() was suppressed");
+        }
+
+        # 3. bare `rethrow;` of self OBJECT-ALREADY-DELETED preserves deleted_obj identity and is still suppressed
+        {
+            string owner = makeOwner("mid-bare-rethrow");
+            CallbackCoord coord();
+            coord.complete_immediately = True;
+            coord.on_complete_action = "bare-rethrow-self-deleted";
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard));
+            coord.step_release.push(1);
+            assertEq(0, coord.cb_entered.waitForZero(HangGuard));
+            delete op;
+            coord.cb_proceed.dec();
+            rq.get(HangGuard);
+            AsyncIoController::flushCallbacksByOwner(owner);
+            assertTrue(coord.on_complete_ran, "onComplete() ran before bare rethrow");
+            assertEq((), logger.takeErrors(), "bare rethrow of self OBJECT-ALREADY-DELETED was suppressed");
+        }
+    }
+
+    #! Negative test: unrelated exceptions from onComplete()/abort() must still be reported
+    testOtherExceptionsReported() {
+        # 1. onComplete() throws custom exception on live op
+        {
+            string owner = makeOwner("err-oncomplete");
+            CallbackCoord coord();
+            coord.complete_immediately = True;
+            coord.on_complete_action = "throw-custom";
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard));
+            coord.step_release.push(1);
+            rq.get(HangGuard);
+            assertEq(0, coord.cb_entered.waitForZero(HangGuard));
+            AsyncIoController::flushCallbacksByOwner(owner);
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 error, got: %y", errs));
+            assertRegex("TEST-CALLBACK-ERROR", errs[0]);
+        }
+
+        # 2. abort() throws custom exception on live op
+        {
+            string owner = makeOwner("err-abort");
+            CallbackCoord coord();
+            coord.complete_immediately = False;
+            coord.abort_action = "throw-custom";
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard));
+            coord.step_release.push(1);
+            AsyncIoController::cancel(coord.notifier);
+            rq.get(HangGuard);
+            assertEq(0, coord.cb_entered.waitForZero(HangGuard));
+            AsyncIoController::flushCallbacksByOwner(owner);
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 error, got: %y", errs));
+            assertRegex("TEST-CALLBACK-ERROR", errs[0]);
+        }
+
+        # 3. onComplete() throws non-deleted custom exception AFTER self is deleted
+        {
+            string owner = makeOwner("err-after-delete");
+            CallbackCoord coord();
+            coord.complete_immediately = True;
+            coord.on_complete_action = "throw-custom-after-delete";
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard));
+            coord.step_release.push(1);
+            assertEq(0, coord.cb_entered.waitForZero(HangGuard));
+            delete op;
+            coord.cb_proceed.dec();
+            rq.get(HangGuard);
+            AsyncIoController::flushCallbacksByOwner(owner);
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 error, got: %y", errs));
+            assertRegex("TEST-AFTER-DELETE-ERROR", errs[0]);
+        }
+
+        # 4. onComplete() throws an inline short-string exception AFTER self is deleted
+        {
+            string owner = makeOwner("short-err-after-delete");
+            CallbackCoord coord();
+            coord.complete_immediately = True;
+            coord.on_complete_action = "throw-short-after-delete";
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard));
+            coord.step_release.push(1);
+            assertEq(0, coord.cb_entered.waitForZero(HangGuard));
+            delete op;
+            coord.cb_proceed.dec();
+            rq.get(HangGuard);
+            AsyncIoController::flushCallbacksByOwner(owner);
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 error for short-string exception, got: %y", errs));
+            assertRegex("ERR: short-string error after self delete", errs[0]);
+        }
+    }
+
+    #! Negative test: OBJECT-ALREADY-DELETED for a different object (or manual throw) must still be reported
+    testOtherObjectDeletedReported() {
+        # 1. Live op accesses a different deleted object in onComplete()
+        {
+            string owner = makeOwner("other-del-live");
+            CallbackCoord coord();
+            coord.complete_immediately = True;
+            coord.on_complete_action = "access-other-deleted";
+            DummyTarget other();
+            coord.deleted_other = other;
+            delete other;
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard));
+            coord.step_release.push(1);
+            rq.get(HangGuard);
+            assertEq(0, coord.cb_entered.waitForZero(HangGuard));
+            AsyncIoController::flushCallbacksByOwner(owner);
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 error for other deleted object, got: %y", errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+
+        # 2. Deleted op accesses a DIFFERENT deleted object in onComplete() -> must still be reported!
+        {
+            string owner = makeOwner("other-del-after-self-del");
+            CallbackCoord coord();
+            coord.complete_immediately = True;
+            coord.on_complete_action = "access-other-deleted-after-self-delete";
+            DummyTarget other();
+            coord.deleted_other = other;
+            delete other;
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard));
+            coord.step_release.push(1);
+            assertEq(0, coord.cb_entered.waitForZero(HangGuard));
+            delete op;
+            coord.cb_proceed.dec();
+            rq.get(HangGuard);
+            AsyncIoController::flushCallbacksByOwner(owner);
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(),
+                sprintf("expected 1 error for different deleted object after self delete, got: %y", errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+
+        # 3. Deleted op manually throws OBJECT-ALREADY-DELETED -> must still be reported!
+        {
+            string owner = makeOwner("manual-del-after-self-del");
+            CallbackCoord coord();
+            coord.complete_immediately = True;
+            coord.on_complete_action = "throw-manual-deleted-after-self-delete";
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard));
+            coord.step_release.push(1);
+            assertEq(0, coord.cb_entered.waitForZero(HangGuard));
+            delete op;
+            coord.cb_proceed.dec();
+            rq.get(HangGuard);
+            AsyncIoController::flushCallbacksByOwner(owner);
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 error for manual OBJECT-ALREADY-DELETED, got: %y", errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+
+        # 4. Live op accesses a different deleted object in abort()
+        {
+            string owner = makeOwner("other-del-abort");
+            CallbackCoord coord();
+            coord.complete_immediately = False;
+            coord.abort_action = "access-other-deleted";
+            DummyTarget other();
+            coord.deleted_other = other;
+            delete other;
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard));
+            coord.step_release.push(1);
+            AsyncIoController::cancel(coord.notifier);
+            rq.get(HangGuard);
+            assertEq(0, coord.cb_entered.waitForZero(HangGuard));
+            AsyncIoController::flushCallbacksByOwner(owner);
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 error for other deleted object in abort(), got: %y", errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+
+        # 5. Rewriting self OBJECT-ALREADY-DELETED with `rethrow "OBJECT-ALREADY-DELETED", ...` clears tag -> reported
+        {
+            string owner = makeOwner("replace-rethrow-del");
+            CallbackCoord coord();
+            coord.complete_immediately = True;
+            coord.on_complete_action = "replace-rethrow-deleted-code";
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard));
+            coord.step_release.push(1);
+            assertEq(0, coord.cb_entered.waitForZero(HangGuard));
+            delete op;
+            coord.cb_proceed.dec();
+            rq.get(HangGuard);
+            AsyncIoController::flushCallbacksByOwner(owner);
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 error for rewritten rethrow, got: %y", errs));
+            assertRegex("user-rewritten deleted error", errs[0]);
+        }
+
+        # 6. Chained exception (self OBJECT-ALREADY-DELETED + on_error exception) must still be reported
+        {
+            string owner = makeOwner("chained-del");
+            CallbackCoord coord();
+            coord.complete_immediately = True;
+            coord.on_complete_action = "chained-error-on-self-deleted";
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard));
+            coord.step_release.push(1);
+            assertEq(0, coord.cb_entered.waitForZero(HangGuard));
+            delete op;
+            coord.cb_proceed.dec();
+            rq.get(HangGuard);
+            AsyncIoController::flushCallbacksByOwner(owner);
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 error for chained exception, got: %y", errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+    }
+
+%ifdef QoreDebug
+    #! Deterministic race window: op is deleted after passing spop_obj->isCurrent() and before evalMethod()
+    testRaceBetweenCheckAndCall() {
+        # 1. onComplete() race window
+        {
+            string owner = makeOwner("race-oncomplete");
+            CallbackCoord coord();
+            coord.complete_immediately = True;
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            Counter reached(1);
+            Counter release(1);
+            dbg_http_hold_at("on-complete-before-call", reached, release, op);
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+            }
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard));
+            coord.step_release.push(1);
+            assertEq(0, reached.waitForZero(HangGuard), "worker held between isCurrent() and evalMethod(onComplete)");
+            delete op;
+            release.dec();
+            rq.get(HangGuard);
+            AsyncIoController::flushCallbacksByOwner(owner);
+            assertFalse(coord.on_complete_ran, "onComplete() did not enter after concurrent delete before startCall()");
+            assertEq((), logger.takeErrors(), "race-window OBJECT-ALREADY-DELETED for onComplete() was suppressed");
+        }
+
+        # 2. abort() race window
+        {
+            string owner = makeOwner("race-abort");
+            CallbackCoord coord();
+            coord.complete_immediately = False;
+            ControlledPollOp op(coord);
+            Queue<hash<SocketPollResultInfo>> rq();
+            Counter reached(1);
+            Counter release(1);
+            dbg_http_hold_at("abort-before-call", reached, release, op);
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+            }
+            AsyncIoController::submit(<SocketPollOperationInfo>{
+                "sock": coord.notifier,
+                "spop": op,
+                "owner": owner,
+                "to": 30s,
+                "resultQueue": rq,
+            }, True);
+            assertEq(0, coord.step_entered.waitForZero(HangGuard));
+            coord.step_release.push(1);
+            AsyncIoController::cancel(coord.notifier);
+            assertEq(0, reached.waitForZero(HangGuard), "worker held between isCurrent() and evalMethod(abort)");
+            delete op;
+            release.dec();
+            rq.get(HangGuard);
+            AsyncIoController::flushCallbacksByOwner(owner);
+            assertFalse(coord.abort_ran, "abort() did not enter after concurrent delete before startCall()");
+            assertEq((), logger.takeErrors(), "race-window OBJECT-ALREADY-DELETED for abort() was suppressed");
+        }
+    }
+%endif
+}

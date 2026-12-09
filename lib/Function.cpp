@@ -1531,7 +1531,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
     QORE_ASSERT_NOT_IN_FAST_ROUTE();
     if (self && !self->isValid()) {
         assert(n_qc);
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been " \
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been " \
             "deleted", qc->name.c_str(), func->getName());
         return;
     }
@@ -1562,7 +1562,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
     QORE_ASSERT_NOT_IN_FAST_ROUTE();
     if (self && !self->isValid()) {
         assert(n_qc);
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been " \
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been " \
             "deleted", qc->name.c_str(), func->getName());
         return;
     }
@@ -1592,7 +1592,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSe
     QORE_ASSERT_NOT_IN_FAST_ROUTE();
     if (self && !self->isValid()) {
         assert(n_qc);
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been " \
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been " \
             "deleted", qc->name.c_str(), func->getName());
         return;
     }
@@ -1622,7 +1622,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
         explicit_type_param_instantiation(n_explicit_type_param_instantiation), closure(n_closure) {
     if (self && !self->isValid()) {
         assert(n_qc);
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been " \
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been " \
             "deleted", qc->name.c_str(), func->getName());
         return;
     }
@@ -1683,7 +1683,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
     assert(!variant);
     if (self && !self->isValid()) {
         assert(n_qc);
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been " \
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been " \
             "deleted", qc->name.c_str(), func->getName());
         return;
     }
@@ -1717,7 +1717,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
     assert(!variant);
     if (self && !self->isValid()) {
         assert(n_qc);
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been " \
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been " \
             "deleted", qc->name.c_str(), func->getName());
         return;
     }
@@ -1751,7 +1751,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSe
         explicit_type_param_instantiation(n_explicit_type_param_instantiation) {
     if (self && !self->isValid()) {
         assert(n_qc);
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been " \
+        qore_raise_deleted_object_for(xsink, self, "cannot call %s::%s() on an object that has already been " \
             "deleted", qc->name.c_str(), func->getName());
         return;
     }

@@ -34,6 +34,10 @@ class DriverReconnectSandboxTest inherits QUnit::Test {
         const Addr = "192.0.2.10";
         const ConnStr = "dbitestnet:u/p@db%" + Addr + ":5432";
         const Reconnect = "dbitest-reconnect";
+        #! a reconnect after the driver raised an exception of its own for the operation
+        const ReconnectAfterError = "dbitest-reconnect-after-error";
+        #! the exception that the driver raises before it reconnects with ReconnectAfterError
+        const DriverError = "DBI-TEST-CONNECTION-ERROR";
     }
 
     private {
@@ -53,6 +57,12 @@ class DriverReconnectSandboxTest inherits QUnit::Test {
         addTestCase("a UNIX socket that the tightened policy denies", \testSocketDenied());
         addTestCase("a pooled connection", \testPool());
         addTestCase("a connection that no sandbox restricts", \testUnrestricted());
+        addTestCase("an allowed reconnect after an exception of the driver", \testAfterErrorAllowed());
+        addTestCase("a denied reconnect after an exception of the driver", \testAfterErrorDenied());
+        addTestCase("an allowed UNIX socket reconnect after an exception of the driver",
+            \testAfterErrorSocketAllowed());
+        addTestCase("a denied UNIX socket reconnect after an exception of the driver",
+            \testAfterErrorSocketDenied());
         set_return_value(main());
     }
 
@@ -101,6 +111,24 @@ class DriverReconnectSandboxTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             return ex.err;
         }
+    }
+
+    #! returns the errors of a reconnect that the driver checks after it raised an exception of its own
+    /** The check is given a sink that holds the driver's exception already; its decision must not depend on it
+        (qore#8669)
+    */
+    static list<string> reconnectAfterError(AbstractDatasource ds) {
+        try {
+            ds.exec(ReconnectAfterError);
+        } catch (hash<ExceptionInfo> ex) {
+            list<string> rv = (ex.err,);
+            while (ex.next) {
+                ex = ex.next;
+                rv += ex.err;
+            }
+            return rv;
+        }
+        return ();
     }
 
     #! returns the number of the driver's open connections in the process
@@ -248,6 +276,63 @@ class DriverReconnectSandboxTest inherits QUnit::Test {
         assertEq("NETWORK-ACCESS-DENIED", DriverReconnectSandboxTest::reconnect(pool));
         # the aborted connection is reopened through Datasource::open(), which is denied
         assertEq("NETWORK-ACCESS-DENIED", DriverReconnectSandboxTest::reconnect(pool));
+    }
+
+    #! returns a datasource opened by sandboxed code on a UNIX socket, with the directory of the socket
+    static hash<auto> openSocket(SandboxManager sm, TestSocketDir tmp) {
+        string sock = tmp.path + "/db.sock";
+        return {
+            "ds": DriverReconnectSandboxTest::open(sm, "dbitestnet:u/p@db%" + sock),
+            "dir": tmp.path,
+        };
+    }
+
+    testAfterErrorAllowed() {
+        Datasource ds = DriverReconnectSandboxTest::open(DriverReconnectSandboxTest::restricting());
+        on_exit ds.close();
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+        int open_count = live();
+        # only the driver's exception: the reconnect is allowed and made
+        assertEq((DriverError,), DriverReconnectSandboxTest::reconnectAfterError(ds));
+        assertEq(open_count, live(), "the allowed reconnect kept the connection");
+        assertEq(3, DriverReconnectSandboxTest::reconnect(ds), "the allowed reconnect was made on the connection");
+    }
+
+    testAfterErrorDenied() {
+        SandboxManager sm = DriverReconnectSandboxTest::restricting();
+        Datasource ds = DriverReconnectSandboxTest::open(sm);
+        on_exit ds.close();
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+        int open_count = live();
+        sm.addNetworkDeniedIPRange(Addr + "/32");
+        # the denial follows the driver's exception
+        assertEq((DriverError, "NETWORK-ACCESS-DENIED"), DriverReconnectSandboxTest::reconnectAfterError(ds));
+        assertEq(open_count - 1, live(), "the refused reconnect aborted the connection");
+    }
+
+    testAfterErrorSocketAllowed() {
+        TestSocketDir tmp();
+        hash<auto> h = DriverReconnectSandboxTest::openSocket(DriverReconnectSandboxTest::restricting(), tmp);
+        Datasource ds = h.ds;
+        on_exit ds.close();
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+        int open_count = live();
+        assertEq((DriverError,), DriverReconnectSandboxTest::reconnectAfterError(ds));
+        assertEq(open_count, live(), "the allowed reconnect kept the connection");
+        assertEq(3, DriverReconnectSandboxTest::reconnect(ds), "the allowed reconnect was made on the connection");
+    }
+
+    testAfterErrorSocketDenied() {
+        TestSocketDir tmp();
+        SandboxManager sm = DriverReconnectSandboxTest::restricting();
+        hash<auto> h = DriverReconnectSandboxTest::openSocket(sm, tmp);
+        Datasource ds = h.ds;
+        on_exit ds.close();
+        assertEq(1, DriverReconnectSandboxTest::reconnect(ds));
+        int open_count = live();
+        sm.addFilesystemDeniedPath(h.dir);
+        assertEq((DriverError, "FILESYSTEM-ACCESS-DENIED"), DriverReconnectSandboxTest::reconnectAfterError(ds));
+        assertEq(open_count - 1, live(), "the refused reconnect aborted the connection");
     }
 
     testUnrestricted() {

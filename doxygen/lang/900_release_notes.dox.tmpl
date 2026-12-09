@@ -1212,10 +1212,10 @@
     a constant must require the module declaring it, unless a module it requires reexports it; see
     @ref user_module_exports.
 
-    @par A Module Does Not Export the Constants That Its Program Inherited
+    @par A Module Does Not Export the Constants and Functions That Its Program Inherited
     A module loaded with @ref Qore::Program::loadApplyToUserModule() "Program::loadApplyToUserModule()" into a
-    @ref Qore::Program "Program" no longer exports the public constants that the Program inherited from the Program
-    that created it, as it never exported inherited classes; see @ref user_module_inherited_exports.
+    @ref Qore::Program "Program" no longer exports the public constants and functions that the Program inherited from
+    the Program that created it, as it never exported inherited classes; see @ref user_module_inherited_exports.
 
     @par HttpServer::stop() Lets the Requests in Progress Finish
     @ref HttpServer::HttpServer::stop() "HttpServer::stop()" and
@@ -3509,6 +3509,9 @@
       - the @ref select_option_lock_wait "lock_wait" select option gives a locking select \c NOWAIT, \c SKIP
         \c LOCKED or \c WAIT \c n on PostgreSQL, Oracle, MySQL and MariaDB, with the classification of the
         lock-not-available error (<a href="https://github.com/qoretechnologies/qore/issues/6803">issue 6803</a>)
+      - the @ref select_option_forshare "forshare" select option acquires shared row locks on PostgreSQL, MySQL and
+        MariaDB, and raises \c FORSHARE-NOT-SUPPORTED on drivers without shared row lock syntax
+        (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
       - see @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module

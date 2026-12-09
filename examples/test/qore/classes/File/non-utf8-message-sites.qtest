@@ -20,6 +20,7 @@
 %requires FsUtil
 %requires ../../../TestInterpreter.qm
 %requires ../../../RefusedQuicPort.qm
+%requires HttpClientIo
 
 %try-module sqlite3
 %define NoSqlite3
@@ -144,8 +145,16 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
         addTestCase("HTTPClient: a redirect location", \httpRedirectTest());
         addTestCase("HTTPClient: a reason phrase", \httpReasonTest());
         addTestCase("HTTPClient: a reason phrase in a poll operation", \httpPollReasonTest());
+        addTestCase("HTTPClient: the reason phrase of a proxy's CONNECT refusal", \httpProxyReasonTest());
+        addTestCase("HttpClientIo: the reason phrase of a proxy's CONNECT refusal to an HTTP/2 connection",
+            \http2ProxyReasonTest());
+        addTestCase("HttpClientPingPollOperationBase: a reason phrase", \pingReasonTest());
+        addTestCase("HttpClientPingPollOperationBase: a header value", \pingHeaderTest());
+        addTestCase("HttpClientPingPollOperationBase: a Sec-WebSocket-Accept value", \pingWebSocketAcceptTest());
         addTestCase("HTTPClient: the SNI host name of an HTTP/3 target under .localhost", \http3SniTest());
         addTestCase("HTTPClient: a refused HTTP/3 target under .localhost", \http3RefusedTest());
+        addTestCase("Socket: a refused QUIC target under .localhost from a socket bound to IPv4",
+            \quicSocketRefusedTest());
         addTestCase("HTTPClient: a cleartext target with HTTP/3 required", \httpVersion3TargetTest());
         addTestCase("module-cmd: a user module loaded from a directory", \moduleCmdTest());
         addTestCase("load_module(): a module path directory", \moduleSearchPathTest());
@@ -679,6 +688,109 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
             ex.desc);
     }
 
+    #! the reason phrase of a proxy that refuses CONNECT is given converted to the default encoding, for a blocking
+    #! request and for a poll operation
+    httpProxyReasonTest() {
+        ResponseServer server((reasonResponse(403), reasonResponse(403)));
+        on_exit server.stop();
+        # the target is never connected to: the proxy refuses the tunnel
+        hash<auto> opts = {"url": "https://127.0.0.1:1", "proxy": "http://127.0.0.1:" + server.port,
+            "connect_timeout": 30s, "timeout": 30s};
+        HTTPClient hc(opts);
+        hash<ExceptionInfo> ex = assertValid("HTTP1-CONNECT-ERROR", "HTTP 403: Café", sub () { hc.get("/"); },
+            "HTTPClient::get(proxy CONNECT)");
+        assertEq("proxy CONNECT failed with HTTP 403: Café", ex.desc);
+        HTTPClient phc(opts);
+        ex = assertValid("HTTP1-CONNECT-ERROR", "HTTP 403: Café", sub () { drive(phc.startPollSendRecv("GET", "/")); },
+            "HTTPClient::startPollSendRecv(proxy CONNECT)");
+        assertEq("proxy CONNECT failed with HTTP 403: Café", ex.desc);
+    }
+
+    #! the HttpClientIo h2 connection makes its proxy tunnel itself; the reason phrase is given in its error too
+    http2ProxyReasonTest() {
+        ResponseServer server((reasonResponse(403),));
+        on_exit server.stop();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "proxy_url": "http://127.0.0.1:" + server.port,
+            "accept_all_certs": True,
+            "max_request_retries": 0,
+        });
+        on_exit mgr.closeAll();
+        # the error of the connection is given in the error of the request
+        hash<ExceptionInfo> ex = assertValid("HTTPCLIENT-CONNECT-ERROR", "HTTP2-CONNECT-ERROR: proxy CONNECT failed "
+            "with HTTP 403: Café", sub () { mgr.request("https://127.0.0.1:1", "GET", "/"); },
+            "HttpClientConnectionManager(h2, proxy)");
+        assertEq("connection closed: HTTP2-CONNECT-ERROR: proxy CONNECT failed with HTTP 403: Café", ex.desc);
+        assertEq("HTTP2-CONNECT-ERROR", ex.arg.err);
+        assertTrue(ex.arg.desc.isEncodingValid(), sprintf("the description %y is valid", binary(ex.arg.desc)));
+        assertEq("proxy CONNECT failed with HTTP 403: Café", ex.arg.desc);
+    }
+
+    #! returns a response with a status line and \a hdrs, which can have bytes that are not valid UTF-8
+    private static binary pingResponse(string status, binary hdrs = binary()) {
+        return binary("HTTP/1.1 " + status + "\r\n") + hdrs + binary("Content-Length: 0\r\nConnection: close\r\n\r\n");
+    }
+
+    #! returns the error of a ping operation on a response of \a server for the given arguments
+    private hash<ExceptionInfo> pingError(HTTPClient hc, string frag, hash<auto> args, string label) {
+        return assertValid("PING-9064-ERROR", frag, sub () {
+            HttpClientPingPollOperationBase op(hc.startPollSendRecv("GET", "/"), args.lo, args.hi, "PING-9064-ERROR",
+                args.header_name, args.header_prefix, args.websocket_key);
+            drive(op);
+        }, label);
+    }
+
+    #! the reason phrase of a status that the operation does not expect is given converted to the default encoding
+    pingReasonTest() {
+        ResponseServer server((reasonResponse(202), reasonResponse(202)));
+        on_exit server.stop();
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.port});
+        hash<ExceptionInfo> ex = pingError(hc, "got 202 Café", {"lo": 200, "hi": 201},
+            "HttpClientPingPollOperationBase(status range)");
+        assertEq("expected status 200-201, got 202 Café", ex.desc);
+        ex = pingError(hc, "got 202 Café", {"lo": 200, "hi": 200}, "HttpClientPingPollOperationBase(status)");
+        assertEq("expected status 200, got 202 Café", ex.desc);
+    }
+
+    #! a header value of the server, given in ISO-8859-1 when it is not valid UTF-8, is converted to the default
+    #! encoding; the header name and prefix that the caller gave are escaped if not valid in it
+    pingHeaderTest() {
+        ResponseServer server((
+            pingResponse("200 OK", binary("Content-Type: caf") + <e9> + binary("/x\r\n")),
+            pingResponse("200 OK", binary("Content-Type: caf") + <e9> + binary("/x\r\n")),
+            pingResponse("200 OK"),
+        ));
+        on_exit server.stop();
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.port});
+        hash<ExceptionInfo> ex = pingError(hc, "got 'café/x'", {"lo": 200, "hi": 299,
+            "header_name": "content-type", "header_prefix": "text/event-stream"},
+            "HttpClientPingPollOperationBase(header prefix)");
+        assertEq("expected header 'content-type' to start with 'text/event-stream', got 'café/x'", ex.desc);
+        # a prefix in another encoding is compared as given and escaped in the description
+        ex = pingError(hc, "got 'café/x'", {"lo": 200, "hi": 299, "header_name": "content-type",
+            "header_prefix": convert_encoding("thé", "ISO-8859-1")},
+            "HttpClientPingPollOperationBase(prefix encoding)");
+        assertEq("expected header 'content-type' to start with 'th\\xe9', got 'café/x'", ex.desc);
+        # a header name in another encoding, which no header has
+        ex = pingError(hc, "missing required response header 'x-caf\\xe9'", {"lo": 200, "hi": 299,
+            "header_name": convert_encoding("x-café", "ISO-8859-1")}, "HttpClientPingPollOperationBase(header name)");
+        assertEq("missing required response header 'x-caf\\xe9'", ex.desc);
+    }
+
+    #! a Sec-WebSocket-Accept value of the server that is not the expected one is converted to the default encoding
+    pingWebSocketAcceptTest() {
+        ResponseServer server((pingResponse("200 OK", binary("Sec-WebSocket-Accept: caf") + <e9>
+            + binary("\r\n")),));
+        on_exit server.stop();
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.port});
+        # the key of RFC 6455 section 1.3, whose accept value is s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
+        hash<ExceptionInfo> ex = pingError(hc, "got 'café'", {"lo": 100, "hi": 299,
+            "websocket_key": "dGhlIHNhbXBsZSBub25jZQ=="}, "HttpClientPingPollOperationBase(Sec-WebSocket-Accept)");
+        assertEq("WebSocket handshake failed: invalid Sec-WebSocket-Accept header: got 'café', expected "
+            "'s3pPLMBiTxaQ9kYGzzhZRbK+xOo='", ex.desc);
+    }
+
     #! drives a poll operation on this thread until it completes and returns its output
     private static auto drive(AbstractPollOperation op) {
         date deadline = microseconds(clock_get_monotonic_us()) + 30s;
@@ -748,6 +860,31 @@ class NonUtf8MessageSitesTest inherits QUnit::Test {
                 + " refused datagrams", "HTTPClient(HTTP/3 refused)");
             break;
         }
+    }
+
+    #! a QUIC connection from a UDP socket bound to an IPv4 address is made to the IPv4 address of the target alone,
+    #! without a race of attempts; the refusal of its datagrams names the target
+    quicSocketRefusedTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        # the refusal is reported by the check of the grace period after it, which is 0 only in a DEBUG build
+        if (!inlist("debug", get_feature_list())) {
+            testSkip("the grace period after a refusal can be set only in a DEBUG build");
+        }
+        setenv("QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS", "0");
+        on_exit unsetenv("QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS");
+        RefusedUdpPort refused();
+        on_exit refused.close();
+        Socket s();
+        s.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        on_exit s.close();
+        hash<ExceptionInfo> ex = assertValid("QUIC-CONNECT-REFUSED", "QUIC handshake target caf\\xe9.localhost:"
+            + refused.port + " refused datagrams",
+            sub () { drive(s.startPollQuicConnect(bad("caf", ".localhost"), refused.port, AF_INET)); },
+            "Socket::startPollQuicConnect(refused)");
+        assertEq("QUIC handshake target caf\\xe9.localhost:" + refused.port + " refused datagrams (ICMP port "
+            "unreachable) and did not recover within 0 ms; peer UDP port appears closed", ex.desc);
     }
 
     #! the location of a redirect that is not followed is named in the error

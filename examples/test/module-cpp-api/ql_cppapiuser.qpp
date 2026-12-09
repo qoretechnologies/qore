@@ -3135,6 +3135,37 @@ nothing sb_capture_check_read(int handle, string path) {
     return QoreValue();
 }
 
+//! Checks read access to a path against the policy of a capture with a sink that holds an exception already
+/** A caller's sink can hold an exception of its operation when it checks an access (ex: a DBI driver that reports a
+    lost transaction before it reconnects); the decision must not depend on it (qore#8669)
+
+    @param handle the handle of the capture
+    @param path the path to check
+
+    @return True if the access is allowed, in which case the earlier exception is discarded
+
+    @throw CPPAPIUSER-PRIOR-ERROR the earlier exception, if the access is refused, followed by the denial
+    @throw SB-CAPTURE-ERROR unknown handle
+*/
+bool sb_capture_check_read_after_error(int handle, string path) {
+    std::shared_ptr<QoreSandboxCapture> capture = sb_capture_get(handle, xsink);
+    if (!capture) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreSandboxManager> policy(capture->getPolicyManagerRef(), xsink);
+    if (!policy) {
+        return true;
+    }
+    ExceptionSink check_xsink;
+    check_xsink.raiseException("CPPAPIUSER-PRIOR-ERROR", "an exception of the operation before the check");
+    if (policy->checkFilesystemAccess(path->c_str(), QSEC_READ, &check_xsink)) {
+        check_xsink.clear();
+        return true;
+    }
+    xsink->assimilate(check_xsink);
+    return false;
+}
+
 //! Checks read access to a path with the policy that governs the current thread
 /** As the filesystem functions do: QoreSandboxManagerHelper with QoreSandboxManagerHelper::Policy
 

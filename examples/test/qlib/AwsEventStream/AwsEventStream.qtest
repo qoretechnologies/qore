@@ -26,6 +26,7 @@ public class AwsEventStreamTest inherits QUnit::Test {
         addTestCase("production encoder matches independent fixture", \encoderTest());
         addTestCase("truncated headers and EOF are rejected", \truncatedTest());
         addTestCase("malformed headers and oversized frames are rejected", \boundsTest());
+        addTestCase("a duplicate header name that is not valid UTF-8 is named valid", \duplicateNonUtf8NameTest());
         set_return_value(main());
     }
 
@@ -207,6 +208,28 @@ public class AwsEventStreamTest inherits QUnit::Test {
         assertThrows("AWS-EVENT-STREAM-FORMAT-ERROR", sub () {
             AwsEventStreamEncoder::encodeHeaders({"name": 1.2});
         });
+    }
+
+    #! the name of a duplicate header, which the peer sent, is given valid in the description: a byte that is not
+    #! valid UTF-8 is escaped (qore#9064)
+    private duplicateNonUtf8NameTest() {
+        # the header "caf\xe9" (a byte that is not valid UTF-8) of type true, twice
+        binary hb = <04636166e900> + <04636166e900>;
+        binary prelude = u32be(16 + hb.size()) + u32be(hb.size());
+        binary frame = prelude + u32be(AwsEventStreamDecoder::crc32(prelude)) + hb;
+        frame += u32be(AwsEventStreamDecoder::crc32(frame));
+        AwsEventStreamDecoder decoder();
+        decoder.feed(frame);
+        try {
+            decoder.nextFrame();
+            fail("no exception was raised");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("AWS-EVENT-STREAM-FORMAT-ERROR", ex.err);
+            assertTrue(ex.desc.isEncodingValid(), sprintf("the description %y is valid", binary(ex.desc)));
+            if (ex.desc.isEncodingValid()) {
+                assertRegex("duplicate event header: caf\\\\xe9", ex.desc);
+            }
+        }
     }
 
     private encoderTest() {

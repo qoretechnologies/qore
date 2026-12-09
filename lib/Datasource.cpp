@@ -1380,12 +1380,30 @@ int qore_dbi_check_connect_address(Datasource* ds, const char* hostname, const s
 
 int qore_dbi_check_reconnect(Datasource* ds, ExceptionSink* xsink) {
     assert(ds && xsink);
+    // decided with a sink of its own: the caller's sink can hold an exception of the operation already (ex: the loss
+    // of the transaction), which must not decide the reconnect; a denial is added to the caller's sink (qore#8669)
+    ExceptionSink check_xsink;
+    int rc;
     try {
-        return qore_ds_private::get(*ds)->checkReconnect(xsink);
+        rc = qore_ds_private::get(*ds)->checkReconnect(&check_xsink);
     } catch (const std::bad_alloc&) {
-        xsink->outOfMemory();
+        check_xsink.outOfMemory();
+        rc = -1;
+    }
+    if (rc) {
+        if (!check_xsink) {
+            // a refusal is never silent
+            check_xsink.raiseException("DATASOURCE-ACCESS-DENIED", "the reconnect of the %s connection was refused "
+                "by the sandbox", ds->getDriverName());
+        }
+        xsink->assimilate(check_xsink);
         return -1;
     }
+    // an allowed reconnect raises no exception; anything else raised is kept
+    if (check_xsink) {
+        xsink->assimilate(check_xsink);
+    }
+    return 0;
 }
 
 bool qore_dbi_connect_restricted(Datasource* ds) {
